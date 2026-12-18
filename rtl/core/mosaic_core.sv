@@ -322,6 +322,7 @@ module mosaic_core #(
     parameter bit          PMM_PMLEN16_EN      = 1'b0,
     parameter bit          ENABLE_PG16K        = 1'b1,
     parameter bit          ZTSO_OBS_EXPORT     = 1'b0,
+    parameter bit          CORE_ZTSO_SNOOP_EN  = 1'b0,
     // Wave 20B Track 3: Parameterized inline frontend buffer depths (0 = auto SKU default:
     // full geometry when GENERATE_UNCONV==1 preserving 100% bit-exact W4_STD & W2/p0..p3;
     // compact 130nm geometry when GENERATE_UNCONV==0 shedding >140k inline FFs).
@@ -1342,6 +1343,13 @@ module mosaic_core #(
   logic        csr_v_prev_q;
   logic        ztso_replay_pend_q, ztso_replay_eff_v_c, ztso_replay_redir_c;
   logic [CORE_IDX_W-1:0] ztso_replay_rob_q, ztso_replay_eff_rob_c;
+  logic        ztso_replay_in_v_c;
+  logic [CORE_IDX_W-1:0] ztso_replay_in_rob_c;
+  logic        ztso_track_full_eff_c, ztso_track_almost_full_eff_c;
+  logic        ztso_int_replay_v_w, ztso_int_snoop_busy_w;
+  logic [CORE_IDX_W-1:0] ztso_int_replay_rob_w;
+  logic [15:0] ztso_int_replay_lq_w;
+  logic [31:0] ztso_int_replay_ctr_w;
   logic        rob_head_replay_c;
   logic        fp0_unit_busy, fp1_unit_busy, md0_unit_busy, md1_unit_busy;
   logic        st0_pmp_wait_c, ep_pmp_wait_c, cas_hi_pmp_wait_c;
@@ -2355,7 +2363,7 @@ module mosaic_core #(
 
   // The store translation: a per-lane result for the commit decision and a
   // FIFO of translated physical addresses for the drains that follow.
-  logic st_hit0_c, st_fault0_c;
+  logic st_hit0_c, st_hit0_eff_c, st_fault0_c;
   logic [63:0] st_pa0_c;
   logic [1:0] st_pbmt0_c;
   // The lane-0 store's architectural cause: 12/13/15 (or 1/5/7) as the class,
@@ -2365,6 +2373,22 @@ module mosaic_core #(
   logic st_req_valid;
   logic st_want0_c;
   logic [63:0] st_req_va;
+  logic [51:0] st_req_vpn_q;
+  // Wave 27 Phase 1B: 8-Entry 0-Cycle Sv39/Sv48/Sv57 Micro-DTLB Shadow (0 SRAMs, ~796 FFs, 0 Bare impact)
+  logic [7:0]  udtlb_v_q, udtlb_r_q, udtlb_w_q;
+  logic [51:0] udtlb_vpn_q  [0:7];
+  logic [43:0] udtlb_ppn_q  [0:7];
+  logic [3:0]  udtlb_pmp_q  [0:7];
+  logic [2:0]  udtlb_repl_q;
+  logic [1:0]  udtlb_priv_q;
+  logic [3:0]  udtlb_ctx_q;
+  logic [15:0] udtlb_asid_q;
+  logic        udtlb_ld0_hit_c, udtlb_ld1_hit_c, udtlb_st0_hit_c;
+  logic [43:0] udtlb_ld0_ppn_c, udtlb_ld1_ppn_c, udtlb_st0_ppn_c;
+  logic [3:0]  udtlb_ld0_pmp_c, udtlb_st0_pmp_c;
+  logic [1:0]  udtlb_ld1_pmp_hi_c;
+  logic        lq_udtlb_hit_c, lq_udtlb_ld1_ok_c, st_udtlb_hit_c;
+  logic [63:0] lq_req2_va_c;
   logic [CORE_IDX_W-1:0]  st_req_idx, st_req_idx_q;
   logic [CORE_RGEN_W-1:0] st_req_gen, st_req_gen_q;
   logic st_r0_valid_q;
@@ -4239,6 +4263,25 @@ module mosaic_core #(
                                 : {CORE_XLEN{1'b0}});
   end
 
+  // Wave 27 Phase 1B: CVM -> core BPU/RAS/BOT cross-section wires (0 overhead when cvm_active_c == 0)
+  logic                       cvm_enter_pulse_w;
+  logic                       cvm_pred_q_valid_w;
+  logic [CORE_XLEN-1:0]       cvm_pred_q_pc_w;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic                       cvm_pred_q_s2_valid_w;
+  logic [CORE_XLEN-1:0]       cvm_pred_q_s2_pc_w;
+  /* verilator lint_on UNUSEDSIGNAL */
+  logic                       cvm_spec_br_valid_w;
+  logic                       cvm_spec_br_taken_w;
+  logic                       cvm_sras_push_w;
+  logic                       cvm_sras_pop_w;
+  logic [CORE_XLEN-1:0]       cvm_sras_link_w;
+  logic [CORE_DECODE_W-1:0]   cvm_inj_is_call_w;
+  logic [CORE_DECODE_W-1:0]   cvm_inj_is_ret_w;
+  logic [1:0]                 cvm_inj_bpu_pc21_w;
+  logic [CORE_BOT_N-1:0]      cvm_bot_is_cvm_w;
+  logic [CORE_XLEN-1:0]       cvm_bot_bpu_pc_w [0:CORE_BOT_N-1];
+
   always_comb begin
     logic [63:0] ghr_v, ghr_hi_v;
     logic [15:0] phr_v;
@@ -4247,14 +4290,16 @@ module mosaic_core #(
     phr_v    = fe_arch_phr_q;
     for (int unsigned l = 0; l < CORE_RET_N; l++) begin
       logic [CORE_BOT_W-1:0] bidx_v;
-      bidx_v = fe_rob_bot_idx_q[rob_head_index[l]];
+      logic [1:0]            phr_pc21_v;
+      bidx_v     = fe_rob_bot_idx_q[rob_head_index[l]];
+      phr_pc21_v = cvm_bot_is_cvm_w[bidx_v] ? cvm_bot_bpu_pc_w[bidx_v][2:1] : rob_br_pc_c[l][2:1];
       if (fe_head_is_ctrl_c[l] && fe_head_res_ready_c[l] &&
           rob_retire_ack[l] && !trap_decision && !redirect_valid &&
           bot_is_branch_q[bidx_v]) begin
         ghr_hi_v = {ghr_hi_v[62:0], ghr_v[63]};
         ghr_v    = {ghr_v[62:0], bot_res_taken_q[bidx_v]};
         if (bot_res_taken_q[bidx_v]) begin
-          phr_v = {phr_v[14:0], rob_br_pc_c[l][2] ^ rob_br_pc_c[l][1]};
+          phr_v = {phr_v[14:0], phr_pc21_v[1] ^ phr_pc21_v[0]};
         end
       end
     end
@@ -4294,7 +4339,7 @@ module mosaic_core #(
           rob_retire_ack[l] && !trap_decision && !redirect_valid) begin
         bpu_bypass_valid_c   = 1'b1;
         bpu_bypass_idx_c     = rob_head_index[l];
-        bpu_bypass_pc_c      = rob_br_pc_c[l];
+        bpu_bypass_pc_c      = cvm_bot_is_cvm_w[hb_v] ? cvm_bot_bpu_pc_w[hb_v] : rob_br_pc_c[l];
         bpu_bypass_misp_c    = fe_head_mispred_c[l];
         bpu_bypass_lp_only_c = trained_v;
       end
@@ -4304,7 +4349,7 @@ module mosaic_core #(
     if (!CORE_BPU_UPD_Q) begin
       bpu_upd_pop_c        = 1'b0;
       fe_pred_upd_valid_c  = fe_cmt_ctrl_valid_c;
-      fe_pred_upd_pc_c     = fe_cmt_ctrl_pc_c;
+      fe_pred_upd_pc_c     = cvm_bot_is_cvm_w[cmt_bidx_v] ? cvm_bot_bpu_pc_w[cmt_bidx_v] : fe_cmt_ctrl_pc_c;
       fe_pred_upd_is_br_c  = bot_is_branch_q[cmt_bidx_v];
       fe_pred_upd_is_jmp_c = bot_is_jal_q[cmt_bidx_v] || bot_is_jalr_q[cmt_bidx_v];
       fe_pred_upd_is_cal_c = bot_is_call_q[cmt_bidx_v];
@@ -4454,6 +4499,9 @@ module mosaic_core #(
           end
         end
       end
+    end else if (fe_bpu_en_i && cvm_active_c && cvm_spec_br_valid_w) begin
+      fe_spec_br_valid_c = 1'b1;
+      fe_spec_br_taken_c = cvm_spec_br_taken_w;
     end
   end
 
@@ -6748,6 +6796,13 @@ module mosaic_core #(
               end
             end
           end
+        end else if (!rst && fe_bpu_en_i && cvm_active_c && cvm_pred_q_valid_w) begin
+          // Wave 27 Phase 1B: Reuse idle u_fe_pred (TAGE-L-SC + 2-way BTB + 3-table ITTAGE)
+          // in exact 1-cycle lockstep with uoc_s1 -> uoc_s2 (0% overhead when cvm_active_c == 0).
+          fe_pred_in_valid_c  = 1'b1;
+          fe_pred_in_pc_c     = cvm_pred_q_pc_w;
+          fe_pred_in_is_br_c  = 1'b1;
+          fe_pred_in_is_ind_c = 1'b1;
         end
       end
 
@@ -6892,12 +6947,12 @@ module mosaic_core #(
         end
       end
     end else begin : g_async_pred_sram
-      assign fe_pred_in_valid_c       = fe_pred_q_valid;
-      assign fe_pred_in_pc_c          = fe_pred_q_pc;
-      assign fe_pred_in_is_br_c       = fe_pred_q_is_branch;
-      assign fe_pred_in_is_jmp_c      = fe_pred_q_is_jump;
-      assign fe_pred_in_is_ret_c      = fe_pred_q_is_return;
-      assign fe_pred_in_is_ind_c      = fe_pred_q_is_indir;
+      assign fe_pred_in_valid_c       = (fe_bpu_en_i && cvm_active_c) ? cvm_pred_q_s2_valid_w : fe_pred_q_valid;
+      assign fe_pred_in_pc_c          = (fe_bpu_en_i && cvm_active_c) ? cvm_pred_q_s2_pc_w    : fe_pred_q_pc;
+      assign fe_pred_in_is_br_c       = (fe_bpu_en_i && cvm_active_c) ? 1'b1                  : fe_pred_q_is_branch;
+      assign fe_pred_in_is_jmp_c      = (fe_bpu_en_i && cvm_active_c) ? 1'b0                  : fe_pred_q_is_jump;
+      assign fe_pred_in_is_ret_c      = (fe_bpu_en_i && cvm_active_c) ? 1'b0                  : fe_pred_q_is_return;
+      assign fe_pred_in_is_ind_c      = (fe_bpu_en_i && cvm_active_c) ? 1'b1                  : fe_pred_q_is_indir;
       assign fe_pred_in_q2_valid_c    = fe_pred_q2_valid;
       assign fe_pred_in_q2_pc_c       = fe_pred_q2_pc;
       assign fe_pred_in_q2_b1t_c      = fe_pred_q2_br1_taken_c;
@@ -11374,7 +11429,9 @@ module mosaic_core #(
           r1_mv_src_c[a]    = 5'd0;
           base_ok_v = r1_elig[a] && c_v.valid && !c_v.illegal && !c_v.is_fused &&
                       (c_v.branch_funct == 3'd0) &&
-                      !(ENABLE_AUX6_RENAME && csr_scfg_chimera[1]) &&
+                      !(ENABLE_AUX6_RENAME && csr_scfg_chimera[1] &&
+                        (!cvm_active_c || (iq_out_bits[a][31:16] != 16'h4348) ||
+                         iq_out_bits[a][10] || iq_out_bits[a][11])) &&
                       !(cfi_lpe_en_eff_c && (c_v.rd == 5'd7)) &&
                       c_v.reg_write && (c_v.rd != 5'd0) &&
                       !c_v.fp_dst_fp && !c_v.fp_src1_fp && !c_v.fp_src2_fp &&
@@ -11715,10 +11772,12 @@ module mosaic_core #(
         end
       end
 
-      fe_aras_sp_q <= next_aras_sp_v;
+      fe_aras_sp_q <= cvm_enter_pulse_w ? 5'd0 : next_aras_sp_v;
       for (int i = 0; i < 16; i++) fe_aras_mem_q[i] <= next_aras_mem_v[i];
 
-      if (fetch_redir_valid) begin
+      if (cvm_enter_pulse_w) begin
+        fe_sras_sp_q <= 5'd0;
+      end else if (fetch_redir_valid) begin
         fe_sras_sp_q <= next_aras_sp_v;
         for (int i = 0; i < 16; i++) fe_sras_mem_q[i] <= next_aras_mem_v[i];
       end else if (br_rec_fire_c) begin
@@ -11754,6 +11813,17 @@ module mosaic_core #(
         end else if (s_push && s_pop) begin
           if (fe_sras_sp_q != 5'd0) begin
             fe_sras_mem_q[fe_sras_sp_q[3:0] - 4'd1] <= s_link;
+          end
+        end
+      end else if (cvm_active_c && !chimera_inj_en_i && (cvm_sras_push_w || cvm_sras_pop_w)) begin
+        if (cvm_sras_pop_w && !cvm_sras_push_w) begin
+          if (fe_sras_sp_q != 5'd0) fe_sras_sp_q <= fe_sras_sp_q - 5'd1;
+        end else if (cvm_sras_push_w && !cvm_sras_pop_w) begin
+          if (fe_sras_sp_q < 5'd16) begin
+            fe_sras_mem_q[fe_sras_sp_q[3:0]] <= cvm_sras_link_w;
+            fe_sras_sp_q <= fe_sras_sp_q + 5'd1;
+          end else begin
+            fe_sras_ovf_q <= 1'b1;
           end
         end
       end
@@ -12079,7 +12149,7 @@ module mosaic_core #(
           bpu_enq_taken_c[ek_v]   = bot_res_taken_q[ub_v];
           bpu_enq_misp_c[ek_v]    = fe_head_mispred_c[l];
           bpu_enq_lp_only_c[ek_v] = trained_v;
-          bpu_enq_pc_c[ek_v]      = rob_br_pc_c[l];
+          bpu_enq_pc_c[ek_v]      = cvm_bot_is_cvm_w[ub_v] ? cvm_bot_bpu_pc_w[ub_v] : rob_br_pc_c[l];
           bpu_enq_tgt_c[ek_v]     = bot_target_q[ub_v];
           bpu_enq_len_c[ek_v]     = bot_len_q[ub_v];
           bpu_enq_ghr64_c[ek_v]   = bot_ghr_q[ub_v];
@@ -12152,6 +12222,8 @@ module mosaic_core #(
     logic [4:0]                 sp0_v, sp1_v, sp2_v;
     logic [CORE_XLEN-1:0]       top0_v, top1_v, top2_v;
     logic                       c0_is_br_v, c0_taken_v, c0_pbit_v;
+    logic                       gl_call_v, gl_ret_v;
+    logic [1:0]                 gl_bpu_pc21_v;
     /* verilator lint_off UNUSEDSIGNAL */
     fe_predec_t                 gp;
     /* verilator lint_on UNUSEDSIGNAL */
@@ -12174,6 +12246,9 @@ module mosaic_core #(
     c0_is_br_v         = 1'b0;
     c0_taken_v         = 1'b0;
     c0_pbit_v          = 1'b0;
+    gl_call_v          = 1'b0;
+    gl_ret_v           = 1'b0;
+    gl_bpu_pc21_v      = 2'd0;
     gp                 = '0;
     pk_v               = {FE_PF_WR_W{1'b0}};
     fe_pf_enq_n_c      = {FE_PF_ENQ_CNT_W{1'b0}};
@@ -12200,13 +12275,17 @@ module mosaic_core #(
 
     if (fe_bpu_en_i && !dbuf_purge && iq_push_valid) begin
       if (eff_chimera_inj_en_c) begin
-        // Wave 23 (P1-6): Enqueue predict-not-taken FE_PFIFO entries for Chimera VM
-        // injected branches so BOT allocation, branch checkpoints, aux6 rollback, and
-        // execute-time redirect recovery work seamlessly with fe_bpu_en_i == 1.
+        // Wave 23 (P1-6) + Wave 27 Phase 1B: Enqueue Chimera VM injected branches with
+        // real TAGE/RAS/iBTB predictions, CALL/RET hints, folded BPU PC-bit, and post-branch SRAS snapshot.
+        sp0_v  = fe_sras_sp_q;
+        top0_v = (sp0_v != 5'd0) ? fe_sras_mem_q[sp0_v[3:0] - 4'd1] : {CORE_XLEN{1'b0}};
         for (int unsigned gl = 0; gl < CORE_DECODE_W; gl++) begin
           if ((gl < int'(iq_push_count)) && iq_in_ctl[gl].valid && !iq_in_ctl[gl].illegal &&
               (iq_in_ctl[gl].is_branch || iq_in_ctl[gl].is_jal || iq_in_ctl[gl].is_jalr) &&
               (cnt_v < FE_PFIFO_CNT_W'(FE_PFIFO_N))) begin
+            gl_call_v     = !chimera_inj_en_i && cvm_inj_is_call_w[gl];
+            gl_ret_v      = !chimera_inj_en_i && cvm_inj_is_ret_w[gl];
+            gl_bpu_pc21_v = !chimera_inj_en_i ? cvm_inj_bpu_pc21_w : iq_in_pc[gl][2:1];
             pk_v = enq_n_v[FE_PF_WR_W-1:0];
             fe_pf_enq_taken_c[pk_v]  = cvm_inj_pred_taken_w[gl];
             fe_pf_enq_target_c[pk_v] = cvm_inj_pred_taken_w[gl]
@@ -12216,17 +12295,26 @@ module mosaic_core #(
             fe_pf_enq_is_br_c[pk_v]  = iq_in_ctl[gl].is_branch;
             fe_pf_enq_is_jal_c[pk_v] = iq_in_ctl[gl].is_jal;
             fe_pf_enq_is_jlr_c[pk_v] = iq_in_ctl[gl].is_jalr;
-            fe_pf_enq_is_cal_c[pk_v] = 1'b0;
-            fe_pf_enq_is_ret_c[pk_v] = 1'b0;
+            fe_pf_enq_is_cal_c[pk_v] = gl_call_v;
+            fe_pf_enq_is_ret_c[pk_v] = gl_ret_v;
             fe_pf_enq_ghr_c[pk_v]    = fe_pred_spec_ghr64_w;
             fe_pf_enq_ghr_hi_c[pk_v] = fe_pred_spec_ghr_hi_w;
             fe_pf_enq_phr_c[pk_v]    = fe_pred_spec_phr16_w;
             if (CORE_BR_EXEC_RECOVER && (enq_n_v < FE_PF_ENQ_CNT_W'(2))) begin
-              fe_pf_enq_pc_bit_c[enq_n_v[0]]   = iq_in_pc[gl][2] ^ iq_in_pc[gl][1];
-              fe_pf_enq_sras_sp_c[enq_n_v[0]]  = fe_sras_sp_q;
-              fe_pf_enq_sras_top_c[enq_n_v[0]] = (fe_sras_sp_q != 5'd0)
-                                               ? fe_sras_mem_q[fe_sras_sp_q[3:0] - 4'd1]
-                                               : {CORE_XLEN{1'b0}};
+              sp1_v  = sp0_v;
+              top1_v = top0_v;
+              if (gl_ret_v && !gl_call_v) begin
+                if (sp0_v != 5'd0) sp1_v = sp0_v - 5'd1;
+                top1_v = (sp1_v != 5'd0) ? fe_sras_mem_q[sp1_v[3:0] - 4'd1] : {CORE_XLEN{1'b0}};
+              end else if (gl_call_v && !gl_ret_v) begin
+                if (sp0_v < 5'd16) begin
+                  sp1_v  = sp0_v + 5'd1;
+                  top1_v = iq_in_pc[gl] + CORE_XLEN'(iq_in_len[gl]);
+                end
+              end
+              fe_pf_enq_pc_bit_c[enq_n_v[0]]   = gl_bpu_pc21_v[1] ^ gl_bpu_pc21_v[0];
+              fe_pf_enq_sras_sp_c[enq_n_v[0]]  = sp1_v;
+              fe_pf_enq_sras_top_c[enq_n_v[0]] = top1_v;
             end
             enq_n_v = enq_n_v + FE_PF_ENQ_CNT_W'(1);
             cnt_v   = cnt_v + FE_PFIFO_CNT_W'(1);
@@ -12676,7 +12764,9 @@ module mosaic_core #(
       if (CORE_BR_EXEC_RECOVER && br_rec_fire_c) begin
         logic [CORE_BOT_W-1:0] mrec_b_v;
         mrec_b_v              = fe_rob_bot_idx_q[br_rec_idx_c];
-        bpu_misp_upd_pc_q     <= br_ckpt_br_pc_q[br_rec_id_c];
+        bpu_misp_upd_pc_q     <= cvm_bot_is_cvm_w[mrec_b_v]
+                               ? cvm_bot_bpu_pc_w[mrec_b_v]
+                               : br_ckpt_br_pc_q[br_rec_id_c];
         bpu_misp_upd_tgt_q    <= br_rec_tgt_c;
         bpu_misp_upd_len_q    <= bot_len_q[mrec_b_v];
         bpu_misp_upd_ghr64_q  <= bot_ghr_q[mrec_b_v];
@@ -12798,7 +12888,7 @@ module mosaic_core #(
             fe_pf_ghr_q[s]    <= fe_pf_enq_ghr_c[pi_v];
             fe_pf_ghr_hi_q[s] <= fe_pf_enq_ghr_hi_c[pi_v];
             fe_pf_phr_q[s]    <= fe_pf_enq_phr_c[pi_v];
-            if (CORE_BR_EXEC_RECOVER && fe_fast_fetch_en_i && (int'(pf_woff_v) < 2)) begin
+            if (CORE_BR_EXEC_RECOVER && (fe_fast_fetch_en_i || eff_chimera_inj_en_c) && (int'(pf_woff_v) < 2)) begin
               fe_pf_pc_bit_q[s]   <= fe_pf_enq_pc_bit_c[pf_woff_v[0]];
               fe_pf_sras_sp_q[s]  <= fe_pf_enq_sras_sp_c[pf_woff_v[0]];
               fe_pf_sras_top_q[s] <= fe_pf_enq_sras_top_c[pf_woff_v[0]];
@@ -13171,7 +13261,9 @@ module mosaic_core #(
       src_gen_v           = {CORE_IGEN_W{1'b0}};
       base_ok_v = dbuf_valid_disp[a] && c_v.valid && !c_v.illegal && !c_v.is_fused &&
                   (c_v.branch_funct == 3'd0) &&
-                  !(ENABLE_AUX6_RENAME && csr_scfg_chimera[1]) &&
+                  !(ENABLE_AUX6_RENAME && csr_scfg_chimera[1] &&
+                    (!cvm_active_c || (dbuf_bits[a][31:16] != 16'h4348) ||
+                     dbuf_bits[a][10] || dbuf_bits[a][11])) &&
                   !(cfi_lpe_en_eff_c && (c_v.rd == 5'd7)) &&
                   c_v.reg_write && (c_v.rd != 5'd0) &&
                   !c_v.fp_dst_fp && !c_v.fp_src1_fp && !c_v.fp_src2_fp &&
@@ -20398,22 +20490,25 @@ module mosaic_core #(
   // Retains the oldest violated load ROB index across incoming snoops and fires
   // an exact ROB-head replay redirect (`rob_head_pc[0]`) when that load reaches
   // `rob_head_index[0]` without retiring stale data.
+  assign ztso_replay_in_v_c   = CORE_ZTSO_SNOOP_EN ? ztso_int_replay_v_w   : ztso_replay_valid_i;
+  assign ztso_replay_in_rob_c = CORE_ZTSO_SNOOP_EN ? ztso_int_replay_rob_w : ztso_replay_rob_idx_i;
+
   always_comb begin : comb_ztso_replay_eff
     logic pend_killed_v, incoming_killed_v, take_in_v;
     pend_killed_v     = br_rec_fire_c &&
                         CoreRobIsYounger(ztso_replay_rob_q, rob_head_index[0], br_rec_keep_cnt_c);
     incoming_killed_v = br_rec_fire_c &&
-                        CoreRobIsYounger(ztso_replay_rob_idx_i, rob_head_index[0], br_rec_keep_cnt_c);
+                        CoreRobIsYounger(ztso_replay_in_rob_c, rob_head_index[0], br_rec_keep_cnt_c);
     take_in_v             = 1'b0;
     ztso_replay_eff_v_c   = ztso_en_c && ztso_replay_pend_q && !pend_killed_v;
     ztso_replay_eff_rob_c = ztso_replay_rob_q;
-    if (ztso_en_c && ztso_replay_valid_i && !incoming_killed_v) begin
+    if (ztso_en_c && ztso_replay_in_v_c && !incoming_killed_v) begin
       take_in_v = !ztso_replay_eff_v_c ||
-                  ((ztso_replay_rob_idx_i - rob_head_index[0]) <
-                   (ztso_replay_rob_q     - rob_head_index[0]));
+                  ((ztso_replay_in_rob_c - rob_head_index[0]) <
+                   (ztso_replay_rob_q    - rob_head_index[0]));
       if (take_in_v) begin
         ztso_replay_eff_v_c   = 1'b1;
-        ztso_replay_eff_rob_c = ztso_replay_rob_idx_i;
+        ztso_replay_eff_rob_c = ztso_replay_in_rob_c;
       end
     end
   end
@@ -20431,8 +20526,8 @@ module mosaic_core #(
   // Head instruction has dist==0 and can never be younger than a branch, so
   // `ztso_replay_redir_c` needs no `br_rec_fire_c` dependency (acyclic).
   assign ztso_replay_redir_c = ztso_en_c && rob_head_valid[0] &&
-                               ((ztso_replay_pend_q  && (rob_head_index[0] == ztso_replay_rob_q)) ||
-                                (ztso_replay_valid_i && (rob_head_index[0] == ztso_replay_rob_idx_i))) &&
+                               ((ztso_replay_pend_q && (rob_head_index[0] == ztso_replay_rob_q)) ||
+                                (ztso_replay_in_v_c && (rob_head_index[0] == ztso_replay_in_rob_c))) &&
                                !rob_head_exc[0] && !sys_head &&
                                !redirect_valid && !recovering;
   assign rob_head_replay_c   = fus_defuse_redir_c || ztso_replay_redir_c;
@@ -22705,7 +22800,10 @@ module mosaic_core #(
       end
 
       // Eligibility of lq_tx (load 0) and lq_req2 (load 1) for direct non-blocking L1D issue
-      assign nb_ld0_elig_c = cache_en_i && !ztso_en_c && !lq_st_aq_block_c &&
+      // Wave 27 Phase 1B (Fix 4): Enable 100% TSO-sound non-blocking speculative loads under Ztso
+      // when CORE_ZTSO_SNOOP_EN=1 (live dual-port snoop + L1D eviction replay engine).
+      assign nb_ld0_elig_c = cache_en_i && (!ztso_en_c || CORE_ZTSO_SNOOP_EN) &&
+                             !(ztso_en_c && ztso_track_full_eff_c) && !lq_st_aq_block_c &&
                              lq_tx_valid && !uc_l0_fast_fire_c &&
                              !wcb_fwd0_fire_c && !wcb_ld0_block_c && !wcb_st_strict_wait_c &&
                              !lq_flush && !lq_hold_pflush_c &&
@@ -22721,8 +22819,7 @@ module mosaic_core #(
                              uc_l0_nat_aligned_c &&
                              !st_fifo_ld_overlap_c &&
                              !(sq_inflight_eff_c &&
-                               (xlate_active_c || csr_v || csr_v_xl ||
-                                sq_inflight_cmo_q || sq_inflight_cross_q ||
+                               (sq_inflight_cmo_q || sq_inflight_cross_q ||
                                 pa_byte_overlap(sq_inflight_pa_q, sq_inflight_size_q,
                                                 uc_l0_pa_c, lq_tx_req.size))) &&
                              ((uc_l0_pa_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
@@ -22732,15 +22829,17 @@ module mosaic_core #(
                              !mosaic_uop_pkg::is_device_addr(uc_l0_pa_c);
 
       assign nb_ld1_elig_c = CORE_DUAL_MEM && CORE_L1D_DUAL_BANK && cache_en_i &&
-                             !ztso_en_c && !lq2_st_aq_block_c &&
+                             (!ztso_en_c || CORE_ZTSO_SNOOP_EN) &&
+                             !(ztso_en_c && ztso_track_almost_full_eff_c) && !lq2_st_aq_block_c &&
                              lq_req2_valid && !uc_l0_fast2_fire_c &&
                              !wcb_fwd1_fire_c && !wcb_ld1_block_c && !wcb_st_strict_wait_c && !lq_flush &&
-                             !xlate_active_c && !csr_v && !csr_v_xl &&
+                             !csr_v && !csr_v_xl &&
 `ifdef MOSAIC_PMP_MUTANT_M_MODE_ENFORCED
-                             !CORE_HAS_PMP &&
+                             (!xlate_active_c && !CORE_HAS_PMP) &&
 `else
-                             !fe_lbuf_pmp_any_en_c &&
-                             (!CORE_HAS_PMP || (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_M)) &&
+                             ((!xlate_active_c && !fe_lbuf_pmp_any_en_c &&
+                               (!CORE_HAS_PMP || (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_M))) ||
+                              lq_udtlb_ld1_ok_c) &&
 `endif
                              !h_guest_mem[lq_req2.id.rob_index] &&
                              !lq_req2.we && !amo_active_c &&
@@ -23215,7 +23314,7 @@ module mosaic_core #(
           nb_trk_tval_q[nb_trk_free0_idx] <= lq_tx_tval;
         end
         if (nb_ld1_accept_c) begin
-          nb_trk_tval_q[nb_ld1_slot_c] <= uc_l0_pa2_c;
+          nb_trk_tval_q[nb_ld1_slot_c] <= lq_req2_va_c;
         end
       end
 
@@ -23374,7 +23473,60 @@ module mosaic_core #(
                               (((lq_req.size == mosaic_pkg::SZ_HALF) && lq_req_addr_c[0]) ||
                                ((lq_req.size == mosaic_pkg::SZ_WORD) && (|lq_req_addr_c[1:0])) ||
                                ((lq_req.size == mosaic_pkg::SZ_DBL)  && (|lq_req_addr_c[2:0])));
-  assign lq_bypass_c = !xlate_active_c && !h_load_c && !lasr_ld_misalign_c && (lq_stg_state_q == LS_EMPTY);
+  assign lq_req2_va_c = lq_req2.base + lq_req2.imm;
+
+  logic       pmp_table_active_c;
+  logic [3:0] l0_eff_tlb_pmp_c;
+
+  // 8-Entry 0-Cycle Sv39/Sv48/Sv57 Micro-DTLB combinational lookup (Ld0, Ld1, St0)
+  always_comb begin : comb_udtlb_lookup
+    logic [51:0] ld0_vp_v, ld1_vp_v, st0_vp_v;
+    ld0_vp_v        = lq_req_addr_c[63:12];
+    ld1_vp_v        = lq_req2_va_c[63:12];
+    st0_vp_v        = sq_pay0_addr[63:12];
+    udtlb_ld0_hit_c = 1'b0;
+    udtlb_ld0_ppn_c = 44'd0;
+    udtlb_ld0_pmp_c = 4'd0;
+    udtlb_ld1_hit_c    = 1'b0;
+    udtlb_ld1_ppn_c    = 44'd0;
+    udtlb_ld1_pmp_hi_c = 2'd0;
+    udtlb_st0_hit_c    = 1'b0;
+    udtlb_st0_ppn_c    = 44'd0;
+    udtlb_st0_pmp_c    = 4'd0;
+    for (int unsigned di = 0; di < 8; di++) begin
+      if (udtlb_v_q[di] && udtlb_r_q[di] && (udtlb_vpn_q[di] == ld0_vp_v)) begin
+        udtlb_ld0_hit_c = 1'b1;
+        udtlb_ld0_ppn_c = udtlb_ppn_q[di];
+        udtlb_ld0_pmp_c = udtlb_pmp_q[di];
+      end
+      if (udtlb_v_q[di] && udtlb_r_q[di] && (udtlb_vpn_q[di] == ld1_vp_v)) begin
+        udtlb_ld1_hit_c    = 1'b1;
+        udtlb_ld1_ppn_c    = udtlb_ppn_q[di];
+        udtlb_ld1_pmp_hi_c = udtlb_pmp_q[di][3:2];
+      end
+      if (udtlb_v_q[di] && udtlb_w_q[di] && (udtlb_vpn_q[di] == st0_vp_v)) begin
+        udtlb_st0_hit_c = 1'b1;
+        udtlb_st0_ppn_c = udtlb_ppn_q[di];
+        udtlb_st0_pmp_c = udtlb_pmp_q[di];
+      end
+    end
+  end
+
+  assign lq_udtlb_hit_c = xlate_active_c && !pg16k_eff_c && !csr_v && !data_v_xl &&
+                          !h_load_c && !lasr_ld_misalign_c && (lq_stg_state_q == LS_EMPTY) &&
+                          lq_req_valid && !lq_req.we && !lq_req.is_amo && !lq_req.is_lr &&
+                          !lq_req.is_sc && !lq_req.size[2] &&
+                          !(amo_atomic_valid && mosaic_uop_pkg::uop_id_eq(lq_req.id, amo_atomic_id)) &&
+                          !core_pmp_cross_base_page(lq_req_addr_c, (4'd1 << lq_req.size[1:0]), 1'b0) &&
+                          udtlb_ld0_hit_c;
+  assign lq_udtlb_ld1_ok_c = xlate_active_c && !pg16k_eff_c && !csr_v && !data_v_xl && !csr_v_xl &&
+                             !h_guest_mem[lq_req2.id.rob_index] && !lq_req2.we && !lq_req2.size[2] &&
+                             !core_pmp_cross_base_page(lq_req2_va_c, (4'd1 << lq_req2.size[1:0]), 1'b0) &&
+                             udtlb_ld1_hit_c &&
+                             (!CORE_HAS_PMP || !pmp_table_active_c ||
+                              (udtlb_ld1_pmp_hi_c[1] && udtlb_ld1_pmp_hi_c[0] && !pmp_smepmp_active_c));
+  assign lq_bypass_c = (!xlate_active_c && !h_load_c && !lasr_ld_misalign_c && (lq_stg_state_q == LS_EMPTY)) ||
+                       lq_udtlb_hit_c;
 
   assign lq_tx_valid = lq_bypass_c ? lq_req_valid
                      : ((lq_stg_state_q == LS_PRESENT) && !lq_hold_pflush_c);
@@ -23383,7 +23535,12 @@ module mosaic_core #(
                         !wcb_ld0_block_c && !wcb_st_strict_wait_c);
 
   always_comb begin
-    if (lq_bypass_c) begin
+    if (lq_udtlb_hit_c) begin
+      lq_tx_req      = lq_req;
+      lq_tx_req.base = {8'd0, udtlb_ld0_ppn_c, lq_req_addr_c[11:0]};
+      lq_tx_req.imm  = {CORE_XLEN{1'b0}};
+      lq_tx_tval     = lq_req_addr_c;
+    end else if (lq_bypass_c) begin
       lq_tx_req  = lq_req;
       lq_tx_tval = lq_req_addr_c;
     end else begin
@@ -23597,6 +23754,12 @@ module mosaic_core #(
   // ------------------------------------------------------ the store translation
   assign st_hit0_c = st_r0_valid_q && rob_head_valid[0] &&
                      (st_r0_idx_q == rob_head_index[0]) && (st_r0_gen_q == rob_head_gen[0]);
+  assign st_udtlb_hit_c = xlate_active_c && !pg16k_eff_c && !csr_v && !data_v_xl && !h_store_c &&
+                          rob_head_valid[0] && desc_is_store[0] && ret_req[0] && sq_pay0_ready &&
+                          (store_env_verdict_c == 0) && !sq_pay0_size[2] &&
+                          !core_pmp_cross_base_page(sq_pay0_addr, (4'd1 << sq_pay0_size[1:0]), 1'b0) &&
+                          udtlb_st0_hit_c;
+  assign st_hit0_eff_c = st_hit0_c || st_udtlb_hit_c;
   // Check the matching head before retirement, not the live SQ payload at
   // PTW response time. Translation faults take priority over alignment.
   assign st_fault0_c = st_hit0_c && (st_r0_fault_q ||
@@ -23611,7 +23774,8 @@ module mosaic_core #(
                        : store_env_verdict_c == 1 ? 5'd2
                        : st_fault0_c ? (st_r0_fault_q ? st_r0_cause_q : 5'd6)
                        : h_store_physical_fault_c == STORE_MISALIGN ? 5'd6 : 5'd7;
-  assign st_pa0_c    = st_hit0_c ? st_r0_pa_q : sq_pay0_addr;
+  assign st_pa0_c    = st_hit0_c ? st_r0_pa_q
+                     : (st_udtlb_hit_c ? {8'd0, udtlb_st0_ppn_c, sq_pay0_addr[11:0]} : sq_pay0_addr);
   // Svpbmt: the drain's PBMT. A lane whose translation is not (or no longer) the
   // current one carries no translation, so its attribute is the default (PMA).
   assign st_pbmt0_c  = st_hit0_c ? st_r0_pbmt_q : 2'd0;
@@ -23622,7 +23786,7 @@ module mosaic_core #(
 
   assign st_want0_c = (h_store_c ? h_context_paged_c : xlate_active_c) &&
                       rob_head_valid[0] && desc_is_store[0] && ret_req[0] &&
-                      !st_hit0_c && store_env_verdict_c == 0;
+                      !st_hit0_eff_c && store_env_verdict_c == 0;
   assign st_lane0_blocks_c = st_want0_c || st0_pmp_wait_c;
   assign st_req_valid = st_want0_c;
   assign st_req_va = sq_pay0_addr;
@@ -23638,7 +23802,7 @@ module mosaic_core #(
                               (h_store_c && (!h_context_paged_c || st_hit0_c) &&
                                h_store_physical_fault_c != STORE_OK));
   assign store0_xl_fault_now = store0_xl_fault_c && !trap_decision;
-  assign pmp_store_addr0_c = (st_hit0_c && desc_is_store[0]) ? st_r0_pa_q : sq_pay0_addr;
+  assign pmp_store_addr0_c = (st_hit0_eff_c && desc_is_store[0]) ? st_pa0_c : sq_pay0_addr;
 
   // ------------------------------------------------- the drain address FIFO
   // Every retiring store pushes the address its drain must use: the translated
@@ -23762,8 +23926,10 @@ module mosaic_core #(
       if (lq_dist_v  != {CORE_IDX_W{1'b0}}) lq_st_aq_block_c  = 1'b1;
       if (lq2_dist_v != {CORE_IDX_W{1'b0}}) lq2_st_aq_block_c = 1'b1;
     end
-    if (ztso_en_c && ztso_track_full_i) begin
-      lq_st_aq_block_c  = 1'b1;
+    if (ztso_en_c && ztso_track_full_eff_c) begin
+      if (lq_dist_v != {CORE_IDX_W{1'b0}}) lq_st_aq_block_c = 1'b1;
+      lq2_st_aq_block_c = 1'b1;
+    end else if (ztso_en_c && ztso_track_almost_full_eff_c) begin
       lq2_st_aq_block_c = 1'b1;
     end
   end
@@ -23810,6 +23976,19 @@ module mosaic_core #(
       lq_xl_htval_gen_q <= {CORE_RGEN_W{1'b0}};
       st_r0_htval_q     <= 64'd0;
       st_r0_htinst_q <= 64'd0;
+      st_req_vpn_q      <= 52'd0;
+      udtlb_v_q         <= 8'd0;
+      udtlb_r_q         <= 8'd0;
+      udtlb_w_q         <= 8'd0;
+      udtlb_repl_q      <= 3'd0;
+      udtlb_priv_q      <= 2'd0;
+      udtlb_ctx_q       <= 4'd0;
+      udtlb_asid_q      <= 16'd0;
+      for (int unsigned di = 0; di < 8; di++) begin
+        udtlb_vpn_q[di] <= 52'd0;
+        udtlb_ppn_q[di] <= 44'd0;
+        udtlb_pmp_q[di] <= 4'd0;
+      end
     end else begin
       // ------------------------------------------------------- walker ownership
       if (ptw_take_c) begin
@@ -23818,6 +23997,56 @@ module mosaic_core #(
                       : (ptw_sel_lq_c ? 2'd0 : (ptw_sel_vec_c ? 2'd2 : 2'd3));
         st_req_idx_q <= st_req_idx;
         st_req_gen_q <= st_req_gen;
+        if (ptw_sel_st_c) st_req_vpn_q <= st_req_va[63:12];
+      end
+      // 8-Entry Micro-DTLB Shadow maintenance (flushed on any context/TLB/PMP/mode change)
+      udtlb_priv_q <= eff_priv_c;
+      udtlb_ctx_q  <= {o_csr_mstatus[19:18], h_pbmte_s, pg16k_eff_c};
+      udtlb_asid_q <= csr_satp[59:44];
+      if (!xlate_active_c || pg16k_eff_c || tlb_sfence_valid || tlb_satp_write ||
+          csr_pmp_or_sec_we_c || csr_v || data_v_xl ||
+          (eff_priv_c != udtlb_priv_q) ||
+          ({o_csr_mstatus[19:18], h_pbmte_s, pg16k_eff_c} != udtlb_ctx_q) ||
+          (csr_satp[59:44] != udtlb_asid_q)) begin
+        udtlb_v_q    <= 8'd0;
+        udtlb_r_q    <= 8'd0;
+        udtlb_w_q    <= 8'd0;
+        udtlb_repl_q <= 3'd0;
+      end else if (ptw_xl_rsp_valid && ptw_xl_rsp_ready &&
+                   !ptw_xl_fault && !cfi_ord_store_ss_fault_c && !ptw_xl_guest &&
+                   (ptw_xl_pbmt == 2'd0) &&
+                   (!fe_lbuf_pmp_any_en_c || (dtlb_eff_pmp_c[3] && dtlb_eff_pmp_c[2] && !pmp_smepmp_active_c)) &&
+                   (((ptw_owner_q == 2'd0) && !lq_is_store_c && !lq_exec_q && !lq_v_q) ||
+                    (ptw_owner_q == 2'd1))) begin
+        logic        ud_hit_v, ud_free_v, ud_is_st_v;
+        logic [2:0]  ud_slot_v;
+        logic [51:0] ud_vpn_v;
+        ud_is_st_v = (ptw_owner_q == 2'd1);
+        ud_vpn_v   = ud_is_st_v ? st_req_vpn_q : lq_hold_tval_q[63:12];
+        ud_hit_v   = 1'b0;
+        ud_free_v  = 1'b0;
+        ud_slot_v  = udtlb_repl_q;
+        for (int unsigned di = 0; di < 8; di++) begin
+          if (!ud_hit_v && udtlb_v_q[di] && (udtlb_vpn_q[di] == ud_vpn_v)) begin
+            ud_hit_v  = 1'b1;
+            ud_slot_v = 3'(di);
+          end else if (!ud_hit_v && !ud_free_v && !udtlb_v_q[di]) begin
+            ud_free_v = 1'b1;
+            ud_slot_v = 3'(di);
+          end
+        end
+        udtlb_v_q[ud_slot_v]   <= 1'b1;
+        udtlb_vpn_q[ud_slot_v] <= ud_vpn_v;
+        udtlb_ppn_q[ud_slot_v] <= ptw_xl_pa[55:12];
+        udtlb_pmp_q[ud_slot_v] <= dtlb_eff_pmp_c;
+        if (ud_hit_v) begin
+          if (ud_is_st_v) udtlb_w_q[ud_slot_v] <= 1'b1;
+          else            udtlb_r_q[ud_slot_v] <= 1'b1;
+        end else begin
+          udtlb_w_q[ud_slot_v] <= ud_is_st_v;
+          udtlb_r_q[ud_slot_v] <= !ud_is_st_v;
+          if (!ud_free_v) udtlb_repl_q <= udtlb_repl_q + 3'd1;
+        end
       end
       if (ptw_xl_rsp_valid && ptw_xl_rsp_ready) begin
         ptw_busy_q <= 1'b0;
@@ -24097,7 +24326,7 @@ module mosaic_core #(
                                   ((lq_req2.id.rob_index - rob_head_index[0]) < CORE_IDX_W'(4));
   assign sq_high_press_c        = (sq_count >= CORE_SQ_CNT_W'((CORE_SQ_N * 3) / 4));
 
-  assign lq_prio_over_sq_c = CORE_LQ_PRIO_ARB && !ztso_en_c && !lq_st_aq_block_c &&
+  assign lq_prio_over_sq_c = CORE_LQ_PRIO_ARB && (!ztso_en_c || CORE_ZTSO_SNOOP_EN) && !lq_st_aq_block_c &&
                              !ptw_raw_dmem_want_c &&
                              sq_drain_valid && !sq_drain_urgent_c && !sq_inflight &&
                              (((!nb_ld0_elig_c || (sq_drain_pa_c[6] == lq_tx_pa_c[6])) &&
@@ -24150,8 +24379,10 @@ module mosaic_core #(
       ep_req.is_amo = 1'b0;
       ep_req.amo_op = mosaic_pkg::AMO_ADD;
       ep_req.aq     = sq_drain_aq_c;
-      // Wave 13B-5: Zalasr s*.rl or dynamic Ztso (ztso_en_c) enforces store-release.
-      ep_req.rl     = sq_drain_rl_c || ztso_en_c;
+      // Wave 13B-5 / Wave 27 Fix 4: Under CORE_ZTSO_SNOOP_EN=1, WCB & store-pairing remain
+      // disabled so stores drain strictly 1-by-1 in FIFO program order (100% TSO store order)
+      // without forcing serializing device-fence stalls on every store.
+      ep_req.rl     = sq_drain_rl_c || (!CORE_ZTSO_SNOOP_EN && ztso_en_c);
       ep_req.is_lr  = 1'b0;
       ep_req.is_sc  = 1'b0;
     end else begin
@@ -24161,8 +24392,11 @@ module mosaic_core #(
       ep_req.store_data = amo_active_c ? amo_hit_operand : ep_req.store_data;
       ep_req.is_amo     = amo_active_c && amo_hit_is_amo;
       ep_req.amo_op     = amo_active_c ? amo_hit_op : mosaic_pkg::AMO_ADD;
-      // Wave 13B-5: Zalasr l*.aq, AMO.aq, or dynamic Ztso (ztso_en_c) enforces load-acquire.
-      ep_req.aq         = (amo_active_c && amo_hit_aq) || ztso_en_c;
+      // Wave 13B-5 / Wave 27 Fix 4: Keep explicit .aq and cross-CL misaligned Ztso loads
+      // serialized at ROB head; aligned ordinary Ztso loads track in mosaic_ztso_snoop!
+      ep_req.aq         = (amo_active_c && amo_hit_aq) ||
+                          (!CORE_ZTSO_SNOOP_EN && ztso_en_c) ||
+                          (CORE_ZTSO_SNOOP_EN && ztso_en_c && !uc_l0_nat_aligned_c);
       ep_req.rl         = amo_active_c && amo_hit_rl;
       ep_req.is_lr      = atomic_lr_c;
       ep_req.is_sc      = atomic_sc_c;
@@ -24351,7 +24585,7 @@ module mosaic_core #(
         // this one.
         ser_hold_tval_q  <= ep_tval_c;
         ser_hold_pbmt_q  <= ep_pbmt_c;
-        ser_hold_pmp_q   <= (sq_drain_sel_c || lq_bypass_c) ? 4'd0 : lq_hold_pmp_q;
+        ser_hold_pmp_q   <= sq_drain_sel_c ? 4'd0 : l0_eff_tlb_pmp_c;
         // The PMA attribute of *this* transaction, not of whatever the mux
         // happens to offer after it. An AMO (also serialized) latches 0.
         ser_hold_dev_q   <= ser_is_device_c;
@@ -24661,7 +24895,6 @@ module mosaic_core #(
 `else
   localparam bit CORE_PMP_M_ENF = 1'b0;
 `endif
-  logic pmp_table_active_c;
   assign pmp_table_active_c = CORE_HAS_PMP && (fe_lbuf_pmp_any_en_c || CORE_PMP_M_ENF);
 
   // 4-entry Bare-mode / Physical Page-Uniform PMP Micro-Cache (flushed on CSR write)
@@ -25088,7 +25321,9 @@ module mosaic_core #(
                         pmp_uc_m_q, pmp_uc_l_q);
   assign st0_uc_allow_c  = core_pmp_perm_allow(st0_uc_c[1], st0_uc_c[0], st0_uc_c[4:2],
                                1'b0, 1'b1, 1'b0, st0_priv_c);
-  assign st0_tlb_hit_c   = st_hit0_c && desc_is_store[0] && st_r0_pmp_q[3] &&
+  logic [3:0] st0_tlb_pmp_c;
+  assign st0_tlb_pmp_c   = st_hit0_c ? st_r0_pmp_q : (st_udtlb_hit_c ? udtlb_st0_pmp_c : 4'd0);
+  assign st0_tlb_hit_c   = st_hit0_eff_c && desc_is_store[0] && st0_tlb_pmp_c[3] &&
                            !pmp_smepmp_active_c &&
                            !core_pmp_cross_base_page(pmp_store_addr0_c, pmp_store_bytes0_c, pg16k_eff_c);
   assign st0_res_match_c = st0_res_valid_q && (st0_res_addr_q == pmp_store_addr0_c) &&
@@ -25106,15 +25341,15 @@ module mosaic_core #(
   assign st0_pmp_wait_c = st0_pmp_need_c;
   assign pmp_store_allow0_c = !CORE_HAS_PMP ? 1'b1
                             : !pmp_table_active_c ? (st0_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_M)
-                            : st0_tlb_hit_c ? st_r0_pmp_q[2]
+                            : st0_tlb_hit_c ? st0_tlb_pmp_c[2]
                             : st0_uc_c[5] ? st0_uc_allow_c
                             : st0_res_match_c ? st0_res_allow_q : 1'b0;
   assign st0_pmp_matched_c  = !pmp_table_active_c ? 1'b0
-                            : st0_tlb_hit_c ? st_r0_pmp_q[1]
+                            : st0_tlb_hit_c ? st0_tlb_pmp_c[1]
                             : st0_uc_c[5] ? st0_uc_c[1]
                             : st0_res_match_c ? st0_res_m_q : 1'b0;
   assign st0_pmp_locked_c   = !pmp_table_active_c ? 1'b0
-                            : st0_tlb_hit_c ? st_r0_pmp_q[0]
+                            : st0_tlb_hit_c ? st0_tlb_pmp_c[0]
                             : st0_uc_c[5] ? st0_uc_c[0]
                             : st0_res_match_c ? st0_res_l_q : 1'b0;
 `endif
@@ -25164,8 +25399,10 @@ module mosaic_core #(
   logic [4:0]  ep_res_attr_q, ep_req_attr_c;
   logic        ep_res_match_c, ep_pmp_need_c;
 
+  assign l0_eff_tlb_pmp_c = lq_udtlb_hit_c ? udtlb_ld0_pmp_c : (!lq_bypass_c ? lq_hold_pmp_q : 4'd0);
+
   assign ep_tlb_pmp_c = ser_hold_valid_q ? ser_hold_pmp_q
-                      : ((!sq_drain_sel_c && !lq_bypass_c) ? lq_hold_pmp_q : 4'd0);
+                      : (!sq_drain_sel_c ? l0_eff_tlb_pmp_c : 4'd0);
   assign ep_tlb_hit_c = ep_tlb_pmp_c[3] && !ep_req_x_c && !pmp_smepmp_active_c &&
                         !core_pmp_cross_base_page(lsu_req_addr_c, lsu_req_bytes_c, pg16k_eff_c);
   assign ep_uc_c      = core_pmp_uc_lookup(lsu_req_addr_c, lsu_req_bytes_c, pg16k_eff_c,
@@ -25199,7 +25436,7 @@ module mosaic_core #(
   logic [5:0] l0_uc_c;
   logic       l0_uc_allow_c, l0_tlb_hit_c;
   assign l0_bytes_c    = 4'd1 << lq_tx_req.size[1:0];
-  assign l0_tlb_hit_c  = !lq_bypass_c && lq_hold_pmp_q[3] && !pmp_smepmp_active_c &&
+  assign l0_tlb_hit_c  = l0_eff_tlb_pmp_c[3] && !pmp_smepmp_active_c &&
                          !h_guest_mem[lq_tx_req.id.rob_index] &&
                          !core_pmp_cross_base_page(uc_l0_pa_c, l0_bytes_c, pg16k_eff_c);
   assign l0_uc_c       = core_pmp_uc_lookup(uc_l0_pa_c, l0_bytes_c, pg16k_eff_c,
@@ -25210,7 +25447,7 @@ module mosaic_core #(
                              1'b1, 1'b0, 1'b0, eff_priv_c);
   assign uc_l0_pmp_allow = !CORE_HAS_PMP ? 1'b1
                          : !pmp_table_active_c ? (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_M)
-                         : l0_tlb_hit_c ? lq_hold_pmp_q[2]
+                         : l0_tlb_hit_c ? l0_eff_tlb_pmp_c[2]
                          : (l0_uc_c[5] && l0_uc_allow_c);
 
   // 5. Fetch (`pmp_fetch_allow`, `pmp_fetch_matched`, `pmp_fetch_locked`,
@@ -25859,8 +26096,7 @@ module mosaic_core #(
                                      uc_l0_pmp_allow &&
                                      !st_fifo_ld_overlap_c &&
                                      !(sq_inflight_eff_c &&
-                                       (xlate_active_c || csr_v || csr_v_xl ||
-                                        sq_inflight_cmo_q || sq_inflight_cross_q ||
+                                       (sq_inflight_cmo_q || sq_inflight_cross_q ||
                                         pa_byte_overlap(sq_inflight_pa_q, sq_inflight_size_q,
                                                         uc_l0_pa_c, lq_tx_req.size))) &&
                                      ((uc_l0_pa_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
@@ -26429,7 +26665,7 @@ module mosaic_core #(
       .sq_inflight_pa_i     (sq_inflight_pa_q),
       .sq_inflight_size_i   (sq_inflight_size_q),
       .sq_inflight_exact_en_i(CORE_L0_EXACT_SQ),
-      .sq_inflight_blk_all_i(!fe_fast_fetch_en_i || !(uc_b2_en_c || CORE_L1D_NB_EN) || xlate_active_c || csr_v || csr_v_xl || sq_inflight_cmo_q || sq_inflight_cross_q),
+      .sq_inflight_blk_all_i(!fe_fast_fetch_en_i || !(uc_b2_en_c || CORE_L1D_NB_EN) || sq_inflight_cmo_q || sq_inflight_cross_q),
       .o_inflight_count     (lq_inflight_count),
       .sq_query_addr_o      (lq_query_addr),
       .sq_query_size_o      (lq_query_size),
@@ -28196,7 +28432,196 @@ module mosaic_core #(
     o_dbg_redir_bundle[CORE_RDW_WIN*CORE_CLUSTERS + 6 + CORE_IDX_W + CORE_RGEN_W +: CORE_OCC_W] =
         rob_occupied;
   end
-  assign o_dbg_fetch_state = ZTSO_OBS_EXPORT
+  // Wave 27 Phase 1B (Fix 4): Core-Integrated Dual-Port Ztso Speculative Load Snoop & Eviction Engine.
+  // Tracks ALL 5 load paths (nb_ld0, nb_ld1, ep_ld, Tile-L0 fast0, Tile-L0 fast1), clears up to
+  // RET_N=4 retiring loads/cycle, and invalidates on BOTH external snoops and L1D evictions!
+  generate
+    if (CORE_ZTSO_SNOOP_EN) begin : g_core_ztso_snoop
+      localparam int unsigned CZ_LQ_IDX_W = (CORE_LQ_N <= 1) ? 1 : $clog2(CORE_LQ_N);
+      logic [CORE_LQ_N-1:0]   cz_trk_valid_w;
+      logic [CORE_IDX_W-1:0]  cz_slot_rob_q [0:CORE_LQ_N-1];
+      logic [CORE_XLEN-7:0]   cz_slot_cl_q  [0:CORE_LQ_N-1];
+      logic [CORE_LQ_N-1:0]   cz_ret_mask_c;
+
+      logic                   cz_ep_ld_fire_c;
+      logic                   cz_ld0_raw_v_c, cz_ld1_raw_v_c;
+      logic [CORE_XLEN-1:0]   cz_ld0_pa_c,    cz_ld1_pa_c;
+      logic [CORE_IDX_W-1:0]  cz_ld0_rob_c,   cz_ld1_rob_c;
+      logic                   cz_ld0_exec_v_c, cz_ld1_exec_v_c;
+      logic [CZ_LQ_IDX_W-1:0] cz_ld0_idx_c,   cz_ld1_idx_c;
+      logic                   cz_fflush_c, cz_pflush_c;
+      logic [CORE_IDX_W-1:0]  cz_pflush_rob_c;
+      logic [CZ_LQ_IDX_W-1:0] cz_replay_lq_w;
+
+      assign cz_ep_ld_fire_c = lsu_pool_mem_req_valid && lsu_pool_mem_req_ready &&
+                               !lsu_pool_mem_req.we && !lsu_pool_mem_req.amo &&
+                               !lsu_pool_mem_req.size[2] && !lq_flush;
+      assign cz_ld0_raw_v_c  = nb_ld0_accept_c || uc_l0_fast_fire_c || cz_ep_ld_fire_c;
+      assign cz_ld0_pa_c     = cz_ep_ld_fire_c ? lsu_pool_mem_req.addr : uc_l0_pa_c;
+      assign cz_ld0_rob_c    = cz_ep_ld_fire_c ? ep_mem_rob_index      : lq_tx_req.id.rob_index;
+
+      assign cz_ld1_raw_v_c  = nb_ld1_accept_c || uc_l0_fast2_fire_c;
+      assign cz_ld1_pa_c     = uc_l0_pa2_c;
+      assign cz_ld1_rob_c    = lq_req2.id.rob_index;
+
+      assign cz_fflush_c     = rob_flush_pulse || trap_decision;
+      assign cz_pflush_c     = !cz_fflush_c && br_rec_fire_c && !br_rec_keep_cnt_c[CORE_IDX_W];
+      assign cz_pflush_rob_c = CORE_IDX_W'(rob_head_index[0] + br_rec_keep_cnt_c[CORE_IDX_W-1:0]);
+
+      logic                   cz_free0_v_c, cz_free1_v_c;
+      logic [CZ_LQ_IDX_W-1:0] cz_free0_idx_c, cz_free1_idx_c;
+
+      // Pure FF-state free-slot scan (zero combinational path from load-issue back into track_full)
+      always_comb begin : comb_cz_free_slots
+        cz_free0_v_c   = 1'b0;
+        cz_free1_v_c   = 1'b0;
+        cz_free0_idx_c = {CZ_LQ_IDX_W{1'b0}};
+        cz_free1_idx_c = {CZ_LQ_IDX_W{1'b0}};
+        if (ztso_en_c) begin
+          for (int unsigned k = 0; k < CORE_LQ_N; k++) begin
+            if (!cz_trk_valid_w[k]) begin
+              if (!cz_free0_v_c) begin
+                cz_free0_v_c   = 1'b1;
+                cz_free0_idx_c = CZ_LQ_IDX_W'(k);
+              end else if (!cz_free1_v_c) begin
+                cz_free1_v_c   = 1'b1;
+                cz_free1_idx_c = CZ_LQ_IDX_W'(k);
+              end
+            end
+          end
+        end
+        ztso_track_full_eff_c        = ztso_en_c && !cz_free0_v_c;
+        ztso_track_almost_full_eff_c = ztso_en_c && (!cz_free0_v_c || !cz_free1_v_c);
+      end
+
+      always_comb begin : comb_cz_alloc_retire
+        logic                   dup0_v, dup1_v, r_hit_v;
+        logic [CZ_LQ_IDX_W-1:0] dup0_idx, dup1_idx;
+        cz_ret_mask_c = {CORE_LQ_N{1'b0}};
+        dup0_v        = 1'b0;
+        dup1_v        = 1'b0;
+        r_hit_v       = 1'b0;
+        dup0_idx      = {CZ_LQ_IDX_W{1'b0}};
+        dup1_idx      = {CZ_LQ_IDX_W{1'b0}};
+
+        if (ztso_en_c) begin
+          for (int unsigned k = 0; k < CORE_LQ_N; k++) begin
+            r_hit_v = 1'b0;
+            if (cz_trk_valid_w[k]) begin
+              for (int unsigned l = 0; l < CORE_RET_N; l++) begin
+                if (rob_retire_ack[l] && !trap_decision && (cz_slot_rob_q[k] == rob_head_index[l])) begin
+                  r_hit_v = 1'b1;
+                end
+              end
+              cz_ret_mask_c[k] = r_hit_v;
+              if (!r_hit_v && !dup0_v &&
+                  (cz_slot_rob_q[k] == cz_ld0_rob_c) &&
+                  (cz_slot_cl_q[k]  == cz_ld0_pa_c[CORE_XLEN-1:6])) begin
+                dup0_v   = 1'b1;
+                dup0_idx = CZ_LQ_IDX_W'(k);
+              end
+              if (!r_hit_v && !dup1_v &&
+                  (cz_slot_rob_q[k] == cz_ld1_rob_c) &&
+                  (cz_slot_cl_q[k]  == cz_ld1_pa_c[CORE_XLEN-1:6])) begin
+                dup1_v   = 1'b1;
+                dup1_idx = CZ_LQ_IDX_W'(k);
+              end
+            end
+          end
+        end
+
+        cz_ld0_idx_c    = dup0_v ? dup0_idx : cz_free0_idx_c;
+        cz_ld0_exec_v_c = ztso_en_c && cz_ld0_raw_v_c && !cz_fflush_c && (dup0_v || cz_free0_v_c);
+
+        if (dup1_v) begin
+          cz_ld1_idx_c    = dup1_idx;
+          cz_ld1_exec_v_c = ztso_en_c && cz_ld1_raw_v_c && !cz_fflush_c &&
+                            !(cz_ld0_exec_v_c && (dup1_idx == cz_ld0_idx_c));
+        end else if (cz_ld0_exec_v_c && !dup0_v) begin
+          cz_ld1_idx_c    = cz_free1_idx_c;
+          cz_ld1_exec_v_c = ztso_en_c && cz_ld1_raw_v_c && !cz_fflush_c && cz_free1_v_c;
+        end else begin
+          cz_ld1_idx_c    = cz_free0_idx_c;
+          cz_ld1_exec_v_c = ztso_en_c && cz_ld1_raw_v_c && !cz_fflush_c && cz_free0_v_c;
+        end
+      end
+
+      always_ff @(posedge clk) begin : ff_cz_slot_meta
+        if (ztso_en_c) begin
+          if (cz_ld0_exec_v_c) begin
+            cz_slot_rob_q[cz_ld0_idx_c] <= cz_ld0_rob_c;
+            cz_slot_cl_q[cz_ld0_idx_c]  <= cz_ld0_pa_c[CORE_XLEN-1:6];
+          end
+          if (cz_ld1_exec_v_c) begin
+            cz_slot_rob_q[cz_ld1_idx_c] <= cz_ld1_rob_c;
+            cz_slot_cl_q[cz_ld1_idx_c]  <= cz_ld1_pa_c[CORE_XLEN-1:6];
+          end
+        end
+      end
+
+      mosaic_ztso_snoop #(
+          .LQ_DEPTH    (CORE_LQ_N),
+          .ROB_W       (CORE_IDX_W),
+          .PA_W        (CORE_XLEN),
+          .CL_OFF_W    (6),
+          .ROB_ENTRIES (CORE_ROB_N)
+      ) u_core_ztso_snoop (
+          .clk_i               (clk),
+          .rst_i               (rst),
+          .ztso_en_i           (ztso_en_c),
+          .rob_head_i          (rob_head_index[0]),
+          .ld_exec_valid_i     (cz_ld0_exec_v_c),
+          .ld_exec_lq_idx_i    (cz_ld0_idx_c),
+          .ld_exec_rob_i       (cz_ld0_rob_c),
+          .ld_exec_pa_i        (cz_ld0_pa_c),
+          .ld_exec2_valid_i    (cz_ld1_exec_v_c),
+          .ld_exec2_lq_idx_i   (cz_ld1_idx_c),
+          .ld_exec2_rob_i      (cz_ld1_rob_c),
+          .ld_exec2_pa_i       (cz_ld1_pa_c),
+          .ld_retire_valid_i   (1'b0),
+          .ld_retire_lq_idx_i  ({CZ_LQ_IDX_W{1'b0}}),
+          .ld_retire_mask_i    (cz_ret_mask_c),
+          .ld_flush_valid_i    (cz_fflush_c || cz_pflush_c),
+          .ld_flush_all_i      (cz_fflush_c),
+          .ld_flush_rob_i      (cz_pflush_rob_c),
+          .snoop_inv_valid_i   (loc_snoop_all_i || ext_write_valid),
+          .snoop_inv_all_i     (loc_snoop_all_i),
+          .snoop_inv_pa_i      (ext_write_addr),
+          .evict_inv_valid_i   (dc_evict_valid),
+          .evict_inv_pa_i      (dc_evict_pa),
+          .ztso_replay_valid_o (ztso_int_replay_v_w),
+          .ztso_replay_rob_o   (ztso_int_replay_rob_w),
+          .ztso_replay_lq_idx_o(cz_replay_lq_w),
+          .ztso_snoop_busy_o   (ztso_int_snoop_busy_w),
+          .tracked_valid_o     (cz_trk_valid_w),
+          .replay_ctr_o        (ztso_int_replay_ctr_w)
+      );
+
+      assign ztso_int_replay_lq_w = 16'(cz_replay_lq_w);
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic _unused_ext_ztso_in;
+      assign _unused_ext_ztso_in = ztso_replay_valid_i ^ (^ztso_replay_rob_idx_i) ^ ztso_track_full_i;
+      /* verilator lint_on UNUSEDSIGNAL */
+    end else begin : g_no_core_ztso_snoop
+      assign ztso_track_full_eff_c        = ztso_track_full_i;
+      assign ztso_track_almost_full_eff_c = ztso_track_full_i;
+      assign ztso_int_replay_v_w          = 1'b0;
+      assign ztso_int_replay_rob_w        = {CORE_IDX_W{1'b0}};
+      assign ztso_int_replay_lq_w         = 16'd0;
+      assign ztso_int_snoop_busy_w        = 1'b0;
+      assign ztso_int_replay_ctr_w        = 32'd0;
+    end
+  endgenerate
+
+  assign o_dbg_fetch_state = CORE_ZTSO_SNOOP_EN
+      ? {61'd0,
+         ztso_int_snoop_busy_w,
+         ztso_int_replay_v_w,
+         ztso_en_c,
+         ztso_int_replay_lq_w,
+         16'(ztso_int_replay_rob_w),
+         ztso_int_replay_ctr_w}
+      : (ZTSO_OBS_EXPORT
       ? {28'd0,
          ztso_en_c,
          rob_flush_pulse,
@@ -28205,9 +28630,9 @@ module mosaic_core #(
          16'(CORE_IDX_W'(rob_head_index[0] + br_rec_keep_cnt_c[CORE_IDX_W-1:0])),
          16'(ep_mem_rob_index),
          lsu_pool_mem_req.addr}
-      : fetch_dbg_state;
+      : fetch_dbg_state);
   generate
-    if (ZTSO_OBS_EXPORT) begin : g_ztso_obs_unused
+    if (ZTSO_OBS_EXPORT || CORE_ZTSO_SNOOP_EN) begin : g_ztso_obs_unused
       /* verilator lint_off UNUSEDSIGNAL */
       logic ztso_unused_fdbg;
       assign ztso_unused_fdbg = ^fetch_dbg_state;
@@ -28379,7 +28804,7 @@ module mosaic_core #(
   // Non-blocking L1D load address/alignment/ready helpers shared with g_nb_ld_trk
   // and u_pmp (always active even when GENERATE_UNCONV == 0).
   assign uc_l0_pa_c          = lq_tx_req.base + lq_tx_req.imm;
-  assign uc_l0_pa2_c         = lq_req2.base + lq_req2.imm;
+  assign uc_l0_pa2_c         = lq_udtlb_ld1_ok_c ? {8'd0, udtlb_ld1_ppn_c, lq_req2_va_c[11:0]} : lq_req2_va_c;
   assign uc_l0_size_bytes_c  = 64'd1 << lq_tx_req.size[1:0];
   assign uc_l0_size2_bytes_c = 64'd1 << lq_req2.size[1:0];
   always_comb begin
@@ -29762,7 +30187,7 @@ module mosaic_core #(
     logic [CORE_XLEN-1:0] sq_a_v;
     logic [2:0] sq_sz_v;
     logic [CORE_IDX_W-1:0] sq_ridx_v;
-    logic sq_older0_v, sq_older1_v;
+    logic sq_older0_v, sq_older1_v, sq_x8_v;
     logic [ST_FIFO_PTR_W-1:0] sf_idx_v;
     uc_l0_sq_overlap_c  = 1'b0;
     uc_l0_sq_overlap2_c = 1'b0;
@@ -29772,9 +30197,10 @@ module mosaic_core #(
     sq_ridx_v = {CORE_IDX_W{1'b0}};
     sq_older0_v = 1'b0;
     sq_older1_v = 1'b0;
+    sq_x8_v  = 1'b0;
     sf_idx_v = {ST_FIFO_PTR_W{1'b0}};
     if (sq_count != '0) begin
-      if (xlate_active_c || csr_v || csr_v_xl) begin
+      if (csr_v || csr_v_xl) begin
         uc_l0_sq_overlap_c  = 1'b1;
         uc_l0_sq_overlap2_c = 1'b1;
       end else begin
@@ -29784,6 +30210,7 @@ module mosaic_core #(
             sq_a_v      = sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_BASE +: CORE_XLEN] +
                           sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_IMM  +: CORE_XLEN];
             sq_sz_v     = sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_SIZE +: 3];
+            sq_x8_v     = sq_sz_v[2] || (({1'b0, sq_a_v[2:0]} + (4'd1 << sq_sz_v[1:0])) > 4'd8);
             sq_ridx_v   = sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_ID + CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W];
             sq_older0_v = !CORE_BR_EXEC_RECOVER ||
                           (CoreRobDist(sq_ridx_v, rob_head_index[0]) <
@@ -29792,17 +30219,21 @@ module mosaic_core #(
                           (CoreRobDist(sq_ridx_v, rob_head_index[0]) <
                            CoreRobDist(lq_req2.id.rob_index, rob_head_index[0]));
             if (sq_older0_v && (!sq_av_v ||
-                (CORE_L0_EXACT_SQ
-                 ? pa_byte_overlap(sq_a_v, sq_sz_v, uc_l0_pa_c, lq_tx_req.size)
-                 : ((sq_a_v[63:6] == uc_l0_pa_c[63:6]) ||
-                    ((sq_a_v + 64'd8) >> 6 == {6'd0, uc_l0_pa_c[63:6]}))))) begin
+                (xlate_active_c
+                 ? (sq_x8_v || (sq_a_v[11:3] == uc_l0_pa_c[11:3]))
+                 : (CORE_L0_EXACT_SQ
+                    ? pa_byte_overlap(sq_a_v, sq_sz_v, uc_l0_pa_c, lq_tx_req.size)
+                    : ((sq_a_v[63:6] == uc_l0_pa_c[63:6]) ||
+                       ((sq_a_v + 64'd8) >> 6 == {6'd0, uc_l0_pa_c[63:6]})))))) begin
               uc_l0_sq_overlap_c = 1'b1;
             end
             if (sq_older1_v && (!sq_av_v ||
-                (CORE_L0_EXACT_SQ
-                 ? pa_byte_overlap(sq_a_v, sq_sz_v, uc_l0_pa2_c, lq_req2.size)
-                 : ((sq_a_v[63:6] == uc_l0_pa2_c[63:6]) ||
-                    ((sq_a_v + 64'd8) >> 6 == {6'd0, uc_l0_pa2_c[63:6]}))))) begin
+                (xlate_active_c
+                 ? (sq_x8_v || (sq_a_v[11:3] == uc_l0_pa2_c[11:3]))
+                 : (CORE_L0_EXACT_SQ
+                    ? pa_byte_overlap(sq_a_v, sq_sz_v, uc_l0_pa2_c, lq_req2.size)
+                    : ((sq_a_v[63:6] == uc_l0_pa2_c[63:6]) ||
+                       ((sq_a_v + 64'd8) >> 6 == {6'd0, uc_l0_pa2_c[63:6]})))))) begin
               uc_l0_sq_overlap2_c = 1'b1;
             end
           end
@@ -29831,12 +30262,13 @@ module mosaic_core #(
   end
 
   logic uc_l0_fast2_cand_c;
-  assign uc_l0_fast2_cand_c = CORE_DUAL_MEM && uc_b2_en_c && !ztso_en_c && !lq2_st_aq_block_c &&
+  assign uc_l0_fast2_cand_c = CORE_DUAL_MEM && uc_b2_en_c && (!ztso_en_c || CORE_ZTSO_SNOOP_EN) &&
+                              !(ztso_en_c && ztso_track_almost_full_eff_c) && !lq2_st_aq_block_c &&
                               (!uc_l0_rsp2_valid_q || uc_l0_rsp2_consumed_c) &&
                               lq_req2_valid &&
                               !wcb_ld1_block_c && !wcb_st_strict_wait_c &&
-                              !xlate_active_c && !csr_v && !csr_v_xl &&
-                              !fe_lbuf_pmp_any_en_c &&
+                              !csr_v && !csr_v_xl &&
+                              ((!xlate_active_c && !fe_lbuf_pmp_any_en_c) || lq_udtlb_ld1_ok_c) &&
                               !h_guest_mem[lq_req2.id.rob_index] &&
                               !(uc_b3_en_c && uc_sh_probe_valid_w) &&
                               !(sq_inflight_eff_c &&
@@ -29862,14 +30294,14 @@ module mosaic_core #(
                               mosaic_cfg_pkg::mosaic_pa_normal(uc_l0_pa2_c) &&
                               !mosaic_uop_pkg::is_device_addr(uc_l0_pa2_c);
 
-  assign uc_l0_fast_cand_c = uc_b2_en_c && !ztso_en_c && !lq_st_aq_block_c &&
+  assign uc_l0_fast_cand_c = uc_b2_en_c && (!ztso_en_c || CORE_ZTSO_SNOOP_EN) &&
+                             !(ztso_en_c && ztso_track_full_eff_c) && !lq_st_aq_block_c &&
                              (!uc_l0_rsp_valid_q || uc_l0_rsp_consumed_c) &&
                              lq_tx_valid &&
                              !wcb_ld0_block_c && !wcb_st_strict_wait_c &&
                              !(uc_b3_en_c && uc_sh_probe_valid_w) &&
                              !(sq_inflight_eff_c &&
-                               (xlate_active_c || csr_v || csr_v_xl ||
-                                sq_inflight_cmo_q || sq_inflight_cross_q ||
+                               (sq_inflight_cmo_q || sq_inflight_cross_q ||
                                 (CORE_L0_EXACT_SQ
                                  ? pa_byte_overlap(sq_inflight_pa_q, sq_inflight_size_q, uc_l0_pa_c, lq_tx_req.size)
                                  : (sq_inflight_pa_q[63:6] == uc_l0_pa_c[63:6])))) &&
@@ -32623,7 +33055,7 @@ module mosaic_core #(
           logic [CORE_XLEN-1:0] sq_a_v;
           logic [2:0] sq_sz_v;
           logic [CORE_IDX_W-1:0] sq_ridx_v;
-          logic sq_older0_v, sq_older1_v;
+          logic sq_older0_v, sq_older1_v, sq_x8_v;
           logic [ST_FIFO_PTR_W-1:0] sf_idx_v;
           l0_sq_overlap_c  = 1'b0;
           l0_sq_overlap2_c = 1'b0;
@@ -32633,9 +33065,10 @@ module mosaic_core #(
           sq_ridx_v        = {CORE_IDX_W{1'b0}};
           sq_older0_v      = 1'b0;
           sq_older1_v      = 1'b0;
+          sq_x8_v          = 1'b0;
           sf_idx_v         = {ST_FIFO_PTR_W{1'b0}};
           if (sq_count != '0) begin
-            if (xlate_active_c || csr_v || csr_v_xl) begin
+            if (csr_v || csr_v_xl) begin
               l0_sq_overlap_c  = 1'b1;
               l0_sq_overlap2_c = 1'b1;
             end else begin
@@ -32645,6 +33078,7 @@ module mosaic_core #(
                   sq_a_v      = sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_BASE +: CORE_XLEN] +
                                 sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_IMM  +: CORE_XLEN];
                   sq_sz_v     = sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_SIZE +: 3];
+                  sq_x8_v     = sq_sz_v[2] || (({1'b0, sq_a_v[2:0]} + (4'd1 << sq_sz_v[1:0])) > 4'd8);
                   sq_ridx_v   = sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_ID + CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W];
                   sq_older0_v = !CORE_BR_EXEC_RECOVER ||
                                 (CoreRobDist(sq_ridx_v, rob_head_index[0]) <
@@ -32653,17 +33087,21 @@ module mosaic_core #(
                                 (CoreRobDist(sq_ridx_v, rob_head_index[0]) <
                                  CoreRobDist(lq_req2.id.rob_index, rob_head_index[0]));
                   if (sq_older0_v && (!sq_av_v ||
-                      (CORE_L0_EXACT_SQ
-                       ? pa_byte_overlap(sq_a_v, sq_sz_v, uc_l0_pa_c, lq_tx_req.size)
-                       : ((sq_a_v[63:6] == uc_l0_pa_c[63:6]) ||
-                          ((sq_a_v + 64'd8) >> 6 == {6'd0, uc_l0_pa_c[63:6]}))))) begin
+                      (xlate_active_c
+                       ? (sq_x8_v || (sq_a_v[11:3] == uc_l0_pa_c[11:3]))
+                       : (CORE_L0_EXACT_SQ
+                          ? pa_byte_overlap(sq_a_v, sq_sz_v, uc_l0_pa_c, lq_tx_req.size)
+                          : ((sq_a_v[63:6] == uc_l0_pa_c[63:6]) ||
+                             ((sq_a_v + 64'd8) >> 6 == {6'd0, uc_l0_pa_c[63:6]})))))) begin
                     l0_sq_overlap_c = 1'b1;
                   end
                   if (sq_older1_v && (!sq_av_v ||
-                      (CORE_L0_EXACT_SQ
-                       ? pa_byte_overlap(sq_a_v, sq_sz_v, uc_l0_pa2_c, lq_req2.size)
-                       : ((sq_a_v[63:6] == uc_l0_pa2_c[63:6]) ||
-                          ((sq_a_v + 64'd8) >> 6 == {6'd0, uc_l0_pa2_c[63:6]}))))) begin
+                      (xlate_active_c
+                       ? (sq_x8_v || (sq_a_v[11:3] == uc_l0_pa2_c[11:3]))
+                       : (CORE_L0_EXACT_SQ
+                          ? pa_byte_overlap(sq_a_v, sq_sz_v, uc_l0_pa2_c, lq_req2.size)
+                          : ((sq_a_v[63:6] == uc_l0_pa2_c[63:6]) ||
+                             ((sq_a_v + 64'd8) >> 6 == {6'd0, uc_l0_pa2_c[63:6]})))))) begin
                     l0_sq_overlap2_c = 1'b1;
                   end
                 end
@@ -32692,13 +33130,15 @@ module mosaic_core #(
         end
 
         logic l0_fast_cand_c, l0_fast2_cand_c;
-        assign l0_fast2_cand_c = CORE_DUAL_MEM && l0_en_c && !ztso_en_c && !lq2_st_aq_block_c &&
+        assign l0_fast2_cand_c = CORE_DUAL_MEM && l0_en_c && (!ztso_en_c || CORE_ZTSO_SNOOP_EN) &&
+                                 !(ztso_en_c && ztso_track_almost_full_eff_c) && !lq2_st_aq_block_c &&
                                  (!uc_l0_rsp2_valid_q || uc_l0_rsp2_consumed_c) &&
                                  lq_req2_valid && !dcache_flush &&
                                  !wcb_ld1_block_c && !wcb_st_strict_wait_c &&
-                                 !xlate_active_c && !csr_v && !csr_v_xl &&
-                                 !fe_lbuf_pmp_any_en_c &&
-                                 (!CORE_HAS_PMP || (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_M)) &&
+                                 !csr_v && !csr_v_xl &&
+                                 ((!xlate_active_c && !fe_lbuf_pmp_any_en_c &&
+                                   (!CORE_HAS_PMP || (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_M))) ||
+                                  lq_udtlb_ld1_ok_c) &&
                                  !h_guest_mem[lq_req2.id.rob_index] &&
                                  !(sq_inflight_eff_c &&
                                    (sq_inflight_cmo_q || sq_inflight_cross_q ||
@@ -32725,13 +33165,13 @@ module mosaic_core #(
                                  mosaic_cfg_pkg::mosaic_pa_normal(uc_l0_pa2_c) &&
                                  !mosaic_uop_pkg::is_device_addr(uc_l0_pa2_c);
 
-        assign l0_fast_cand_c = l0_en_c && !ztso_en_c && !lq_st_aq_block_c &&
+        assign l0_fast_cand_c = l0_en_c && (!ztso_en_c || CORE_ZTSO_SNOOP_EN) &&
+                                !(ztso_en_c && ztso_track_full_eff_c) && !lq_st_aq_block_c &&
                                 (!uc_l0_rsp_valid_q || uc_l0_rsp_consumed_c) &&
                                 lq_tx_valid && !dcache_flush &&
                                 !wcb_ld0_block_c && !wcb_st_strict_wait_c &&
                                 !(sq_inflight_eff_c &&
-                                  (xlate_active_c || csr_v || csr_v_xl ||
-                                   sq_inflight_cmo_q || sq_inflight_cross_q ||
+                                  (sq_inflight_cmo_q || sq_inflight_cross_q ||
                                    (CORE_L0_EXACT_SQ
                                     ? pa_byte_overlap(sq_inflight_pa_q, sq_inflight_size_q, uc_l0_pa_c, lq_tx_req.size)
                                     : (sq_inflight_pa_q[63:6] == uc_l0_pa_c[63:6])))) &&
@@ -34108,7 +34548,9 @@ module mosaic_core #(
       logic [CVM_EMIT_W*32-1:0]                          cvm_adapt_bits_c;
       /* verilator lint_on UNUSEDSIGNAL */
       logic                                              cvm_adapt_has_br_c, cvm_adapt_pred_t_c;
+      logic                                              cvm_adapt_is_call_c, cvm_adapt_is_ret_c;
       logic [CORE_XLEN-1:0]                              cvm_adapt_pred_pc_c;
+      logic [CORE_XLEN-1:0]                              cvm_adapt_bpu_pc_c;
       logic [18:0]                                       cvm_adapt_pf_meta_c;
       logic        cvm_fe_cons_valid_w;
       logic [4:0]  cvm_fe_cons_bytes_w;
@@ -34348,12 +34790,16 @@ module mosaic_core #(
       logic [15:0] cvm_pkt_len_eff_c;
       logic [63:0] cvm_vreg_base_pa_eff_c;
       logic        cvm_pg16k_eff_c;
-      logic [3:0]  cvm_uoc_ppn_v_q;
-      logic [43:0] cvm_uoc_ppn_q   [0:3];
-      logic [63:0] cvm_uoc_cline_q [0:3];
-      logic        cvm_uoc_ppn_ovf_q;
-      logic        cvm_ppn_hit_c;
-      logic        cvm_uoc_coh_inv_c;
+      logic [15:0]  cvm_uoc_ppn_v_q;
+      logic [43:0]  cvm_uoc_ppn_q   [0:15];
+      logic [63:0]  cvm_uoc_cline_q [0:15];
+      logic [511:0] cvm_uoc_ppn_bloom_q;
+      logic         cvm_hi_ppn_pend_q;
+      logic [43:0]  cvm_hi_ppn_q;
+      logic         cvm_ppn_hit_c;
+      logic         cvm_ppn_bloom_hit_c;
+      logic         cvm_hi_ppn_pend_hit_c;
+      logic         cvm_uoc_coh_inv_c;
 
       logic        cvm_uoc_hit_w;
       logic [6:0]  cvm_uoc_guest_bytes_w;
@@ -34394,26 +34840,35 @@ module mosaic_core #(
       logic [63:0][1:0]     cvm_bht_cnt_q;
       logic [FE_PFIFO_N-1:0]       cvm_pf_is_cvm_q;
       logic [FE_PFIFO_N-1:0][18:0] cvm_pf_meta_q;
+      logic [CORE_XLEN-1:0]        cvm_pf_bpu_pc_q  [0:FE_PFIFO_N-1];
       logic [CORE_BOT_N-1:0]       cvm_bot_is_cvm_q;
       logic [CORE_BOT_N-1:0][18:0] cvm_bot_meta_q;
+      logic [CORE_XLEN-1:0]        cvm_bot_bpu_pc_q [0:CORE_BOT_N-1];
       logic                 cvm_ret_misp_v_q;
       logic [12:0]          cvm_ret_misp_meta_q;
 
-      // 32-entry self-verifying Next-Block Target Buffer (Chimera-NBTB)
-      logic [31:0]          cvm_nbtb_valid_q;
-      logic [31:0][26:0]    cvm_nbtb_tag_q;
-      logic [31:0][13:0]    cvm_nbtb_fall_lo_q;
-      logic [31:0][13:0]    cvm_nbtb_taken_lo_q;
-      logic [31:0]          cvm_nbtb_has_br_q;
-      logic [31:0]          cvm_nbtb_fall_ok_q;
-      logic [31:0]          cvm_nbtb_taken_ok_q;
-      logic [31:0][4:0]     cvm_nbtb_sp_exit_q;
-      logic [31:0][7:0]     cvm_nbtb_us_exit_q;
+      // 8-entry Micro-ITLB Streaming Shadow (32 KiB code window; zero cross-page NBTB wipe!)
+      logic [7:0]           cvm_sitlb_v_q;
+      logic [51:0]          cvm_sitlb_vpn_q     [0:7];
+      logic [43:0]          cvm_sitlb_ppn_q     [0:7];
+      logic [7:0]           cvm_sitlb_pmp_uni_q;
+      logic [2:0]           cvm_sitlb_repl_q;
 
-      // II=1 Streaming & 2-Stage SYNC_UOC_RD Pipeline State
+      // 64-entry page-slot-tagged self-verifying Next-Block Target Buffer (Chimera-NBTB v2.7)
+      logic [63:0]          cvm_nbtb_valid_q;
+      logic [63:0][29:0]    cvm_nbtb_tag_q;
+      logic [63:0][2:0]     cvm_nbtb_tkind_q;
+      logic [63:0][2:0]     cvm_nbtb_fall_slot_q;
+      logic [63:0][13:0]    cvm_nbtb_fall_lo_q;
+      logic [63:0][2:0]     cvm_nbtb_taken_slot_q;
+      logic [63:0][13:0]    cvm_nbtb_taken_lo_q;
+      logic [63:0]          cvm_nbtb_fall_ok_q;
+      logic [63:0]          cvm_nbtb_taken_ok_q;
+      logic [63:0][4:0]     cvm_nbtb_sp_exit_q;
+      logic [63:0][7:0]     cvm_nbtb_us_exit_q;
+
+      // II=1 Streaming & 2-Stage SYNC_UOC_RD + Lockstep u_fe_pred Pipeline State
       logic        uoc_stream_en_q;
-      logic [51:0] uoc_stream_vpage_q;
-      logic [43:0] uoc_stream_ppn_q;
       logic        uoc_s1_valid_q;
       logic [63:0] uoc_s1_pc_q;
       logic [4:0]  uoc_s1_sp_q;
@@ -34425,12 +34880,21 @@ module mosaic_core #(
       logic [63:0] uoc_s2_pc_q;
       logic [4:0]  uoc_s2_sp_q;
       logic [7:0]  uoc_s2_ustate_q;
+      logic [2:0]  uoc_s2_page_slot_q;
+      logic [43:0] uoc_s2_ppn_q;
       logic        uoc_s2_nbtb_hit_q;
       logic [63:0] uoc_s2_nbtb_next_pc_q;
       logic [4:0]  uoc_s2_nbtb_next_sp_q;
       logic [7:0]  uoc_s2_nbtb_next_ustate_q;
+      logic        cvm_s2_pred_held_q;
+      logic        cvm_s2_pred_taken_q;
+      logic        cvm_s2_pred_bpu_v_q;
+      logic        cvm_s2_pred_btb_hit_q;
+      logic [63:0] cvm_s2_pred_target_q;
       logic        cvm_stream_exit_redir_q;
       logic [63:0] cvm_stream_exit_pc_q;
+      logic        cvm_cold_jal_rf_q;
+      logic        cvm_cold_jal_flush_q;
       logic        cvm_skip_probe_once_q;
 
       logic        cvm_uoc_miss_v_q;
@@ -34442,6 +34906,16 @@ module mosaic_core #(
       logic        cvm_cold_br_set_c;
       logic        cvm_indir_hold_q;
       logic        cvm_indir_set_c;
+      logic        cvm_wcf_emit_br_c;
+      logic        cvm_cold_has_jal_c;
+      logic [63:0] cvm_cold_jal_tgt_c;
+      logic        cvm_cold_is_call_c;
+      logic        cvm_cold_is_ret_c;
+      logic        cvm_cold_ret_pred_ok_c;
+      logic        cvm_cold_zero_drain_fire_c;
+      logic [63:0] cvm_cold_zero_drain_pc_c;
+      logic        cvm_bot_unres_or_misp_c;
+      logic        cvm_wcf_br_pend_c;
 
       logic        cvm_cold_idle_c;
       logic        cvm_anchor_can_probe_c;
@@ -34464,16 +34938,31 @@ module mosaic_core #(
       logic                     cvm_eff_trap_valid_c;
       logic [CVM_EMIT_W*64-1:0] cvm_bridge_pc_c;
 
+      assign cvm_enter_pulse_w = cvm_enter_pulse_c;
+      assign cvm_bot_is_cvm_w  = cvm_bot_is_cvm_q;
+      for (genvar cbi = 0; cbi < CORE_BOT_N; cbi++) begin : g_cvm_bot_bpu_pc_out
+        assign cvm_bot_bpu_pc_w[cbi] = cvm_bot_bpu_pc_q[cbi];
+      end
+
+      function automatic logic [63:0] cvm_fold_pc(input logic [63:0] pc);
+        return {pc[63:2], pc[1] ^ pc[0], 1'b0};
+      endfunction
+
+      function automatic logic [8:0] cvm_ppn_bloom_idx(input logic [17:0] ppn_lo);
+        return ppn_lo[8:0] ^ ppn_lo[17:9];
+      endfunction
+
       function automatic logic [5:0] cvm_bht_hash(input logic [11:0] pc12);
         return pc12[5:0] ^ pc12[11:6];
       endfunction
 
-      function automatic logic [4:0] cvm_nbtb_hash(
-          input logic [9:0]  pc10,
+      function automatic logic [5:0] cvm_nbtb_hash(
+          input logic [11:0] pc12,
           input logic [4:0]  sp,
-          input logic [4:0]  us5
+          input logic [5:0]  us6,
+          input logic [2:0]  slot
       );
-        return pc10[4:0] ^ pc10[9:5] ^ sp ^ us5;
+        return pc12[5:0] ^ pc12[11:6] ^ {1'b0, sp} ^ us6 ^ {3'd0, slot};
       endfunction
 
       function automatic logic [51:0] cvm_vpage52(
@@ -34491,74 +34980,225 @@ module mosaic_core #(
       logic        cvm_coh_cl_cross_c;
       logic [5:0]  cvm_coh_cl0_c;
       logic [5:0]  cvm_coh_cl1_c;
-      logic        cvm_coh_page_all_c;
-      assign cvm_coh_cl_cross_c = (({1'b0, coh_wr_addr_q[5:0]} +
-                                    {3'd0, (coh_wr_bytes_q != 4'd0) ? (coh_wr_bytes_q - 4'd1) : 4'd7}) >= 7'd64);
-      assign cvm_coh_cl0_c      = coh_wr_addr_q[11:6];
-      assign cvm_coh_cl1_c      = coh_wr_addr_q[11:6] + {5'd0, cvm_coh_cl_cross_c};
-      assign cvm_coh_page_all_c = coh_wr_all_q ||
-                                  (cvm_coh_cl_cross_c && (coh_wr_addr_q[11:6] == 6'h3F));
+      logic        cvm_coh_page_cross_c;
+      assign cvm_coh_cl_cross_c   = (({1'b0, coh_wr_addr_q[5:0]} +
+                                      {3'd0, (coh_wr_bytes_q != 4'd0) ? (coh_wr_bytes_q - 4'd1) : 4'd7}) >= 7'd64);
+      assign cvm_coh_cl0_c        = coh_wr_addr_q[11:6];
+      assign cvm_coh_cl1_c        = coh_wr_addr_q[11:6] + {5'd0, cvm_coh_cl_cross_c};
+      assign cvm_coh_page_cross_c = cvm_coh_cl_cross_c && (coh_wr_addr_q[11:6] == 6'h3F);
 
+      // Fix 1: 16-PPN x 64-CL Exact SMC Filter + 512-bit Folded Physical-Page Bloom Filter + Pending Hi-PPN Check
+      // Handles single-CL, 2-CL crossing, CL63->(PPN+1):CL0 page-crossing, and multi-source coh_wr_all_q stores.
       always_comb begin : comb_cvm_ppn_smc
         cvm_ppn_hit_c = 1'b0;
-        for (int unsigned pi = 0; pi < 4; pi++) begin
-          if (cvm_uoc_ppn_v_q[pi] && (coh_wr_addr_q[55:12] == cvm_uoc_ppn_q[pi]) &&
-              (cvm_coh_page_all_c ||
-               cvm_uoc_cline_q[pi][cvm_coh_cl0_c] ||
-               cvm_uoc_cline_q[pi][cvm_coh_cl1_c])) begin
-            cvm_ppn_hit_c = 1'b1;
+        if (coh_wr_all_q) begin
+          cvm_ppn_hit_c = (|cvm_uoc_ppn_v_q);
+        end else begin
+          for (int unsigned pi = 0; pi < 16; pi++) begin
+            if (cvm_uoc_ppn_v_q[pi] && (coh_wr_addr_q[55:12] == cvm_uoc_ppn_q[pi]) &&
+                (cvm_uoc_cline_q[pi][cvm_coh_cl0_c] ||
+                 (!cvm_coh_page_cross_c && cvm_uoc_cline_q[pi][cvm_coh_cl1_c]))) begin
+              cvm_ppn_hit_c = 1'b1;
+            end
+            if (cvm_uoc_ppn_v_q[pi] && cvm_coh_page_cross_c &&
+                ((coh_wr_addr_q[55:12] + 44'd1) == cvm_uoc_ppn_q[pi]) &&
+                cvm_uoc_cline_q[pi][6'd0]) begin
+              cvm_ppn_hit_c = 1'b1;
+            end
           end
         end
+        cvm_ppn_bloom_hit_c   = cvm_uoc_ppn_bloom_q[cvm_ppn_bloom_idx(coh_wr_addr_q[29:12])] ||
+                                (cvm_coh_page_cross_c &&
+                                 cvm_uoc_ppn_bloom_q[cvm_ppn_bloom_idx(coh_wr_addr_q[29:12] + 18'd1)]) ||
+                                (coh_wr_all_q && (|cvm_uoc_ppn_bloom_q));
+        cvm_hi_ppn_pend_hit_c = cvm_hi_ppn_pend_q &&
+                                (coh_wr_all_q ||
+                                 ((coh_wr_addr_q[55:12] == cvm_hi_ppn_q) &&
+                                  ((cvm_coh_cl0_c == 6'd0) || (!cvm_coh_page_cross_c && (cvm_coh_cl1_c == 6'd0)))) ||
+                                 (cvm_coh_page_cross_c && ((coh_wr_addr_q[55:12] + 44'd1) == cvm_hi_ppn_q)));
       end
       assign cvm_uoc_coh_inv_c = ext_write_valid ||
                                  (coh_wr_valid_q &&
-                                  (cvm_uoc_ppn_ovf_q || cvm_ppn_hit_c ||
-                                   (cvm_win_valid_w && (coh_wr_addr_q[55:12] == cvm_win_phys_page_w) &&
-                                    (cvm_coh_page_all_c ||
-                                     (cvm_coh_cl0_c == cvm_win_pc_w[11:6]) ||
-                                     (cvm_coh_cl1_c == cvm_win_pc_w[11:6]) ||
-                                     (cvm_coh_cl0_c == (cvm_win_pc_w[11:6] + 6'd1)) ||
-                                     (cvm_coh_cl1_c == (cvm_win_pc_w[11:6] + 6'd1)))) ||
+                                  (cvm_ppn_bloom_hit_c || cvm_ppn_hit_c || cvm_hi_ppn_pend_hit_c ||
+                                   (cvm_win_valid_w &&
+                                    (coh_wr_all_q ||
+                                     ((coh_wr_addr_q[55:12] == cvm_win_phys_page_w) &&
+                                      ((cvm_coh_cl0_c == cvm_win_pc_w[11:6]) ||
+                                       (!cvm_coh_page_cross_c && (cvm_coh_cl1_c == cvm_win_pc_w[11:6])) ||
+                                       (cvm_coh_cl0_c == (cvm_win_pc_w[11:6] + 6'd1)) ||
+                                       (!cvm_coh_page_cross_c && (cvm_coh_cl1_c == (cvm_win_pc_w[11:6] + 6'd1))))) ||
+                                     (cvm_coh_page_cross_c && ((coh_wr_addr_q[55:12] + 44'd1) == cvm_win_phys_page_w) &&
+                                      (cvm_win_pc_w[11:6] == 6'd0)))) ||
                                    (cvm_win_valid_w && cvm_win_phys_page_hi_valid_w &&
-                                    (coh_wr_addr_q[55:12] == cvm_win_phys_page_hi_w) &&
-                                    (cvm_coh_page_all_c || (cvm_coh_cl0_c == 6'd0) || (cvm_coh_cl1_c == 6'd0))) ||
-                                   ((cvm_st_q != CVM_IDLE) && (coh_wr_addr_q[55:12] == cvm_pa_q[55:12]) &&
-                                    (cvm_coh_page_all_c ||
-                                     (cvm_coh_cl0_c == cvm_pa_q[11:6]) ||
-                                     (cvm_coh_cl1_c == cvm_pa_q[11:6])))));
+                                    (coh_wr_all_q ||
+                                     ((coh_wr_addr_q[55:12] == cvm_win_phys_page_hi_w) &&
+                                      ((cvm_coh_cl0_c == 6'd0) || (!cvm_coh_page_cross_c && (cvm_coh_cl1_c == 6'd0)))) ||
+                                     (cvm_coh_page_cross_c && ((coh_wr_addr_q[55:12] + 44'd1) == cvm_win_phys_page_hi_w)))) ||
+                                   ((cvm_st_q != CVM_IDLE) &&
+                                    (coh_wr_all_q ||
+                                     ((coh_wr_addr_q[55:12] == cvm_pa_q[55:12]) &&
+                                      ((cvm_coh_cl0_c == cvm_pa_q[11:6]) ||
+                                       (!cvm_coh_page_cross_c && (cvm_coh_cl1_c == cvm_pa_q[11:6])))) ||
+                                     (cvm_coh_page_cross_c && ((coh_wr_addr_q[55:12] + 44'd1) == cvm_pa_q[55:12]) &&
+                                      (cvm_pa_q[11:6] == 6'd0))))));
 
       assign cvm_cold_idle_c = !cvm_fe_in_prog_w && !cvm_fe_drain_busy_w && !cvm_fe_macro_inflight_w;
 
-      // Stage-1 Chimera-NBTB + Guest BHT Lookup (purely off registered uoc_s1_*_q -> 0 Q-to-A cone!)
-      logic [4:0]  s1_nbtb_idx_c;
+      // 8-Entry Micro-ITLB Combinational Lookups (Stage-1, Anchor Window, RAS Target)
+      logic        s1_sitlb_hit_c, s1_sitlb_pmp_c;
+      logic [2:0]  s1_sitlb_slot_c;
+      logic [43:0] s1_sitlb_ppn_c;
+      logic        win_sitlb_hit_c, win_sitlb_free_c;
+      logic [2:0]  win_sitlb_slot_c, win_sitlb_free_slot_c, win_sitlb_eff_slot_c;
+      logic [51:0] win_vpage_c;
+      assign win_vpage_c = cvm_vpage52(cvm_win_pc_w[63:12], cvm_pg16k_eff_c);
+
+      always_comb begin : comb_cvm_sitlb_s1_win
+        logic [51:0] s1_vp_v;
+        s1_vp_v               = cvm_vpage52(uoc_s1_pc_q[63:12], cvm_pg16k_eff_c);
+        s1_sitlb_hit_c        = 1'b0;
+        s1_sitlb_slot_c       = 3'd0;
+        s1_sitlb_ppn_c        = 44'd0;
+        s1_sitlb_pmp_c        = 1'b0;
+        win_sitlb_hit_c       = 1'b0;
+        win_sitlb_slot_c      = 3'd0;
+        win_sitlb_free_c      = 1'b0;
+        win_sitlb_free_slot_c = 3'd0;
+        for (int unsigned si = 0; si < 8; si++) begin
+          if (cvm_sitlb_v_q[si] && (cvm_sitlb_vpn_q[si] == s1_vp_v)) begin
+            s1_sitlb_hit_c  = 1'b1;
+            s1_sitlb_slot_c = 3'(si);
+            s1_sitlb_ppn_c  = cvm_sitlb_ppn_q[si];
+            s1_sitlb_pmp_c  = cvm_sitlb_pmp_uni_q[si];
+          end
+          if (cvm_sitlb_v_q[si] && (cvm_sitlb_vpn_q[si] == win_vpage_c)) begin
+            win_sitlb_hit_c  = 1'b1;
+            win_sitlb_slot_c = 3'(si);
+          end
+          if (!win_sitlb_free_c && !cvm_sitlb_v_q[si]) begin
+            win_sitlb_free_c      = 1'b1;
+            win_sitlb_free_slot_c = 3'(si);
+          end
+        end
+        win_sitlb_eff_slot_c = win_sitlb_hit_c ? win_sitlb_slot_c
+                             : (win_sitlb_free_c ? win_sitlb_free_slot_c : cvm_sitlb_repl_q);
+      end
+
+      // Stage-2 Authoritative Prediction Signals (declared ahead of S1 RAS bypass)
+      logic        s2_live_c;
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic [63:0] s2_end_last_byte_c;
+      /* verilator lint_on UNUSEDSIGNAL */
+      logic [51:0] s2_cur_vpage_c;
+      logic [2:0]  s2_cur_slot_c;
+      logic        s2_span_valid_c;
+      logic        s2_same_page_c;
+      logic        s2_pkt_ok_c;
+      logic        s2_xpage_16b_ok_c;
+      logic        s2_anchor_short_c;
+      logic        s2_hit_usable_c;
+      logic        s2_trap_or_sys_c;
+      logic        s2_hit_good_c;
+      logic        s2_is_cond_c, s2_is_uncond_c, s2_is_call_c;
+      logic        s2_is_ind_br_c, s2_is_ret_c, s2_is_ind_call_c;
+      logic        s2_is_jal_c, s2_is_jalr_c, s2_has_br_c;
+      logic        s2_pred_taken_c, s2_pred_bpu_v_c, s2_pred_btb_hit_c;
+      logic [63:0] s2_pred_target_c;
+      logic [5:0]  s2_bht_idx_c;
+      logic        s2_cond_taken_c;
+      logic        s2_ret_pred_ok_c, s2_ind_pred_ok_c, s2_jalr_pred_ok_c;
+      logic        s2_br_pred_taken_c;
+      logic [63:0] s2_true_next_pc_c;
+      logic        s2_nxt_sitlb_hit_c, s2_nxt_sitlb_pmp_c;
+      logic        s2_fall_sitlb_hit_c, s2_tkn_sitlb_hit_c;
+      logic [2:0]  s2_fall_sitlb_slot_c, s2_tkn_sitlb_slot_c;
+      logic        s2_next_same_page_c;
+      logic        s2_nbtb_exact_c;
+      logic        s2_hold_c;
+
+      // Stage-1 RAS top peek (with same-cycle S2 CALL/RET bypass for 0-bubble leaf CALL->RET!)
+      logic        s1_ras_v_c;
+      logic [63:0] s1_ras_top_pc_c;
+      logic        s1_ras_sitlb_hit_c;
+      always_comb begin : comb_cvm_s1_ras_peek
+        logic        s2_push_v, s2_pop_v;
+        logic [4:0]  sp_eff_v;
+        logic [51:0] ras_vp_v;
+        s2_push_v = uoc_s2_valid_q && !uoc_s2_squashed_q && s2_hit_good_c && !s2_hold_c &&
+                    (s2_is_call_c || s2_is_ind_call_c);
+        s2_pop_v  = uoc_s2_valid_q && !uoc_s2_squashed_q && s2_hit_good_c && !s2_hold_c &&
+                    s2_is_ret_c;
+        sp_eff_v  = 5'd0;
+        if (fe_bpu_en_i && s2_push_v) begin
+          s1_ras_v_c      = 1'b1;
+          s1_ras_top_pc_c = cvm_uoc_fallthrough_pc_w;
+        end else if (fe_bpu_en_i && s2_pop_v) begin
+          sp_eff_v        = (fe_sras_sp_q != 5'd0) ? (fe_sras_sp_q - 5'd1) : 5'd0;
+          s1_ras_v_c      = (sp_eff_v != 5'd0);
+          s1_ras_top_pc_c = (sp_eff_v != 5'd0) ? fe_sras_mem_q[sp_eff_v[3:0] - 4'd1] : 64'd0;
+        end else begin
+          s1_ras_v_c      = fe_bpu_en_i && (fe_sras_sp_q != 5'd0);
+          s1_ras_top_pc_c = (fe_bpu_en_i && (fe_sras_sp_q != 5'd0))
+                          ? fe_sras_mem_q[fe_sras_sp_q[3:0] - 4'd1] : 64'd0;
+        end
+        ras_vp_v          = cvm_vpage52(s1_ras_top_pc_c[63:12], cvm_pg16k_eff_c);
+        s1_ras_sitlb_hit_c = 1'b0;
+        for (int unsigned si = 0; si < 8; si++) begin
+          if (cvm_sitlb_v_q[si] && cvm_sitlb_pmp_uni_q[si] && (cvm_sitlb_vpn_q[si] == ras_vp_v)) begin
+            s1_ras_sitlb_hit_c = 1'b1;
+          end
+        end
+      end
+
+      // Stage-1 64-Entry Page-Slot Chimera-NBTB + Guest BHT + RAS Lookup (0 Q-to-A cone!)
+      logic [5:0]  s1_nbtb_idx_c;
       logic        s1_nbtb_tag_hit_c;
+      logic [2:0]  s1_nbtb_tk_c;
       logic [5:0]  s1_bht_idx_c;
       logic        s1_bht_taken_c;
-      logic        s1_nbtb_pred_taken_c;
+      logic        s1_nbtb_use_taken_c;
+      logic        s1_nbtb_use_ras_c;
       logic        s1_nbtb_dir_ok_c;
       logic        s1_nbtb_hit_c;
+      logic [2:0]  s1_nbtb_sel_slot_c;
       logic [13:0] s1_nbtb_sel_lo_c;
+      logic [51:0] s1_nbtb_sel_vp_c;
       logic [63:0] s1_nbtb_next_pc_c;
       logic [4:0]  s1_nbtb_next_sp_c;
       logic [7:0]  s1_nbtb_next_us_c;
 
-      assign s1_nbtb_idx_c        = cvm_nbtb_hash(uoc_s1_pc_q[9:0], uoc_s1_sp_q, uoc_s1_ustate_q[4:0]);
-      assign s1_nbtb_tag_hit_c    = cvm_nbtb_valid_q[s1_nbtb_idx_c] &&
-                                    (cvm_nbtb_tag_q[s1_nbtb_idx_c] == {uoc_s1_pc_q[13:0], uoc_s1_sp_q, uoc_s1_ustate_q});
-      assign s1_bht_idx_c         = cvm_bht_hash(uoc_s1_pc_q[11:0]);
-      assign s1_bht_taken_c       = cvm_bht_valid_q[s1_bht_idx_c] ? cvm_bht_cnt_q[s1_bht_idx_c][1] : 1'b0;
-      assign s1_nbtb_pred_taken_c = cvm_nbtb_has_br_q[s1_nbtb_idx_c] && s1_bht_taken_c;
-      assign s1_nbtb_dir_ok_c     = s1_nbtb_pred_taken_c ? cvm_nbtb_taken_ok_q[s1_nbtb_idx_c]
-                                                         : cvm_nbtb_fall_ok_q[s1_nbtb_idx_c];
-      assign s1_nbtb_hit_c        = uoc_stream_en_q && uoc_s1_valid_q && s1_nbtb_tag_hit_c && s1_nbtb_dir_ok_c;
-      assign s1_nbtb_sel_lo_c     = s1_nbtb_pred_taken_c ? cvm_nbtb_taken_lo_q[s1_nbtb_idx_c]
-                                                         : cvm_nbtb_fall_lo_q[s1_nbtb_idx_c];
-      assign s1_nbtb_next_pc_c    = cvm_pg16k_eff_c ? {uoc_stream_vpage_q[49:0], s1_nbtb_sel_lo_c[13:0]}
-                                                    : {uoc_stream_vpage_q[51:0], s1_nbtb_sel_lo_c[11:0]};
-      assign s1_nbtb_next_sp_c    = cvm_nbtb_sp_exit_q[s1_nbtb_idx_c];
-      assign s1_nbtb_next_us_c    = cvm_nbtb_us_exit_q[s1_nbtb_idx_c];
+      assign s1_nbtb_idx_c       = cvm_nbtb_hash(uoc_s1_pc_q[11:0], uoc_s1_sp_q, uoc_s1_ustate_q[5:0], s1_sitlb_slot_c);
+      assign s1_nbtb_tag_hit_c   = s1_sitlb_hit_c && s1_sitlb_pmp_c && cvm_nbtb_valid_q[s1_nbtb_idx_c] &&
+                                   (cvm_nbtb_tag_q[s1_nbtb_idx_c] == {s1_sitlb_slot_c, uoc_s1_pc_q[13:0], uoc_s1_sp_q, uoc_s1_ustate_q});
+      assign s1_nbtb_tk_c        = cvm_nbtb_tkind_q[s1_nbtb_idx_c];
+      assign s1_bht_idx_c        = cvm_bht_hash(uoc_s1_pc_q[11:0]);
+      assign s1_bht_taken_c      = cvm_bht_valid_q[s1_bht_idx_c] ? cvm_bht_cnt_q[s1_bht_idx_c][1] : 1'b0;
+      assign s1_nbtb_use_ras_c   = (s1_nbtb_tk_c == 3'd5) && s1_ras_v_c && s1_ras_sitlb_hit_c &&
+                                   (!cvm_active_omni_cfg_q[1] || (s1_ras_top_pc_c[15:0] < cvm_pkt_len_eff_c));
+      assign s1_nbtb_use_taken_c = (s1_nbtb_tk_c == 3'd2) || (s1_nbtb_tk_c == 3'd3) ||
+                                   (s1_nbtb_tk_c == 3'd4) || (s1_nbtb_tk_c == 3'd6) ||
+                                   ((s1_nbtb_tk_c == 3'd1) && s1_bht_taken_c);
+      assign s1_nbtb_sel_slot_c  = s1_nbtb_use_taken_c ? cvm_nbtb_taken_slot_q[s1_nbtb_idx_c]
+                                                       : cvm_nbtb_fall_slot_q[s1_nbtb_idx_c];
+      assign s1_nbtb_sel_lo_c    = s1_nbtb_use_taken_c ? cvm_nbtb_taken_lo_q[s1_nbtb_idx_c]
+                                                       : cvm_nbtb_fall_lo_q[s1_nbtb_idx_c];
+      assign s1_nbtb_sel_vp_c    = cvm_sitlb_vpn_q[s1_nbtb_sel_slot_c];
+      assign s1_nbtb_dir_ok_c    = s1_nbtb_use_ras_c
+                                 ? 1'b1
+                                 : ((s1_nbtb_tk_c == 3'd5)
+                                    ? 1'b0
+                                    : (cvm_sitlb_v_q[s1_nbtb_sel_slot_c] && cvm_sitlb_pmp_uni_q[s1_nbtb_sel_slot_c] &&
+                                       (s1_nbtb_use_taken_c ? cvm_nbtb_taken_ok_q[s1_nbtb_idx_c]
+                                                            : cvm_nbtb_fall_ok_q[s1_nbtb_idx_c])));
+      assign s1_nbtb_hit_c       = uoc_stream_en_q && uoc_s1_valid_q && s1_nbtb_tag_hit_c && s1_nbtb_dir_ok_c;
+      assign s1_nbtb_next_pc_c   = s1_nbtb_use_ras_c
+                                 ? s1_ras_top_pc_c
+                                 : (cvm_pg16k_eff_c ? {s1_nbtb_sel_vp_c[49:0], s1_nbtb_sel_lo_c[13:0]}
+                                                    : {s1_nbtb_sel_vp_c[51:0], s1_nbtb_sel_lo_c[11:0]});
+      assign s1_nbtb_next_sp_c   = cvm_nbtb_sp_exit_q[s1_nbtb_idx_c];
+      assign s1_nbtb_next_us_c   = cvm_nbtb_us_exit_q[s1_nbtb_idx_c];
 
-      // Stage-1 UOC Lookup Mux: Stream Mode vs Initial Cold-to-Warm Anchor Probe
+      // Stage-1 UOC + u_fe_pred Lockstep Lookup Mux: Stream Mode vs Initial Cold-to-Warm Anchor Probe
       logic cvm_pipe_live_c;
       assign cvm_pipe_live_c = cvm_active_c && !cvm_redir_valid_c && !rob_flush_pulse &&
                                !cvm_tlb_or_all_inv_c && !cvm_uoc_coh_inv_c &&
@@ -34569,6 +35209,7 @@ module mosaic_core #(
 
       assign cvm_anchor_can_probe_c = cvm_pipe_live_c && !ext_admit_hold_i &&
                                       !uoc_stream_en_q && !cvm_stream_exit_redir_q &&
+                                      !cvm_cold_jal_rf_q && !cvm_cold_jal_flush_q &&
                                       !uoc_s2_valid_q && (!cvm_uoc_miss_v_q || WARM_ONLY_EN) &&
                                       !cvm_cold_sync_pend_q && !cvm_skip_probe_once_q &&
                                       !cvm_indir_hold_q &&
@@ -34576,40 +35217,23 @@ module mosaic_core #(
                                       (WARM_ONLY_EN || !cvm_fe_stack_rat_en_w || cvm_spec_canon_q) &&
                                       cvm_win_valid_w && !cvm_win_fault_w && cvm_cold_idle_c;
 
-      assign cvm_uoc_lk_valid_c  = uoc_stream_en_q ? (cvm_pipe_live_c && uoc_s1_valid_q) : cvm_anchor_can_probe_c;
-      assign cvm_uoc_lk_pc_c     = uoc_stream_en_q ? uoc_s1_pc_q     : cvm_win_pc_w;
-      assign cvm_uoc_lk_sp_c     = uoc_stream_en_q ? uoc_s1_sp_q     : cvm_spec_sp_q;
-      assign cvm_uoc_lk_ustate_c = uoc_stream_en_q ? uoc_s1_ustate_q : cvm_spec_ustate_q;
+      assign cvm_uoc_lk_valid_c    = uoc_stream_en_q ? (cvm_pipe_live_c && uoc_s1_valid_q) : cvm_anchor_can_probe_c;
+      assign cvm_uoc_lk_pc_c       = uoc_stream_en_q ? uoc_s1_pc_q     : cvm_win_pc_w;
+      assign cvm_uoc_lk_sp_c       = uoc_stream_en_q ? uoc_s1_sp_q     : cvm_spec_sp_q;
+      assign cvm_uoc_lk_ustate_c   = uoc_stream_en_q ? uoc_s1_ustate_q : cvm_spec_ustate_q;
+      assign cvm_pred_q_valid_w    = cvm_uoc_lk_valid_c && !s2_hold_c;
+      assign cvm_pred_q_pc_w       = cvm_fold_pc(cvm_uoc_lk_pc_c);
+      assign cvm_pred_q_s2_valid_w = s2_live_c;
+      assign cvm_pred_q_s2_pc_w    = cvm_fold_pc(uoc_s2_pc_q);
 
-      // Stage-2 Verification, Page/Packet Safety, & Hit Classification
-      logic        s2_live_c;
-      /* verilator lint_off UNUSEDSIGNAL */
-      logic [63:0] s2_end_last_byte_c;
-      /* verilator lint_on UNUSEDSIGNAL */
-      logic [51:0] s2_cur_vpage_c;
-      logic        s2_span_valid_c;
-      logic        s2_same_page_c;
-      logic        s2_pkt_ok_c;
-      logic        s2_xpage_16b_ok_c;
-      logic        s2_anchor_short_c;
-      logic        s2_hit_usable_c;
-      logic        s2_trap_or_sys_c;
-      logic        s2_hit_good_c;
-      logic        s2_has_br_c;
-      logic [5:0]  s2_bht_idx_c;
-      logic        s2_bht_taken_c;
-      logic        s2_br_pred_taken_c;
-      logic [63:0] s2_true_next_pc_c;
-      logic        s2_next_same_page_c;
-      logic        s2_nbtb_exact_c;
-      logic        s2_hold_c;
-
+      // Stage-2 Verification, Page/Packet Safety, & Authoritative TAGE-L-SC / RAS / iBTB Decision
       assign cvm_uoc_probing_q  = uoc_s2_valid_q && !uoc_s2_squashed_q;
       assign s2_live_c          = cvm_pipe_live_c && cvm_uoc_probing_q;
       assign s2_span_valid_c    = (cvm_uoc_guest_bytes_w != 7'd0) && (cvm_uoc_guest_bytes_w <= 7'd64);
       assign s2_end_last_byte_c = uoc_s2_pc_q + {57'd0, cvm_uoc_guest_bytes_w} - 64'd1;
-      assign s2_cur_vpage_c     = uoc_s2_from_stream_q ? uoc_stream_vpage_q
-                                                       : cvm_vpage52(cvm_win_pc_w[63:12], cvm_pg16k_eff_c);
+      assign s2_cur_vpage_c     = uoc_s2_from_stream_q ? cvm_vpage52(uoc_s2_pc_q[63:12], cvm_pg16k_eff_c)
+                                                       : win_vpage_c;
+      assign s2_cur_slot_c      = uoc_s2_from_stream_q ? uoc_s2_page_slot_q : win_sitlb_eff_slot_c;
       assign s2_same_page_c     = s2_span_valid_c &&
                                   (cvm_vpage52(uoc_s2_pc_q[63:12], cvm_pg16k_eff_c) == s2_cur_vpage_c) &&
                                   (cvm_vpage52(s2_end_last_byte_c[63:12], cvm_pg16k_eff_c) == s2_cur_vpage_c);
@@ -34625,20 +35249,87 @@ module mosaic_core #(
       assign s2_trap_or_sys_c   = cvm_fe_oob_trap_w || cvm_fe_sys_int_hit_w;
       assign s2_hit_good_c      = s2_hit_usable_c && !s2_anchor_short_c && !s2_trap_or_sys_c;
 
-      logic s2_is_jal_c, s2_is_jalr_c;
-      assign s2_is_jal_c        = (cvm_uoc_tail_kind_w == 3'd2);
-      assign s2_is_jalr_c       = (cvm_uoc_tail_kind_w == 3'd4);
-      assign s2_has_br_c        = (cvm_uoc_tail_kind_w == 3'd1) || s2_is_jal_c;
+      assign s2_pred_taken_c    = cvm_s2_pred_held_q ? cvm_s2_pred_taken_q   : fe_pred_taken_w;
+      assign s2_pred_bpu_v_c    = cvm_s2_pred_held_q ? cvm_s2_pred_bpu_v_q   : fe_pred_bpu_valid_w;
+      assign s2_pred_btb_hit_c  = cvm_s2_pred_held_q ? cvm_s2_pred_btb_hit_q : fe_pred_btb_hit_w;
+      assign s2_pred_target_c   = cvm_s2_pred_held_q ? cvm_s2_pred_target_q  : fe_pred_target_w;
+
+      assign s2_is_cond_c       = (cvm_uoc_tail_kind_w == 3'd1);
+      assign s2_is_uncond_c     = (cvm_uoc_tail_kind_w == 3'd2);
+      assign s2_is_call_c       = (cvm_uoc_tail_kind_w == 3'd3);
+      assign s2_is_ind_br_c     = (cvm_uoc_tail_kind_w == 3'd4);
+      assign s2_is_ret_c        = (cvm_uoc_tail_kind_w == 3'd5);
+      assign s2_is_ind_call_c   = (cvm_uoc_tail_kind_w == 3'd6);
+      assign s2_is_jal_c        = s2_is_uncond_c || s2_is_call_c;
+      assign s2_is_jalr_c       = s2_is_ind_br_c || s2_is_ret_c || s2_is_ind_call_c;
+      assign s2_has_br_c        = s2_is_cond_c || s2_is_jal_c || s2_is_jalr_c;
+
       assign s2_bht_idx_c       = cvm_bht_hash(uoc_s2_pc_q[11:0]);
-      assign s2_bht_taken_c     = s2_is_jal_c ? 1'b1
+      assign s2_cond_taken_c    = (fe_bpu_en_i && s2_pred_bpu_v_c)
+                                ? s2_pred_taken_c
                                 : (cvm_bht_valid_q[s2_bht_idx_c]
                                    ? cvm_bht_cnt_q[s2_bht_idx_c][1]
                                    : (cvm_uoc_branch_tgt_pc_w <= uoc_s2_pc_q));
-      assign s2_br_pred_taken_c = s2_has_br_c && s2_bht_taken_c;
-      assign s2_true_next_pc_c  = s2_br_pred_taken_c ? cvm_uoc_branch_tgt_pc_w : cvm_uoc_fallthrough_pc_w;
-      assign s2_next_same_page_c= !s2_is_jalr_c &&
-                                  (cvm_vpage52(s2_true_next_pc_c[63:12], cvm_pg16k_eff_c) == s2_cur_vpage_c) &&
-                                  (!cvm_active_omni_cfg_q[1] || (s2_true_next_pc_c[15:0] < cvm_pkt_len_eff_c));
+      assign s2_ret_pred_ok_c   = fe_bpu_en_i && ((fe_sras_sp_q != 5'd0) || s2_pred_btb_hit_c);
+      assign s2_ind_pred_ok_c   = fe_bpu_en_i && s2_pred_btb_hit_c;
+      assign s2_jalr_pred_ok_c  = s2_is_ret_c ? s2_ret_pred_ok_c
+                                : ((s2_is_ind_br_c || s2_is_ind_call_c) ? s2_ind_pred_ok_c : 1'b0);
+      assign s2_br_pred_taken_c = s2_is_jal_c ? 1'b1
+                                : (s2_is_cond_c ? s2_cond_taken_c : s2_jalr_pred_ok_c);
+      assign s2_true_next_pc_c  = s2_br_pred_taken_c
+                                ? (s2_is_jalr_c
+                                   ? ((s2_is_ret_c && (fe_sras_sp_q != 5'd0))
+                                      ? fe_sras_mem_q[fe_sras_sp_q[3:0] - 4'd1]
+                                      : s2_pred_target_c)
+                                   : cvm_uoc_branch_tgt_pc_w)
+                                : cvm_uoc_fallthrough_pc_w;
+
+      // 8-entry Micro-ITLB lookup for next-PC, fallthrough-PC, and taken-PC (cross-page II=1 streaming!)
+      always_comb begin : comb_cvm_sitlb_s2
+        logic [51:0] nxt_vp_v, fall_vp_v, tkn_vp_v, tkn_hi52_v;
+        logic        win_ins_ok_v;
+        nxt_vp_v             = cvm_vpage52(s2_true_next_pc_c[63:12], cvm_pg16k_eff_c);
+        fall_vp_v            = cvm_vpage52(cvm_uoc_fallthrough_pc_w[63:12], cvm_pg16k_eff_c);
+        tkn_hi52_v           = s2_is_jalr_c ? s2_true_next_pc_c[63:12] : cvm_uoc_branch_tgt_pc_w[63:12];
+        tkn_vp_v             = cvm_vpage52(tkn_hi52_v, cvm_pg16k_eff_c);
+        win_ins_ok_v         = !uoc_s2_from_stream_q && s2_same_page_c;
+        s2_nxt_sitlb_hit_c   = 1'b0;
+        s2_nxt_sitlb_pmp_c   = 1'b0;
+        s2_fall_sitlb_hit_c  = 1'b0;
+        s2_fall_sitlb_slot_c = 3'd0;
+        s2_tkn_sitlb_hit_c   = 1'b0;
+        s2_tkn_sitlb_slot_c  = 3'd0;
+        for (int unsigned si = 0; si < 8; si++) begin
+          if (cvm_sitlb_v_q[si] && (cvm_sitlb_vpn_q[si] == nxt_vp_v)) begin
+            s2_nxt_sitlb_hit_c = 1'b1;
+            s2_nxt_sitlb_pmp_c = cvm_sitlb_pmp_uni_q[si];
+          end
+          if (cvm_sitlb_v_q[si] && cvm_sitlb_pmp_uni_q[si] && (cvm_sitlb_vpn_q[si] == fall_vp_v)) begin
+            s2_fall_sitlb_hit_c  = 1'b1;
+            s2_fall_sitlb_slot_c = 3'(si);
+          end
+          if (cvm_sitlb_v_q[si] && cvm_sitlb_pmp_uni_q[si] && (cvm_sitlb_vpn_q[si] == tkn_vp_v)) begin
+            s2_tkn_sitlb_hit_c  = 1'b1;
+            s2_tkn_sitlb_slot_c = 3'(si);
+          end
+        end
+        if (win_ins_ok_v && (nxt_vp_v == s2_cur_vpage_c)) begin
+          s2_nxt_sitlb_hit_c = 1'b1;
+          s2_nxt_sitlb_pmp_c = cvm_pmp_page_uni_q;
+        end
+        if (win_ins_ok_v && cvm_pmp_page_uni_q && (fall_vp_v == s2_cur_vpage_c)) begin
+          s2_fall_sitlb_hit_c  = 1'b1;
+          s2_fall_sitlb_slot_c = s2_cur_slot_c;
+        end
+        if (win_ins_ok_v && cvm_pmp_page_uni_q && (tkn_vp_v == s2_cur_vpage_c)) begin
+          s2_tkn_sitlb_hit_c  = 1'b1;
+          s2_tkn_sitlb_slot_c = s2_cur_slot_c;
+        end
+      end
+
+      assign s2_next_same_page_c = (!s2_is_jalr_c || s2_jalr_pred_ok_c) &&
+                                   s2_nxt_sitlb_hit_c && s2_nxt_sitlb_pmp_c &&
+                                   (!cvm_active_omni_cfg_q[1] || (s2_true_next_pc_c[15:0] < cvm_pkt_len_eff_c));
       assign s2_nbtb_exact_c    = uoc_s2_nbtb_hit_q &&
                                   (uoc_s2_nbtb_next_pc_q     == s2_true_next_pc_c) &&
                                   (uoc_s2_nbtb_next_sp_q     == cvm_uoc_sp_exit_w) &&
@@ -34650,10 +35341,12 @@ module mosaic_core #(
                                      (cvm_uoc_hit_w && (!s2_hit_usable_c || s2_anchor_short_c)));
       assign s2_hold_c            = s2_hit_usable_c && (s2_anchor_short_c || !cvm_br_emit_ready_w);
       assign cvm_uoc_lk_hold_c    = s2_hold_c;
-      assign cvm_fe_out_ready_c   = (uoc_s2_valid_q && (uoc_s2_squashed_q || (cvm_uoc_hit_w && !s2_hit_usable_c)))
-                                  ? 1'b1
-                                  : (cvm_br_emit_ready_w && !cvm_uoc_wait_bytes_c &&
-                                     (uoc_stream_en_q || !cvm_win_fault_w || cvm_fe_drain_busy_w));
+      assign cvm_fe_out_ready_c   = (cvm_cold_jal_rf_q || cvm_cold_jal_flush_q)
+                                  ? 1'b0
+                                  : ((uoc_s2_valid_q && (uoc_s2_squashed_q || (cvm_uoc_hit_w && !s2_hit_usable_c)))
+                                     ? 1'b1
+                                     : (cvm_br_emit_ready_w && !cvm_uoc_wait_bytes_c &&
+                                        (uoc_stream_en_q || !cvm_win_fault_w || cvm_fe_drain_busy_w)));
 
       // Consume raw bytes from u_cvm_fetch ONLY on cross-page <=16B anchor hits (same-page enters stream mode!)
       assign cvm_uoc_cons_valid_c = s2_hit_usable_c && s2_xpage_16b_ok_c && !s2_anchor_short_c &&
@@ -34662,26 +35355,88 @@ module mosaic_core #(
 
       assign cvm_eff_cons_valid_c = cvm_uoc_cons_valid_c || cvm_fe_cons_valid_w;
       assign cvm_eff_cons_bytes_c = cvm_uoc_cons_valid_c ? cvm_uoc_cons_bytes_c : cvm_fe_cons_bytes_w;
-      always_comb begin : comb_cvm_cold_br_set
-        cvm_cold_br_set_c = 1'b0;
-        cvm_indir_set_c   = 1'b0;
-        if ((cvm_active_omni_cfg_q[9] && !s2_hit_good_c) || cvm_active_omni_cfg_q[10]) begin
-          for (int unsigned el = 0; el < CVM_EMIT_W; el++) begin
-            if (cvm_eff_emit_valid_c[el] && (cvm_emit_class_w[el*3 +: 3] == 3'd1)) begin
-              cvm_cold_br_set_c = 1'b1;
+
+      // Exact Wasm wcf branch-fence detector (stalls ONLY cold wcf_kind>=5 while an older branch is unresolved/misp)
+      always_comb begin : comb_cvm_bot_unres_or_misp
+        cvm_bot_unres_or_misp_c = 1'b0;
+        if (bot_cnt_q != {CORE_BOT_CNT_W{1'b0}}) begin
+          for (int unsigned bi = 0; bi < CORE_BOT_N; bi++) begin
+            if (({1'b0, CORE_BOT_W'(CORE_BOT_W'(bi) - bot_head_q)} < bot_cnt_q) &&
+                (!bot_res_valid_q[bi] || (bot_misp_q[bi] && !bot_recovered_q[bi]))) begin
+              cvm_bot_unres_or_misp_c = 1'b1;
             end
           end
         end
+      end
+
+      always_comb begin : comb_cvm_cold_br_set
+        logic [5:0] el_op_v;
+        logic       el_rd_nz_v, el_f1_v;
+        el_op_v            = 6'd0;
+        el_rd_nz_v         = 1'b0;
+        el_f1_v            = 1'b0;
+        cvm_cold_br_set_c  = 1'b0;
+        cvm_indir_set_c    = 1'b0;
+        cvm_wcf_emit_br_c  = 1'b0;
+        cvm_cold_has_jal_c = 1'b0;
+        cvm_cold_jal_tgt_c = 64'd0;
+        cvm_cold_is_call_c = 1'b0;
+        cvm_cold_is_ret_c  = 1'b0;
         for (int unsigned el = 0; el < CVM_EMIT_W; el++) begin
-          if (cvm_eff_emit_valid_c[el] && (cvm_emit_class_w[el*3 +: 3] == 3'd1) &&
-              ((cvm_emit_op_w[el*6 +: 6] == 6'd5) ||
-               (!s2_hit_good_c && (cvm_emit_op_w[el*6 +: 6] == 6'd4)))) begin
+          if (cvm_eff_emit_valid_c[el] && (cvm_emit_class_w[el*3 +: 3] == 3'd1)) begin
+            el_op_v    = cvm_emit_op_w[el*6 +: 6];
+            el_rd_nz_v = (cvm_emit_rd_w[el*6 +: 6] != 6'd0);
+            el_f1_v    = cvm_emit_flag1_w[el];
+            cvm_wcf_emit_br_c = 1'b1;
+            if (cvm_active_omni_cfg_q[9] && !s2_hit_good_c) begin
+              cvm_cold_br_set_c = 1'b1;
+            end
+            if (!s2_hit_good_c) begin
+              if (el_op_v == 6'd4) begin
+                cvm_cold_has_jal_c = 1'b1;
+                cvm_cold_jal_tgt_c = cvm_emit_imm_w[el*64 +: 64];
+                if (el_rd_nz_v || el_f1_v) cvm_cold_is_call_c = 1'b1;
+              end else if (el_op_v == 6'd5) begin
+                if (el_rd_nz_v)    cvm_cold_is_call_c = 1'b1;
+                else if (el_f1_v)  cvm_cold_is_ret_c  = 1'b1;
+              end
+            end
+          end
+        end
+        // Zero-drain on warm predicted JALR (RAS/ITTAGE) AND on cold JAL / cold RAS-predicted RET!
+        if (s2_hit_good_c) begin
+          if (s2_is_jalr_c && !s2_jalr_pred_ok_c) begin
+            cvm_indir_set_c = 1'b1;
+          end
+        end else begin
+          for (int unsigned el = 0; el < CVM_EMIT_W; el++) begin
+            if (cvm_eff_emit_valid_c[el] && (cvm_emit_class_w[el*3 +: 3] == 3'd1) &&
+                (cvm_emit_op_w[el*6 +: 6] == 6'd5) &&
+                !(cvm_cold_is_ret_c && !cvm_active_omni_cfg_q[9] && fe_bpu_en_i && (fe_sras_sp_q != 5'd0))) begin
+              cvm_indir_set_c = 1'b1;
+            end
+          end
+          if (cvm_active_omni_cfg_q[9] && cvm_cold_has_jal_c) begin
             cvm_indir_set_c = 1'b1;
           end
         end
       end
 
+      assign cvm_cold_ret_pred_ok_c     = !s2_hit_good_c && cvm_cold_is_ret_c &&
+                                          !cvm_active_omni_cfg_q[9] && fe_bpu_en_i && (fe_sras_sp_q != 5'd0);
+      assign cvm_cold_zero_drain_fire_c = !uoc_stream_en_q && !s2_hit_good_c && !cvm_active_omni_cfg_q[9] &&
+                                          (cvm_cold_has_jal_c || cvm_cold_ret_pred_ok_c) &&
+                                          cvm_br_emit_ready_w && !cvm_uoc_wait_bytes_c;
+      assign cvm_cold_zero_drain_pc_c   = cvm_cold_has_jal_c
+                                        ? cvm_cold_jal_tgt_c
+                                        : fe_sras_mem_q[fe_sras_sp_q[3:0] - 4'd1];
+      assign cvm_wcf_br_pend_c          = cvm_active_omni_cfg_q[10] &&
+                                          (cvm_wcf_emit_br_c || cvm_br_inj_valid_w || cvm_fq_nonempty_c ||
+                                           (fe_pf_cnt_q != {FE_PFIFO_CNT_W{1'b0}}) || cvm_bot_unres_or_misp_c);
+
       assign cvm_fe_fetch_valid_c = !WARM_ONLY_EN && cvm_uoc_miss_v_q && !uoc_stream_en_q && !uoc_s2_valid_q &&
+                                    !cvm_stream_exit_redir_q && !cvm_cold_jal_rf_q && !cvm_cold_jal_flush_q &&
+                                    !cvm_uoc_auto_rf_fired_w && (!cvm_fe_drain_busy_w || cvm_fe_in_prog_w) &&
                                     (!ext_admit_hold_i || cvm_fe_macro_inflight_w) &&
                                     cvm_win_valid_w && !cvm_win_fault_w &&
                                     !cvm_redir_valid_c && !rob_flush_pulse &&
@@ -34692,14 +35447,16 @@ module mosaic_core #(
       assign cvm_af_hold_open_c   = cvm_uoc_miss_v_q && !cvm_cold_sb_done_q && !cvm_win_fault_w &&
                                     (cvm_win_valid_w || (cvm_st_q != CVM_IDLE) || cvm_l1i_req_valid_w);
 
-      assign cvm_eff_emit_valid_c = cvm_uoc_wait_bytes_c ? {CVM_EMIT_W{1'b0}} : cvm_emit_valid_w;
-      assign cvm_eff_sys_int_c    = cvm_uoc_wait_bytes_c ? {CVM_EMIT_W{1'b0}} : cvm_emit_sys_int_w;
-      assign cvm_eff_trap_valid_c = !cvm_uoc_wait_bytes_c && !(uoc_s2_valid_q && uoc_s2_squashed_q) &&
+      assign cvm_eff_emit_valid_c = (cvm_uoc_wait_bytes_c || cvm_cold_jal_rf_q || cvm_cold_jal_flush_q)
+                                  ? {CVM_EMIT_W{1'b0}} : cvm_emit_valid_w;
+      assign cvm_eff_sys_int_c    = (cvm_uoc_wait_bytes_c || cvm_cold_jal_rf_q || cvm_cold_jal_flush_q)
+                                  ? {CVM_EMIT_W{1'b0}} : cvm_emit_sys_int_w;
+      assign cvm_eff_trap_valid_c = !(cvm_uoc_wait_bytes_c || cvm_cold_jal_rf_q || cvm_cold_jal_flush_q) &&
+                                    !(uoc_s2_valid_q && uoc_s2_squashed_q) &&
                                     !(uoc_s2_valid_q && !s2_hit_usable_c && cvm_fe_oob_trap_w) &&
                                     cvm_fe_trap_valid_w;
 
-      // Exact warm/cold branch PC adjustment (`end_pc - 4`) so BOTH taken (`pc + imm == br_tgt`)
-      // AND not-taken / link (`pc + 4 == end_pc`) targets are 1-byte exact across 1..64B superblocks!
+      // Exact warm/cold branch PC adjustment (`end_pc - 4`) + BPU/RAS/iBTB prediction injection
       always_comb begin : comb_cvm_bridge_pc_and_pred
         for (int unsigned el = 0; el < CVM_EMIT_W; el++) begin
           logic [3:0] el_glen_v;
@@ -34714,24 +35471,50 @@ module mosaic_core #(
         end
         cvm_inj_pred_taken_w  = {CORE_DECODE_W{1'b0}};
         cvm_inj_pred_target_w = {(CORE_DECODE_W*CORE_XLEN){1'b0}};
-        if (cvm_active_c && !chimera_inj_en_i && !cvm_send_fault_c && cvm_adapt_has_br_c) begin
+        cvm_inj_is_call_w     = {CORE_DECODE_W{1'b0}};
+        cvm_inj_is_ret_w      = {CORE_DECODE_W{1'b0}};
+        cvm_inj_bpu_pc21_w    = cvm_adapt_bpu_pc_c[2:1];
+        cvm_spec_br_valid_w   = 1'b0;
+        cvm_spec_br_taken_w   = 1'b0;
+        cvm_sras_push_w       = 1'b0;
+        cvm_sras_pop_w        = 1'b0;
+        cvm_sras_link_w       = {CORE_XLEN{1'b0}};
+        if (cvm_active_c && !chimera_inj_en_i && !cvm_send_fault_c) begin
           for (int unsigned gl = 0; gl < CORE_DECODE_W; gl++) begin
             if ((gl < int'(iq_push_count)) && iq_in_ctl[gl].valid && !iq_in_ctl[gl].illegal &&
-                (iq_in_ctl[gl].is_branch || iq_in_ctl[gl].is_jal)) begin
-              cvm_inj_pred_taken_w[gl]                         = cvm_adapt_pred_t_c;
-              cvm_inj_pred_target_w[gl*CORE_XLEN +: CORE_XLEN] = cvm_adapt_pred_pc_c;
+                (iq_in_ctl[gl].is_branch || iq_in_ctl[gl].is_jal || iq_in_ctl[gl].is_jalr)) begin
+              if (cvm_adapt_has_br_c) begin
+                cvm_inj_pred_taken_w[gl]                         = cvm_adapt_pred_t_c;
+                cvm_inj_pred_target_w[gl*CORE_XLEN +: CORE_XLEN] = cvm_adapt_pred_pc_c;
+              end
+              cvm_inj_is_call_w[gl] = cvm_adapt_is_call_c;
+              cvm_inj_is_ret_w[gl]  = cvm_adapt_is_ret_c;
+              if (!dbuf_purge && iq_push_valid) begin
+                if (iq_in_ctl[gl].is_branch && !cvm_spec_br_valid_w) begin
+                  cvm_spec_br_valid_w = 1'b1;
+                  cvm_spec_br_taken_w = cvm_adapt_has_br_c ? cvm_adapt_pred_t_c : 1'b0;
+                end
+                if (cvm_adapt_is_call_c && !cvm_sras_push_w && !cvm_sras_pop_w) begin
+                  cvm_sras_push_w = 1'b1;
+                  cvm_sras_link_w = iq_in_pc[gl] + CORE_XLEN'(iq_in_len[gl]);
+                end else if (cvm_adapt_is_ret_c && !cvm_sras_push_w && !cvm_sras_pop_w) begin
+                  cvm_sras_pop_w  = 1'b1;
+                end
+              end
             end
           end
         end
       end
 
       // Guest branch FE_PFIFO -> BOT checkpoint sidecar & 64-entry Guest BHT training
-      logic [5:0] cvm_enq_bht_idx_c;
-      logic [4:0] cvm_enq_post_sp_c;
-      logic [7:0] cvm_enq_post_us_c;
-      assign cvm_enq_bht_idx_c = s2_hit_good_c ? s2_bht_idx_c       : cvm_bht_hash(cvm_emit_pc_w[11:0]);
-      assign cvm_enq_post_sp_c = s2_hit_good_c ? cvm_uoc_sp_exit_w  : cvm_fe_sp_depth_w;
+      logic [5:0]  cvm_enq_bht_idx_c;
+      logic [4:0]  cvm_enq_post_sp_c;
+      logic [7:0]  cvm_enq_post_us_c;
+      logic [63:0] cvm_enq_bpu_pc_c;
+      assign cvm_enq_bht_idx_c = s2_hit_good_c ? s2_bht_idx_c          : cvm_bht_hash(cvm_emit_pc_w[11:0]);
+      assign cvm_enq_post_sp_c = s2_hit_good_c ? cvm_uoc_sp_exit_w     : cvm_fe_sp_depth_w;
       assign cvm_enq_post_us_c = s2_hit_good_c ? cvm_uoc_ustate_exit_w : cvm_uoc_alt_meta_w[36:29];
+      assign cvm_enq_bpu_pc_c  = cvm_fold_pc(s2_hit_good_c ? uoc_s2_pc_q : cvm_emit_pc_w[63:0]);
 
       always_ff @(posedge clk) begin : ff_cvm_bht_and_bot_meta
         if (rst || !fe_bpu_en_i) begin
@@ -34741,6 +35524,12 @@ module mosaic_core #(
           cvm_pf_meta_q       <= '0;
           cvm_bot_is_cvm_q    <= {CORE_BOT_N{1'b0}};
           cvm_bot_meta_q      <= '0;
+          for (int unsigned pi = 0; pi < FE_PFIFO_N; pi++) begin
+            cvm_pf_bpu_pc_q[pi] <= {CORE_XLEN{1'b0}};
+          end
+          for (int unsigned bi = 0; bi < CORE_BOT_N; bi++) begin
+            cvm_bot_bpu_pc_q[bi] <= {CORE_XLEN{1'b0}};
+          end
           cvm_ret_misp_v_q    <= 1'b0;
           cvm_ret_misp_meta_q <= 13'd0;
         end else begin
@@ -34756,6 +35545,13 @@ module mosaic_core #(
                 cvm_bht_cnt_q[rf_bidx_v]   <= cvm_uoc_alt_meta_w[14] ? 2'b10 : 2'b01;
               end
             end
+            // Sync fast S1 BHT toward authoritative S2 TAGE-L-SC prediction when TAGE overrides
+            if (uoc_s2_valid_q && !uoc_s2_squashed_q && s2_hit_good_c && !s2_hold_c &&
+                s2_is_cond_c && s2_pred_bpu_v_c &&
+                (!cvm_bht_valid_q[s2_bht_idx_c] || (cvm_bht_cnt_q[s2_bht_idx_c][1] != s2_pred_taken_c))) begin
+              cvm_bht_valid_q[s2_bht_idx_c] <= 1'b1;
+              cvm_bht_cnt_q[s2_bht_idx_c]   <= s2_pred_taken_c ? 2'b10 : 2'b01;
+            end
             if (!rob_flush_pulse) begin
               for (int unsigned c = 0; c < CORE_CLUSTERS; c++) begin
                 logic [CORE_BOT_W-1:0] cb_t_v;
@@ -34764,7 +35560,7 @@ module mosaic_core #(
                     !(br_rec_fire_c && CoreRobIsYounger(c_redir_idx[c], rob_head_index[0], br_rec_keep_cnt_c)) &&
                     fe_rob_is_ctrl_q[c_redir_idx[c]] &&
                     (rob_slot_gen_q[c_redir_idx[c]] == c_redir_gen[c]) &&
-                    !bot_res_valid_q[cb_t_v] && cvm_bot_is_cvm_q[cb_t_v]) begin
+                    !bot_res_valid_q[cb_t_v] && cvm_bot_is_cvm_q[cb_t_v] && bot_is_branch_q[cb_t_v]) begin
                   logic [5:0] tb_idx_v;
                   logic [1:0] tb_old_v;
                   tb_idx_v = cvm_bot_meta_q[cb_t_v][18:13];
@@ -34814,6 +35610,7 @@ module mosaic_core #(
               rp_m_v = (fe_pf_head_q + FE_PFIFO_PTR_W'(bi_m_v)) & FE_PFIFO_PTR_W'(FE_PFIFO_N - 1);
               cvm_bot_is_cvm_q[s] <= cvm_pf_is_cvm_q[rp_m_v];
               cvm_bot_meta_q[s]   <= cvm_pf_meta_q[rp_m_v];
+              cvm_bot_bpu_pc_q[s] <= cvm_pf_bpu_pc_q[rp_m_v];
             end
           end
 
@@ -34824,6 +35621,7 @@ module mosaic_core #(
               if ((int'(pf_woff_m_v) < int'(fe_pf_enq_n_c)) && (int'(pf_woff_m_v) < FE_PF_WR_MAX)) begin
                 cvm_pf_is_cvm_q[s] <= cvm_active_c && !chimera_inj_en_i;
                 cvm_pf_meta_q[s]   <= cvm_adapt_pf_meta_c;
+                cvm_pf_bpu_pc_q[s] <= cvm_adapt_bpu_pc_c;
               end
             end
           end
@@ -34841,28 +35639,37 @@ module mosaic_core #(
             cvm_b_vreg_base_pa_q[bi]    <= 64'd0;
           end
           cvm_prev_epoch_q          <= 8'd0;
-          cvm_uoc_ppn_v_q           <= 4'd0;
-          cvm_uoc_ppn_ovf_q         <= 1'b0;
-          for (int unsigned pi = 0; pi < 4; pi++) begin
+          cvm_uoc_ppn_v_q           <= 16'd0;
+          cvm_uoc_ppn_bloom_q       <= 512'd0;
+          cvm_hi_ppn_pend_q         <= 1'b0;
+          cvm_hi_ppn_q              <= 44'd0;
+          for (int unsigned pi = 0; pi < 16; pi++) begin
             cvm_uoc_ppn_q[pi]   <= 44'd0;
             cvm_uoc_cline_q[pi] <= 64'd0;
+          end
+          cvm_sitlb_v_q             <= 8'd0;
+          cvm_sitlb_pmp_uni_q       <= 8'd0;
+          cvm_sitlb_repl_q          <= 3'd0;
+          for (int unsigned si = 0; si < 8; si++) begin
+            cvm_sitlb_vpn_q[si] <= 52'd0;
+            cvm_sitlb_ppn_q[si] <= 44'd0;
           end
           cvm_spec_sp_q             <= 5'd0;
           cvm_spec_ustate_q         <= 8'd0;
           cvm_spec_canon_q          <= 1'b1;
           cvm_cold_sync_pend_q      <= 1'b0;
-          cvm_nbtb_valid_q          <= 32'd0;
+          cvm_nbtb_valid_q          <= 64'd0;
           cvm_nbtb_tag_q            <= '0;
+          cvm_nbtb_tkind_q          <= '0;
+          cvm_nbtb_fall_slot_q      <= '0;
           cvm_nbtb_fall_lo_q        <= '0;
+          cvm_nbtb_taken_slot_q     <= '0;
           cvm_nbtb_taken_lo_q       <= '0;
-          cvm_nbtb_has_br_q         <= 32'd0;
-          cvm_nbtb_fall_ok_q        <= 32'd0;
-          cvm_nbtb_taken_ok_q       <= 32'd0;
+          cvm_nbtb_fall_ok_q        <= 64'd0;
+          cvm_nbtb_taken_ok_q       <= 64'd0;
           cvm_nbtb_sp_exit_q        <= '0;
           cvm_nbtb_us_exit_q        <= '0;
           uoc_stream_en_q           <= 1'b0;
-          uoc_stream_vpage_q        <= 52'd0;
-          uoc_stream_ppn_q          <= 44'd0;
           uoc_s1_valid_q            <= 1'b0;
           uoc_s1_pc_q               <= 64'd0;
           uoc_s1_sp_q               <= 5'd0;
@@ -34873,12 +35680,21 @@ module mosaic_core #(
           uoc_s2_pc_q               <= 64'd0;
           uoc_s2_sp_q               <= 5'd0;
           uoc_s2_ustate_q           <= 8'd0;
+          uoc_s2_page_slot_q        <= 3'd0;
+          uoc_s2_ppn_q              <= 44'd0;
           uoc_s2_nbtb_hit_q         <= 1'b0;
           uoc_s2_nbtb_next_pc_q     <= 64'd0;
           uoc_s2_nbtb_next_sp_q     <= 5'd0;
           uoc_s2_nbtb_next_ustate_q <= 8'd0;
+          cvm_s2_pred_held_q        <= 1'b0;
+          cvm_s2_pred_taken_q       <= 1'b0;
+          cvm_s2_pred_bpu_v_q       <= 1'b0;
+          cvm_s2_pred_btb_hit_q     <= 1'b0;
+          cvm_s2_pred_target_q      <= 64'd0;
           cvm_stream_exit_redir_q   <= 1'b0;
           cvm_stream_exit_pc_q      <= 64'd0;
+          cvm_cold_jal_rf_q         <= 1'b0;
+          cvm_cold_jal_flush_q      <= 1'b0;
           cvm_skip_probe_once_q     <= 1'b0;
           cvm_uoc_need_more_q       <= 1'b0;
           cvm_uoc_miss_v_q          <= 1'b0;
@@ -34889,6 +35705,8 @@ module mosaic_core #(
           cvm_indir_hold_q          <= 1'b0;
         end else begin
           cvm_stream_exit_redir_q <= 1'b0;
+          cvm_cold_jal_rf_q       <= 1'b0;
+          cvm_cold_jal_flush_q    <= 1'b0;
           cvm_prev_epoch_q        <= cvm_fe_decode_epoch_w;
           if (cvm_xcmd_fire_c && (chimera_xcmd_op_i == 3'd1) &&
               (cvm_fe_pack_state_w != 3'd4) && (csr_mchimera_cfg_lock == 2'b00)) begin
@@ -34923,26 +35741,29 @@ module mosaic_core #(
             cvm_b_vreg_base_pa_q[cvm_act_bank_c]    <= cvm_staged_vreg_base_pa_q;
           end
 
-          // 4-PPN x 64-cacheline (64B) SMC tracking filter (tracks cold-fetched, cold-refilled & warm-streamed lines)
+          // Fix 1: 16-PPN x 64-cacheline (64B) SMC tracking filter + 512b Folded Bloom + 1-cycle Hi-PPN drain
           if (cvm_tlb_or_all_inv_c || cvm_uoc_coh_inv_c ||
               (cvm_fe_decode_epoch_w != cvm_prev_epoch_q)) begin
-            cvm_uoc_ppn_v_q   <= 4'd0;
-            cvm_uoc_ppn_ovf_q <= 1'b0;
-            for (int unsigned pi = 0; pi < 4; pi++) begin
+            cvm_uoc_ppn_v_q     <= 16'd0;
+            cvm_uoc_ppn_bloom_q <= 512'd0;
+            cvm_hi_ppn_pend_q   <= 1'b0;
+            for (int unsigned pi = 0; pi < 16; pi++) begin
               cvm_uoc_cline_q[pi] <= 64'd0;
             end
           end else if ((cvm_fe_fetch_valid_c && cvm_win_valid_w) ||
                        (cvm_uoc_auto_rf_fired_w && cvm_win_valid_w) ||
                        (s2_hit_good_c && cvm_br_emit_ready_w)) begin
-            logic        seen_ppn_v, placed_ppn_v;
+            logic        seen_ppn_v, placed_ppn_v, has_hi_v;
             logic [43:0] rec_ppn_v;
             logic [63:0] rec_cl_mask_v;
             logic [5:0]  cl_a_v, cl_b_v;
+            has_hi_v = 1'b0;
             if (s2_hit_good_c && cvm_br_emit_ready_w) begin
-              rec_ppn_v     = uoc_s2_from_stream_q ? uoc_stream_ppn_q : cvm_win_phys_page_w;
+              rec_ppn_v     = uoc_s2_from_stream_q ? uoc_s2_ppn_q : cvm_win_phys_page_w;
               cl_a_v        = uoc_s2_pc_q[11:6];
               cl_b_v        = (s2_end_last_byte_c[63:12] == uoc_s2_pc_q[63:12]) ? s2_end_last_byte_c[11:6] : cl_a_v;
               rec_cl_mask_v = (64'd1 << cl_a_v) | (64'd1 << cl_b_v);
+              has_hi_v      = !uoc_s2_from_stream_q && cvm_win_valid_w && cvm_win_phys_page_hi_valid_w;
             end else begin
               logic win_cl_cross_v;
               rec_ppn_v      = cvm_win_phys_page_w;
@@ -34953,20 +35774,18 @@ module mosaic_core #(
               if (cvm_uoc_auto_rf_fired_w && (cl_a_v != 6'd0)) begin
                 rec_cl_mask_v = rec_cl_mask_v | (64'd1 << (cl_a_v - 6'd1));
               end
-              if (cvm_win_phys_page_hi_valid_w) begin
-                cvm_uoc_ppn_ovf_q <= 1'b1;
-              end
+              has_hi_v       = cvm_win_phys_page_hi_valid_w;
             end
             seen_ppn_v   = 1'b0;
             placed_ppn_v = 1'b0;
-            for (int unsigned pi = 0; pi < 4; pi++) begin
+            for (int unsigned pi = 0; pi < 16; pi++) begin
               if (cvm_uoc_ppn_v_q[pi] && (cvm_uoc_ppn_q[pi] == rec_ppn_v)) begin
                 seen_ppn_v          = 1'b1;
                 cvm_uoc_cline_q[pi] <= cvm_uoc_cline_q[pi] | rec_cl_mask_v;
               end
             end
             if (!seen_ppn_v) begin
-              for (int unsigned pi = 0; pi < 4; pi++) begin
+              for (int unsigned pi = 0; pi < 16; pi++) begin
                 if (!placed_ppn_v && !cvm_uoc_ppn_v_q[pi]) begin
                   cvm_uoc_ppn_v_q[pi] <= 1'b1;
                   cvm_uoc_ppn_q[pi]   <= rec_ppn_v;
@@ -34975,15 +35794,83 @@ module mosaic_core #(
                 end
               end
               if (!placed_ppn_v) begin
-                cvm_uoc_ppn_ovf_q <= 1'b1;
+                cvm_uoc_ppn_bloom_q[cvm_ppn_bloom_idx(rec_ppn_v[17:0])] <= 1'b1;
               end
             end
+            if (has_hi_v) begin
+              if (cvm_hi_ppn_pend_q && (cvm_hi_ppn_q != cvm_win_phys_page_hi_w)) begin
+                cvm_uoc_ppn_bloom_q[cvm_ppn_bloom_idx(cvm_hi_ppn_q[17:0])] <= 1'b1;
+              end
+              cvm_hi_ppn_pend_q <= 1'b1;
+              cvm_hi_ppn_q      <= cvm_win_phys_page_hi_w;
+            end
+          end else if (cvm_hi_ppn_pend_q) begin
+            logic seen_hi_v, placed_hi_v;
+            seen_hi_v   = 1'b0;
+            placed_hi_v = 1'b0;
+            for (int unsigned pi = 0; pi < 16; pi++) begin
+              if (cvm_uoc_ppn_v_q[pi] && (cvm_uoc_ppn_q[pi] == cvm_hi_ppn_q)) begin
+                seen_hi_v           = 1'b1;
+                cvm_uoc_cline_q[pi] <= cvm_uoc_cline_q[pi] | 64'd1;
+              end
+            end
+            if (!seen_hi_v) begin
+              for (int unsigned pi = 0; pi < 16; pi++) begin
+                if (!placed_hi_v && !cvm_uoc_ppn_v_q[pi]) begin
+                  cvm_uoc_ppn_v_q[pi] <= 1'b1;
+                  cvm_uoc_ppn_q[pi]   <= cvm_hi_ppn_q;
+                  cvm_uoc_cline_q[pi] <= 64'd1;
+                  placed_hi_v         = 1'b1;
+                end
+              end
+              if (!placed_hi_v) begin
+                cvm_uoc_ppn_bloom_q[cvm_ppn_bloom_idx(cvm_hi_ppn_q[17:0])] <= 1'b1;
+              end
+            end
+            cvm_hi_ppn_pend_q <= 1'b0;
           end
 
-          // Chimera-NBTB invalidation on context/page/coherence change
+          // Fix 5A: 8-Entry Micro-ITLB Streaming Shadow maintenance (invalidated on TLB/PMP/mode/epoch change)
+          if (!cvm_active_c || cvm_tlb_or_all_inv_c ||
+              (cvm_fe_decode_epoch_w != cvm_prev_epoch_q)) begin
+            cvm_sitlb_v_q    <= 8'd0;
+            cvm_sitlb_repl_q <= 3'd0;
+          end else if (cvm_pipe_live_c && !uoc_stream_en_q && cvm_win_valid_w &&
+                       !cvm_win_fault_w && cvm_win_exec_perm_ok_w &&
+                       (cvm_fe_fetch_valid_c || (uoc_s2_valid_q && s2_hit_good_c && !s2_hold_c && s2_same_page_c))) begin
+            if (!win_sitlb_hit_c && !win_sitlb_free_c) begin
+              // Evicting cvm_sitlb_repl_q: invalidate any NBTB entries referencing this slot
+              for (int unsigned ni = 0; ni < 64; ni++) begin
+                if ((cvm_nbtb_tag_q[ni][29:27] == cvm_sitlb_repl_q) ||
+                    (cvm_nbtb_fall_ok_q[ni] && (cvm_nbtb_fall_slot_q[ni] == cvm_sitlb_repl_q)) ||
+                    (cvm_nbtb_taken_ok_q[ni] && (cvm_nbtb_taken_slot_q[ni] == cvm_sitlb_repl_q))) begin
+                  cvm_nbtb_valid_q[ni] <= 1'b0;
+                end
+              end
+              cvm_sitlb_repl_q <= cvm_sitlb_repl_q + 3'd1;
+            end
+            cvm_sitlb_v_q[win_sitlb_eff_slot_c]       <= 1'b1;
+            cvm_sitlb_vpn_q[win_sitlb_eff_slot_c]     <= win_vpage_c;
+            cvm_sitlb_ppn_q[win_sitlb_eff_slot_c]     <= cvm_win_phys_page_w;
+            cvm_sitlb_pmp_uni_q[win_sitlb_eff_slot_c] <= cvm_pmp_page_uni_q;
+          end
+
+          // Chimera-NBTB invalidation on context/coherence change (NEVER wiped on cross-page jump!)
           if (!cvm_active_c || cvm_tlb_or_all_inv_c || cvm_uoc_coh_inv_c ||
               (cvm_fe_decode_epoch_w != cvm_prev_epoch_q)) begin
-            cvm_nbtb_valid_q <= 32'd0;
+            cvm_nbtb_valid_q <= 64'd0;
+          end
+
+          // Lockstep u_fe_pred S2 hold latch across backpressure stall cycles
+          if (!cvm_active_c || cvm_redir_valid_c || rob_flush_pulse ||
+              cvm_tlb_or_all_inv_c || cvm_uoc_coh_inv_c || !s2_hold_c) begin
+            cvm_s2_pred_held_q <= 1'b0;
+          end else if (s2_hold_c && !cvm_s2_pred_held_q) begin
+            cvm_s2_pred_held_q    <= 1'b1;
+            cvm_s2_pred_taken_q   <= fe_pred_taken_w;
+            cvm_s2_pred_bpu_v_q   <= fe_pred_bpu_valid_w;
+            cvm_s2_pred_btb_hit_q <= fe_pred_btb_hit_w;
+            cvm_s2_pred_target_q  <= fe_pred_target_w;
           end
 
           if (!cvm_active_c || cvm_redir_valid_c || rob_flush_pulse ||
@@ -35014,8 +35901,6 @@ module mosaic_core #(
               cvm_spec_canon_q     <= 1'b1;
               cvm_cold_sync_pend_q <= 1'b1;
             end else if (!cvm_redir_valid_c && !rob_flush_pulse && cvm_uoc_miss_v_q) begin
-              // Cold FE was active during a non-redirect coherence/fence invalidation and owns live sp/ustate:
-              // never overwrite u_cvm_fe with stale pre-cold cvm_spec_*_q!
               if (cvm_cold_idle_c) begin
                 cvm_spec_sp_q        <= cvm_fe_sp_depth_w;
                 cvm_spec_ustate_q    <= cvm_uoc_alt_meta_w[36:29];
@@ -35047,7 +35932,7 @@ module mosaic_core #(
                          !cvm_fq_nonempty_c && (fe_pf_cnt_q == '0) && (dbuf_occupancy == '0) && !rob_head_valid[0]) begin
               cvm_indir_hold_q <= 1'b0;
             end
-            if (!cvm_active_omni_cfg_q[9] && !cvm_active_omni_cfg_q[10]) begin
+            if (!cvm_active_omni_cfg_q[9]) begin
               cvm_cold_br_pend_q <= 1'b0;
             end else if (cvm_cold_br_set_c && cvm_fe_out_ready_c) begin
               cvm_cold_br_pend_q <= 1'b1;
@@ -35080,21 +35965,25 @@ module mosaic_core #(
                 if (uoc_s2_valid_q && !uoc_s2_squashed_q) begin
                   if (s2_hit_good_c) begin
                     // Valid warm superblock hit emitted at II=1!
-                    logic [4:0] nidx_v;
-                    nidx_v = cvm_nbtb_hash(uoc_s2_pc_q[9:0], uoc_s2_sp_q, uoc_s2_ustate_q[4:0]);
-                    cvm_nbtb_valid_q[nidx_v]    <= 1'b1;
-                    cvm_nbtb_tag_q[nidx_v]      <= {uoc_s2_pc_q[13:0], uoc_s2_sp_q, uoc_s2_ustate_q};
-                    cvm_nbtb_fall_lo_q[nidx_v]  <= cvm_uoc_fallthrough_pc_w[13:0];
-                    cvm_nbtb_taken_lo_q[nidx_v] <= cvm_uoc_branch_tgt_pc_w[13:0];
-                    cvm_nbtb_has_br_q[nidx_v]   <= s2_has_br_c;
-                    cvm_nbtb_fall_ok_q[nidx_v]  <= !s2_is_jal_c && !s2_is_jalr_c &&
-                                                   (cvm_vpage52(cvm_uoc_fallthrough_pc_w[63:12], cvm_pg16k_eff_c) == s2_cur_vpage_c) &&
-                                                   (!cvm_active_omni_cfg_q[1] || (cvm_uoc_fallthrough_pc_w[15:0] < cvm_pkt_len_eff_c));
-                    cvm_nbtb_taken_ok_q[nidx_v] <= s2_has_br_c && !s2_is_jal_c && !s2_is_jalr_c &&
-                                                   (cvm_vpage52(cvm_uoc_branch_tgt_pc_w[63:12], cvm_pg16k_eff_c) == s2_cur_vpage_c) &&
-                                                   (!cvm_active_omni_cfg_q[1] || (cvm_uoc_branch_tgt_pc_w[15:0] < cvm_pkt_len_eff_c));
-                    cvm_nbtb_sp_exit_q[nidx_v]  <= cvm_uoc_sp_exit_w;
-                    cvm_nbtb_us_exit_q[nidx_v]  <= cvm_uoc_ustate_exit_w;
+                    logic [5:0]  nidx_v;
+                    logic [15:0] ntkn_lo16_v;
+                    nidx_v      = cvm_nbtb_hash(uoc_s2_pc_q[11:0], uoc_s2_sp_q, uoc_s2_ustate_q[5:0], s2_cur_slot_c);
+                    ntkn_lo16_v = s2_is_jalr_c ? s2_true_next_pc_c[15:0] : cvm_uoc_branch_tgt_pc_w[15:0];
+                    cvm_nbtb_valid_q[nidx_v]      <= 1'b1;
+                    cvm_nbtb_tag_q[nidx_v]        <= {s2_cur_slot_c, uoc_s2_pc_q[13:0], uoc_s2_sp_q, uoc_s2_ustate_q};
+                    cvm_nbtb_tkind_q[nidx_v]      <= cvm_uoc_tail_kind_w;
+                    cvm_nbtb_fall_slot_q[nidx_v]  <= s2_fall_sitlb_slot_c;
+                    cvm_nbtb_fall_lo_q[nidx_v]    <= cvm_uoc_fallthrough_pc_w[13:0];
+                    cvm_nbtb_taken_slot_q[nidx_v] <= s2_tkn_sitlb_slot_c;
+                    cvm_nbtb_taken_lo_q[nidx_v]   <= ntkn_lo16_v[13:0];
+                    cvm_nbtb_fall_ok_q[nidx_v]    <= !s2_is_jal_c && !s2_is_jalr_c && s2_fall_sitlb_hit_c &&
+                                                     (!cvm_active_omni_cfg_q[1] || (cvm_uoc_fallthrough_pc_w[15:0] < cvm_pkt_len_eff_c));
+                    cvm_nbtb_taken_ok_q[nidx_v]   <= (s2_is_cond_c || s2_is_jal_c ||
+                                                      ((s2_is_ind_br_c || s2_is_ind_call_c) && s2_ind_pred_ok_c)) &&
+                                                     s2_tkn_sitlb_hit_c &&
+                                                     (!cvm_active_omni_cfg_q[1] || (ntkn_lo16_v < cvm_pkt_len_eff_c));
+                    cvm_nbtb_sp_exit_q[nidx_v]    <= cvm_uoc_sp_exit_w;
+                    cvm_nbtb_us_exit_q[nidx_v]    <= cvm_uoc_ustate_exit_w;
 
                     cvm_spec_sp_q        <= cvm_uoc_sp_exit_w;
                     cvm_spec_ustate_q    <= cvm_uoc_ustate_exit_w;
@@ -35102,23 +35991,25 @@ module mosaic_core #(
                     cvm_cold_sync_pend_q <= 1'b1;
 
                     if (!s2_next_same_page_c || ext_admit_hold_i) begin
-                      // Next block exits page / packet bound, indirect jump, or admit-hold -> hand back to u_cvm_fetch cleanly!
+                      // Next block exits cached 8-page Micro-ITLB / packet bound, unpredicted indirect jump, or admit-hold!
                       uoc_stream_en_q         <= 1'b0;
                       uoc_s1_valid_q          <= 1'b0;
                       uoc_s2_valid_q          <= 1'b0;
                       uoc_s2_squashed_q       <= 1'b1;
-                      if (!s2_is_jalr_c) begin
+                      if (!s2_is_jalr_c || s2_jalr_pred_ok_c) begin
                         cvm_stream_exit_redir_q <= 1'b1;
                         cvm_stream_exit_pc_q    <= s2_true_next_pc_c;
                       end
                     end else if (s2_nbtb_exact_c) begin
-                      // Stage-1 NBTB predicted the exact next (PC, sp, ustate) -> ZERO-BUBBLE II=1!
+                      // Stage-1 NBTB/RAS predicted exact next (PC, sp, ustate) -> ZERO-BUBBLE II=1!
                       uoc_s2_valid_q            <= uoc_s1_valid_q;
                       uoc_s2_squashed_q         <= 1'b0;
                       uoc_s2_from_stream_q      <= 1'b1;
                       uoc_s2_pc_q               <= uoc_s1_pc_q;
                       uoc_s2_sp_q               <= uoc_s1_sp_q;
                       uoc_s2_ustate_q           <= uoc_s1_ustate_q;
+                      uoc_s2_page_slot_q        <= s1_sitlb_slot_c;
+                      uoc_s2_ppn_q              <= s1_sitlb_ppn_c;
                       uoc_s2_nbtb_hit_q         <= s1_nbtb_hit_c;
                       uoc_s2_nbtb_next_pc_q     <= s1_nbtb_next_pc_c;
                       uoc_s2_nbtb_next_sp_q     <= s1_nbtb_next_sp_c;
@@ -35130,7 +36021,7 @@ module mosaic_core #(
                         uoc_s1_ustate_q <= s1_nbtb_next_us_c;
                       end
                     end else begin
-                      // NBTB miss or mismatch: squash 1 speculative Stage-1 cycle & re-probe true next PC!
+                      // NBTB miss or TAGE/ITTAGE override: squash 1 speculative Stage-1 cycle & re-probe true next PC!
                       uoc_s2_valid_q    <= uoc_s1_valid_q;
                       uoc_s2_squashed_q <= 1'b1;
                       uoc_s1_valid_q    <= 1'b1;
@@ -35176,6 +36067,8 @@ module mosaic_core #(
                     uoc_s2_pc_q               <= uoc_s1_pc_q;
                     uoc_s2_sp_q               <= uoc_s1_sp_q;
                     uoc_s2_ustate_q           <= uoc_s1_ustate_q;
+                    uoc_s2_page_slot_q        <= s1_sitlb_slot_c;
+                    uoc_s2_ppn_q              <= s1_sitlb_ppn_c;
                     uoc_s2_nbtb_hit_q         <= s1_nbtb_hit_c;
                     uoc_s2_nbtb_next_pc_q     <= s1_nbtb_next_pc_c;
                     uoc_s2_nbtb_next_sp_q     <= s1_nbtb_next_sp_c;
@@ -35191,7 +36084,36 @@ module mosaic_core #(
               end
             end else begin
               // ---------------- Anchor Probe & Cold Superblock Mode ----------------
-              if (uoc_s2_valid_q) begin
+              if (cvm_cold_jal_rf_q) begin
+                // Cycle T+1 after cold zero-drain JAL/RET: let af_commit_q commit into UOC with flush_i==0,
+                // then fire cvm_cold_jal_flush_q on T+2 (100% hidden under target L1I fetch latency!).
+                cvm_cold_jal_flush_q <= 1'b1;
+                cvm_uoc_miss_v_q     <= 1'b0;
+                cvm_cold_sb_done_q   <= 1'b0;
+                cvm_cold_cons_cnt_q  <= 4'd0;
+              end else if (cvm_cold_jal_flush_q) begin
+                // Cycle T+2: flush_i clears stale cold decoded insns & wcf_wait_redir_q; sync live cold sp/ustate!
+                cvm_spec_sp_q        <= cvm_fe_sp_depth_w;
+                cvm_spec_ustate_q    <= cvm_uoc_alt_meta_w[36:29];
+                cvm_spec_canon_q     <= !cvm_fe_stack_rat_en_w || (cvm_fe_sp_depth_w == 5'd0) || cvm_uoc_alt_meta_w[37];
+                cvm_cold_sync_pend_q <= 1'b0;
+                cvm_uoc_miss_v_q     <= 1'b0;
+                cvm_cold_sb_done_q   <= 1'b0;
+                cvm_cold_cons_cnt_q  <= 4'd0;
+              end else if (cvm_cold_zero_drain_fire_c) begin
+                // Zero-drain immediate redirect on cold JAL (all ISAs + Wasm call/ret) or cold RAS RET!
+                // Checked ABOVE uoc_s2_valid_q / cvm_uoc_miss_v_q so ROB pred_target injection and
+                // u_cvm_fetch redirect can NEVER desynchronize. Delay u_cvm_fe.flush_i by 1 cycle
+                // (cvm_cold_jal_rf_q -> cvm_cold_jal_flush_q) so af_commit_q commits into UOC on T+1!
+                uoc_s2_valid_q          <= 1'b0;
+                uoc_s2_squashed_q       <= 1'b1;
+                cvm_stream_exit_redir_q <= 1'b1;
+                cvm_stream_exit_pc_q    <= cvm_cold_zero_drain_pc_c;
+                cvm_cold_jal_rf_q       <= 1'b1;
+                cvm_uoc_miss_v_q        <= 1'b0;
+                cvm_cold_sb_done_q      <= 1'b0;
+                cvm_cold_cons_cnt_q     <= 4'd0;
+              end else if (uoc_s2_valid_q) begin
                 if (s2_hit_usable_c) begin
                   if (s2_anchor_short_c) begin
                     cvm_uoc_need_more_q <= 1'b1;
@@ -35208,39 +36130,37 @@ module mosaic_core #(
                         cvm_spec_canon_q     <= 1'b1;
                         cvm_cold_sync_pend_q <= 1'b1;
                         if (s2_same_page_c) begin
-                          logic [4:0] an_idx_v;
-                          an_idx_v = cvm_nbtb_hash(uoc_s2_pc_q[9:0], uoc_s2_sp_q, uoc_s2_ustate_q[4:0]);
-                          if (s2_cur_vpage_c != uoc_stream_vpage_q) begin
-                            cvm_nbtb_valid_q          <= (32'd1 << an_idx_v);
-                          end else begin
-                            cvm_nbtb_valid_q[an_idx_v] <= 1'b1;
-                          end
-                          cvm_nbtb_tag_q[an_idx_v]      <= {uoc_s2_pc_q[13:0], uoc_s2_sp_q, uoc_s2_ustate_q};
-                          cvm_nbtb_fall_lo_q[an_idx_v]  <= cvm_uoc_fallthrough_pc_w[13:0];
-                          cvm_nbtb_taken_lo_q[an_idx_v] <= cvm_uoc_branch_tgt_pc_w[13:0];
-                          cvm_nbtb_has_br_q[an_idx_v]   <= s2_has_br_c;
-                          cvm_nbtb_fall_ok_q[an_idx_v]  <= !s2_is_jal_c && !s2_is_jalr_c &&
-                                                           (cvm_vpage52(cvm_uoc_fallthrough_pc_w[63:12], cvm_pg16k_eff_c) == s2_cur_vpage_c) &&
-                                                           (!cvm_active_omni_cfg_q[1] || (cvm_uoc_fallthrough_pc_w[15:0] < cvm_pkt_len_eff_c));
-                          cvm_nbtb_taken_ok_q[an_idx_v] <= s2_has_br_c && !s2_is_jal_c && !s2_is_jalr_c &&
-                                                           (cvm_vpage52(cvm_uoc_branch_tgt_pc_w[63:12], cvm_pg16k_eff_c) == s2_cur_vpage_c) &&
-                                                           (!cvm_active_omni_cfg_q[1] || (cvm_uoc_branch_tgt_pc_w[15:0] < cvm_pkt_len_eff_c));
-                          cvm_nbtb_sp_exit_q[an_idx_v]  <= cvm_uoc_sp_exit_w;
-                          cvm_nbtb_us_exit_q[an_idx_v]  <= cvm_uoc_ustate_exit_w;
-                          uoc_stream_vpage_q            <= s2_cur_vpage_c;
-                          uoc_stream_ppn_q              <= cvm_win_phys_page_w;
+                          logic [5:0]  an_idx_v;
+                          logic [15:0] antkn_lo16_v;
+                          an_idx_v     = cvm_nbtb_hash(uoc_s2_pc_q[11:0], uoc_s2_sp_q, uoc_s2_ustate_q[5:0], s2_cur_slot_c);
+                          antkn_lo16_v = s2_is_jalr_c ? s2_true_next_pc_c[15:0] : cvm_uoc_branch_tgt_pc_w[15:0];
+                          cvm_nbtb_valid_q[an_idx_v]      <= 1'b1;
+                          cvm_nbtb_tag_q[an_idx_v]        <= {s2_cur_slot_c, uoc_s2_pc_q[13:0], uoc_s2_sp_q, uoc_s2_ustate_q};
+                          cvm_nbtb_tkind_q[an_idx_v]      <= cvm_uoc_tail_kind_w;
+                          cvm_nbtb_fall_slot_q[an_idx_v]  <= s2_fall_sitlb_slot_c;
+                          cvm_nbtb_fall_lo_q[an_idx_v]    <= cvm_uoc_fallthrough_pc_w[13:0];
+                          cvm_nbtb_taken_slot_q[an_idx_v] <= s2_tkn_sitlb_slot_c;
+                          cvm_nbtb_taken_lo_q[an_idx_v]   <= antkn_lo16_v[13:0];
+                          cvm_nbtb_fall_ok_q[an_idx_v]    <= !s2_is_jal_c && !s2_is_jalr_c && s2_fall_sitlb_hit_c &&
+                                                             (!cvm_active_omni_cfg_q[1] || (cvm_uoc_fallthrough_pc_w[15:0] < cvm_pkt_len_eff_c));
+                          cvm_nbtb_taken_ok_q[an_idx_v]   <= (s2_is_cond_c || s2_is_jal_c ||
+                                                              ((s2_is_ind_br_c || s2_is_ind_call_c) && s2_ind_pred_ok_c)) &&
+                                                             s2_tkn_sitlb_hit_c &&
+                                                             (!cvm_active_omni_cfg_q[1] || (antkn_lo16_v < cvm_pkt_len_eff_c));
+                          cvm_nbtb_sp_exit_q[an_idx_v]    <= cvm_uoc_sp_exit_w;
+                          cvm_nbtb_us_exit_q[an_idx_v]    <= cvm_uoc_ustate_exit_w;
 
-                          if (s2_next_same_page_c && cvm_pmp_page_uni_q && !ext_admit_hold_i) begin
+                          if (s2_next_same_page_c && !ext_admit_hold_i) begin
                             uoc_stream_en_q <= 1'b1;
                             uoc_s1_valid_q  <= 1'b1;
                             uoc_s1_pc_q     <= s2_true_next_pc_c;
                             uoc_s1_sp_q     <= cvm_uoc_sp_exit_w;
                             uoc_s1_ustate_q <= cvm_uoc_ustate_exit_w;
-                          end else if (!s2_is_jalr_c) begin
+                          end else if (!s2_is_jalr_c || s2_jalr_pred_ok_c) begin
                             cvm_stream_exit_redir_q <= 1'b1;
                             cvm_stream_exit_pc_q    <= s2_true_next_pc_c;
                           end
-                        end else if (!s2_is_jalr_c && s2_br_pred_taken_c) begin
+                        end else if ((!s2_is_jalr_c || s2_jalr_pred_ok_c) && s2_br_pred_taken_c) begin
                           cvm_stream_exit_redir_q <= 1'b1;
                           cvm_stream_exit_pc_q    <= s2_true_next_pc_c;
                         end
@@ -35266,6 +36186,8 @@ module mosaic_core #(
                   uoc_s2_pc_q          <= cvm_win_pc_w;
                   uoc_s2_sp_q          <= cvm_spec_sp_q;
                   uoc_s2_ustate_q      <= cvm_spec_ustate_q;
+                  uoc_s2_page_slot_q   <= win_sitlb_eff_slot_c;
+                  uoc_s2_ppn_q         <= cvm_win_phys_page_w;
                   uoc_s2_nbtb_hit_q    <= 1'b0;
                 end else if (!cvm_uoc_miss_v_q && !WARM_ONLY_EN && cvm_pipe_live_c &&
                              !cvm_stream_exit_redir_q && !cvm_cold_sync_pend_q &&
@@ -35406,6 +36328,7 @@ module mosaic_core #(
           .TPL_XOR_COMPACT     (1'b0),
           .UOC_ENTRIES         (512),
           .UOC_WAYS            (4),
+          .UOC_WAY4_HI_XOR_EN  (1'b1),
           .USTATE_TAG_EN       (1'b1),
           .OMNI_EN             (OMNI_EN),
           .USE_ICS55_HARD_SRAM (USE_ICS55_HARD_SRAM),
@@ -35419,7 +36342,7 @@ module mosaic_core #(
           .mode_key_i               (cvm_mode_key_c),
           .vmid_i                   (csr_hgatp[57:44]),
           .hw_caps_i                (OMNI_EN ? 32'h03FF_FFFF : 32'h000F_FFFF),
-          .flush_i                  (cvm_redir_valid_c || rob_flush_pulse),
+          .flush_i                  (cvm_redir_valid_c || rob_flush_pulse || cvm_cold_jal_flush_q),
           .out_ready_i              (cvm_fe_out_ready_c),
           .omni_cfg_i               (cvm_active_omni_cfg_q),
           .vreg_base_pa_i           (cvm_vreg_base_pa_eff_c),
@@ -35471,7 +36394,7 @@ module mosaic_core #(
           .fetch_bytes_i            (cvm_win_bytes_w),
           .fetch_valid_bytes_i      (cvm_win_valid_bytes_w),
           .fetch_asid_i             (csr_v_xl ? csr_vsatp[59:44] : csr_satp[59:44]),
-          .fetch_phys_page_i        (uoc_stream_en_q ? uoc_stream_ppn_q : cvm_win_phys_page_w),
+          .fetch_phys_page_i        (uoc_stream_en_q ? s1_sitlb_ppn_c : cvm_win_phys_page_w),
           .fetch_code_gen_i         (16'd0),
           .fetch_exec_perm_ok_i     (uoc_stream_en_q ? 1'b1 : cvm_win_exec_perm_ok_w),
           .fetch_bundle_flush_i     (1'b0),
@@ -35486,7 +36409,7 @@ module mosaic_core #(
           .cstack_cmd_end_pc_i      (64'd0),
           .cstack_br_fence_en_i     (cvm_active_omni_cfg_q[9]),
           .cstack_br_pend_i         (cvm_cold_br_pend_q || cvm_cold_br_set_c),
-          .wcf_br_pend_i            (cvm_cold_br_pend_q),
+          .wcf_br_pend_i            (cvm_wcf_br_pend_c),
           .uoc_en_i                 (!csr_scfg_chimera[11]),
           .uoc_lk_valid_i           (cvm_uoc_lk_valid_c),
           .uoc_lk_pc_i              (cvm_uoc_lk_pc_c),
@@ -35911,6 +36834,15 @@ module mosaic_core #(
       logic [CORE_DECODE_W*3-1:0]             cvm_inj_len_pad_c;
       logic [CORE_DECODE_W*32-1:0]            cvm_inj_bits_pad_c;
 
+      logic                 cvm_src_has_br_c, cvm_src_pred_t_c, cvm_src_is_call_c, cvm_src_is_ret_c;
+      logic [CORE_XLEN-1:0] cvm_src_pred_pc_c;
+      assign cvm_src_has_br_c  = (s2_hit_good_c && s2_has_br_c) ||
+                                 (!uoc_stream_en_q && !s2_hit_good_c && !cvm_active_omni_cfg_q[9] && (cvm_cold_has_jal_c || cvm_cold_ret_pred_ok_c));
+      assign cvm_src_pred_t_c  = s2_hit_good_c ? s2_br_pred_taken_c : (cvm_cold_has_jal_c || cvm_cold_ret_pred_ok_c);
+      assign cvm_src_pred_pc_c = s2_hit_good_c ? s2_true_next_pc_c : cvm_cold_zero_drain_pc_c;
+      assign cvm_src_is_call_c = s2_hit_good_c ? (s2_is_call_c || s2_is_ind_call_c) : cvm_cold_is_call_c;
+      assign cvm_src_is_ret_c  = s2_hit_good_c ? s2_is_ret_c : cvm_cold_is_ret_c;
+
       if (CVM_WIDE_ADAPT) begin : g_cvm_wide_adapt
         localparam int unsigned CVM_PAD_LANES = CORE_DECODE_W - CVM_EMIT_W;
         logic [1:0]                          cvm_fq_cnt_q;
@@ -35922,7 +36854,10 @@ module mosaic_core #(
         logic [CVM_EMIT_W*32-1:0]            cvm_fq_bits_q    [0:1];
         logic                                cvm_fq_has_br_q  [0:1];
         logic                                cvm_fq_pred_t_q  [0:1];
+        logic                                cvm_fq_is_call_q [0:1];
+        logic                                cvm_fq_is_ret_q  [0:1];
         logic [CORE_XLEN-1:0]                cvm_fq_pred_pc_q [0:1];
+        logic [CORE_XLEN-1:0]                cvm_fq_bpu_pc_q  [0:1];
         logic [18:0]                         cvm_fq_pf_meta_q [0:1];
 
         logic cvm_fq_flush_c, cvm_fq_bypass_c, cvm_fq_in_fire_c, cvm_fq_enq_c, cvm_fq_pop_c;
@@ -35943,9 +36878,12 @@ module mosaic_core #(
             cvm_fq_ctl_q[cvm_fq_tail_q]     <= cvm_br_inj_ctl_w;
             cvm_fq_len_q[cvm_fq_tail_q]     <= cvm_br_inj_len_w;
             cvm_fq_bits_q[cvm_fq_tail_q]    <= cvm_br_inj_bits_aug_c;
-            cvm_fq_has_br_q[cvm_fq_tail_q]  <= s2_hit_good_c && s2_has_br_c;
-            cvm_fq_pred_t_q[cvm_fq_tail_q]  <= s2_br_pred_taken_c;
-            cvm_fq_pred_pc_q[cvm_fq_tail_q] <= cvm_uoc_branch_tgt_pc_w;
+            cvm_fq_has_br_q[cvm_fq_tail_q]  <= cvm_src_has_br_c;
+            cvm_fq_pred_t_q[cvm_fq_tail_q]  <= cvm_src_pred_t_c;
+            cvm_fq_is_call_q[cvm_fq_tail_q] <= cvm_src_is_call_c;
+            cvm_fq_is_ret_q[cvm_fq_tail_q]  <= cvm_src_is_ret_c;
+            cvm_fq_pred_pc_q[cvm_fq_tail_q] <= cvm_src_pred_pc_c;
+            cvm_fq_bpu_pc_q[cvm_fq_tail_q]  <= cvm_enq_bpu_pc_c;
             cvm_fq_pf_meta_q[cvm_fq_tail_q] <= {cvm_enq_bht_idx_c, cvm_enq_post_us_c, cvm_enq_post_sp_c};
           end
         end
@@ -35968,9 +36906,12 @@ module mosaic_core #(
         assign cvm_adapt_ctl_c     = cvm_fq_nonempty_c ? cvm_fq_ctl_q[cvm_fq_head_q]     : cvm_br_inj_ctl_w;
         assign cvm_adapt_len_c     = cvm_fq_nonempty_c ? cvm_fq_len_q[cvm_fq_head_q]     : cvm_br_inj_len_w;
         assign cvm_adapt_bits_c    = cvm_fq_nonempty_c ? cvm_fq_bits_q[cvm_fq_head_q]    : cvm_br_inj_bits_aug_c;
-        assign cvm_adapt_has_br_c  = cvm_fq_nonempty_c ? cvm_fq_has_br_q[cvm_fq_head_q]  : (s2_hit_good_c && s2_has_br_c);
-        assign cvm_adapt_pred_t_c  = cvm_fq_nonempty_c ? cvm_fq_pred_t_q[cvm_fq_head_q]  : s2_br_pred_taken_c;
-        assign cvm_adapt_pred_pc_c = cvm_fq_nonempty_c ? cvm_fq_pred_pc_q[cvm_fq_head_q] : cvm_uoc_branch_tgt_pc_w;
+        assign cvm_adapt_has_br_c  = cvm_fq_nonempty_c ? cvm_fq_has_br_q[cvm_fq_head_q]  : cvm_src_has_br_c;
+        assign cvm_adapt_pred_t_c  = cvm_fq_nonempty_c ? cvm_fq_pred_t_q[cvm_fq_head_q]  : cvm_src_pred_t_c;
+        assign cvm_adapt_is_call_c = cvm_fq_nonempty_c ? cvm_fq_is_call_q[cvm_fq_head_q] : cvm_src_is_call_c;
+        assign cvm_adapt_is_ret_c  = cvm_fq_nonempty_c ? cvm_fq_is_ret_q[cvm_fq_head_q]  : cvm_src_is_ret_c;
+        assign cvm_adapt_pred_pc_c = cvm_fq_nonempty_c ? cvm_fq_pred_pc_q[cvm_fq_head_q] : cvm_src_pred_pc_c;
+        assign cvm_adapt_bpu_pc_c  = cvm_fq_nonempty_c ? cvm_fq_bpu_pc_q[cvm_fq_head_q]  : cvm_enq_bpu_pc_c;
         assign cvm_adapt_pf_meta_c = cvm_fq_nonempty_c ? cvm_fq_pf_meta_q[cvm_fq_head_q] : {cvm_enq_bht_idx_c, cvm_enq_post_us_c, cvm_enq_post_sp_c};
 
         assign cvm_inj_pc_pad_c    = {{(CVM_PAD_LANES*CORE_XLEN){1'b0}},     cvm_adapt_pc_c};
@@ -35991,9 +36932,12 @@ module mosaic_core #(
         assign cvm_adapt_ctl_c         = cvm_br_inj_ctl_w;
         assign cvm_adapt_len_c         = cvm_br_inj_len_w;
         assign cvm_adapt_bits_c        = cvm_br_inj_bits_aug_c;
-        assign cvm_adapt_has_br_c      = s2_hit_good_c && s2_has_br_c;
-        assign cvm_adapt_pred_t_c      = s2_br_pred_taken_c;
-        assign cvm_adapt_pred_pc_c     = cvm_uoc_branch_tgt_pc_w;
+        assign cvm_adapt_has_br_c      = cvm_src_has_br_c;
+        assign cvm_adapt_pred_t_c      = cvm_src_pred_t_c;
+        assign cvm_adapt_is_call_c     = cvm_src_is_call_c;
+        assign cvm_adapt_is_ret_c      = cvm_src_is_ret_c;
+        assign cvm_adapt_pred_pc_c     = cvm_src_pred_pc_c;
+        assign cvm_adapt_bpu_pc_c      = cvm_enq_bpu_pc_c;
         assign cvm_adapt_pf_meta_c     = {cvm_enq_bht_idx_c, cvm_enq_post_us_c, cvm_enq_post_sp_c};
         assign cvm_inj_pc_pad_c        = cvm_adapt_pc_c[0 +: CORE_DECODE_W*CORE_XLEN];
         assign cvm_inj_ctl_pad_c       = cvm_adapt_ctl_c[0 +: CORE_DECODE_W*CORE_CTL_BITS];
@@ -36043,6 +36987,23 @@ module mosaic_core #(
       assign chimera_pack_hash_o       = 32'd0;
       assign cvm_inj_pred_taken_w      = {CORE_DECODE_W{1'b0}};
       assign cvm_inj_pred_target_w     = {(CORE_DECODE_W*CORE_XLEN){1'b0}};
+      assign cvm_enter_pulse_w         = 1'b0;
+      assign cvm_pred_q_valid_w        = 1'b0;
+      assign cvm_pred_q_pc_w           = {CORE_XLEN{1'b0}};
+      assign cvm_pred_q_s2_valid_w     = 1'b0;
+      assign cvm_pred_q_s2_pc_w        = {CORE_XLEN{1'b0}};
+      assign cvm_spec_br_valid_w       = 1'b0;
+      assign cvm_spec_br_taken_w       = 1'b0;
+      assign cvm_sras_push_w           = 1'b0;
+      assign cvm_sras_pop_w            = 1'b0;
+      assign cvm_sras_link_w           = {CORE_XLEN{1'b0}};
+      assign cvm_inj_is_call_w         = {CORE_DECODE_W{1'b0}};
+      assign cvm_inj_is_ret_w          = {CORE_DECODE_W{1'b0}};
+      assign cvm_inj_bpu_pc21_w        = 2'd0;
+      assign cvm_bot_is_cvm_w          = {CORE_BOT_N{1'b0}};
+      for (genvar cbi = 0; cbi < CORE_BOT_N; cbi++) begin : g_no_cvm_bot_bpu_pc_out
+        assign cvm_bot_bpu_pc_w[cbi] = {CORE_XLEN{1'b0}};
+      end
       assign eff_chimera_inj_en_c      = chimera_inj_en_i;
       assign eff_chimera_inj_valid_c   = chimera_inj_valid_i;
       assign eff_chimera_inj_count_c   = chimera_inj_count_i;

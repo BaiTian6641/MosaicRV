@@ -4169,7 +4169,7 @@ def serialize_pack_v2_hw_cpp_header(
             else:
                 pc_rel_start = bool(tdef.get("pc_rel_start", False) or op0.get("pc_rel_start", False))
                 pc_rel_end = bool(tdef.get("pc_rel_end", False) or op0.get("pc_rel_end", False))
-                br_f1 = bool(op0.get("flag1", False))
+                br_f1 = bool(op0.get("flag1", False)) or (rop == "BR_RET")
                 if rop == "BR_JAL":
                     br_op = 4
                     br_push = push_en

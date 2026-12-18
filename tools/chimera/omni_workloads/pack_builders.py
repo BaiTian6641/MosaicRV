@@ -751,6 +751,7 @@ def build_thumb2_pack() -> Dict[str, Any]:
         "T_T2_LDRB_R_M":   _tpl(106,    "t2_mem16", "MEM_LBU", uop_class="UOP_LOAD",  width="8b",  push_arity=1, op0_extra={"imm32": f"0x{_v26_desc(0, 5, 7, 0):08X}"}, gmin=2, gmax=2),
         "T_T2_LDRSH_R_EA": _t2_alu(107, "t2_mem16", "ALU_ADDW", _v26_desc(5, 1, 2, 0), use_imm=False, wr_aux6=False),
         "T_T2_LDRSH_R_M":  _tpl(108,    "t2_mem16", "MEM_LH",  uop_class="UOP_LOAD",  width="16b", push_arity=1, op0_extra={"imm32": f"0x{_v26_desc(0, 5, 7, 0):08X}"}, gmin=2, gmax=2),
+        "T_T2_BX_LR":      _tpl(109,    "t2_br16",  "BR_RET",  uop_class="UOP_BRANCH", push_arity=0, op0_extra={"imm32": f"0x{_v26_desc(7, 1, 7, 0):08X}"}, gmin=2, gmax=2),
     }
 
     pvm: List[Dict[str, Any]] = [
@@ -805,13 +806,17 @@ def build_thumb2_pack() -> Dict[str, Any]:
         {"op": "SET_FIELD", "dst": 0, "src": 2, "cond_mode": 4, "imm32": 0x0101},
         {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 2}, {"op": "ACCEPT", "cond_mode": 1, "src": 0},
 
-        # 0x47: BX rm4 (hw0[7]==0) vs BLX rm4 (hw0[7]==1)
+        # 0x47: BX rm4 (hw0[7]==0) vs BLX rm4 (hw0[7]==1); BX LR (rm4==14) emits BR_RET hint
         {"label": "p_t2_bx", "op": "PEEK_LE", "dst": 1, "offset": 0, "nbytes": 2, "cond_mode": 5},
         {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 6, "lo": 3, "shift": 8},
         {"op": "SET_FIELD", "dst": 0, "src": 2, "cond_mode": 4, "imm32": 0x0100},
         {"op": "TEST_MASK", "src": 1, "cond_mode": 0, "imm32": 0x0080},
         {"op": "BRANCH_FWD", "cond_mode": 1, "target": "_t2_blx"},
+        {"op": "TEST_MASK", "src": 2, "cond_mode": 3, "imm32": 0x0E00},
+        {"op": "BRANCH_FWD", "cond_mode": 1, "target": "_t2_bx_lr"},
         {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 2}, {"op": "ACCEPT", "template": "T_T2_BX16"},
+        {"label": "_t2_bx_lr", "op": "SET_FIELD", "dst": 3, "cond_mode": 1, "imm32": 0x100 + 109},
+        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 2}, {"op": "ACCEPT", "template": "T_T2_NOP"},
         {"label": "_t2_blx", "op": "SET_LEN", "cond_mode": 0, "aux_imm8": 2}, {"op": "ACCEPT", "template": "T_T2_BLX16"},
 
         # 0x48..0x4F (LDR lit), 0x90..0x9F (STR/LDR SP), 0xA0..0xAF (ADR / ADD rd, SP, #imm8*4)

@@ -2595,6 +2595,17 @@
       "target": "_t2_blx"
     },
     {
+      "op": "TEST_MASK",
+      "src": 2,
+      "cond_mode": 3,
+      "imm32": 3584
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_t2_bx_lr"
+    },
+    {
       "op": "SET_LEN",
       "cond_mode": 0,
       "aux_imm8": 2
@@ -2602,6 +2613,22 @@
     {
       "op": "ACCEPT",
       "template": "T_T2_BX16"
+    },
+    {
+      "label": "_t2_bx_lr",
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 365
+    },
+    {
+      "op": "SET_LEN",
+      "cond_mode": 0,
+      "aux_imm8": 2
+    },
+    {
+      "op": "ACCEPT",
+      "template": "T_T2_NOP"
     },
     {
       "label": "_t2_blx",
@@ -6243,12 +6270,29 @@
           "imm32": "0x800001E8"
         }
       ]
+    },
+    "T_T2_BX_LR": {
+      "id": 109,
+      "category": "t2_br16",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 2,
+      "guest_len_max": 2,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_BRANCH",
+          "rva23_op": "BR_RET",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0x800001CF"
+        }
+      ]
     }
-  },
-  "signature": {
-    "algorithm": "sha256+crc32",
-    "pack_hash": "0x99215d9f",
-    "crc32": "0xdeba3862",
-    "sha256": "9f5d2199285327c0d566ca945c4bcd47bda3b0346acd671a8663a44f8062f41b"
   }
 }

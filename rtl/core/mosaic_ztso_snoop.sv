@@ -40,7 +40,7 @@ module mosaic_ztso_snoop #(
     // Current ROB head index for circular modular age comparison
     input  logic [ROB_W-1:0]    rob_head_i,
 
-    // Speculatively executed load registration
+    // Speculatively executed load registration (Port 0 + Port 1 dual-issue)
     input  logic                ld_exec_valid_i,
     input  logic [LQ_IDX_W-1:0] ld_exec_lq_idx_i,
     input  logic [ROB_W-1:0]    ld_exec_rob_i,
@@ -48,9 +48,17 @@ module mosaic_ztso_snoop #(
     input  logic [PA_W-1:0]     ld_exec_pa_i,
     /* verilator lint_on UNUSEDSIGNAL */
 
-    // In-order load retirement (clears tracked slot; immune to same-cycle snoop)
+    input  logic                ld_exec2_valid_i   = 1'b0,
+    input  logic [LQ_IDX_W-1:0] ld_exec2_lq_idx_i  = '0,
+    input  logic [ROB_W-1:0]    ld_exec2_rob_i     = '0,
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  logic [PA_W-1:0]     ld_exec2_pa_i      = '0,
+    /* verilator lint_on UNUSEDSIGNAL */
+
+    // In-order load retirement (clears tracked slot; immune to same-cycle snoop/evict)
     input  logic                ld_retire_valid_i,
     input  logic [LQ_IDX_W-1:0] ld_retire_lq_idx_i,
+    input  logic [LQ_DEPTH-1:0] ld_retire_mask_i   = '0,
 
     // Pipeline flush / selective recovery (ld_flush_all_i=1 clears all;
     // ld_flush_all_i=0 clears entries with age >= dist(ld_flush_rob_i))
@@ -58,11 +66,15 @@ module mosaic_ztso_snoop #(
     input  logic                ld_flush_all_i,
     input  logic [ROB_W-1:0]    ld_flush_rob_i,
 
-    // Cross-hart coherence snoop invalidation / local eviction
+    // Cross-hart coherence snoop invalidation (Port 0) + local L1D/L0 eviction (Port 1)
     input  logic                snoop_inv_valid_i,
     input  logic                snoop_inv_all_i,
     /* verilator lint_off UNUSEDSIGNAL */
     input  logic [PA_W-1:0]     snoop_inv_pa_i,
+    /* verilator lint_on UNUSEDSIGNAL */
+    input  logic                evict_inv_valid_i  = 1'b0,
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  logic [PA_W-1:0]     evict_inv_pa_i     = '0,
     /* verilator lint_on UNUSEDSIGNAL */
 
     // Registered oldest-violator replay output (strictly 0 when ztso_en_i == 0)
@@ -106,57 +118,80 @@ module mosaic_ztso_snoop #(
   logic [LQ_IDX_W-1:0]      replay_lq_idx_q;
 
   // Precomputed tags and modular ROB age distances
-  logic [ZTSO_CL_TAG_W-1:0] exec_tag_c;
-  logic [ZTSO_CL_TAG_W-1:0] snoop_tag_c;
+  logic [ZTSO_CL_TAG_W-1:0] exec_tag_c, exec2_tag_c;
+  logic [ZTSO_CL_TAG_W-1:0] snoop_tag_c, evict_tag_c;
   logic [ROB_W-1:0]         flush_dist_c;
-  logic [ROB_W-1:0]         exec_dist_c;
+  logic [ROB_W-1:0]         exec_dist_c, exec2_dist_c;
 
   assign exec_tag_c   = ld_exec_pa_i[PA_W-1:CL_OFF_W];
+  assign exec2_tag_c  = ld_exec2_pa_i[PA_W-1:CL_OFF_W];
   assign snoop_tag_c  = snoop_inv_pa_i[PA_W-1:CL_OFF_W];
+  assign evict_tag_c  = evict_inv_pa_i[PA_W-1:CL_OFF_W];
   assign flush_dist_c = ld_flush_rob_i - rob_head_i;
   assign exec_dist_c  = ld_exec_rob_i  - rob_head_i;
+  assign exec2_dist_c = ld_exec2_rob_i - rob_head_i;
 
   // Effective speculative load table for this cycle (incorporating same-cycle
-  // flush, retire, and speculative load execute before snoop matching).
+  // flush, multi-way retire, and dual-port speculative load execute before matching).
   logic [LQ_DEPTH-1:0]      eff_valid_c;
   logic [ROB_W-1:0]         eff_rob_c    [0:LQ_DEPTH-1];
   logic [ROB_W-1:0]         eff_age_c    [0:LQ_DEPTH-1];
   logic [ZTSO_CL_TAG_W-1:0] eff_tag_c    [0:LQ_DEPTH-1];
-  logic [LQ_DEPTH-1:0] snoop_hit_c;
+  logic [LQ_DEPTH-1:0]      snoop_match_c;
+  logic [LQ_DEPTH-1:0]      evict_match_c;
+  logic [LQ_DEPTH-1:0]      snoop_hit_c;
 
   always_comb begin : comb_eff_and_snoop
     for (int unsigned i = 0; i < LQ_DEPTH; i++) begin
       logic [ROB_W-1:0] slot_dist_v;
       logic             slot_flushed_v;
-      logic             exec_flushed_v;
-      slot_dist_v    = rob_q[i] - rob_head_i;
-      slot_flushed_v = ld_flush_valid_i && !ld_flush_all_i && (slot_dist_v >= flush_dist_c);
-      exec_flushed_v = ld_flush_valid_i && !ld_flush_all_i && (exec_dist_c >= flush_dist_c);
+      logic             exec_flushed_v, exec2_flushed_v;
+      logic             ret_hit_v;
+      slot_dist_v     = rob_q[i] - rob_head_i;
+      slot_flushed_v  = ld_flush_valid_i && !ld_flush_all_i && (slot_dist_v  >= flush_dist_c);
+      exec_flushed_v  = ld_flush_valid_i && !ld_flush_all_i && (exec_dist_c  >= flush_dist_c);
+      exec2_flushed_v = ld_flush_valid_i && !ld_flush_all_i && (exec2_dist_c >= flush_dist_c);
+      ret_hit_v       = (ld_retire_valid_i && (ld_retire_lq_idx_i == LQ_IDX_W'(i))) || ld_retire_mask_i[i];
 
       if (!ztso_en_i || (ld_flush_valid_i && ld_flush_all_i)) begin
         eff_valid_c[i] = 1'b0;
         eff_rob_c[i]   = rob_q[i];
         eff_tag_c[i]   = cl_tag_q[i];
-      end else if (ld_retire_valid_i && (ld_retire_lq_idx_i == LQ_IDX_W'(i))) begin
+      end else if (ret_hit_v) begin
         // A load retiring on this cycle leaves the speculative set and is immune.
         eff_valid_c[i] = 1'b0;
         eff_rob_c[i]   = rob_q[i];
         eff_tag_c[i]   = cl_tag_q[i];
       end else if (ld_exec_valid_i && (ld_exec_lq_idx_i == LQ_IDX_W'(i))) begin
-        // Same-cycle speculative execution is checked against same-cycle snoops
+        // Same-cycle speculative execution is checked against same-cycle snoops/evictions
         // to close any 1-cycle exec-vs-invalidation race window.
         eff_valid_c[i] = !exec_flushed_v;
         eff_rob_c[i]   = ld_exec_rob_i;
         eff_tag_c[i]   = exec_tag_c;
+      end else if (ld_exec2_valid_i && (ld_exec2_lq_idx_i == LQ_IDX_W'(i))) begin
+        eff_valid_c[i] = !exec2_flushed_v;
+        eff_rob_c[i]   = ld_exec2_rob_i;
+        eff_tag_c[i]   = exec2_tag_c;
       end else begin
         eff_valid_c[i] = valid_q[i] && !slot_flushed_v;
         eff_rob_c[i]   = rob_q[i];
         eff_tag_c[i]   = cl_tag_q[i];
       end
 
-      eff_age_c[i]   = eff_rob_c[i] - rob_head_i;
-      snoop_hit_c[i] = ztso_en_i && snoop_inv_valid_i && eff_valid_c[i] &&
-                       (snoop_inv_all_i || (eff_tag_c[i] == snoop_tag_c));
+      eff_age_c[i] = eff_rob_c[i] - rob_head_i;
+`ifdef MOSAIC_ZTSO_MUTANT_SKIP_SNOOP_REPLAY
+      snoop_match_c[i] = 1'b0;
+`else
+      snoop_match_c[i] = ztso_en_i && snoop_inv_valid_i && eff_valid_c[i] &&
+                         (snoop_inv_all_i || (eff_tag_c[i] == snoop_tag_c));
+`endif
+`ifdef MOSAIC_ZTSO_MUTANT_SKIP_EVICT_REPLAY
+      evict_match_c[i] = 1'b0;
+`else
+      evict_match_c[i] = ztso_en_i && evict_inv_valid_i && eff_valid_c[i] &&
+                         (eff_tag_c[i] == evict_tag_c);
+`endif
+      snoop_hit_c[i] = snoop_match_c[i] || evict_match_c[i];
     end
   end
 
@@ -229,11 +264,7 @@ module mosaic_ztso_snoop #(
     oldest_age_c  = cur_age[0];
   end
 
-`ifdef MOSAIC_ZTSO_MUTANT_SKIP_SNOOP_REPLAY
-  assign hit_any_c = 1'b0;
-`else
   assign hit_any_c = hit_any_raw_c;
-`endif
 
   // Synchronously reset control & valid state
   always_ff @(posedge clk_i) begin : ff_ctrl
@@ -263,6 +294,10 @@ module mosaic_ztso_snoop #(
       if (ld_exec_valid_i) begin
         rob_q[ld_exec_lq_idx_i]    <= ld_exec_rob_i;
         cl_tag_q[ld_exec_lq_idx_i] <= exec_tag_c;
+      end
+      if (ld_exec2_valid_i && !(ld_exec_valid_i && (ld_exec2_lq_idx_i == ld_exec_lq_idx_i))) begin
+        rob_q[ld_exec2_lq_idx_i]    <= ld_exec2_rob_i;
+        cl_tag_q[ld_exec2_lq_idx_i] <= exec2_tag_c;
       end
       if (hit_any_c) begin
         replay_rob_q    <= oldest_rob_c;

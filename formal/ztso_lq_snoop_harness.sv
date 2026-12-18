@@ -1,15 +1,19 @@
 // ============================================================================
 // ztso_lq_snoop_harness -- SymbiYosys formal verification harness for
-// rtl/core/mosaic_ztso_snoop.sv (Wave 13B-1a).
+// rtl/core/mosaic_ztso_snoop.sv (Wave 13B-1a + Wave 27 Phase 1B).
 //
 // Proves both BMC and unbounded k-induction (`mode prove`) for:
 //   P1: RVWMO zero-overhead silence (ztso_en_i == 0 => 0 replay, 0 tracked)
-//   P2: Soundness (no false-positive replay; reported slot/ROB/tag matched)
-//   P3: Completeness / Liveness (every unretired unflushed matching load
-//       triggers replay — KILLS MOSAIC_ZTSO_MUTANT_SKIP_SNOOP_REPLAY)
-//   P4: Oldest-violator optimality (circular ROB age + LQ index tie-break)
-//   P5: Retired load immunity (same-cycle retiring load never replays)
-//   P6: Full & partial flush immunity (flushed loads cleared & never replay)
+//   P2: Soundness (no false-positive replay; reported slot/ROB/tag matched
+//       either external snoop or local L1D/L0 eviction port)
+//   P3: Completeness / Liveness (every unretired unflushed matching load on
+//       Port 0 OR Port 1 triggers replay on BOTH snoop AND evict invalidations:
+//       KILLS MOSAIC_ZTSO_MUTANT_SKIP_SNOOP_REPLAY and
+//       MOSAIC_ZTSO_MUTANT_SKIP_EVICT_REPLAY)
+//   P4: Oldest-violator optimality across both snoop and evict ports
+//       (circular ROB age + LQ index tie-break)
+//   P5: Multi-way retired load immunity (ld_retire_valid_i + 4-way ld_retire_mask_i)
+//   P6: Full & partial flush immunity for dual-port loads
 //   P7: Post-replay self-cleanup (violator + younger cleared; strictly older spared)
 //   P8: Cache-line granule exactness (ignores low CL_OFF_W offset bits)
 // ============================================================================
@@ -31,14 +35,21 @@ module ztso_lq_snoop_harness #(
     input  wire [LQ_IDX_W-1:0] ld_exec_lq_idx_i,
     input  wire [ROB_W-1:0]    ld_exec_rob_i,
     input  wire [PA_W-1:0]     ld_exec_pa_i,
+    input  wire                ld_exec2_valid_i,
+    input  wire [LQ_IDX_W-1:0] ld_exec2_lq_idx_i,
+    input  wire [ROB_W-1:0]    ld_exec2_rob_i,
+    input  wire [PA_W-1:0]     ld_exec2_pa_i,
     input  wire                ld_retire_valid_i,
     input  wire [LQ_IDX_W-1:0] ld_retire_lq_idx_i,
+    input  wire [LQ_DEPTH-1:0] ld_retire_mask_i,
     input  wire                ld_flush_valid_i,
     input  wire                ld_flush_all_i,
     input  wire [ROB_W-1:0]    ld_flush_rob_i,
     input  wire                snoop_inv_valid_i,
     input  wire                snoop_inv_all_i,
-    input  wire [PA_W-1:0]     snoop_inv_pa_i
+    input  wire [PA_W-1:0]     snoop_inv_pa_i,
+    input  wire                evict_inv_valid_i,
+    input  wire [PA_W-1:0]     evict_inv_pa_i
 );
 
   wire                ztso_replay_valid_o;
@@ -67,14 +78,21 @@ module ztso_lq_snoop_harness #(
       .ld_exec_lq_idx_i     (ld_exec_lq_idx_i),
       .ld_exec_rob_i        (ld_exec_rob_i),
       .ld_exec_pa_i         (ld_exec_pa_i),
+      .ld_exec2_valid_i     (ld_exec2_valid_i),
+      .ld_exec2_lq_idx_i    (ld_exec2_lq_idx_i),
+      .ld_exec2_rob_i       (ld_exec2_rob_i),
+      .ld_exec2_pa_i        (ld_exec2_pa_i),
       .ld_retire_valid_i    (ld_retire_valid_i),
       .ld_retire_lq_idx_i   (ld_retire_lq_idx_i),
+      .ld_retire_mask_i     (ld_retire_mask_i),
       .ld_flush_valid_i     (ld_flush_valid_i),
       .ld_flush_all_i       (ld_flush_all_i),
       .ld_flush_rob_i       (ld_flush_rob_i),
       .snoop_inv_valid_i    (snoop_inv_valid_i),
       .snoop_inv_all_i      (snoop_inv_all_i),
       .snoop_inv_pa_i       (snoop_inv_pa_i),
+      .evict_inv_valid_i    (evict_inv_valid_i),
+      .evict_inv_pa_i       (evict_inv_pa_i),
       .ztso_replay_valid_o  (ztso_replay_valid_o),
       .ztso_replay_rob_o    (ztso_replay_rob_o),
       .ztso_replay_lq_idx_o (ztso_replay_lq_idx_o),
@@ -104,8 +122,11 @@ module ztso_lq_snoop_harness #(
   reg                prev_snoop_v_q   = 1'b0;
   reg                prev_snoop_all_q = 1'b0;
   reg [CL_TAG_W-1:0] prev_snoop_tag_q = {CL_TAG_W{1'b0}};
+  reg                prev_evict_v_q   = 1'b0;
+  reg [CL_TAG_W-1:0] prev_evict_tag_q = {CL_TAG_W{1'b0}};
   reg                prev_ret_v_q     = 1'b0;
   reg [LQ_IDX_W-1:0] prev_ret_idx_q   = {LQ_IDX_W{1'b0}};
+  reg [LQ_DEPTH-1:0] prev_ret_mask_q  = {LQ_DEPTH{1'b0}};
   reg                prev_flush_v_q   = 1'b0;
   reg                prev_flush_all_q = 1'b0;
   reg [ROB_W-1:0]    prev_flush_dist_q = {ROB_W{1'b0}};
@@ -119,12 +140,15 @@ module ztso_lq_snoop_harness #(
   reg [ROB_W-1:0]    prev_min_rob_q   = {ROB_W{1'b0}};
   reg [LQ_IDX_W-1:0] prev_min_idx_q   = {LQ_IDX_W{1'b0}};
   reg [LQ_DEPTH-1:0] prev_flushed_q   = {LQ_DEPTH{1'b0}};
+  reg                prev_dual_exec_q = 1'b0;
 
   // Combinational golden specification for the current cycle
   reg [LQ_DEPTH-1:0] ref_eff_v_c;
   reg [ROB_W-1:0]    ref_eff_rob_c [0:LQ_DEPTH-1];
   reg [ROB_W-1:0]    ref_eff_age_c [0:LQ_DEPTH-1];
   reg [CL_TAG_W-1:0] ref_eff_tag_c [0:LQ_DEPTH-1];
+  reg [LQ_DEPTH-1:0] ref_snoop_hit_c;
+  reg [LQ_DEPTH-1:0] ref_evict_hit_c;
   reg [LQ_DEPTH-1:0] ref_hit_c;
   reg [LQ_DEPTH-1:0] ref_flushed_c;
   reg                ref_any_hit_c;
@@ -134,8 +158,11 @@ module ztso_lq_snoop_harness #(
 
   wire [ROB_W-1:0]    flush_dist_w = ld_flush_rob_i - rob_head_i;
   wire [ROB_W-1:0]    exec_dist_w  = ld_exec_rob_i  - rob_head_i;
+  wire [ROB_W-1:0]    exec2_dist_w = ld_exec2_rob_i - rob_head_i;
   wire [CL_TAG_W-1:0] exec_tag_w   = ld_exec_pa_i[PA_W-1:CL_OFF_W];
+  wire [CL_TAG_W-1:0] exec2_tag_w  = ld_exec2_pa_i[PA_W-1:CL_OFF_W];
   wire [CL_TAG_W-1:0] snoop_tag_w  = snoop_inv_pa_i[PA_W-1:CL_OFF_W];
+  wire [CL_TAG_W-1:0] evict_tag_w  = evict_inv_pa_i[PA_W-1:CL_OFF_W];
 
   integer i;
   always @* begin
@@ -152,7 +179,8 @@ module ztso_lq_snoop_harness #(
       if (!ztso_en_i || (ld_flush_valid_i && ld_flush_all_i)) begin
         ref_eff_v_c[i]   = 1'b0;
         ref_flushed_c[i] = ld_flush_valid_i && ld_flush_all_i;
-      end else if (ld_retire_valid_i && (ld_retire_lq_idx_i == i[LQ_IDX_W-1:0])) begin
+      end else if ((ld_retire_valid_i && (ld_retire_lq_idx_i == i[LQ_IDX_W-1:0])) ||
+                   ld_retire_mask_i[i]) begin
         ref_eff_v_c[i] = 1'b0;
       end else if (ld_exec_valid_i && (ld_exec_lq_idx_i == i[LQ_IDX_W-1:0])) begin
         if (ld_flush_valid_i && !ld_flush_all_i && (exec_dist_w >= flush_dist_w)) begin
@@ -162,6 +190,15 @@ module ztso_lq_snoop_harness #(
           ref_eff_v_c[i]   = 1'b1;
           ref_eff_rob_c[i] = ld_exec_rob_i;
           ref_eff_tag_c[i] = exec_tag_w;
+        end
+      end else if (ld_exec2_valid_i && (ld_exec2_lq_idx_i == i[LQ_IDX_W-1:0])) begin
+        if (ld_flush_valid_i && !ld_flush_all_i && (exec2_dist_w >= flush_dist_w)) begin
+          ref_eff_v_c[i]   = 1'b0;
+          ref_flushed_c[i] = 1'b1;
+        end else begin
+          ref_eff_v_c[i]   = 1'b1;
+          ref_eff_rob_c[i] = ld_exec2_rob_i;
+          ref_eff_tag_c[i] = exec2_tag_w;
         end
       end else begin
         if (ref_valid_q[i] && ld_flush_valid_i && !ld_flush_all_i &&
@@ -175,9 +212,12 @@ module ztso_lq_snoop_harness #(
         end
       end
 
-      ref_eff_age_c[i] = ref_eff_rob_c[i] - rob_head_i;
-      ref_hit_c[i]     = ztso_en_i && snoop_inv_valid_i && ref_eff_v_c[i] &&
-                         (snoop_inv_all_i || (ref_eff_tag_c[i] == snoop_tag_w));
+      ref_eff_age_c[i]   = ref_eff_rob_c[i] - rob_head_i;
+      ref_snoop_hit_c[i] = ztso_en_i && snoop_inv_valid_i && ref_eff_v_c[i] &&
+                           (snoop_inv_all_i || (ref_eff_tag_c[i] == snoop_tag_w));
+      ref_evict_hit_c[i] = ztso_en_i && evict_inv_valid_i && ref_eff_v_c[i] &&
+                           (ref_eff_tag_c[i] == evict_tag_w);
+      ref_hit_c[i]       = ref_snoop_hit_c[i] || ref_evict_hit_c[i];
 
       if (ref_hit_c[i]) begin
         if (!ref_any_hit_c || (ref_eff_age_c[i] < ref_min_age_c)) begin
@@ -192,15 +232,18 @@ module ztso_lq_snoop_harness #(
 
   integer j;
   always @(posedge clk_i) begin
-    past_valid_q <= 1'b1;
-    prev_rst_q   <= rst_i;
+    past_valid_q     <= 1'b1;
+    prev_rst_q       <= rst_i;
     prev_ztso_en_q   <= ztso_en_i;
     prev_rob_head_q  <= rob_head_i;
     prev_snoop_v_q   <= snoop_inv_valid_i;
     prev_snoop_all_q <= snoop_inv_all_i;
     prev_snoop_tag_q <= snoop_tag_w;
+    prev_evict_v_q   <= evict_inv_valid_i;
+    prev_evict_tag_q <= evict_tag_w;
     prev_ret_v_q     <= ld_retire_valid_i;
     prev_ret_idx_q   <= ld_retire_lq_idx_i;
+    prev_ret_mask_q  <= ld_retire_mask_i;
     prev_flush_v_q   <= ld_flush_valid_i;
     prev_flush_all_q <= ld_flush_all_i;
     prev_flush_dist_q <= flush_dist_w;
@@ -211,6 +254,8 @@ module ztso_lq_snoop_harness #(
     prev_min_rob_q   <= ref_min_rob_c;
     prev_min_idx_q   <= ref_min_idx_c;
     prev_flushed_q   <= ref_flushed_c;
+    prev_dual_exec_q <= ztso_en_i && ld_exec_valid_i && ld_exec2_valid_i &&
+                        (ld_exec_lq_idx_i != ld_exec2_lq_idx_i);
     for (j = 0; j < LQ_DEPTH; j = j + 1) begin
       prev_eff_rob_q[j] <= ref_eff_rob_c[j];
       prev_eff_age_q[j] <= ref_eff_age_c[j];
@@ -231,6 +276,9 @@ module ztso_lq_snoop_harness #(
         if (ld_exec_valid_i && (ld_exec_lq_idx_i == j[LQ_IDX_W-1:0])) begin
           ref_rob_q[j] <= ld_exec_rob_i;
           ref_tag_q[j] <= exec_tag_w;
+        end else if (ld_exec2_valid_i && (ld_exec2_lq_idx_i == j[LQ_IDX_W-1:0])) begin
+          ref_rob_q[j] <= ld_exec2_rob_i;
+          ref_tag_q[j] <= exec2_tag_w;
         end
       end
     end
@@ -273,35 +321,34 @@ module ztso_lq_snoop_harness #(
 
       if (!prev_rst_q) begin
         // P1b: When ztso_en_i was 0 on the prior cycle, zero loads remain tracked
-        // and no replay can be pending.
         if (!prev_ztso_en_q) begin
           assert(tracked_valid_o == {LQ_DEPTH{1'b0}});
           assert(!ztso_replay_valid_o);
         end
 
-        // P2: Soundness (no false-positive replay)
+        // P2: Soundness (no false-positive replay across snoop OR evict port)
         if (ztso_replay_valid_o) begin
           assert(ztso_en_i);
           assert(prev_ztso_en_q);
-          assert(prev_snoop_v_q);
+          assert(prev_snoop_v_q || prev_evict_v_q);
           assert(!(prev_flush_v_q && prev_flush_all_q));
           assert(prev_any_hit_q);
           assert(prev_eff_v_q[ztso_replay_lq_idx_o]);
           assert(prev_eff_rob_q[ztso_replay_lq_idx_o] == ztso_replay_rob_o);
-          assert(prev_snoop_all_q || (prev_eff_tag_q[ztso_replay_lq_idx_o] == prev_snoop_tag_q));
+          assert((prev_snoop_v_q && (prev_snoop_all_q || (prev_eff_tag_q[ztso_replay_lq_idx_o] == prev_snoop_tag_q))) ||
+                 (prev_evict_v_q && (prev_eff_tag_q[ztso_replay_lq_idx_o] == prev_evict_tag_q)));
           assert(ztso_snoop_busy_o);
         end
 
-        // P3: Completeness / Liveness — every matching unretired, unflushed
-        // speculative load MUST trigger replay when ztso_en_i stays asserted!
-        // (This assertion directly KILLS MOSAIC_ZTSO_MUTANT_SKIP_SNOOP_REPLAY.)
+        // P3: Completeness / Liveness for BOTH snoop and eviction ports!
+        // KILLS both MOSAIC_ZTSO_MUTANT_SKIP_SNOOP_REPLAY and MOSAIC_ZTSO_MUTANT_SKIP_EVICT_REPLAY.
         if (ztso_en_i && prev_ztso_en_q && prev_any_hit_q) begin
           assert(ztso_replay_valid_o);
           assert(ztso_replay_rob_o == prev_min_rob_q);
           assert(ztso_replay_lq_idx_o == prev_min_idx_q);
         end
 
-        // P4: Oldest-violator optimality across all matching slots
+        // P4: Oldest-violator optimality across all matching slots (snoop + evict)
         if (ztso_replay_valid_o) begin
           for (k = 0; k < LQ_DEPTH; k = k + 1) begin
             if (prev_hit_q[k]) begin
@@ -313,11 +360,19 @@ module ztso_lq_snoop_harness #(
           end
         end
 
-        // P5: Retired load immunity
+        // P5: Multi-way retired load immunity (single-port + mask)
         if (prev_ret_v_q) begin
           assert(!tracked_valid_o[prev_ret_idx_q]);
           if (ztso_replay_valid_o) begin
             assert(ztso_replay_lq_idx_o != prev_ret_idx_q);
+          end
+        end
+        for (k = 0; k < LQ_DEPTH; k = k + 1) begin
+          if (prev_ret_mask_q[k]) begin
+            assert(!tracked_valid_o[k]);
+            if (ztso_replay_valid_o) begin
+              assert(ztso_replay_lq_idx_o != k[LQ_IDX_W-1:0]);
+            end
           end
         end
 
@@ -349,7 +404,7 @@ module ztso_lq_snoop_harness #(
           end
         end
 
-        // P8: Non-matching snoop never triggers replay
+        // P8: Non-matching snoop/evict never triggers replay
         if (!prev_any_hit_q) begin
           assert(!ztso_replay_valid_o);
         end
@@ -360,13 +415,17 @@ module ztso_lq_snoop_harness #(
 `ifdef FORMAL_COVER
     if (past_valid_q && !prev_rst_q) begin
       // C1: Normal snoop-triggered replay
-      cover(ztso_replay_valid_o);
-      // C2: Multiple simultaneous matching loads -> oldest wins, strictly older non-matching survives
-      cover(ztso_replay_valid_o && (|tracked_valid_o) &&
+      cover(ztso_replay_valid_o && prev_snoop_v_q && !prev_evict_v_q);
+      // C2: Pure local L1D eviction-triggered replay (no external snoop)
+      cover(ztso_replay_valid_o && prev_evict_v_q && !prev_snoop_v_q);
+      // C3: Simultaneous snoop + evict hit -> oldest wins, strictly older non-matching survives
+      cover(ztso_replay_valid_o && prev_snoop_v_q && prev_evict_v_q && (|tracked_valid_o) &&
             ((prev_hit_q & (prev_hit_q - {{(LQ_DEPTH-1){1'b0}}, 1'b1})) != {LQ_DEPTH{1'b0}}));
-      // C3: RVWMO suppression (matching snoop while ztso_en_i == 0 produces 0 replay)
-      cover(!ztso_en_i && snoop_inv_valid_i && !ztso_replay_valid_o);
-      // C4: Partial flush clears younger while sparing older tracked load
+      // C4: Dual-port same-cycle load execute + multi-way retire mask
+      cover(prev_dual_exec_q && (|prev_ret_mask_q) && (|tracked_valid_o));
+      // C5: RVWMO suppression (matching snoop/evict while ztso_en_i == 0 produces 0 replay)
+      cover(!ztso_en_i && (snoop_inv_valid_i || evict_inv_valid_i) && !ztso_replay_valid_o);
+      // C6: Partial flush clears younger while sparing older tracked load
       cover(prev_flush_v_q && !prev_flush_all_q && (|prev_flushed_q) && (|tracked_valid_o));
     end
 `endif

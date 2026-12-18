@@ -1,0 +1,36 @@
+[tasks]
+bmc
+prove
+cover
+mutant_smc_bloom
+mutant_cf_miss
+
+[options]
+bmc: mode bmc
+bmc: depth 8
+prove: mode prove
+prove: depth 3
+cover: mode cover
+cover: depth 20
+mutant_smc_bloom: mode bmc
+mutant_smc_bloom: depth 20
+mutant_smc_bloom: expect fail
+mutant_cf_miss: mode bmc
+mutant_cf_miss: depth 8
+mutant_cf_miss: expect fail
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+bmc: read -formal -sv -I. w27_cf_cache_smc_harness.sv
+prove: read -formal -sv -I. w27_cf_cache_smc_harness.sv
+cover: read -formal -sv -DFORMAL_COVER -I. w27_cf_cache_smc_harness.sv
+mutant_smc_bloom: read -formal -sv -DMUTANT_SKIP_SMC_BLOOM -I. w27_cf_cache_smc_harness.sv
+mutant_cf_miss: read -formal -sv -DMUTANT_SKIP_CF_MISS_TRAP -I. w27_cf_cache_smc_harness.sv
+prep -flatten -top w27_cf_cache_smc_harness
+memory_map
+opt -full
+
+[files]
+formal/w27_cf_cache_smc_harness.sv

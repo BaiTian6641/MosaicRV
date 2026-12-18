@@ -3707,6 +3707,7 @@ module mosaic_chimera_emitter #(
                         rs1_c  = 6'd30;
                         uimm_c = 1'b1;
                         imm_c  = 64'd0;
+                        f1_c   = 1'b1;
                         mf_c   = 1'b1;
                         ml_c   = 1'b1;
                     end

@@ -439,7 +439,6 @@ module w4_chimera_mpu_top #(
   logic [MEM_ID_W-1:0] core_mem_dmem_id;
   logic                core_coh_snoop_busy;
   logic [127:0]        core_ztso_obs;
-  logic                ztso_track_full_c;
 
   // ----------------------------------------- Canonical mosaic_core Instance
   // Mandatory RVV 1.0 (VEC_ENABLE = 1'b1). u_fetch already instantiates with
@@ -457,6 +456,7 @@ module w4_chimera_mpu_top #(
       .L1_REG_DOUT_EN          (L1_REG_DOUT_EN),
       .ICG_EN                  (ICG_EN),
       .ZTSO_OBS_EXPORT         (1'b1),
+      .CORE_ZTSO_SNOOP_EN      (ZTSO_SNOOP_EN),
       .ENABLE_W22_CSRS         (ENABLE_W22_CSRS),
       .ENABLE_AUX6_RENAME      (ENABLE_AUX6_RENAME),
       .ENABLE_CHIMERA_VM_FETCH (ENABLE_CHIMERA_VM_FETCH),
@@ -888,9 +888,9 @@ module w4_chimera_mpu_top #(
       .chimera_inj_ready_o     (chimera_inj_ready_o),
       .chimera_ztso_en_i       (ztso_force_en_i),
       .pg16k_en_i              (pg16k_en_i),
-      .ztso_replay_valid_i     (ztso_replay_valid_o),
-      .ztso_replay_rob_idx_i   (ztso_replay_rob_o),
-      .ztso_track_full_i       (ztso_track_full_c),
+      .ztso_replay_valid_i     (1'b0),
+      .ztso_replay_rob_idx_i   ({ROB_W{1'b0}}),
+      .ztso_track_full_i       (1'b0),
       .entropy_seed_i          (entropy_seed_i),
       .chimera_cfg_valid_i     (chimera_cfg_valid_i),
       .chimera_cfg_op_i        (chimera_cfg_op_i),
@@ -947,230 +947,25 @@ module w4_chimera_mpu_top #(
   );
   /* verilator lint_on PINCONNECTEMPTY */
 
-  // ---------------------------------------- Live Dynamic Ztso Snoop Engine
-  // Mirrors software writes to CSR 0x7C1 (mcfg_ztso) from the core's retire
-  // event stream, tracks live unretired data loads by ROB index and physical
-  // address, and detects cross-hart snoop violations in real time with 0%
-  // overhead when Ztso is disabled (default RVWMO mode).
-  localparam int unsigned ROB_W_P1 = ROB_W + 1;
-  localparam logic [ROB_W_P1-1:0] ROB_N_EXT = ROB_W_P1'(ROB_N);
-
-  function automatic logic [ROB_W-1:0] ztso_rob_add(
-      input logic [ROB_W-1:0] base_idx,
-      input logic [ROB_W-1:0] offset
-  );
-    logic [ROB_W_P1-1:0] sum_ext;
-    sum_ext = {1'b0, base_idx} + {1'b0, offset};
-    if (sum_ext >= ROB_N_EXT) begin
-      ztso_rob_add = ROB_W'(sum_ext - ROB_N_EXT);
-    end else begin
-      ztso_rob_add = sum_ext[ROB_W-1:0];
-    end
-  endfunction
-
-  logic                 ztso_csr_en_q;
-  logic                 ztso_en_eff_c;
-  logic [LQ_IDX_W-1:0]  ztso_alloc_idx_c;
-  logic [ROB_W-1:0]     ztso_slot_rob_q [0:LQ_N-1];
-  logic [XLEN-7:0]      ztso_slot_cl_q  [0:LQ_N-1];
-  logic [LQ_N-1:0]      ztso_ret_pend_q;
-  logic [LQ_N-1:0]      ztso_tracked_valid;
-  logic                 ztso_snoop_engine_busy;
-
-  // Unpack Ztso internal observation bundle from u_core (tracks L1D hits + misses)
-  logic [XLEN-1:0]      obs_ld_pa_c;
-  logic [ROB_W-1:0]     obs_ld_rob_c;
-  logic [ROB_W-1:0]     obs_pflush_rob_c;
-  logic                 obs_ld_exec_v_c;
-  logic                 obs_pflush_v_c;
-  logic                 obs_fflush_v_c;
-  logic                 obs_core_ztso_en_c;
-
-  assign obs_ld_pa_c        = core_ztso_obs[63:0];
-  assign obs_ld_rob_c       = core_ztso_obs[64 +: ROB_W];
-  assign obs_pflush_rob_c   = core_ztso_obs[80 +: ROB_W];
-  assign obs_ld_exec_v_c    = core_ztso_obs[96];
-  assign obs_pflush_v_c     = core_ztso_obs[97];
-  assign obs_fflush_v_c     = core_ztso_obs[98];
-  assign obs_core_ztso_en_c = core_ztso_obs[99];
-
+  // ---------------------------------------- Core-Integrated Ztso Telemetry Unpack
+  // Wave 27 Phase 1B (Fix 4): Live dual-port snoop + L1D eviction engine runs inside
+  // u_core (`CORE_ZTSO_SNOOP_EN = ZTSO_SNOOP_EN`) with direct access to all 5 load
+  // issue channels, 4-way retirement, dc_evict_valid/pa, external snoop_inv_*, and
+  // dynamic `ztso_en_c = csr_ztso_en || ztso_force_en_i || csr_scfg_chimera[2]`.
   /* verilator lint_off UNUSEDSIGNAL */
   logic unused_dmem_id_fields;
   assign unused_dmem_id_fields = (^core_mem_dmem_id) ^ (^core_mem_req_owner) ^
-                                 core_redirect_valid ^
-                                 (^core_ztso_obs[79:64]) ^ (^core_ztso_obs[95:80]) ^
-                                 obs_core_ztso_en_c ^ (^core_ztso_obs[127:100]);
+                                 core_redirect_valid ^ (^core_head_index) ^
+                                 (^core_ztso_obs[47:32]) ^ (^core_ztso_obs[63:48]) ^
+                                 (^core_ztso_obs[127:67]);
   /* verilator lint_on UNUSEDSIGNAL */
 
-  // Full ROB flush (`obs_fflush_v_c` = `rob_flush_pulse`) flushes all tracked loads;
-  // branch mispredict (`obs_pflush_v_c`) ONLY flushes younger loads (`is_younger`)
-  // and MUST NOT trigger `ztso_fflush_c` (`core_redirect_valid` pulses on branch
-  // recovery too, so it is intentionally excluded from `ztso_fflush_c`!).
-  logic ztso_fflush_c, ztso_pflush_c, ztso_ld_flush_valid_c;
-  assign ztso_fflush_c         = obs_fflush_v_c || trap_valid_o;
-  assign ztso_pflush_c         = !ztso_fflush_c && obs_pflush_v_c;
-  assign ztso_ld_flush_valid_c = ztso_fflush_c || ztso_pflush_c;
-
-  // Match ALL retiring lanes (0..RET_N-1) against tracked load ROB indices and
-  // drain multi-load same-cycle retirements via reset-clean ztso_ret_pend_q.
-  logic [LQ_N-1:0]     ztso_ret_hit_c;
-  logic [LQ_N-1:0]     ztso_ret_cand_c;
-  logic [LQ_N-1:0]     ztso_ret_pend_next_c;
-  logic                ztso_ld_retire_valid_c;
-  logic [LQ_IDX_W-1:0] ztso_ld_retire_idx_c;
-  logic [LQ_N-1:0]     ztso_slot_live_c;
-  logic                ztso_has_slot_c;
-  logic                ztso_ld_exec_valid_c;
-
-  always_comb begin : comb_ztso_slot_and_retire
-    logic                same_cl_hit_v;
-    logic [LQ_IDX_W-1:0] same_cl_idx_v;
-    logic                free_found_v;
-    logic [LQ_IDX_W-1:0] free_idx_v;
-    logic [ROB_W-1:0]    pflush_dist_v, slot_dist_v;
-
-    ztso_ret_hit_c         = {LQ_N{1'b0}};
-    ztso_ret_cand_c        = {LQ_N{1'b0}};
-    ztso_ld_retire_valid_c = 1'b0;
-    ztso_ld_retire_idx_c   = {LQ_IDX_W{1'b0}};
-    pflush_dist_v          = obs_pflush_rob_c - core_head_index;
-
-    if (ztso_en_eff_c) begin
-      for (int unsigned k = 0; k < LQ_N; k = k + 1) begin
-        slot_dist_v = ztso_slot_rob_q[k] - core_head_index;
-        if (ztso_tracked_valid[k] && !(ztso_pflush_c && (slot_dist_v >= pflush_dist_v))) begin
-          for (int unsigned lane = 0; lane < RET_N; lane = lane + 1) begin
-            if (rvfi_valid_o[lane] && !rvfi_trap_o[lane] &&
-                (ztso_slot_rob_q[k] == ztso_rob_add(core_head_index, ROB_W'(lane)))) begin
-              ztso_ret_hit_c[k] = 1'b1;
-            end
-          end
-        end
-        ztso_ret_cand_c[k] = ((ztso_ret_pend_q[k] && ztso_tracked_valid[k] &&
-                               !(ztso_pflush_c && (slot_dist_v >= pflush_dist_v))) ||
-                              ztso_ret_hit_c[k]);
-      end
-
-      for (int unsigned k = 0; k < LQ_N; k = k + 1) begin
-        if (!ztso_ld_retire_valid_c && ztso_ret_cand_c[k]) begin
-          ztso_ld_retire_valid_c = 1'b1;
-          ztso_ld_retire_idx_c   = LQ_IDX_W'(k);
-        end
-      end
-    end
-
-    // Free-slot / same-(ROB, cacheline) deduplication scan (never overwrites live entries!)
-    same_cl_hit_v = 1'b0;
-    same_cl_idx_v = {LQ_IDX_W{1'b0}};
-    free_found_v  = 1'b0;
-    free_idx_v    = {LQ_IDX_W{1'b0}};
-    for (int unsigned k = 0; k < LQ_N; k = k + 1) begin
-      slot_dist_v = ztso_slot_rob_q[k] - core_head_index;
-      ztso_slot_live_c[k] = ztso_tracked_valid[k] &&
-                            !ztso_fflush_c &&
-                            !(ztso_pflush_c && (slot_dist_v >= pflush_dist_v)) &&
-                            !(ztso_ld_retire_valid_c && (ztso_ld_retire_idx_c == LQ_IDX_W'(k)));
-      if (ztso_slot_live_c[k] && (ztso_slot_rob_q[k] == obs_ld_rob_c) &&
-          (ztso_slot_cl_q[k] == obs_ld_pa_c[XLEN-1:6]) && !ztso_ret_cand_c[k]) begin
-        same_cl_hit_v = 1'b1;
-        same_cl_idx_v = LQ_IDX_W'(k);
-      end
-      if (!free_found_v && !ztso_slot_live_c[k]) begin
-        free_found_v = 1'b1;
-        free_idx_v   = LQ_IDX_W'(k);
-      end
-    end
-
-    ztso_has_slot_c      = same_cl_hit_v || free_found_v;
-    ztso_alloc_idx_c     = same_cl_hit_v ? same_cl_idx_v : free_idx_v;
-    ztso_ld_exec_valid_c = ztso_en_eff_c && obs_ld_exec_v_c && !ztso_fflush_c && ztso_has_slot_c;
-
-    ztso_ret_pend_next_c = ztso_ret_cand_c;
-    if (ztso_ld_retire_valid_c) begin
-      ztso_ret_pend_next_c[ztso_ld_retire_idx_c] = 1'b0;
-    end
-    if (ztso_ld_exec_valid_c) begin
-      ztso_ret_pend_next_c[ztso_alloc_idx_c] = 1'b0;
-    end
-  end
-
-  assign ztso_track_full_c = ZTSO_SNOOP_EN && ztso_en_eff_c && (&ztso_tracked_valid);
-
-  always_ff @(posedge clk_i) begin : ff_ztso_track_ctrl
-    if (rst_sync_c) begin
-      ztso_csr_en_q   <= 1'b0;
-      ztso_ret_pend_q <= {LQ_N{1'b0}};
-      for (int unsigned k = 0; k < LQ_N; k = k + 1) begin
-        ztso_slot_rob_q[k] <= {ROB_W{1'b0}};
-        ztso_slot_cl_q[k]  <= {(XLEN-6){1'b0}};
-      end
-    end else begin
-      // Snoop CSR 0x7C1 (mcfg_ztso) architectural retirement writes
-      for (int unsigned lane = 0; lane < RET_N; lane = lane + 1) begin
-        if (rvfi_valid_o[lane] && rvfi_csr_we_o[lane] &&
-            (rvfi_csr_addr_o[lane*12 +: 12] == 12'h7C1)) begin
-          ztso_csr_en_q <= rvfi_csr_wdata_o[lane*XLEN];
-        end
-      end
-
-      if (!ztso_en_eff_c || ztso_fflush_c) begin
-        ztso_ret_pend_q <= {LQ_N{1'b0}};
-      end else begin
-        ztso_ret_pend_q <= ztso_ret_pend_next_c;
-        if (ztso_ld_exec_valid_c) begin
-          ztso_slot_rob_q[ztso_alloc_idx_c] <= obs_ld_rob_c;
-          ztso_slot_cl_q[ztso_alloc_idx_c]  <= obs_ld_pa_c[XLEN-1:6];
-        end
-      end
-    end
-  end
-
-  assign ztso_en_eff_c = ZTSO_SNOOP_EN && (ztso_csr_en_q || ztso_force_en_i);
-  assign ztso_en_o     = ztso_en_eff_c;
-
-  generate
-    if (ZTSO_SNOOP_EN) begin : gen_ztso_snoop
-      mosaic_ztso_snoop #(
-          .LQ_DEPTH    (LQ_N),
-          .ROB_W       (ROB_W),
-          .PA_W        (XLEN),
-          .CL_OFF_W    (6),
-          .ROB_ENTRIES (ROB_N)
-      ) u_ztso_snoop (
-          .clk_i               (clk_i),
-          .rst_i               (rst_sync_c),
-          .ztso_en_i           (ztso_en_eff_c),
-          .rob_head_i          (core_head_index),
-          .ld_exec_valid_i     (ztso_ld_exec_valid_c),
-          .ld_exec_lq_idx_i    (ztso_alloc_idx_c),
-          .ld_exec_rob_i       (obs_ld_rob_c),
-          .ld_exec_pa_i        (obs_ld_pa_c),
-          .ld_retire_valid_i   (ztso_ld_retire_valid_c),
-          .ld_retire_lq_idx_i  (ztso_ld_retire_idx_c),
-          .ld_flush_valid_i    (ztso_ld_flush_valid_c),
-          .ld_flush_all_i      (ztso_fflush_c),
-          .ld_flush_rob_i      (obs_pflush_rob_c),
-          .snoop_inv_valid_i   (snoop_inv_valid_i),
-          .snoop_inv_all_i     (snoop_inv_all_i),
-          .snoop_inv_pa_i      (snoop_inv_pa_i),
-          .ztso_replay_valid_o (ztso_replay_valid_o),
-          .ztso_replay_rob_o   (ztso_replay_rob_o),
-          .ztso_replay_lq_idx_o(ztso_replay_lq_idx_o),
-          .ztso_snoop_busy_o   (ztso_snoop_engine_busy),
-          .tracked_valid_o     (ztso_tracked_valid),
-          .replay_ctr_o        (ztso_replay_ctr_o)
-      );
-    end else begin : gen_no_ztso_snoop
-      assign ztso_replay_valid_o   = 1'b0;
-      assign ztso_replay_rob_o     = {ROB_W{1'b0}};
-      assign ztso_replay_lq_idx_o  = {LQ_IDX_W{1'b0}};
-      assign ztso_snoop_engine_busy = 1'b0;
-      assign ztso_tracked_valid    = {LQ_N{1'b0}};
-      assign ztso_replay_ctr_o     = 32'd0;
-    end
-  endgenerate
-
-  assign ztso_snoop_busy_o = ztso_snoop_engine_busy || core_coh_snoop_busy;
+  assign ztso_replay_ctr_o    = ZTSO_SNOOP_EN ? core_ztso_obs[31:0] : 32'd0;
+  assign ztso_replay_rob_o    = ZTSO_SNOOP_EN ? core_ztso_obs[32 +: ROB_W] : {ROB_W{1'b0}};
+  assign ztso_replay_lq_idx_o = ZTSO_SNOOP_EN ? core_ztso_obs[48 +: LQ_IDX_W] : {LQ_IDX_W{1'b0}};
+  assign ztso_en_o            = ZTSO_SNOOP_EN && core_ztso_obs[64];
+  assign ztso_replay_valid_o  = ZTSO_SNOOP_EN && core_ztso_obs[65];
+  assign ztso_snoop_busy_o    = (ZTSO_SNOOP_EN && core_ztso_obs[66]) || core_coh_snoop_busy;
 
 endmodule : w4_chimera_mpu_top
 

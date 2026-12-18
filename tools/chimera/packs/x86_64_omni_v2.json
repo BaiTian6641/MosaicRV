@@ -8224,6 +8224,7 @@
           "rva23_op": "BR_JAL",
           "width": "64b",
           "bounds_guard": false,
+          "flag1": true,
           "imm32": "0x800009FF"
         }
       ]
@@ -8796,6 +8797,7 @@
           "rva23_op": "BR_JAL",
           "width": "64b",
           "bounds_guard": false,
+          "flag1": true,
           "imm32": "0x800009FF"
         }
       ]
@@ -8879,7 +8881,7 @@
       "atomic_macro": true,
       "reg_direct": true,
       "pop_arity": 0,
-      "push_arity": 0,
+      "push_arity": 1,
       "guest_len_min": 2,
       "guest_len_max": 4,
       "linmem_guard": false,
@@ -8892,7 +8894,7 @@
           "width": "64b",
           "bounds_guard": false,
           "aux": 1,
-          "imm32": "0x800005C7"
+          "imm32": "0x800005C5"
         }
       ]
     },
@@ -20145,8 +20147,8 @@
   },
   "signature": {
     "algorithm": "sha256+crc32",
-    "pack_hash": "0x08e704bc",
-    "crc32": "0xc9627a5b",
-    "sha256": "bc04e7088c50a6e4da5f107d903049c50e5f3ac527cd71e77eb4f8f1bee125d3"
+    "pack_hash": "0xbdcd359e",
+    "crc32": "0xbfcd7b7f",
+    "sha256": "9e35cdbd78a57e19ba692dd82c43c5328282a3ea9eb49f5052808225398de275"
   }
 }

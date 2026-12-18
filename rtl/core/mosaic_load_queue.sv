@@ -1119,6 +1119,7 @@ module mosaic_load_queue #(
       logic [HALF_DW_W-1:0] sq_ev_j, sq_od_j;
       logic                 eq0_ev_v, eq0_od_v, eq1_ev_v, eq1_od_v;
       logic [BYTES-1:0]     ov0_ev_v, ov0_od_v, ov1_ev_v, ov1_od_v;
+      logic                 sq_safe8_j, ld0_safe8_v, ld1_safe8_v;
 `ifdef MOSAIC_LQ_MUTANT_YOUNGER_FORWARDS
       is_older  = 1'b1;
       is_older2 = 1'b1;
@@ -1133,8 +1134,19 @@ module mosaic_load_queue #(
       q_blk_m[j]     = sq_valid_c[j] && !sq_av_c[j];
       unk0_m[j]      = q_blk_m[j] && is_older;
       unk1_m[j]      = q_blk_m[j] && is_older2;
-      older_sq0_m[j] = sq_res_raw_c[j] && is_older;
-      older_sq1_m[j] = sq_res_raw_c[j] && is_older2;
+      // Sv39/Sv48/Sv57/G-stage invariant: PA[11:0] === VA[11:0] for every page size.
+      // When both store and load are contained in single 8B doublewords (cannot cross a 4 KiB page)
+      // and have distinct 9-bit page-offset doubleword indices [11:3], physical overlap is impossible
+      // even under arbitrary VA1 != VA2 synonyms; same-[11:3] synonyms remain strictly blocked!
+      sq_safe8_j     = sq_av_c[j] && !sq_is_dev_c[j] && !sq_size_c[j][2] && !(|sq_raw_mask_c[j][15:8]);
+      ld0_safe8_v    = alloc_desc_q[l0_iss0_pidx_c].aligned && !alloc_desc_q[l0_iss0_pidx_c].size[2];
+      ld1_safe8_v    = alloc_desc_q[l0_iss1_pidx_c].aligned && !alloc_desc_q[l0_iss1_pidx_c].size[2];
+      older_sq0_m[j] = sq_res_raw_c[j] && is_older &&
+                       (!sq_safe8_j || !ld0_safe8_v ||
+                        (sq_dw_c[j][8:0] == alloc_desc_q[l0_iss0_pidx_c].ea[11:3]));
+      older_sq1_m[j] = sq_res_raw_c[j] && is_older2 &&
+                       (!sq_safe8_j || !ld1_safe8_v ||
+                        (sq_dw_c[j][8:0] == alloc_desc_q[l0_iss1_pidx_c].ea[11:3]));
 
       q_match_m[j] = sq_valid_c[j] && sq_av_c[j] && sq_dv_c[j] && !sq_size_c[j][2] &&
                      (sq_dw_c[j] == q_dw_v) &&
@@ -1436,14 +1448,15 @@ module mosaic_load_queue #(
   // inputs in parallel with `p_issue_rsp_select`) lets aligned, non-serial loads
   // targeting a store-free 8B doubleword launch in L0 with zero STLF/SQI CAM delay!
   logic [63:0] sq_dw_bloom_c;
-  logic        sq_any_haz_c, sqi_bloom_haz_c;
+  logic        sq_any_haz_c, sqi_bloom_haz_c, sqi_aligned_c;
   always_comb begin : p_l0_fast_bloom
-    logic sqi_aligned_v;
     sq_dw_bloom_c = 64'd0;
     sq_any_haz_c  = 1'b0;
     for (int unsigned j = 0; j < SQ_ENTRIES; j++) begin
       if (sq_res_raw_c[j]) begin
-        if (va_synonym_guard_c || !sq_av_c[j] || sq_is_dev_c[j] || sq_size_c[j][2] || (|sq_raw_mask_c[j][15:8])) begin
+        // `sq_dw_bloom_c` indexes on `ea[8:3]` which is strictly inside PA[11:0] === VA[11:0]
+        // (100% VA-synonym invariant when both store & load are aligned single-8B non-CMO ops!).
+        if (!sq_av_c[j] || sq_is_dev_c[j] || sq_size_c[j][2] || (|sq_raw_mask_c[j][15:8])) begin
           sq_any_haz_c = 1'b1;
         end else begin
           sq_dw_bloom_c[sq_dw_c[j][5:0]] = 1'b1;
@@ -1451,15 +1464,15 @@ module mosaic_load_queue #(
       end
     end
     case (sq_inflight_size_i)
-      mosaic_pkg::SZ_BYTE: sqi_aligned_v = 1'b1;
-      mosaic_pkg::SZ_HALF: sqi_aligned_v = (sq_inflight_pa_i[0]   == 1'b0);
-      mosaic_pkg::SZ_WORD: sqi_aligned_v = (sq_inflight_pa_i[1:0] == 2'b00);
-      mosaic_pkg::SZ_DBL:  sqi_aligned_v = (sq_inflight_pa_i[2:0] == 3'b000);
-      default:             sqi_aligned_v = 1'b0;
+      mosaic_pkg::SZ_BYTE: sqi_aligned_c = 1'b1;
+      mosaic_pkg::SZ_HALF: sqi_aligned_c = (sq_inflight_pa_i[0]   == 1'b0);
+      mosaic_pkg::SZ_WORD: sqi_aligned_c = (sq_inflight_pa_i[1:0] == 2'b00);
+      mosaic_pkg::SZ_DBL:  sqi_aligned_c = (sq_inflight_pa_i[2:0] == 3'b000);
+      default:             sqi_aligned_c = 1'b0;
     endcase
     sqi_bloom_haz_c = sq_inflight_i &&
-                      (va_synonym_guard_c || !sq_inflight_exact_en_i || sq_inflight_blk_all_i ||
-                       sq_inflight_size_i[2] || !sqi_aligned_v);
+                      (!sq_inflight_exact_en_i || sq_inflight_blk_all_i ||
+                       sq_inflight_size_i[2] || !sqi_aligned_c);
     if (sq_inflight_i && !sqi_bloom_haz_c) begin
       sq_dw_bloom_c[sq_inflight_pa_i[8:3]] = 1'b1;
     end
@@ -1600,19 +1613,29 @@ module mosaic_load_queue #(
 
   logic sq_inflight_blk_c, sq_inflight_blk2_c;
   assign sq_inflight_blk_c = !l0_fast0_c && sq_inflight_i &&
-                             (va_synonym_guard_c || sq_inflight_blk_all_i || issue_atomic_c || issue_device_c ||
-                              (sq_inflight_exact_en_i
-                               ? sqi_exact_ov0_c
-                               : ((issue_addr_c[XLEN-1:6] == sq_inflight_pa_i[XLEN-1:6]) ||
-                                  ((issue_addr_c[5:3] == 3'b111) && (|issue_addr_c[2:0]) &&
-                                   (issue_addr_c[XLEN-1:6] == sqi_line_m1_c)))));
+                             (sq_inflight_blk_all_i || issue_atomic_c || issue_device_c ||
+                              (va_synonym_guard_c
+                               ? (!alloc_desc_q[issue_phys_idx_c].aligned ||
+                                  alloc_desc_q[issue_phys_idx_c].size[2] ||
+                                  sq_inflight_size_i[2] || !sqi_aligned_c ||
+                                  (issue_addr_c[11:3] == sq_inflight_pa_i[11:3]))
+                               : (sq_inflight_exact_en_i
+                                  ? sqi_exact_ov0_c
+                                  : ((issue_addr_c[XLEN-1:6] == sq_inflight_pa_i[XLEN-1:6]) ||
+                                     ((issue_addr_c[5:3] == 3'b111) && (|issue_addr_c[2:0]) &&
+                                      (issue_addr_c[XLEN-1:6] == sqi_line_m1_c))))));
   assign sq_inflight_blk2_c = !l0_fast1_c && sq_inflight_i &&
-                              (va_synonym_guard_c || sq_inflight_blk_all_i || issue2_atomic_c || issue2_device_c ||
-                               (sq_inflight_exact_en_i
-                                ? sqi_exact_ov1_c
-                                : ((issue2_addr_c[XLEN-1:6] == sq_inflight_pa_i[XLEN-1:6]) ||
-                                   ((issue2_addr_c[5:3] == 3'b111) && (|issue2_addr_c[2:0]) &&
-                                    (issue2_addr_c[XLEN-1:6] == sqi_line_m1_c)))));
+                              (sq_inflight_blk_all_i || issue2_atomic_c || issue2_device_c ||
+                               (va_synonym_guard_c
+                                ? (!alloc_desc_q[issue2_phys_idx_c].aligned ||
+                                   alloc_desc_q[issue2_phys_idx_c].size[2] ||
+                                   sq_inflight_size_i[2] || !sqi_aligned_c ||
+                                   (issue2_addr_c[11:3] == sq_inflight_pa_i[11:3]))
+                                : (sq_inflight_exact_en_i
+                                   ? sqi_exact_ov1_c
+                                   : ((issue2_addr_c[XLEN-1:6] == sq_inflight_pa_i[XLEN-1:6]) ||
+                                      ((issue2_addr_c[5:3] == 3'b111) && (|issue2_addr_c[2:0]) &&
+                                       (issue2_addr_c[XLEN-1:6] == sqi_line_m1_c))))));
 
   // ------------------------------------------------ downstream memory ports
   assign req_valid_o = issue_found_c && !flush_valid_i && !pflush_valid_i && !fast_sq_fwd0_c &&

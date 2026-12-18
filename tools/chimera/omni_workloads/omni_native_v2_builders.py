@@ -170,7 +170,7 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
     add_tpl("T_X64_JCC32", {**_tpl(26, "x64_br", "BR_AUX6_CC", uop_class="UOP_BRANCH", op0_extra={"aux": 0, "flag1": False, "br_op1": False, "imm32": f"0x{_x64_v26(7, 7, 7, 4):08X}"}, gmin=6, gmax=7), "rd_aux6": True})
     add_tpl("T_X64_JMP8",  _tpl(27, "x64_br", "BR_JAL", uop_class="UOP_BRANCH", push_arity=0, op0_extra={"imm32": f"0x{_x64_v26(7, 7, 7, 4):08X}"}, gmin=2, gmax=3))
     add_tpl("T_X64_JMP32", _tpl(28, "x64_br", "BR_JAL", uop_class="UOP_BRANCH", push_arity=0, op0_extra={"imm32": f"0x{_x64_v26(7, 7, 7, 4):08X}"}, gmin=5, gmax=6))
-    add_tpl("T_X64_CALL",  _tpl(29, "x64_br", "BR_JAL", uop_class="UOP_BRANCH", push_arity=0, op0_extra={"imm32": f"0x{_x64_v26(7, 7, 7, 4):08X}"}, gmin=5, gmax=5))
+    add_tpl("T_X64_CALL",  _tpl(29, "x64_br", "BR_JAL", uop_class="UOP_BRANCH", push_arity=0, op0_extra={"flag1": True, "imm32": f"0x{_x64_v26(7, 7, 7, 4):08X}"}, gmin=5, gmax=5))
     add_tpl("T_X64_RET",   _tpl(30, "x64_br", "BR_RET", uop_class="UOP_BRANCH", push_arity=0, op0_extra={"aux": 1, "imm32": f"0x{_x64_v26(7, 5, 7, 2, imm13=0):08X}"}, gmin=1, gmax=1))
     add_tpl("T_X64_VMOVD",        _tpl(31, "x64_avx2", "RVV_VMV_V_X",     uop_class="UOP_VEC", width="v128_i32", gmin=4, gmax=11))
     add_tpl("T_X64_VMOVDQ_LD",    _tpl(32, "x64_avx2", "RVV_VLE32",       uop_class="UOP_VEC", width="v128_i32", req_ztso=True, ztso_ord=True, gmin=4, gmax=11))
@@ -220,12 +220,12 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
     t_call_rel32 = alu_tpl(alloc_id(), "T_X64_CALL0", "ALU_ADD", _x64_v26(4, 4, 7, 2, fixed_r=12, imm13=(-8 & 0x1FFF)), use_imm=True, cat="x64_br")
     alu_tpl(alloc_id(), "T_X64_CALL1", "ALU_ADD", _x64_v26(5, 7, 7, 4, imm13=1), use_imm=True, cat="x64_br")
     mem_st_tpl(alloc_id(), "T_X64_CALL2", "MEM_SD", "64b", _x64_v26(7, 4, 5, 2, fixed_r=12, imm13=0))
-    add_tpl("T_X64_CALL3", _tpl(alloc_id(), "x64_br", "BR_JAL", uop_class="UOP_BRANCH", push_arity=0, op0_extra={"imm32": f"0x{_x64_v26(7, 7, 7, 4):08X}"}, gmin=5, gmax=6))
+    add_tpl("T_X64_CALL3", _tpl(alloc_id(), "x64_br", "BR_JAL", uop_class="UOP_BRANCH", push_arity=0, op0_extra={"flag1": True, "imm32": f"0x{_x64_v26(7, 7, 7, 4):08X}"}, gmin=5, gmax=6))
 
     t_call_rm_reg = alu_tpl(alloc_id(), "T_X64_CALLR0", "ALU_ADD", _x64_v26(4, 4, 7, 2, fixed_r=12, imm13=(-8 & 0x1FFF)), use_imm=True, cat="x64_br")
     alu_tpl(alloc_id(), "T_X64_CALLR1", "ALU_ADD", _x64_v26(5, 7, 7, 4, imm13=1), use_imm=True, cat="x64_br")
     mem_st_tpl(alloc_id(), "T_X64_CALLR2", "MEM_SD", "64b", _x64_v26(7, 4, 5, 2, fixed_r=12, imm13=0))
-    add_tpl("T_X64_CALLR3", _tpl(alloc_id(), "x64_br", "BR_JALR", uop_class="UOP_BRANCH", push_arity=0, op0_extra={"aux": 1, "imm32": f"0x{_x64_v26(7, 0, 7, 2, imm13=0):08X}"}, gmin=2, gmax=4))
+    add_tpl("T_X64_CALLR3", _tpl(alloc_id(), "x64_br", "BR_JALR", uop_class="UOP_BRANCH", push_arity=1, op0_extra={"aux": 1, "imm32": f"0x{_x64_v26(5, 0, 7, 2, imm13=0):08X}"}, gmin=2, gmax=4))
 
     t_ret = mem_ld_tpl(alloc_id(), "T_X64_RET0", "MEM_LD", "64b", _x64_v26(5, 4, 7, 2, fixed_r=12, imm13=0))
     alu_tpl(alloc_id(), "T_X64_RET1", "ALU_ADD", _x64_v26(4, 4, 7, 2, fixed_r=12, imm13=8), use_imm=True, cat="x64_br")

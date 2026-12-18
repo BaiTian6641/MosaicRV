@@ -71,6 +71,7 @@ module mosaic_chimera_v25_fe #(
     parameter bit          WARM_ONLY_EN        = 1'b0,
     parameter bit          COLD_SHADOW_BANK_EN = !CHIMERA_NANO_EN,
     parameter bit          CALL_STACK_EN       = 1'b1,
+    parameter bit          UOC_WAY4_HI_XOR_EN  = 1'b0,
     localparam int unsigned NBANKS             = COLD_SHADOW_BANK_EN ? 2 : 1,
     localparam int unsigned EFF_UOC_ENTRIES    = CHIMERA_NANO_EN ? 64   : UOC_ENTRIES,
     localparam int unsigned EFF_UOC_WAYS       = CHIMERA_NANO_EN ? 2    : UOC_WAYS,
@@ -753,9 +754,9 @@ module mosaic_chimera_v25_fe #(
 
             assign uoc_hit_pc_c       = uoc_s2_lk_pc_q;
             assign native_ready_o     = !(native_uoc_mode_c && nat_s2_hold_c);
-            assign native_uoc_hit_o   = native_bypass_o && nat_s2_mode_q && use_uc_c &&
+            assign native_uoc_hit_o   = native_bypass_o && nat_s2_mode_q && uc_fast_tag_hit_w &&
                                         !flush_i && !rollback_valid_i;
-            assign native_uoc_miss_o  = native_bypass_o && nat_s2_mode_q && !use_uc_c &&
+            assign native_uoc_miss_o  = native_bypass_o && nat_s2_mode_q && !uc_fast_tag_hit_w &&
                                         !flush_i && !rollback_valid_i && (|nat_s2_valid_q);
             assign native_out_valid_o = !native_bypass_o ? '0
                                       : (!native_uoc_en_i ? native_valid_i
@@ -770,8 +771,8 @@ module mosaic_chimera_v25_fe #(
             assign nat_s2_hold_c      = 1'b0;
             assign uoc_hit_pc_c       = eff_uoc_lk_pc_c;
             assign native_ready_o     = 1'b1;
-            assign native_uoc_hit_o   = native_uoc_mode_c && use_uc_c;
-            assign native_uoc_miss_o  = native_uoc_mode_c && !use_uc_c && (|native_valid_i);
+            assign native_uoc_hit_o   = native_uoc_mode_c && uc_fast_tag_hit_w;
+            assign native_uoc_miss_o  = native_uoc_mode_c && !uc_fast_tag_hit_w && (|native_valid_i);
             assign native_out_valid_o = (native_bypass_o && !native_uoc_hit_o) ? native_valid_i : '0;
             assign native_out_pc_o    = (native_bypass_o && !native_uoc_hit_o) ? native_pc_i    : '0;
             assign native_out_insn_o  = (native_bypass_o && !native_uoc_hit_o) ? native_insn_i  : '0;
@@ -1671,6 +1672,8 @@ module mosaic_chimera_v25_fe #(
         logic        is_guard49_v;
         logic [63:0] br_t_v;
         logic [5:0]  br_op_v;
+        logic        br_rd_nz_v;
+        logic        br_f1_v;
         logic        ok_all_v;
         logic [63:0] raw_imm_v;
         logic [32:0] lo_diff_v;
@@ -1686,6 +1689,7 @@ module mosaic_chimera_v25_fe #(
         logic [4:0]  eff_sp_ent_v;
         logic [4:0]  eff_sp_ext_v;
         logic        sp0_wait_v;
+        logic        nc_more_v;
 
         cnt_v                      = '0;
         slot_v                     = '0;
@@ -1699,6 +1703,8 @@ module mosaic_chimera_v25_fe #(
         is_guard49_v               = 1'b0;
         br_t_v                     = 64'd0;
         br_op_v                    = 6'd0;
+        br_rd_nz_v                 = 1'b0;
+        br_f1_v                    = 1'b0;
         ok_all_v                   = 1'b1;
         raw_imm_v                  = 64'd0;
         lo_diff_v                  = 33'd0;
@@ -1714,6 +1720,7 @@ module mosaic_chimera_v25_fe #(
         eff_sp_ent_v               = 5'd0;
         eff_sp_ext_v               = 5'd0;
         sp0_wait_v                 = 1'b0;
+        nc_more_v                  = 1'b0;
 
         af_c_nxt_active_w          = af_active_q;
         af_c_nxt_commit_w          = 1'b0;
@@ -1811,11 +1818,25 @@ module mosaic_chimera_v25_fe #(
                 af_c_nxt_br_tgt_w     = 64'd0;
                 af_c_nxt_commit_w     = 1'b1;
             end else begin
+                nc_more_v = 1'b0;
+                for (int unsigned sl = 0; sl < EMIT_W; sl = sl + 1) begin
+                    if (iso_emit_valid_w[sl]) begin
+                        nc_more_v = !iso_emit_ml_w[sl] || iso_chain_more_w;
+                    end
+                end
                 af_c_nxt_exec_ok_w    = 1'b0;
                 af_c_nxt_uop_cnt_w    = '0;
                 af_c_nxt_uop_valid_w  = '0;
-                af_c_nxt_imm_ok_w     = 1'b1;
                 af_c_nxt_has_sys_w    = 1'b0;
+                if (out_ready_i && !nc_more_v) begin
+                    // Final beat of solo non-cached op (e.g. PUSH/POP/LDM/STM, Wasm call/ret):
+                    // pulse dummy commit (imm_ok=0 -> UOC rejects fill) so core exits cold mode immediately!
+                    af_c_nxt_tail_kind_w = 3'd0;
+                    af_c_nxt_imm_ok_w    = 1'b0;
+                    af_c_nxt_commit_w    = 1'b1;
+                end else begin
+                    af_c_nxt_imm_ok_w    = 1'b1;
+                end
             end
             af_c_nxt_active_w      = 1'b0;
             af_c_nxt_open_macro_w  = 1'b0;
@@ -1829,6 +1850,13 @@ module mosaic_chimera_v25_fe #(
                     if (iso_emit_valid_w[sl]) begin
                         af_c_nxt_skip_macro_w = !iso_emit_ml_w[sl] || iso_chain_more_w;
                     end
+                end
+                if (!af_c_nxt_skip_macro_w) begin
+                    // Oversized >EMIT_W macro finished its final beat: pulse dummy commit with imm_ok=0
+                    // (UOC rejects fill via rf_imm_pre_ok_i=0) so core exits cold mode immediately after 1 op!
+                    af_c_nxt_tail_kind_w = 3'd0;
+                    af_c_nxt_imm_ok_w    = 1'b0;
+                    af_c_nxt_commit_w    = 1'b1;
                 end
             end
         end else if (af_cold_fire_raw_c) begin : blk_af_cap
@@ -1961,9 +1989,11 @@ module mosaic_chimera_v25_fe #(
                         af_c_nxt_uop_imm32_w[int'(slot_v)*32 +: 32]       = iso_emit_linmem_w[l] ? lo_diff_v[31:0] : raw_imm_v[31:0];
                         af_c_nxt_uop_imm_hi17_w[int'(slot_v)*17 +: 17]    = raw_imm_v[48:32];
                         if (iso_emit_class_w[l*3 +: 3] == 3'd1) begin
-                            has_br_v = 1'b1;
-                            br_t_v   = raw_imm_v;
-                            br_op_v  = iso_emit_op_w[l*6 +: 6];
+                            has_br_v   = 1'b1;
+                            br_t_v     = raw_imm_v;
+                            br_op_v    = iso_emit_op_w[l*6 +: 6];
+                            br_rd_nz_v = (iso_emit_rd_w[l*6 +: 6] != 6'd0);
+                            br_f1_v    = iso_emit_f1_w[l];
                             if (open_macro_v) begin
                                 has_sys_v = 1'b1;
                             end
@@ -2023,7 +2053,13 @@ module mosaic_chimera_v25_fe #(
             af_c_nxt_next_seq_v_w  = stack_rat_en_o && !has_br_v && !has_sys_v && !ovf_v && !fetch_bundle_flush_i;
             af_c_nxt_next_seq_pc_w = end_pc_v;
             if (has_br_v) begin
-                af_c_nxt_tail_kind_w = (br_op_v == 6'd4) ? 3'd2 : ((br_op_v == 6'd5) ? 3'd4 : 3'd1);
+                if (br_op_v == 6'd4) begin
+                    af_c_nxt_tail_kind_w = (br_rd_nz_v || br_f1_v) ? 3'd3 : 3'd2;
+                end else if (br_op_v == 6'd5) begin
+                    af_c_nxt_tail_kind_w = br_rd_nz_v ? 3'd6 : (br_f1_v ? 3'd5 : 3'd4);
+                end else begin
+                    af_c_nxt_tail_kind_w = 3'd1;
+                end
                 af_c_nxt_br_tgt_w    = br_t_v;
             end
             if (ovf_v || (open_macro_v && (cnt_v >= AF_CNT_W'(EMIT_W)))) begin
@@ -2040,6 +2076,12 @@ module mosaic_chimera_v25_fe #(
                     af_c_nxt_tail_kind_w  = 3'd0;
                     af_c_nxt_br_tgt_w     = 64'd0;
                     af_c_nxt_next_seq_v_w = 1'b0;
+                    af_c_nxt_commit_w     = 1'b1;
+                end else if (!open_macro_v) begin
+                    // Solo oversized >EMIT_W macro finished on this same cycle: pulse dummy commit (imm_ok=0)
+                    // so core exits cold mode right after this 1 op instead of burning 14 cold ops.
+                    af_c_nxt_tail_kind_w  = 3'd0;
+                    af_c_nxt_imm_ok_w     = 1'b0;
                     af_c_nxt_commit_w     = 1'b1;
                 end else begin
                     af_c_nxt_commit_w     = 1'b0;
@@ -2108,6 +2150,9 @@ module mosaic_chimera_v25_fe #(
             end else begin
                 af_c_nxt_uop_cnt_w    = '0;
                 af_c_nxt_uop_valid_w  = '0;
+                af_c_nxt_tail_kind_w  = 3'd0;
+                af_c_nxt_imm_ok_w     = 1'b0;
+                af_c_nxt_commit_w     = 1'b1;
             end
             af_c_nxt_active_w      = 1'b0;
             af_c_nxt_open_macro_w  = 1'b0;
@@ -2484,6 +2529,7 @@ module mosaic_chimera_v25_fe #(
         .CALL_DEPTH          (CSTACK_DEPTH),
         .FRAME_WIN           (EFF_FRAME_WIN),
         .SKEWED_XOR_WAYS     (SKEWED_XOR_WAYS),
+        .UOC_WAY4_HI_XOR_EN  (UOC_WAY4_HI_XOR_EN),
         .SYNC_UOC_RD         (SYNC_UOC_RD),
         .VMID_W              (VMID_W),
         .USTATE_TAG_EN       (USTATE_TAG_EN),
@@ -2814,6 +2860,7 @@ module mosaic_chimera_v25_fe #(
     assign in_prog_valid_o      = !native_bypass_o && base_in_prog_vec_w[0];
     assign in_prog_pc_o         = base_ext_pc_vec_w[0 +: 64];
     assign emit_drain_busy_o    = !native_bypass_o &&
-                                  (base_drain_busy_vec_w[0] || ciso_has_valid_w);
+                                  (base_drain_busy_vec_w[0] || base_pre_emit_busy_w ||
+                                   ciso_has_valid_w || ciso_status_trap_w);
 
 endmodule
