@@ -439,6 +439,9 @@ module mosaic_chimera_parsevm #(
     //   Subword 2: 64b immediate value injected at imm_slot when imm_valid==1
     // -------------------------------------------------------------------------
     logic [22:0] lut_meta_q;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [3:0]  lut_meta_ext_q;
+    /* verilator lint_on UNUSEDSIGNAL */
     logic [63:0] lut_desc_q;
     logic [63:0] lut_imm_q;
     logic [63:0] prog_rdata_q;
@@ -514,7 +517,7 @@ module mosaic_chimera_parsevm #(
 
     /* verilator lint_off UNUSEDSIGNAL */
     logic [63:0]           lut_shifted_c;
-    logic [7:0]            lut_vm_pc_c;
+    logic [11:0]           lut_vm_pc_c;
     logic [LUT_ADDR_W-1:0] lut_sram_addr_c;
     /* verilator lint_on UNUSEDSIGNAL */
     logic [7:0]            lut_idx_c;
@@ -560,7 +563,7 @@ module mosaic_chimera_parsevm #(
     assign lut_len_c    = lut_meta_q[4:0];
     assign lut_tpl_c    = lut_meta_q[10:5];
     assign lut_to_vm_c  = lut_meta_q[11];
-    assign lut_vm_pc_c  = lut_meta_q[19:12];
+    assign lut_vm_pc_c  = {lut_meta_ext_q, lut_meta_q[19:12]};
     assign lut_imm_en_c = lut_meta_q[20];
     assign lut_imm_sl_c = lut_meta_q[22:21];
 
@@ -639,6 +642,7 @@ module mosaic_chimera_parsevm #(
         assign m2_wbq_busy_o = |b_m2_wbq_busy_w;
         assign prog_rdata_q  = b_prog_rdata_w[act_b_c];
         assign lut_meta_q    = b_lut_meta_w[act_b_c];
+        assign lut_meta_ext_q= 4'd0;
         assign lut_desc_q    = b_lut_desc_w[act_b_c];
         assign lut_imm_cmp_w = b_lut_imm_cmp_w[act_b_c];
         assign lut_imm_hi_c  = (lut_imm_cmp_w[35:32] == 4'd0)
@@ -646,17 +650,19 @@ module mosaic_chimera_parsevm #(
                                : lut_hi_pal_w[3'(lut_imm_cmp_w[35:32] - 4'd1)];
         assign lut_imm_q     = {lut_imm_hi_c, lut_imm_cmp_w[31:0]};
     end else begin : g_behav_pvm_sram
-        logic [22:0] b_lut_meta_q  [0:NBANKS-1];
-        logic [63:0] b_lut_desc_q  [0:NBANKS-1];
-        logic [63:0] b_lut_imm_q   [0:NBANKS-1];
-        logic [63:0] b_prog_rdata_q[0:NBANKS-1];
+        logic [22:0] b_lut_meta_q     [0:NBANKS-1];
+        logic [3:0]  b_lut_meta_ext_q [0:NBANKS-1];
+        logic [63:0] b_lut_desc_q     [0:NBANKS-1];
+        logic [63:0] b_lut_imm_q      [0:NBANKS-1];
+        logic [63:0] b_prog_rdata_q   [0:NBANKS-1];
 
         assign m2_wbq_busy_o = 1'b0;
 
         for (genvar gb = 0; gb < NBANKS; gb = gb + 1) begin : g_behav_pvm_bank
-            (* ram_style = "block" *) logic [22:0] lut_meta_mem_q [0:EFF_LUT_ENTRIES-1];
-            (* ram_style = "block" *) logic [63:0] lut_desc_mem_q [0:EFF_LUT_ENTRIES-1];
-            (* ram_style = "block" *) logic [63:0] prog_mem_q     [0:PROG_ENTRIES-1];
+            (* ram_style = "block" *) logic [22:0] lut_meta_mem_q     [0:EFF_LUT_ENTRIES-1];
+            (* ram_style = "block" *) logic [3:0]  lut_meta_ext_mem_q [0:EFF_LUT_ENTRIES-1];
+            (* ram_style = "block" *) logic [63:0] lut_desc_mem_q     [0:EFF_LUT_ENTRIES-1];
+            (* ram_style = "block" *) logic [63:0] prog_mem_q         [0:PROG_ENTRIES-1];
             logic                  gb_is_act_c, gb_is_cfg_c;
             logic                  gb_lut_we_c, gb_lut_re_c;
             logic [LUT_ADDR_W-1:0] gb_lut_addr_c;
@@ -674,9 +680,11 @@ module mosaic_chimera_parsevm #(
 
             always_ff @(posedge clk_i) begin : ff_lut_meta_sram
                 if (cold_en_i && gb_lut_we_c && (cfg_lut_subword_i == 2'd0)) begin
-                    lut_meta_mem_q[gb_lut_addr_c] <= cfg_lut_wdata_i[23:1];
+                    lut_meta_mem_q[gb_lut_addr_c]     <= cfg_lut_wdata_i[23:1];
+                    lut_meta_ext_mem_q[gb_lut_addr_c] <= cfg_lut_wdata_i[27:24];
                 end else if (cold_en_i && gb_lut_re_c) begin
-                    b_lut_meta_q[gb] <= lut_meta_mem_q[gb_lut_addr_c];
+                    b_lut_meta_q[gb]     <= lut_meta_mem_q[gb_lut_addr_c];
+                    b_lut_meta_ext_q[gb] <= lut_meta_ext_mem_q[gb_lut_addr_c];
                 end
             end
 
@@ -723,10 +731,11 @@ module mosaic_chimera_parsevm #(
             end
         end
 
-        assign lut_meta_q   = b_lut_meta_q[act_b_c];
-        assign lut_desc_q   = b_lut_desc_q[act_b_c];
-        assign lut_imm_q    = b_lut_imm_q[act_b_c];
-        assign prog_rdata_q = b_prog_rdata_q[act_b_c];
+        assign lut_meta_q     = b_lut_meta_q[act_b_c];
+        assign lut_meta_ext_q = b_lut_meta_ext_q[act_b_c];
+        assign lut_desc_q     = b_lut_desc_q[act_b_c];
+        assign lut_imm_q      = b_lut_imm_q[act_b_c];
+        assign prog_rdata_q   = b_prog_rdata_q[act_b_c];
     end
 
     // -------------------------------------------------------------------------
@@ -1189,7 +1198,7 @@ module mosaic_chimera_parsevm #(
             prog_rd_addr_c = lut_vm_pc_c[PROG_ADDR_W-1:0];
         end else if (cam_defer_to_vm_c) begin
             prog_sram_re_c = 1'b1;
-            prog_rd_addr_c = cam_vm_pc_c[PROG_ADDR_W-1:0];
+            prog_rd_addr_c = PROG_ADDR_W'(cam_vm_pc_c);
         end else if (state_q == ST_VM_RUN) begin
             prog_sram_re_c = !abort_i && !vm_step_accept_c && !vm_step_reject_c;
             prog_rd_addr_c = vm_next_pc_c[PROG_ADDR_W-1:0];
@@ -1516,7 +1525,11 @@ module mosaic_chimera_parsevm #(
                     end
 
                     PVM_BRANCH_FWD: begin
+                        logic [PC_W-1:0] br_arg_v;
                         take_br_v = 1'b0;
+                        br_arg_v  = ((PC_W > 8) && (imm32_v[PC_W-1:0] != {PC_W{1'b0}}))
+                                  ? imm32_v[PC_W-1:0]
+                                  : PC_W'(aux8_v);
                         case (cmode_v[1:0])
                             2'd0:    take_br_v = 1'b1;
                             2'd1:    take_br_v = pred_q;
@@ -1525,8 +1538,8 @@ module mosaic_chimera_parsevm #(
                         endcase
                         if (take_br_v) begin
                             br_tgt_v = cmode_v[3]
-                                     ? {1'b0, aux8_v[PC_W-1:0]}
-                                     : ({1'b0, pc_q} + {1'b0, aux8_v[PC_W-1:0]});
+                                     ? {1'b0, br_arg_v}
+                                     : ({1'b0, pc_q} + {1'b0, br_arg_v});
                             if (br_tgt_v >= (PC_W+1)'(PROG_ENTRIES)) begin
                                 vm_step_reject_c = 1'b1;
                                 vm_step_fault_c  = FAULT_PARSE_UNDEF;
@@ -1828,12 +1841,16 @@ module mosaic_chimera_parsevm #(
                     PVM_SEC_DISPATCH: begin
                         // Generic 2-level opcode table escape dispatch
                         if (cmode_v[0]) begin
+                            logic [PC_W-1:0] sec_arg_v;
+                            sec_arg_v = ((PC_W > 8) && (imm32_v[PC_W-1:0] != {PC_W{1'b0}}))
+                                      ? imm32_v[PC_W-1:0]
+                                      : PC_W'(aux8_v);
                             // Test accumulated PFX_ESC_SEC flag (bit 5) and branch if set
                             vm_next_pred_c = pfx_flags_q[5];
-                            if (pfx_flags_q[5] && (aux8_v != 8'd0)) begin
+                            if (pfx_flags_q[5] && (sec_arg_v != {PC_W{1'b0}})) begin
                                 br_tgt_v = cmode_v[3]
-                                         ? {1'b0, aux8_v[PC_W-1:0]}
-                                         : ({1'b0, pc_q} + {1'b0, aux8_v[PC_W-1:0]});
+                                         ? {1'b0, sec_arg_v}
+                                         : ({1'b0, pc_q} + {1'b0, sec_arg_v});
                                 if (br_tgt_v >= (PC_W+1)'(PROG_ENTRIES)) begin
                                     vm_step_reject_c = 1'b1;
                                     vm_step_fault_c  = FAULT_PARSE_UNDEF;
@@ -1862,8 +1879,8 @@ module mosaic_chimera_parsevm #(
                                         vm_wr_acc_val_c     = {56'd0, peek_shift_v[15:8]};
                                         if (aux8_v != 8'd0) begin
                                             br_tgt_v = cmode_v[3]
-                                                     ? {1'b0, aux8_v[PC_W-1:0]}
-                                                     : ({1'b0, pc_q} + {1'b0, aux8_v[PC_W-1:0]});
+                                                     ? {1'b0, PC_W'(aux8_v)}
+                                                     : ({1'b0, pc_q} + {1'b0, PC_W'(aux8_v)});
                                             if (br_tgt_v >= (PC_W+1)'(PROG_ENTRIES)) begin
                                                 vm_step_reject_c = 1'b1;
                                                 vm_step_fault_c  = FAULT_PARSE_UNDEF;

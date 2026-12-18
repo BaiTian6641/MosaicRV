@@ -372,11 +372,11 @@ module mosaic_chimera_ctrl #(
         parse_prog_idx_o    = cfg_idx_i[5:0];
         parse_prog_wdata_o  = cfg_data_i;
 
-        micro_prog_we_o     = cfg_sram_ok_c && (cfg_op_i == CFG_MICRO_PROG) && !cfg_idx_i[9];
+        micro_prog_we_o     = cfg_sram_ok_c && (cfg_op_i == CFG_MICRO_PROG) && ((MICRO_DEPTH > 256) || !cfg_idx_i[9]);
         micro_prog_idx_o    = cfg_idx_i[7:0];
         micro_prog_wdata_o  = cfg_data_i;
 
-        micro_tpl_we_o      = cfg_sram_ok_c && (cfg_op_i == CFG_MICRO_PROG) && cfg_idx_i[9];
+        micro_tpl_we_o      = cfg_sram_ok_c && (cfg_op_i == CFG_MICRO_PROG) && (MICRO_DEPTH <= 256) && cfg_idx_i[9];
         micro_tpl_idx_o     = cfg_idx_i[5:0];
         micro_tpl_wdata_o   = cfg_data_i;
     end

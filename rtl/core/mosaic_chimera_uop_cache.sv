@@ -946,7 +946,7 @@ module mosaic_chimera_uop_cache #(
                               (u_v[80] || ((u_v[64 +: 6] == 6'd0) && (u_v[52 +: 6] == 6'd0))) && !is_lm_v;
             is_guard49_v    = is_guard_v && u_v[80];
             is_fold_csum_v  = (u_v[72 +: 3] == 3'd0) && u_v[32] && u_v[39] && (u_v[46 +: 6] == 6'd60) &&
-                              (u_v[52 +: 6] == 6'd0) && !is_lm_v;
+                              !u_v[69] && (u_v[52 +: 6] == 6'd0) && !is_lm_v;
             // 4-chunk parallel-prefix 26b upper compare + pre-mux 6b low compare directly off SRAM Q
             // (`msz_v` drives ONLY a 4-bit 6:1 mux -> -6 gate levels (-30%) on `msz[2] -> lk_hit_o`!)
             gt3_v           = (imm32_v[31:25] >  lim_hi0_c[25:19]);

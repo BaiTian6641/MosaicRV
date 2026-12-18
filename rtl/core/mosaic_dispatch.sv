@@ -2576,6 +2576,7 @@ module mosaic_dispatch #(
       logic [DSP_XLEN-1:0] cc_sum_v;
       base_alu_c = fast_disp_en_i && dec_valid[k] && dec_ctl[k].valid &&
                    !dec_ctl[k].is_fused && dec_ctl[k].uses_alu && dec_ctl[k].uses_imm &&
+                   (dec_ctl[k].branch_funct == 3'd0) &&
                    !dec_ctl[k].uses_rs2 && dec_ctl[k].reg_write &&
                    !dec_ctl[k].fp_dst_fp && !dec_ctl[k].fp_src1_fp &&
                    !dec_ctl[k].is_branch && !dec_ctl[k].is_jal && !dec_ctl[k].is_jalr &&
@@ -2967,6 +2968,7 @@ module mosaic_dispatch #(
       e_new[k].dst_x0    = alloc_is_x0[k];
       e_new[k].mv_cap_ok = fast_disp_en_i && dec_ctl[k].valid &&
                            !dec_ctl[k].is_fused && dec_ctl[k].uses_alu &&
+                           (dec_ctl[k].branch_funct == 3'd0) &&
                            !dec_ctl[k].is_auipc && dec_ctl[k].uses_rs1 && dec_ctl[k].uses_imm &&
                            !dec_ctl[k].uses_rs2 && dec_ctl[k].reg_write &&
                            !dec_ctl[k].fp_dst_fp && !dec_ctl[k].fp_src1_fp &&

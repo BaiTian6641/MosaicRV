@@ -2060,6 +2060,8 @@ def compile_pack_v2(
     parse_step_budget = parse_int(budgets.get("ParseStepBudget", V2_PARSEVM_MAX_STEPS))
     short_exp_max = parse_int(budgets.get("ShortExpansionMax", V2_EMITTER_SHORT_EXP_MAX))
     max_cam_entries = parse_int(budgets.get("OverflowCamEntries", V2_CAM_ENTRIES))
+    max_parse_entries = parse_int(budgets.get("ParseProgEntries", V2_PARSEVM_PROG_ENTRIES))
+    max_tpl_entries = parse_int(budgets.get("EmitterTemplateEntries", V2_EMITTER_TEMPLATE_ENTRIES))
     if not (1 <= parse_step_budget <= V2_PARSEVM_MAX_STEPS):
         raise PackCompileError(
             f"Pack '{pack_name}': ParseStepBudget {parse_step_budget} out of 1..{V2_PARSEVM_MAX_STEPS}"
@@ -2072,14 +2074,22 @@ def compile_pack_v2(
         raise PackCompileError(
             f"Pack '{pack_name}': OverflowCamEntries {max_cam_entries} out of 1..{V2_CAM_ENTRIES}"
         )
+    if not (1 <= max_parse_entries <= 2048):
+        raise PackCompileError(
+            f"Pack '{pack_name}': ParseProgEntries {max_parse_entries} out of 1..2048"
+        )
+    if not (1 <= max_tpl_entries <= 512):
+        raise PackCompileError(
+            f"Pack '{pack_name}': EmitterTemplateEntries {max_tpl_entries} out of 1..512"
+        )
 
     # 3. Chimera v2 Native RVA23 uop_t Emitter Templates compilation & verification
     raw_templates = pack_data.get("emitter_templates", {})
     if not isinstance(raw_templates, dict) or not raw_templates:
         raise PackCompileError(f"Pack '{pack_name}': missing or empty emitter_templates")
-    if len(raw_templates) > V2_EMITTER_TEMPLATE_ENTRIES:
+    if len(raw_templates) > max_tpl_entries:
         raise PackCompileError(
-            f"Pack '{pack_name}': emitter_templates count {len(raw_templates)} exceeds {V2_EMITTER_TEMPLATE_ENTRIES}"
+            f"Pack '{pack_name}': emitter_templates count {len(raw_templates)} exceeds {max_tpl_entries}"
         )
 
     emitter_prog: List[int] = []
@@ -2091,9 +2101,9 @@ def compile_pack_v2(
 
     for tname, tdef in raw_templates.items():
         tid = parse_int(tdef["id"])
-        if not (0 <= tid < V2_EMITTER_TEMPLATE_ENTRIES):
+        if not (0 <= tid < max_tpl_entries):
             raise PackCompileError(
-                f"Emitter template '{tname}' id={tid} out of 0..{V2_EMITTER_TEMPLATE_ENTRIES - 1}"
+                f"Emitter template '{tname}' id={tid} out of 0..{max_tpl_entries - 1}"
             )
         if tid in used_tpl_ids:
             raise PackCompileError(f"Duplicate emitter template id {tid} on '{tname}'")
@@ -2361,10 +2371,10 @@ def compile_pack_v2(
     pvm_opcodes.update(OMNI_EXTRA_PARSEVM_OPCODES)
 
     raw_parse = pack_data.get("parsevm_program", [])
-    if len(raw_parse) > V2_PARSEVM_PROG_ENTRIES:
+    if len(raw_parse) > max_parse_entries:
         raise PackCompileError(
             f"Pack '{pack_name}': parsevm_program length {len(raw_parse)} exceeds "
-            f"V2_PARSEVM_PROG_ENTRIES ({V2_PARSEVM_PROG_ENTRIES})"
+            f"ParseProgEntries ({max_parse_entries})"
         )
 
     parse_labels: Dict[str, int] = {}
@@ -2542,7 +2552,9 @@ def compile_pack_v2(
                     raise PackCompileError(f"ParseVM v2 pc={idx}: undefined target '{tlbl}'")
                 target_pc = parse_labels[tlbl]
                 cmode |= 8
-                aux8 = target_pc
+                aux8 = target_pc & 0xFF
+                if target_pc >= 256:
+                    imm32 = target_pc
             else:
                 if cmode & 8:
                     target_pc = aux8 & 0xFF
@@ -2676,6 +2688,10 @@ def compile_pack_v2(
                     f"sram_lut entry '{ename}' (0x{opcode:02x}): undefined parse_entry '{plbl}'"
                 )
             target_id = parse_labels[plbl]
+            if target_id >= 256:
+                raise PackCompileError(
+                    f"sram_lut entry '{ename}' (0x{opcode:02x}): parse_entry '{plbl}' pc={target_id} must be < 256"
+                )
             target_name = plbl
             parse_entry_points[plbl] = target_id
             if "template" in entry:
@@ -2961,15 +2977,15 @@ def compile_pack_v2(
         "cam_capacity": max_cam_entries,
         "cam_pct": round(100.0 * len(cam_entries) / max_cam_entries, 1),
         "parsevm_used": len(parse_prog),
-        "parsevm_capacity": V2_PARSEVM_PROG_ENTRIES,
-        "parsevm_pct": round(100.0 * len(parse_prog) / V2_PARSEVM_PROG_ENTRIES, 1),
+        "parsevm_capacity": max_parse_entries,
+        "parsevm_pct": round(100.0 * len(parse_prog) / max_parse_entries, 1),
         "parsevm_entry_points": len(parse_entry_points),
         "parsevm_leb128_ops": leb128_ops_used,
         "parsevm_worst_steps": parse_worst_steps,
         "parsevm_step_budget": parse_step_budget,
         "templates_used": len(compiled_templates),
-        "templates_capacity": V2_EMITTER_TEMPLATE_ENTRIES,
-        "templates_pct": round(100.0 * len(compiled_templates) / V2_EMITTER_TEMPLATE_ENTRIES, 1),
+        "templates_capacity": max_tpl_entries,
+        "templates_pct": round(100.0 * len(compiled_templates) / max_tpl_entries, 1),
         "templates_foldable": foldable_tpls,
         "templates_linmem_guarded": guarded_tpls,
         "templates_ztso_ordered": ztso_tpls,
@@ -3953,18 +3969,27 @@ def serialize_pack_v2_hw_cpp_header(
         "ALU_XOR": 5, "ALU_SRL": 6, "ALU_SRA": 7, "ALU_OR": 8, "ALU_AND": 9,
         "ALU_ADDW": 10, "ALU_SUBW": 11, "ALU_SLLW": 12, "ALU_SRLW": 13, "ALU_SRAW": 14,
         "ALU_PASSB": 15, "ALU_CZERO_EQZ": 16, "ALU_CZERO_NEZ": 17,
-        "ALU_SH1ADD": 18, "ALU_SH2ADD": 19, "ALU_SH3ADD": 20, "ALU_ADD_UW": 21,
+        "ALU_SH1ADD": 18, "ALU_SH2ADD": 19, "ALU_SH3ADD": 20, "ALU_ADD_UW": 21, "ALU_SLLI_UW": 22,
         "ALU_ANDN": 23, "ALU_ORN": 24, "ALU_XNOR": 25,
         "ALU_CLZ": 26, "ALU_CTZ": 27, "ALU_CPOP": 28,
+        "ALU_MAX": 29, "ALU_MAXU": 30, "ALU_MIN": 31, "ALU_MINU": 32,
         "ALU_SEXT_B": 33, "ALU_SEXT_H": 34, "ALU_ZEXT_H": 35,
-        "ALU_ROL": 36, "ALU_ROR": 37, "ALU_REV8": 40, "ALU_BEXT": 43,
-        "ALU_ZERO": 49, "ALU_ROLW": 50, "ALU_RORW": 51, "ALU_CLZW": 53, "ALU_CTZW": 54,
+        "ALU_ROL": 36, "ALU_ROR": 37, "ALU_RORI": 38, "ALU_ORC_B": 39, "ALU_REV8": 40,
+        "ALU_BCLR": 41, "ALU_BCLRI": 42, "ALU_BEXT": 43, "ALU_BEXTI": 44,
+        "ALU_BINV": 45, "ALU_BINVI": 46, "ALU_BSET": 47, "ALU_BSETI": 48,
+        "ALU_ZERO": 49, "ALU_ROLW": 50, "ALU_RORW": 51, "ALU_RORIW": 52,
+        "ALU_CLZW": 53, "ALU_CTZW": 54, "ALU_CPOPW": 55,
+        "ALU_SH1ADD_UW": 56, "ALU_SH2ADD_UW": 57, "ALU_SH3ADD_UW": 58,
         "ALU_ADDS": 0, "ALU_SUBS": 1, "ALU_ADCS": 0, "ALU_SBCS": 1,
         "ALU_CMOV_AUX6": 16, "ALU_SEXT_W": 10, "ALU_ZEXT_W": 21,
+        "ALU_SGE": 56, "ALU_SLEU": 57, "ALU_SLE": 58, "ALU_SEQZ": 59,
+        "ALU_SEQ": 60, "ALU_SNE": 61, "ALU_SGT": 62, "ALU_SGTU": 63,
+        "ALU_SGEU": 49, "ALU_SLTU": 4,
     }
     hw_md = {
-        "MD_MUL": 0, "MD_MULW": 8, "MD_DIV": 4, "MD_DIVU": 5,
-        "MD_DIVW": 12, "MD_DIVUW": 13, "MD_REM": 6, "MD_REMU": 7,
+        "MD_MUL": 0, "MD_MULH": 1, "MD_MULHSU": 2, "MD_MULHU": 3,
+        "MD_DIV": 4, "MD_DIVU": 5, "MD_REM": 6, "MD_REMU": 7,
+        "MD_MULW": 8, "MD_DIVW": 12, "MD_DIVUW": 13, "MD_REMW": 14, "MD_REMUW": 15,
     }
     hw_amo = {
         "AMO_ADD": 0, "AMO_SWAP": 1, "AMO_XOR": 2, "AMO_AND": 3, "AMO_OR": 4,
@@ -4028,6 +4053,7 @@ def serialize_pack_v2_hw_cpp_header(
         wr_aux6 = bool(tdef.get("wr_aux6", False))
         rd_aux6 = bool(tdef.get("rd_aux6", False))
         idx31_z = bool(tdef.get("idx31_is_zero", False))
+        op0_imm32 = parse_int(op0.get("imm32", 0)) & MASK32
         brk = False
         solo = False
 
@@ -4058,10 +4084,11 @@ def serialize_pack_v2_hw_cpp_header(
             max_it = parse_int(op0.get("max_iters", 16)) & 0x1F
             msz = width_msz.get(wstr, 2)
             is_st = (ucls == "UOP_STORE")
+            v26_m = bool(op0.get("v26_mode", False)) or bool(op0_imm32 & 0x80000000)
             w64 = pack_tpl(
-                TPL_ALU, dom=DOM_INT, push_en=False, is_ext_alu=True, flag0=False, flag1=is_st,
+                TPL_ALU, dom=DOM_INT, push_en=False, is_ext_alu=True, flag0=v26_m, flag1=is_st,
                 native_op=62, aux_ctrl=msz, aux_ext=(max_it & 0x7), aux_ext_en=(max_it >= 16),
-                idx31_zero=idx31_z, imm32=max_it,
+                idx31_zero=idx31_z, imm32=(op0_imm32 if v26_m else max_it),
             )
             brk = True
             solo = True
@@ -4101,22 +4128,24 @@ def serialize_pack_v2_hw_cpp_header(
                 solo = True
             else:
                 unsigned_ld = rop in ("MEM_LBU", "MEM_LHU", "MEM_LWU")
-                fused_idx = (aux == 4)
+                fused_idx = (aux == 4) or bool(op0.get("fused_idx", False))
                 w64 = pack_tpl(
                     TPL_LINMEM_LOAD, dom=DOM_INT, no_f0_off=no_f0_ea, push_en=True,
                     is_ext_alu=fused_idx, flag0=unsigned_ld,
                     native_op=0, aux_ctrl=msz, idx31_zero=idx31_z,
-                    aux_ext=(4 if fused_idx else 0), aux_ext_en=fused_idx,
+                    aux_ext=(aux if fused_idx else 0), aux_ext_en=fused_idx,
+                    imm32=op0_imm32,
                 )
                 brk = not fused_idx
         elif ucls == "UOP_STORE":
             msz = width_msz.get(wstr, 3)
-            fused_idx = (aux == 4)
+            fused_idx = (aux == 4) or bool(op0.get("fused_idx", False))
             w64 = pack_tpl(
                 TPL_LINMEM_STORE, dom=DOM_INT, no_f0_off=no_f0_ea, push_en=False,
                 is_ext_alu=fused_idx, flag1=(rop == "MEM_SD_RL"),
                 native_op=0, aux_ctrl=msz, idx31_zero=idx31_z,
-                aux_ext=(4 if fused_idx else 0), aux_ext_en=fused_idx,
+                aux_ext=(aux if fused_idx else 0), aux_ext_en=fused_idx,
+                imm32=op0_imm32,
             )
             brk = True
             solo = fused_idx
@@ -4125,49 +4154,78 @@ def serialize_pack_v2_hw_cpp_header(
             w64 = pack_tpl(
                 TPL_MULDIV, dom=DOM_INT, push_en=push_en,
                 is_ext_alu=zext32,
-                flag0=(zext32 or (rop in ("MD_DIVU", "MD_DIVUW", "MD_REMU"))),
-                native_op=hw_md.get(rop, 0), idx31_zero=idx31_z,
+                flag0=(zext32 or bool(op0.get("flag0", False)) or (rop in ("MD_MULHU", "MD_DIVU", "MD_DIVUW", "MD_REMU", "MD_REMUW"))),
+                native_op=(parse_int(op0["native_op"]) if "native_op" in op0 else hw_md.get(rop, 0)), idx31_zero=idx31_z,
+                imm32=op0_imm32,
             )
             if zext32:
                 brk = True
                 solo = True
         elif ucls == "UOP_BRANCH":
-            pc_rel_start = bool(tdef.get("pc_rel_start", False) or op0.get("pc_rel_start", False))
-            pc_rel_end = bool(tdef.get("pc_rel_end", False) or op0.get("pc_rel_end", False))
-            w64 = pack_tpl(
-                TPL_BRANCH, dom=DOM_INT, push_en=False, use_imm=True,
-                rd_aux6=rd_aux6, is_ext_alu=pc_rel_end, flag0=(pc_rel_start or pc_rel_end),
-                native_op=0, aux_ctrl=aux, idx31_zero=idx31_z,
-            )
-            brk = True
-            solo = True
+            if rop == "BR_NOP":
+                w64 = pack_tpl(0, dom=DOM_INT, idx31_zero=idx31_z)
+                brk = False
+                solo = False
+            else:
+                pc_rel_start = bool(tdef.get("pc_rel_start", False) or op0.get("pc_rel_start", False))
+                pc_rel_end = bool(tdef.get("pc_rel_end", False) or op0.get("pc_rel_end", False))
+                br_f1 = bool(op0.get("flag1", False))
+                if rop == "BR_JAL":
+                    br_op = 4
+                    br_push = push_en
+                elif rop in ("BR_JALR", "BR_RET"):
+                    br_op = 5
+                    br_push = push_en
+                else:
+                    br_op = 1 if (wstr == "32b" or bool(op0.get("br_op1", False))) else 0
+                    br_push = False
+                w64 = pack_tpl(
+                    TPL_BRANCH, dom=DOM_INT, push_en=br_push, use_imm=True,
+                    rd_aux6=rd_aux6, is_ext_alu=pc_rel_end, flag0=(pc_rel_start or pc_rel_end),
+                    flag1=br_f1, native_op=br_op, aux_ctrl=aux, idx31_zero=idx31_z,
+                    imm32=op0_imm32,
+                )
+                brk = True
+                solo = True
         elif ucls == "UOP_SYSTEM":
             is_int = bool(tdef.get("is_sys_intercept", False))
             w64 = pack_tpl(
                 TPL_ALU, dom=DOM_INT, push_en=False,
-                native_op=(aux if is_int else 2), idx31_zero=idx31_z, is_sys=True,
+                native_op=(aux if is_int else parse_int(op0.get("sys_op", 2))),
+                idx31_zero=idx31_z, is_sys=True,
             )
             brk = True
             solo = True
         else:
-            aop = hw_alu.get(rop, 0)
-            if rop == "ALU_ADDS" and wstr == "32b":
-                aop = 10
-            elif rop == "ALU_SUBS" and wstr == "32b":
-                aop = 11
+            aop = parse_int(op0["native_op"]) if "native_op" in op0 else hw_alu.get(rop, 0)
+            if "native_op" not in op0:
+                if rop == "ALU_ADDS" and wstr == "32b":
+                    aop = 10
+                elif rop == "ALU_SUBS" and wstr == "32b":
+                    aop = 11
             zext32 = bool(tdef.get("zext32", False) or op0.get("zext32", False))
             msb_inv = bool(tdef.get("msb_index_invert", False) or op0.get("msb_index_invert", False))
             cmov2 = bool(tdef.get("cmov2_aux6", False) or op0.get("cmov2_aux6", False))
             post2 = zext32 or msb_inv
-            use_imm = ((aux == 1) and not msb_inv and not cmov2) or bool(op0.get("use_imm", False)) or (rop in ("ALU_SEXT_W", "ALU_ZEXT_W"))
-            eff_aux = 1 if msb_inv else (aux if (cmov2 or post2) else 0)
+            has_amode = "amode" in op0
+            amode_val = parse_int(op0.get("amode", 0)) & 0x7
+            alu_f0 = post2 or bool(op0.get("flag0", False))
+            alu_f1 = bool(op0.get("flag1", False))
+            use_imm = (
+                bool(op0["use_imm"]) if "use_imm" in op0
+                else (((aux == 1) and not msb_inv and not cmov2 and not has_amode) or (rop in ("ALU_SEXT_W", "ALU_ZEXT_W")))
+            )
+            eff_aux = 1 if msb_inv else (aux if (cmov2 or post2) else parse_int(op0.get("aux_ctrl", 0)) & 0x7)
             w64 = pack_tpl(
                 TPL_ALU, dom=DOM_INT, push_en=push_en, use_imm=use_imm,
                 wr_aux6=wr_aux6, rd_aux6=rd_aux6,
-                is_ext_alu=(post2 or cmov2), flag0=post2,
+                is_ext_alu=(post2 or cmov2 or bool(op0.get("is_ext_alu", False))),
+                flag0=alu_f0, flag1=alu_f1,
                 native_op=aop, aux_ctrl=eff_aux, idx31_zero=idx31_z,
+                aux_ext=(amode_val if has_amode else 0), aux_ext_en=has_amode,
+                imm32=op0_imm32,
             )
-            if post2 or cmov2:
+            if post2 or cmov2 or bool(tdef.get("solo", False)):
                 brk = True
                 solo = True
         tpl_words.append((tid, w64))
@@ -4216,8 +4274,13 @@ def serialize_pack_v2_hw_cpp_header(
             | (3 << 22)      # imm_slot = 3 -> field3 carries full 8-bit tid + break/solo flags
         )
         sw1 = 0
+        f3_tid_ovr = (
+            ((tid & 0x1FF) | (1 << 12))
+            if (tid >= 256 and not to_vm)
+            else (((tid & 0xFF) | (1 << 8)) if ((not to_vm) or (tid >= 64)) else 0)
+        )
         sw2 = (
-            ((tid & 0xFF) | (1 << 8) | ((1 if brk else 0) << 16) | ((1 if solo else 0) << 18))
+            (f3_tid_ovr | ((1 if brk else 0) << 16) | ((1 if solo else 0) << 18))
             if has_tpl
             else 0
         )

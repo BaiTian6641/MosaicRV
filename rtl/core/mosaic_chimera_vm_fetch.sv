@@ -250,10 +250,33 @@ module mosaic_chimera_vm_fetch #(
     assign do_refetch_flush_c = !native_bypass_c && (flush_i || fence_i_i || smc_inv_valid_i || mode_switch_c);
     assign flush_any_c        = do_redirect_c || do_bpu_redir_c || do_refetch_flush_c;
 
+    logic        cons_on_flush_c;
+    logic [4:0]  cons_on_flush_len_c;
+    logic        late_cons_realign_c;
+    logic        nonabort_refetch_q;
     logic [63:0] refetch_pc_c;
-    assign refetch_pc_c    = (PIPE_ALIGN_OUT && cons_pend_v_q && !flush_i)
-                           ? (win_pc_q + {59'd0, cons_pend_len_q})
-                           : win_pc_q;
+
+    assign cons_on_flush_c     = !native_bypass_c && !flush_i &&
+                                 (PIPE_ALIGN_OUT
+                                  ? (cons_pend_v_q ||
+                                     (pipe_valid_q && consume_valid_i &&
+                                      (consume_len_i != 5'd0) && (consume_len_i <= 5'd16) &&
+                                      (consume_len_i <= pipe_vbytes_q)))
+                                  : (consume_valid_i &&
+                                     (consume_len_i != 5'd0) && (consume_len_i <= 5'd16) &&
+                                     ({1'b0, consume_len_i} <= q_count_q)));
+    assign cons_on_flush_len_c = (PIPE_ALIGN_OUT && cons_pend_v_q) ? cons_pend_len_q : consume_len_i;
+    assign refetch_pc_c        = cons_on_flush_c
+                               ? (win_pc_q + {59'd0, cons_on_flush_len_c})
+                               : win_pc_q;
+    // Catch in-flight multi-cycle ParseVM completion that asserts consume_valid_i 1..N cycles
+    // after a non-aborting smc_inv_valid_i / fence_i_i refetch emptied pipe_valid_q / q_count_q.
+    assign late_cons_realign_c = !native_bypass_c && !flush_any_c && nonabort_refetch_q &&
+                                 consume_valid_i &&
+                                 (consume_len_i != 5'd0) && (consume_len_i <= 5'd16) &&
+                                 (PIPE_ALIGN_OUT
+                                  ? (!cons_pend_v_q && (!pipe_valid_q || (consume_len_i > pipe_vbytes_q)))
+                                  : ({1'b0, consume_len_i} > q_count_q));
     assign flush_next_pc_c = do_redirect_c  ? redirect_pc_i
                            : do_bpu_redir_c ? bpu_pred_target_i
                                             : refetch_pc_c;
@@ -455,6 +478,7 @@ module mosaic_chimera_vm_fetch #(
             pipe_fault_v_q    <= 1'b0;
             pipe_fault_cause_q<= 5'd0;
             pipe_fault_vaddr_q<= 64'd0;
+            nonabort_refetch_q<= 1'b0;
         end else begin
             mode_key_q <= mode_key_i;
 
@@ -476,6 +500,7 @@ module mosaic_chimera_vm_fetch #(
                 pipe_valid_q    <= 1'b0;
                 pipe_vbytes_q   <= 5'd0;
                 pipe_fault_v_q  <= 1'b0;
+                nonabort_refetch_q <= 1'b0;
                 if (redirect_valid_i) begin
                     win_pc_q   <= redirect_pc_i;
                     fetch_va_q <= redirect_pc_i;
@@ -511,12 +536,14 @@ module mosaic_chimera_vm_fetch #(
                     default: ;
                 endcase
 
-                if (flush_any_c) begin
+                if (flush_any_c || late_cons_realign_c) begin
+                    logic [63:0] eff_realign_pc_v;
+                    eff_realign_pc_v = flush_any_c ? flush_next_pc_c : (win_pc_q + {59'd0, consume_len_i});
                     // Flush 32B byte queue, clear fault, squash ALL in-flight requests
                     q_data_q        <= {Q_BITS{1'b0}};
                     q_count_q       <= 6'd0;
-                    win_pc_q        <= flush_next_pc_c;
-                    fetch_va_q      <= flush_next_pc_c;
+                    win_pc_q        <= eff_realign_pc_v;
+                    fetch_va_q      <= eff_realign_pc_v;
                     q_fault_valid_q <= 1'b0;
                     q_fault_cause_q <= 5'd0;
                     q_fault_vaddr_q <= 64'd0;
@@ -526,12 +553,19 @@ module mosaic_chimera_vm_fetch #(
                     cons_pend_v_q   <= 1'b0;
                     pipe_valid_q    <= 1'b0;
                     pipe_vbytes_q   <= 5'd0;
-                    pipe_pc_q       <= flush_next_pc_c;
+                    pipe_pc_q       <= eff_realign_pc_v;
                     pipe_ppn0_v_q   <= 1'b0;
                     pipe_ppn1_v_q   <= 1'b0;
                     pipe_fault_v_q  <= 1'b0;
-                    flush_ctr_q     <= flush_ctr_q + 32'd1;
+                    nonabort_refetch_q <= flush_any_c && !do_redirect_c && !do_bpu_redir_c &&
+                                          !flush_i && !mode_switch_c && !cons_on_flush_c;
+                    if (flush_any_c) begin
+                        flush_ctr_q <= flush_ctr_q + 32'd1;
+                    end
                 end else begin
+                    if (do_pipe_consume_c || do_consume_c) begin
+                        nonabort_refetch_q <= 1'b0;
+                    end
                     if (chimera_req_fire_c) begin
                         fetch_va_q <= next_fetch_va_c;
                     end

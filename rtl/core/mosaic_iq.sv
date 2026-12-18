@@ -228,7 +228,12 @@ module mosaic_iq #(
   input  logic                     smt_prio_en_i     = 1'b0,
   input  logic [TID_W-1:0]         smt_prio_tid_i    = '0,
   input  logic [CNT_W-1:0]         smt_max_occ_i     = '0,
-  input  logic                     smt_occ_pack_en_i = 1'b0
+  input  logic                     smt_occ_pack_en_i = 1'b0,
+  input  logic                     ins_aux6_use_i    = 1'b0,
+  input  logic [4:0]               ins_aux6_tag_i    = 5'd0,
+  input  logic                     ins1_aux6_use_i   = 1'b0,
+  input  logic [4:0]               ins1_aux6_tag_i   = 5'd0,
+  input  logic [31:0]              aux6_rdy_mask_i   = 32'hFFFF_FFFF
   /* verilator lint_on UNUSEDSIGNAL */
 );
 
@@ -610,6 +615,8 @@ module mosaic_iq #(
   logic [DEPTH-1:0]     ent_s1_rdy;
   logic [DEPTH-1:0]     ent_s2_rdy;
   logic [DEPTH-1:0]     ent_s3_rdy;
+  logic [DEPTH-1:0]     ent_aux6_use;
+  logic [4:0]           ent_aux6_tag [0:DEPTH-1];
   logic [GRANTS-1:0]    pend_valid_q;
 
   // Per-slot SMT thread ID & anti-starvation counters (zero FFs when NUM_THREADS==1).
@@ -934,17 +941,17 @@ module mosaic_iq #(
   assign ins1_fast_s1_raw   = FastEarlyWuMask(ins1_s1_raw);
   assign ins1_fast_s2_raw   = FastEarlyWuMask(ins1_s2_raw);
   assign ins1_fast_s3_raw   = FastEarlyWuMask(ins1_s3_raw);
-  assign ins_ready_now      = ins_fire  && ins_s1_rdy_eff   && ins_s2_rdy_eff   && (!HAS_RS3 || !ins_meta.uses_rs3  || ins_s3_rdy_eff);
-  assign ins1_ready_now     = ins1_fire && ins1_s1_rdy_eff  && ins1_s2_rdy_eff  && (!HAS_RS3 || !ins1_meta.uses_rs3 || ins1_s3_rdy_eff);
+  assign ins_ready_now      = ins_fire  && !ins_aux6_use_i  && ins_s1_rdy_eff   && ins_s2_rdy_eff   && (!HAS_RS3 || !ins_meta.uses_rs3  || ins_s3_rdy_eff);
+  assign ins1_ready_now     = ins1_fire && !ins1_aux6_use_i && ins1_s1_rdy_eff  && ins1_s2_rdy_eff  && (!HAS_RS3 || !ins1_meta.uses_rs3 || ins1_s3_rdy_eff);
   assign ins_fast_s1_rdy    = ins_src1_ready  || (|ins_fast_s1_raw);
   assign ins_fast_s2_rdy    = ins_src2_ready  || (|ins_fast_s2_raw);
   assign ins_fast_s3_rdy    = HAS_RS3 ? (ins_src3_ready  || (|ins_fast_s3_raw))  : 1'b1;
   assign ins1_fast_s1_rdy   = ins1_src1_ready || (|ins1_fast_s1_raw);
   assign ins1_fast_s2_rdy   = ins1_src2_ready || (|ins1_fast_s2_raw);
   assign ins1_fast_s3_rdy   = HAS_RS3 ? (ins1_src3_ready || (|ins1_fast_s3_raw)) : 1'b1;
-  assign ins_pre_ready_now  = ins_fire  && ins_fast_s1_rdy  && ins_fast_s2_rdy  &&
+  assign ins_pre_ready_now  = ins_fire  && !ins_aux6_use_i  && ins_fast_s1_rdy  && ins_fast_s2_rdy  &&
                               (!HAS_RS3 || !ins_meta.uses_rs3  || ins_fast_s3_rdy);
-  assign ins1_pre_ready_now = ins1_fire && ins1_fast_s1_rdy && ins1_fast_s2_rdy &&
+  assign ins1_pre_ready_now = ins1_fire && !ins1_aux6_use_i && ins1_fast_s1_rdy && ins1_fast_s2_rdy &&
                               (!HAS_RS3 || !ins1_meta.uses_rs3 || ins1_fast_s3_rdy);
   wire unused_rs3_sink_c = !HAS_RS3 &&
       ((^ins_src3_tag) ^ (^ins_src3_gen) ^ ins_src3_ready ^ (^ins_src3_val) ^
@@ -1139,7 +1146,8 @@ module mosaic_iq #(
       entry_ready[i] = slot_valid[i] &&
                        (ent_s1_rdy[i] || s1_wu_any[i]) &&
                        (ent_s2_rdy[i] || s2_wu_any[i]) &&
-                       (!HAS_RS3 || !ent_meta[i].uses_rs3 || ent_s3_rdy[i] || s3_wu_any[i]);
+                       (!HAS_RS3 || !ent_meta[i].uses_rs3 || ent_s3_rdy[i] || s3_wu_any[i]) &&
+                       (!ent_aux6_use[i] || aux6_rdy_mask_i[ent_aux6_tag[i]]);
       entry_alu_lane_ok[i] = (ent_meta[i].class_ == mosaic_uop_pkg::UOP_ALU) &&
                              (FUS_ALU_ANY_LANE || !ent_meta[i].fus_alu2);
     end
@@ -1566,7 +1574,8 @@ module mosaic_iq #(
                         : {AGE_W{1'b0}};
 `endif
   assign obs_ready      = ent_s1_rdy[obs_index_s] && ent_s2_rdy[obs_index_s] &&
-                          (!HAS_RS3 || !ent_meta[obs_index_s].uses_rs3 || ent_s3_rdy[obs_index_s]);
+                          (!HAS_RS3 || !ent_meta[obs_index_s].uses_rs3 || ent_s3_rdy[obs_index_s]) &&
+                          (!ent_aux6_use[obs_index_s] || aux6_rdy_mask_i[ent_aux6_tag[obs_index_s]]);
   assign obs_granted    = slot_granted[obs_index_s];
   assign obs_src1_tag   = ent_s1_tag[obs_index_s];
   assign obs_src1_gen   = ent_s1_gen[obs_index_s];
@@ -1790,6 +1799,10 @@ module mosaic_iq #(
       ent_s1_rdy    <= {DEPTH{1'b0}};
       ent_s2_rdy    <= {DEPTH{1'b0}};
       ent_s3_rdy    <= {DEPTH{1'b0}};
+      ent_aux6_use  <= {DEPTH{1'b0}};
+      for (int unsigned k = 0; k < DEPTH; k++) begin
+        ent_aux6_tag[k] <= 5'd0;
+      end
       pend_valid_q  <= '0;
       occ_cnt       <= {CNT_W{1'b0}};
       alloc_ptr     <= {IDX_W{1'b0}};
@@ -1809,13 +1822,17 @@ module mosaic_iq #(
     end else begin
       for (int unsigned i = 0; i < DEPTH; i++) begin
         if (slot_ins0_wr[i]) begin
-          ent_s1_rdy[i] <= ins_s1_rdy_eff;
-          ent_s2_rdy[i] <= ins_s2_rdy_eff;
+          ent_s1_rdy[i]   <= ins_s1_rdy_eff;
+          ent_s2_rdy[i]   <= ins_s2_rdy_eff;
           if (HAS_RS3 && ins_meta.uses_rs3) ent_s3_rdy[i] <= ins_s3_rdy_eff;
+          ent_aux6_use[i] <= ins_aux6_use_i;
+          ent_aux6_tag[i] <= ins_aux6_tag_i;
         end else if (slot_ins1_wr[i]) begin
-          ent_s1_rdy[i] <= ins1_s1_rdy_eff;
-          ent_s2_rdy[i] <= ins1_s2_rdy_eff;
+          ent_s1_rdy[i]   <= ins1_s1_rdy_eff;
+          ent_s2_rdy[i]   <= ins1_s2_rdy_eff;
           if (HAS_RS3 && ins1_meta.uses_rs3) ent_s3_rdy[i] <= ins1_s3_rdy_eff;
+          ent_aux6_use[i] <= ins1_aux6_use_i;
+          ent_aux6_tag[i] <= ins1_aux6_tag_i;
         end else begin
           if (s1_wu_any[i]) ent_s1_rdy[i] <= 1'b1;
           if (s2_wu_any[i]) ent_s2_rdy[i] <= 1'b1;

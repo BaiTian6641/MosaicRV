@@ -280,7 +280,13 @@ module mosaic_cluster #(
     // (defaulted for 100% backward compatibility with legacy callers).
     input  logic [CL_ALU_PER_CLUSTER-1:0]          aux6_rd_en_i    = '0,
     input  logic [CL_ALU_PER_CLUSTER-1:0]          aux6_rd_ready_i = {CL_ALU_PER_CLUSTER{1'b1}},
-    input  logic [CL_ALU_PER_CLUSTER*6-1:0]        aux6_rd_val_i   = '0
+    input  logic [CL_ALU_PER_CLUSTER*6-1:0]        aux6_rd_val_i   = '0,
+    input  logic                                   cvm_mode_i      = 1'b0,
+    input  logic                                   ins_aux6_use_i  = 1'b0,
+    input  logic [4:0]                             ins_aux6_tag_i  = 5'd0,
+    input  logic                                   ins1_aux6_use_i = 1'b0,
+    input  logic [4:0]                             ins1_aux6_tag_i = 5'd0,
+    input  logic [31:0]                            aux6_rdy_mask_i = 32'hFFFF_FFFF
 );
 
   // -------------------------------------------------------------------- IQ
@@ -386,92 +392,213 @@ module mosaic_cluster #(
           .result (alu_result[lane]),
           .zero   (alu_zero_unused[lane])
       );
-      // Wave 22 + Wave 23 (P1-6): Exact `{C, V, Z, N/S, P, A}` flag tap + speculative
-      // carry/borrow/conditional aux6 execution directly from mosaic_aux6_rename.
+      // Wave 22 + Wave 23 (P1-6) + v2.6: Exact `{C, V, Z, N/S, P, A}` flag tap,
+      // sub-word (8b/16b/32b) & carry-polarity modes, 32b zero-ext ALU, 1-cycle
+      // relational set-0/1, and 16-condition aux6 select/inc/inv/neg execution.
       always_comb begin : p_lane_aux6
         logic [CL_XLEN:0] sum65_v;
         logic [32:0]      sum33_v;
+        logic [16:0]      sum17_v;
+        logic [8:0]       sum9_v;
         /* verilator lint_off UNUSEDSIGNAL */
         logic [4:0]       nib5_v;
         logic [5:0]       rd_f_v;
         /* verilator lint_on UNUSEDSIGNAL */
         logic             cin_v;
+        logic             sub_cin_v;
         logic             fc_v, fv_v, fz_v, fn_v, fp_v, fa_v;
+        logic [2:0]       amode_v;
+        logic             zext32_m_v, nborrow_m_v, f8_m_v, f16_m_v;
+        logic             rel_32_v, rel_res_v;
+        logic             csel_c_v;
+        logic [5:0]       raw_op6_v;
         logic [CL_XLEN-1:0] a_v, b_v, r_v;
-        a_v     = iq_grant_a[lane];
-        b_v     = alu_b_eff_l;
-        rd_f_v  = aux6_rd_val_i[lane*6 +: 6];
-        cin_v   = aux6_rd_en_i[lane] ? rd_f_v[5] : 1'b0;
-        r_v     = alu_result[lane];
-        sum65_v = {1'b0, a_v} + {1'b0, b_v} + {{CL_XLEN{1'b0}}, cin_v};
-        sum33_v = {1'b0, a_v[31:0]} + {1'b0, b_v[31:0]} + {32'd0, cin_v};
-        nib5_v  = {1'b0, a_v[3:0]} + {1'b0, b_v[3:0]} + {4'd0, cin_v};
-        fc_v = 1'b0; fv_v = 1'b0; fa_v = 1'b0;
-        case (iq_grant_meta[lane].alu_op)
-          mosaic_pkg::ALU_ADD: begin
-            if (aux6_rd_en_i[lane]) r_v = sum65_v[CL_XLEN-1:0];
-            fc_v = sum65_v[CL_XLEN];
-            fv_v = (a_v[CL_XLEN-1] == b_v[CL_XLEN-1]) && (sum65_v[CL_XLEN-1] != a_v[CL_XLEN-1]);
-            fz_v = (sum65_v[CL_XLEN-1:0] == {CL_XLEN{1'b0}});
-            fn_v = sum65_v[CL_XLEN-1];
-            fp_v = ~(^sum65_v[7:0]);
-            fa_v = nib5_v[4];
+        a_v         = iq_grant_a[lane];
+        b_v         = alu_b_eff_l;
+        rd_f_v      = aux6_rd_val_i[lane*6 +: 6];
+        amode_v     = (cvm_mode_i && (iq_grant_meta[lane].class_ == mosaic_uop_pkg::UOP_ALU))
+                    ? iq_grant_meta[lane].br_funct
+                    : 3'd0;
+        f8_m_v      = (amode_v == 3'd1);
+        f16_m_v     = (amode_v == 3'd2);
+        nborrow_m_v = (amode_v == 3'd3) || (amode_v == 3'd5);
+        zext32_m_v  = (amode_v == 3'd4) || (amode_v == 3'd5);
+        raw_op6_v   = 6'(iq_grant_meta[lane].alu_op);
+        cin_v       = aux6_rd_en_i[lane] ? rd_f_v[5] : 1'b0;
+        sub_cin_v   = aux6_rd_en_i[lane] ? (nborrow_m_v ? rd_f_v[5] : ~rd_f_v[5]) : 1'b1;
+        r_v         = alu_result[lane];
+        sum65_v     = {1'b0, a_v} + {1'b0, b_v} + {{CL_XLEN{1'b0}}, cin_v};
+        sum33_v     = {1'b0, a_v[31:0]} + {1'b0, b_v[31:0]} + {32'd0, cin_v};
+        sum17_v     = {1'b0, a_v[15:0]} + {1'b0, b_v[15:0]} + {16'd0, cin_v};
+        sum9_v      = {1'b0, a_v[7:0]}  + {1'b0, b_v[7:0]}  + {8'd0,  cin_v};
+        nib5_v      = {1'b0, a_v[3:0]}  + {1'b0, b_v[3:0]}  + {4'd0,  cin_v};
+        fc_v = 1'b0; fv_v = 1'b0; fa_v = 1'b0; fz_v = 1'b0; fn_v = 1'b0; fp_v = 1'b0;
+        rel_32_v = 1'b0; rel_res_v = 1'b0; csel_c_v = 1'b0;
+
+        if (amode_v == 3'd6) begin
+          // Generic 1-cycle 32b/64b relational set-0/1
+          rel_32_v = raw_op6_v[3];
+          case ({raw_op6_v[4], raw_op6_v[2:0]})
+            4'd0:    rel_res_v = rel_32_v ? (a_v[31:0] == b_v[31:0]) : (a_v == b_v);
+            4'd1:    rel_res_v = rel_32_v ? (a_v[31:0] != b_v[31:0]) : (a_v != b_v);
+            4'd2:    rel_res_v = rel_32_v ? ($signed(a_v[31:0]) <  $signed(b_v[31:0])) : ($signed(a_v) <  $signed(b_v));
+            4'd3:    rel_res_v = rel_32_v ? (a_v[31:0] <  b_v[31:0]) : (a_v <  b_v);
+            4'd4:    rel_res_v = rel_32_v ? ($signed(a_v[31:0]) >= $signed(b_v[31:0])) : ($signed(a_v) >= $signed(b_v));
+            4'd5:    rel_res_v = rel_32_v ? (a_v[31:0] >= b_v[31:0]) : (a_v >= b_v);
+            4'd6:    rel_res_v = rel_32_v ? ($signed(a_v[31:0]) >  $signed(b_v[31:0])) : ($signed(a_v) >  $signed(b_v));
+            4'd7:    rel_res_v = rel_32_v ? (a_v[31:0] >  b_v[31:0]) : (a_v >  b_v);
+            4'd8:    rel_res_v = rel_32_v ? ($signed(a_v[31:0]) <= $signed(b_v[31:0])) : ($signed(a_v) <= $signed(b_v));
+            4'd9:    rel_res_v = rel_32_v ? (a_v[31:0] <= b_v[31:0]) : (a_v <= b_v);
+            4'd10:   rel_res_v = rel_32_v ? (a_v[31:0] == 32'd0) : (a_v == {CL_XLEN{1'b0}});
+            default: rel_res_v = rel_32_v ? (a_v[31:0] != 32'd0) : (a_v != {CL_XLEN{1'b0}});
+          endcase
+          r_v  = {{(CL_XLEN-1){1'b0}}, rel_res_v};
+          fz_v = !rel_res_v;
+          fn_v = 1'b0;
+          fp_v = ~rel_res_v;
+        end else if (amode_v == 3'd7) begin
+          // Generic 1-cycle 16-condition aux6 select / inc / inv / neg
+          case (raw_op6_v[3:0])
+            4'd0:    csel_c_v =  rd_f_v[3];
+            4'd1:    csel_c_v = !rd_f_v[3];
+            4'd2:    csel_c_v =  rd_f_v[5];
+            4'd3:    csel_c_v = !rd_f_v[5];
+            4'd4:    csel_c_v = (rd_f_v[2] ^ rd_f_v[4]);
+            4'd5:    csel_c_v = !(rd_f_v[2] ^ rd_f_v[4]);
+            4'd6:    csel_c_v = rd_f_v[3] || (rd_f_v[2] ^ rd_f_v[4]);
+            4'd7:    csel_c_v = !rd_f_v[4]; // VC / JNO
+            4'd8:    csel_c_v = !rd_f_v[3] && !(rd_f_v[2] ^ rd_f_v[4]);
+            4'd9:    csel_c_v = rd_f_v[5] || rd_f_v[3];
+            4'd10:   csel_c_v = !rd_f_v[5] && !rd_f_v[3];
+            4'd11:   csel_c_v = rd_f_v[5] && !rd_f_v[3];
+            4'd12:   csel_c_v = !rd_f_v[5] || rd_f_v[3];
+            4'd13:   csel_c_v =  rd_f_v[2];
+            4'd14:   csel_c_v = !rd_f_v[2];
+            default: csel_c_v =  rd_f_v[4]; // VS / JO
+          endcase
+          case (raw_op6_v[5:4])
+            2'd0:    r_v = csel_c_v ? b_v : a_v;
+            2'd1:    r_v = csel_c_v ? a_v : (b_v + {{(CL_XLEN-1){1'b0}}, 1'b1});
+            2'd2:    r_v = csel_c_v ? a_v : (~b_v);
+            default: r_v = csel_c_v ? a_v : (-b_v);
+          endcase
+          fz_v = (r_v == {CL_XLEN{1'b0}});
+          fn_v = r_v[CL_XLEN-1];
+          fp_v = ~(^r_v[7:0]);
+        end else begin
+          case (iq_grant_meta[lane].alu_op)
+            mosaic_pkg::ALU_ADD: begin
+              if (aux6_rd_en_i[lane]) r_v = sum65_v[CL_XLEN-1:0];
+              if (f8_m_v) begin
+                fc_v = sum9_v[8];
+                fv_v = (a_v[7] == b_v[7]) && (sum9_v[7] != a_v[7]);
+                fz_v = (sum9_v[7:0] == 8'd0);
+                fn_v = sum9_v[7];
+                fp_v = ~(^sum9_v[7:0]);
+              end else if (f16_m_v) begin
+                fc_v = sum17_v[16];
+                fv_v = (a_v[15] == b_v[15]) && (sum17_v[15] != a_v[15]);
+                fz_v = (sum17_v[15:0] == 16'd0);
+                fn_v = sum17_v[15];
+                fp_v = ~(^sum17_v[7:0]);
+              end else begin
+                fc_v = sum65_v[CL_XLEN];
+                fv_v = (a_v[CL_XLEN-1] == b_v[CL_XLEN-1]) && (sum65_v[CL_XLEN-1] != a_v[CL_XLEN-1]);
+                fz_v = (sum65_v[CL_XLEN-1:0] == {CL_XLEN{1'b0}});
+                fn_v = sum65_v[CL_XLEN-1];
+                fp_v = ~(^sum65_v[7:0]);
+              end
+              fa_v = nib5_v[4];
+            end
+            mosaic_pkg::ALU_SUB: begin
+              sum65_v = {1'b0, a_v} + {1'b0, ~b_v} + {{CL_XLEN{1'b0}}, sub_cin_v};
+              sum17_v = {1'b0, a_v[15:0]} + {1'b0, ~b_v[15:0]} + {16'd0, sub_cin_v};
+              sum9_v  = {1'b0, a_v[7:0]}  + {1'b0, ~b_v[7:0]}  + {8'd0,  sub_cin_v};
+              nib5_v  = {1'b0, a_v[3:0]}  + {1'b0, ~b_v[3:0]}  + {4'd0,  sub_cin_v};
+              if (aux6_rd_en_i[lane]) r_v = sum65_v[CL_XLEN-1:0];
+              if (f8_m_v) begin
+                fc_v = nborrow_m_v ? sum9_v[8] : ~sum9_v[8];
+                fv_v = (a_v[7] == ~b_v[7]) && (sum9_v[7] != a_v[7]);
+                fz_v = (sum9_v[7:0] == 8'd0);
+                fn_v = sum9_v[7];
+                fp_v = ~(^sum9_v[7:0]);
+              end else if (f16_m_v) begin
+                fc_v = nborrow_m_v ? sum17_v[16] : ~sum17_v[16];
+                fv_v = (a_v[15] == ~b_v[15]) && (sum17_v[15] != a_v[15]);
+                fz_v = (sum17_v[15:0] == 16'd0);
+                fn_v = sum17_v[15];
+                fp_v = ~(^sum17_v[7:0]);
+              end else begin
+                fc_v = nborrow_m_v ? sum65_v[CL_XLEN] : ~sum65_v[CL_XLEN];
+                fv_v = (a_v[CL_XLEN-1] == ~b_v[CL_XLEN-1]) && (sum65_v[CL_XLEN-1] != a_v[CL_XLEN-1]);
+                fz_v = (sum65_v[CL_XLEN-1:0] == {CL_XLEN{1'b0}});
+                fn_v = sum65_v[CL_XLEN-1];
+                fp_v = ~(^sum65_v[7:0]);
+              end
+              fa_v = ~nib5_v[4];
+            end
+            mosaic_pkg::ALU_ADDW: begin
+              if (aux6_rd_en_i[lane]) r_v = {{(CL_XLEN-32){sum33_v[31]}}, sum33_v[31:0]};
+              fc_v = sum33_v[32];
+              fv_v = (a_v[31] == b_v[31]) && (sum33_v[31] != a_v[31]);
+              fz_v = (sum33_v[31:0] == 32'd0);
+              fn_v = sum33_v[31];
+              fp_v = ~(^sum33_v[7:0]);
+              fa_v = nib5_v[4];
+            end
+            mosaic_pkg::ALU_SUBW: begin
+              sum33_v = {1'b0, a_v[31:0]} + {1'b0, ~b_v[31:0]} + {32'd0, sub_cin_v};
+              nib5_v  = {1'b0, a_v[3:0]}  + {1'b0, ~b_v[3:0]}  + {4'd0,  sub_cin_v};
+              if (aux6_rd_en_i[lane]) r_v = {{(CL_XLEN-32){sum33_v[31]}}, sum33_v[31:0]};
+              fc_v = nborrow_m_v ? sum33_v[32] : ~sum33_v[32];
+              fv_v = (a_v[31] == ~b_v[31]) && (sum33_v[31] != a_v[31]);
+              fz_v = (sum33_v[31:0] == 32'd0);
+              fn_v = sum33_v[31];
+              fp_v = ~(^sum33_v[7:0]);
+              fa_v = ~nib5_v[4];
+            end
+            mosaic_pkg::ALU_CZERO_EQZ: begin
+              if (aux6_rd_en_i[lane]) r_v = rd_f_v[3] ? {CL_XLEN{1'b0}} : a_v;
+              fz_v = (r_v == {CL_XLEN{1'b0}});
+              fn_v = r_v[CL_XLEN-1];
+              fp_v = ~(^r_v[7:0]);
+            end
+            mosaic_pkg::ALU_CZERO_NEZ: begin
+              if (aux6_rd_en_i[lane]) r_v = !rd_f_v[3] ? {CL_XLEN{1'b0}} : a_v;
+              fz_v = (r_v == {CL_XLEN{1'b0}});
+              fn_v = r_v[CL_XLEN-1];
+              fp_v = ~(^r_v[7:0]);
+            end
+            mosaic_pkg::ALU_PASSB: begin
+              if (aux6_rd_en_i[lane]) r_v = {{(CL_XLEN-6){1'b0}}, rd_f_v};
+              fz_v = (r_v == {CL_XLEN{1'b0}});
+              fn_v = r_v[CL_XLEN-1];
+              fp_v = ~(^r_v[7:0]);
+            end
+            default: begin
+              if (f8_m_v) begin
+                fz_v = (r_v[7:0] == 8'd0);
+                fn_v = r_v[7];
+                fp_v = ~(^r_v[7:0]);
+              end else if (f16_m_v) begin
+                fz_v = (r_v[15:0] == 16'd0);
+                fn_v = r_v[15];
+                fp_v = ~(^r_v[7:0]);
+              end else if (zext32_m_v) begin
+                fz_v = (r_v[31:0] == 32'd0);
+                fn_v = r_v[31];
+                fp_v = ~(^r_v[7:0]);
+              end else begin
+                fz_v = (r_v == {CL_XLEN{1'b0}});
+                fn_v = r_v[CL_XLEN-1];
+                fp_v = ~(^r_v[7:0]);
+              end
+            end
+          endcase
+          if (zext32_m_v) begin
+            r_v = {{(CL_XLEN-32){1'b0}}, r_v[31:0]};
           end
-          mosaic_pkg::ALU_SUB: begin
-            sum65_v = {1'b0, a_v} + {1'b0, ~b_v} + {{CL_XLEN{1'b0}}, ~cin_v};
-            nib5_v  = {1'b0, a_v[3:0]} + {1'b0, ~b_v[3:0]} + {4'd0, ~cin_v};
-            if (aux6_rd_en_i[lane]) r_v = sum65_v[CL_XLEN-1:0];
-            fc_v = ~sum65_v[CL_XLEN];
-            fv_v = (a_v[CL_XLEN-1] == ~b_v[CL_XLEN-1]) && (sum65_v[CL_XLEN-1] != a_v[CL_XLEN-1]);
-            fz_v = (sum65_v[CL_XLEN-1:0] == {CL_XLEN{1'b0}});
-            fn_v = sum65_v[CL_XLEN-1];
-            fp_v = ~(^sum65_v[7:0]);
-            fa_v = ~nib5_v[4];
-          end
-          mosaic_pkg::ALU_ADDW: begin
-            if (aux6_rd_en_i[lane]) r_v = {{(CL_XLEN-32){sum33_v[31]}}, sum33_v[31:0]};
-            fc_v = sum33_v[32];
-            fv_v = (a_v[31] == b_v[31]) && (sum33_v[31] != a_v[31]);
-            fz_v = (sum33_v[31:0] == 32'd0);
-            fn_v = sum33_v[31];
-            fp_v = ~(^sum33_v[7:0]);
-            fa_v = nib5_v[4];
-          end
-          mosaic_pkg::ALU_SUBW: begin
-            sum33_v = {1'b0, a_v[31:0]} + {1'b0, ~b_v[31:0]} + {32'd0, ~cin_v};
-            nib5_v  = {1'b0, a_v[3:0]} + {1'b0, ~b_v[3:0]} + {4'd0, ~cin_v};
-            if (aux6_rd_en_i[lane]) r_v = {{(CL_XLEN-32){sum33_v[31]}}, sum33_v[31:0]};
-            fc_v = ~sum33_v[32];
-            fv_v = (a_v[31] == ~b_v[31]) && (sum33_v[31] != a_v[31]);
-            fz_v = (sum33_v[31:0] == 32'd0);
-            fn_v = sum33_v[31];
-            fp_v = ~(^sum33_v[7:0]);
-            fa_v = ~nib5_v[4];
-          end
-          mosaic_pkg::ALU_CZERO_EQZ: begin
-            if (aux6_rd_en_i[lane]) r_v = rd_f_v[3] ? {CL_XLEN{1'b0}} : a_v;
-            fz_v = (r_v == {CL_XLEN{1'b0}});
-            fn_v = r_v[CL_XLEN-1];
-            fp_v = ~(^r_v[7:0]);
-          end
-          mosaic_pkg::ALU_CZERO_NEZ: begin
-            if (aux6_rd_en_i[lane]) r_v = !rd_f_v[3] ? {CL_XLEN{1'b0}} : a_v;
-            fz_v = (r_v == {CL_XLEN{1'b0}});
-            fn_v = r_v[CL_XLEN-1];
-            fp_v = ~(^r_v[7:0]);
-          end
-          mosaic_pkg::ALU_PASSB: begin
-            if (aux6_rd_en_i[lane]) r_v = {{(CL_XLEN-6){1'b0}}, rd_f_v};
-            fz_v = (r_v == {CL_XLEN{1'b0}});
-            fn_v = r_v[CL_XLEN-1];
-            fp_v = ~(^r_v[7:0]);
-          end
-          default: begin
-            fz_v = (r_v == {CL_XLEN{1'b0}});
-            fn_v = r_v[CL_XLEN-1];
-            fp_v = ~(^r_v[7:0]);
-          end
-        endcase
+        end
         alu_res_eff[lane] = r_v;
         alu_aux6_l        = {fc_v, fv_v, fz_v, fn_v, fp_v, fa_v};
       end
@@ -590,23 +717,33 @@ module mosaic_cluster #(
       default: fus_cmp_taken_c = br_taken;
     endcase
   end
-  // Wave 23 (P1-6): Speculative aux6 condition-code branch resolution (lane 0)
+  // Wave 23 (P1-6) + v2.6: Speculative 16-condition aux6 branch resolution (lane 0)
   logic aux6_br_taken_c;
   always_comb begin : p_aux6_br_cond
-    logic fc_b, fv_b, fz_b, fn_b;
-    fc_b = aux6_rd_val_i[5];
-    fv_b = aux6_rd_val_i[4];
-    fz_b = aux6_rd_val_i[3];
-    fn_b = aux6_rd_val_i[2];
-    case (iq_grant_meta[0].br_funct)
-      3'b000:  aux6_br_taken_c =  fz_b;
-      3'b001:  aux6_br_taken_c = !fz_b;
-      3'b010:  aux6_br_taken_c =  fc_b;
-      3'b011:  aux6_br_taken_c = !fc_b;
-      3'b100:  aux6_br_taken_c = (fn_b ^ fv_b);
-      3'b101:  aux6_br_taken_c = !(fn_b ^ fv_b);
-      3'b110:  aux6_br_taken_c = fz_b || (fn_b ^ fv_b);
-      default: aux6_br_taken_c = !fz_b; // 3'b111: BR_AUX_CC_NZ (dbt_pack JNZ_AUX6)
+    logic       fc_b, fv_b, fz_b, fn_b;
+    logic [1:0] bop2_b;
+    bop2_b = iq_grant_meta[0].alu_op[1:0];
+    fc_b   = aux6_rd_val_i[5];
+    fv_b   = aux6_rd_val_i[4];
+    fz_b   = aux6_rd_val_i[3];
+    fn_b   = aux6_rd_val_i[2];
+    case ({bop2_b[0], iq_grant_meta[0].br_funct})
+      4'd0:    aux6_br_taken_c =  fz_b;
+      4'd1:    aux6_br_taken_c = !fz_b;
+      4'd2:    aux6_br_taken_c =  fc_b;
+      4'd3:    aux6_br_taken_c = !fc_b;
+      4'd4:    aux6_br_taken_c = (fn_b ^ fv_b);
+      4'd5:    aux6_br_taken_c = !(fn_b ^ fv_b);
+      4'd6:    aux6_br_taken_c = fz_b || (fn_b ^ fv_b);
+      4'd7:    aux6_br_taken_c = !fz_b; // 3'b111: BR_AUX_CC_NZ (legacy compatibility)
+      4'd8:    aux6_br_taken_c = !fz_b && !(fn_b ^ fv_b);
+      4'd9:    aux6_br_taken_c = fc_b || fz_b;
+      4'd10:   aux6_br_taken_c = !fc_b && !fz_b;
+      4'd11:   aux6_br_taken_c = fc_b && !fz_b;
+      4'd12:   aux6_br_taken_c = !fc_b || fz_b;
+      4'd13:   aux6_br_taken_c =  fn_b;
+      4'd14:   aux6_br_taken_c = !fn_b;
+      default: aux6_br_taken_c = bop2_b[1] ? !fv_b : fv_b;
     endcase
   end
   assign br_taken_eff = iq_grant_meta[0].fus_alu_j    ? 1'b1
@@ -637,10 +774,17 @@ module mosaic_cluster #(
       .is_taken     (br_is_taken)
   );
 
+  logic [CL_XLEN-1:0] br_link_eff;
   always_comb begin
     br_sum        = iq_grant_a[0] + iq_grant_imm[0];
-    br_target_eff = iq_grant_meta[0].is_jalr ? {br_sum[CL_XLEN-1:1], 1'b0}
-                                             : br_target;
+    br_target_eff = iq_grant_meta[0].is_jalr
+                  ? ((cvm_mode_i && iq_grant_meta[0].br_funct[0]) ? br_sum : {br_sum[CL_XLEN-1:1], 1'b0})
+                  : br_target;
+    br_link_eff   = (cvm_mode_i &&
+                     ((iq_grant_meta[0].is_jal && iq_grant_meta[0].br_funct[0]) ||
+                      (iq_grant_meta[0].is_jalr && iq_grant_meta[0].br_funct[1])))
+                  ? {br_link[CL_XLEN-1:1], 1'b1}
+                  : br_link;
   end
 
   // ------------------------------------------------------- per-lane results
@@ -916,7 +1060,7 @@ module mosaic_cluster #(
                 (is_alu[lane] || iq_grant_meta[lane].writes_link ||
                  (lane == 0 && iq_grant_meta[0].fus_cmpbr));
             wb_ev_q[lane].value <= (lane == 0 && is_branch && !iq_grant_meta[0].fus_cmpbr)
-                                 ? br_link
+                                 ? br_link_eff
                                  : (((lane < CL_FUS_LANES) && is_alu[lane] &&
                                      iq_grant_meta[lane].fus_alu2 && !iq_grant_meta[lane].fus_dst2_v)
                                     ? fus_alu2_res_c[(lane < CL_FUS_LANES) ? lane : 0] : alu_res_eff[lane]);
@@ -1106,7 +1250,7 @@ module mosaic_cluster #(
       .p_rob_index    (iq_grant_uop[0][CL_UOP_ID_W-1 -: CL_IDX_W]),
       .p_rob_gen      (iq_grant_uop[0][CL_UOP_W +: CL_RGEN_W]),
       .p_uop_index    (iq_grant_uop[0][CL_UOP_W-1:0]),
-      .p_value        ((is_branch && !iq_grant_meta[0].fus_cmpbr) ? br_link
+      .p_value        ((is_branch && !iq_grant_meta[0].fus_cmpbr) ? br_link_eff
                        : ((is_alu[0] && iq_grant_meta[0].fus_alu2 && !iq_grant_meta[0].fus_dst2_v)
                           ? fus_alu2_res_c[0] : alu_res_eff[0])),
       .flush          (flush || (pflush_valid_i && bp_slot_valid && ClRobIsYounger(bp_slot_rob_index))),
@@ -1324,7 +1468,12 @@ module mosaic_cluster #(
       .o_wu_dup        (iq_unused_wu_dup),
       .o_wu_stale      (iq_unused_wu_stale),
       .o_wu_miss       (iq_wu_miss),
-      .o_wu2_matched   (o_wu2_matched)
+      .o_wu2_matched   (o_wu2_matched),
+      .ins_aux6_use_i  (ins_aux6_use_i),
+      .ins_aux6_tag_i  (ins_aux6_tag_i),
+      .ins1_aux6_use_i (ins1_aux6_use_i),
+      .ins1_aux6_tag_i (ins1_aux6_tag_i),
+      .aux6_rdy_mask_i (aux6_rdy_mask_i)
   );
 /* verilator lint_on PINCONNECTEMPTY */
 

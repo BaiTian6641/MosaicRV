@@ -395,7 +395,8 @@ module mosaic_chimera_uop_bridge #(
                             case (cls_v)
                                 UOP_ALU: begin
                                     if (ext_v && uimm_v && (emit_rs2_i[k*6 +: 6] == 6'd0) &&
-                                        (((op_v == 6'd59) && (emit_rd_i[k*6 +: 6] == 6'd0)) || (op_v == 6'd60))) begin
+                                        (((op_v == 6'd59) && (emit_rd_i[k*6 +: 6] == 6'd0)) ||
+                                         ((op_v == 6'd60) && f1_v && !emit_rd_i[k*6 + 5]))) begin
                                         // Wave 25 P4/P6: Route `tag_guard_eq` (59) & `fold_csum` (60)
                                         // via cluster shared operand port (`MD_MULH` avoids MAC pair fusion)
                                         // into `mosaic_core`'s 1-cycle `mosaic_alu` extension hook!
@@ -410,13 +411,58 @@ module mosaic_chimera_uop_bridge #(
                                         end else begin
                                             ctl_v.reg_write = (rd_v != 5'd0);
                                         end
-                                    end else begin
+                                    end else if (ext_v && (op_v == 6'd46)) begin
+                                        // Generic 32-bit zero-extend (`ALU_ADD_UW rd, rs1, zero`)
                                         ctl_v.uses_alu  = 1'b1;
-                                        ctl_v.alu_op    = mosaic_pkg::alu_op_e'(op_v);
+                                        ctl_v.alu_op    = mosaic_pkg::ALU_ADD_UW;
                                         ctl_v.uses_rs1  = 1'b1;
-                                        ctl_v.uses_rs2  = !uimm_v;
-                                        ctl_v.uses_imm  = uimm_v;
+                                        ctl_v.uses_rs2  = 1'b0;
+                                        ctl_v.uses_imm  = 1'b0;
+                                        ctl_v.rs2       = 5'd0;
                                         ctl_v.reg_write = (rd_v != 5'd0);
+                                    end else if (ext_v &&
+                                                 ((op_v == 6'd49) || (op_v >= 6'd56))) begin
+                                        // Generic 1-cycle 32b/64b relational set-0/1 (`branch_funct = 3'd6`)
+                                        ctl_v.uses_alu     = 1'b1;
+                                        ctl_v.branch_funct = 3'd6;
+                                        ctl_v.uses_rs1     = 1'b1;
+                                        ctl_v.uses_rs2     = !uimm_v && (op_v != 6'd59);
+                                        ctl_v.uses_imm     = uimm_v && (op_v != 6'd59);
+                                        ctl_v.reg_write    = (rd_v != 5'd0);
+                                        case (op_v)
+                                            6'd60:   ctl_v.alu_op = mosaic_pkg::alu_op_e'({2'b00, f0_v, 3'd0}); // EQ
+                                            6'd61:   ctl_v.alu_op = mosaic_pkg::alu_op_e'({2'b00, f0_v, 3'd1}); // NE
+                                            6'd56:   ctl_v.alu_op = mosaic_pkg::alu_op_e'({2'b00, f0_v, 3'd4}); // GE_S
+                                            6'd49:   ctl_v.alu_op = mosaic_pkg::alu_op_e'({2'b00, f0_v, 3'd5}); // GE_U
+                                            6'd62:   ctl_v.alu_op = mosaic_pkg::alu_op_e'({2'b00, f0_v, 3'd6}); // GT_S
+                                            6'd63:   ctl_v.alu_op = mosaic_pkg::alu_op_e'({2'b00, f0_v, 3'd7}); // GT_U
+                                            6'd58:   ctl_v.alu_op = mosaic_pkg::alu_op_e'({2'b01, f0_v, 3'd0}); // LE_S
+                                            6'd57:   ctl_v.alu_op = mosaic_pkg::alu_op_e'({2'b01, f0_v, 3'd1}); // LE_U
+                                            default: ctl_v.alu_op = mosaic_pkg::alu_op_e'({2'b01, f0_v, 3'd2}); // EQZ (59)
+                                        endcase
+                                    end else if (!ext_v && f0_v && (aux_v == 3'd0) &&
+                                                 ((op_v == mosaic_pkg::ALU_SLT) || (op_v == mosaic_pkg::ALU_SLTU))) begin
+                                        // Generic 32-bit SLT / SLTU (`branch_funct = 3'd6`)
+                                        ctl_v.uses_alu     = 1'b1;
+                                        ctl_v.branch_funct = 3'd6;
+                                        ctl_v.alu_op       = mosaic_pkg::alu_op_e'({2'b00, 1'b1,
+                                                                (op_v == mosaic_pkg::ALU_SLTU) ? 3'd3 : 3'd2});
+                                        ctl_v.uses_rs1     = 1'b1;
+                                        ctl_v.uses_rs2     = !uimm_v;
+                                        ctl_v.uses_imm     = uimm_v;
+                                        ctl_v.reg_write    = (rd_v != 5'd0);
+                                    end else begin
+                                        ctl_v.uses_alu     = 1'b1;
+                                        ctl_v.alu_op       = mosaic_pkg::alu_op_e'(op_v);
+                                        ctl_v.branch_funct = ext_v ? 3'd0
+                                                           : ((f0_v && (aux_v == 3'd0) &&
+                                                               ((op_v == mosaic_pkg::ALU_XOR) ||
+                                                                (op_v == mosaic_pkg::ALU_OR)  ||
+                                                                (op_v == mosaic_pkg::ALU_AND))) ? 3'd4 : aux_v);
+                                        ctl_v.uses_rs1     = 1'b1;
+                                        ctl_v.uses_rs2     = !uimm_v;
+                                        ctl_v.uses_imm     = uimm_v;
+                                        ctl_v.reg_write    = (rd_v != 5'd0);
                                     end
                                 end
                                 UOP_MULDIV: begin
@@ -429,12 +475,32 @@ module mosaic_chimera_uop_bridge #(
                                     ctl_v.reg_write = (rd_v != 5'd0);
                                 end
                                 UOP_BRANCH: begin
-                                    ctl_v.is_branch    = 1'b1;
-                                    ctl_v.branch_funct = aux_v;
-                                    ctl_v.uses_rs1     = 1'b1;
-                                    ctl_v.uses_rs2     = 1'b1;
-                                    ctl_v.uses_imm     = 1'b1;
-                                    ctl_v.imm          = imm_v - pc_v;
+                                    if (op_v == 6'd4) begin
+                                        // Generic PC-relative direct jump / call
+                                        ctl_v.is_jal       = 1'b1;
+                                        ctl_v.writes_link  = 1'b1;
+                                        ctl_v.reg_write    = (rd_v != 5'd0);
+                                        ctl_v.branch_funct = aux_v;
+                                        ctl_v.uses_imm     = 1'b1;
+                                        ctl_v.imm          = imm_v - pc_v;
+                                    end else if (op_v == 6'd5) begin
+                                        // Generic register-indirect jump / call / return
+                                        ctl_v.is_jalr      = 1'b1;
+                                        ctl_v.writes_link  = 1'b1;
+                                        ctl_v.reg_write    = (rd_v != 5'd0);
+                                        ctl_v.branch_funct = aux_v;
+                                        ctl_v.uses_rs1     = 1'b1;
+                                        ctl_v.uses_imm     = 1'b1;
+                                        ctl_v.imm          = imm_v;
+                                    end else begin
+                                        ctl_v.is_branch    = 1'b1;
+                                        ctl_v.branch_funct = aux_v;
+                                        ctl_v.alu_op       = mosaic_pkg::alu_op_e'({4'd0, (op_v == 6'd1), f1_v});
+                                        ctl_v.uses_rs1     = 1'b1;
+                                        ctl_v.uses_rs2     = 1'b1;
+                                        ctl_v.uses_imm     = 1'b1;
+                                        ctl_v.imm          = imm_v - pc_v;
+                                    end
                                 end
                                 UOP_LOAD: begin
                                     // ARCH-P0-03: Allow mem_size=3'd4 (16B) STRICTLY ONLY for aligned
@@ -447,7 +513,7 @@ module mosaic_chimera_uop_bridge #(
                                         ctl_v.mem_kind   = amo_v ? mosaic_pkg::MEM_AMO : mosaic_pkg::MEM_LOAD;
                                         ctl_v.mem_size   = is_cas_q_v ? 3'd4
                                                          : ((msz_v <= 3'd3) ? msz_v : 3'd3);
-                                        ctl_v.mem_signed = !f0_v;
+                                        ctl_v.mem_signed = (!amo_v && (op_v != 6'd0)) ? f1_v : !f0_v;
                                         ctl_v.amo_op     = mosaic_pkg::amo_op_e'(op_v[3:0]);
                                         ctl_v.amo_aq     = emit_amo_aq_i[k];
                                         ctl_v.amo_rl     = emit_amo_rl_i[k];
@@ -847,7 +913,7 @@ module mosaic_chimera_uop_bridge #(
                                 meta_bits_v = {
                                     16'h4348,
                                     ((cls_v == UOP_VEC) && vec_vlen256_en_i && f1_v),
-                                    ((cls_v == UOP_ALU) && ext_v && uimm_v && (op_v == 6'd60) && (emit_rs2_i[k*6 +: 6] == 6'd0)),
+                                    ((cls_v == UOP_ALU) && ext_v && uimm_v && f1_v && (op_v == 6'd60) && !emit_rd_i[k*6 + 5] && (emit_rs2_i[k*6 +: 6] == 6'd0)),
                                     ((cls_v == UOP_ALU) && ext_v && uimm_v && (op_v == 6'd59) && (emit_rd_i[k*6 +: 6] == 6'd0) && (emit_rs2_i[k*6 +: 6] == 6'd0)),
                                     1'b0,
                                     raux_v,

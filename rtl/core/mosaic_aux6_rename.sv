@@ -108,7 +108,8 @@ module mosaic_aux6_rename #(
     output logic [PHYS_AUX_N-1:0]           free_mask_o,
     output logic [FCNT_W-1:0]               free_count_o,
     output logic [BR_CKPTS-1:0]             ckpt_valid_o,
-    output logic [NUM_THREADS*PHYS_AUX_N-1:0] thread_spec_mask_o
+    output logic [NUM_THREADS*PHYS_AUX_N-1:0] thread_spec_mask_o,
+    output logic [PHYS_AUX_N-1:0]           prf_ready_mask_o
 `ifdef FORMAL
     ,
     output logic [PHYS_AUX_N-1:0]           f_prf_ready_o,
@@ -504,6 +505,16 @@ module mosaic_aux6_rename #(
         for (int unsigned p = 0; p < PHYS_AUX_N; p = p + 1) begin
             free_cnt_c = free_cnt_c + {{(FCNT_W-1){1'b0}}, free_mask_q[p]};
         end
+    end
+
+    always_comb begin : comb_prf_rdy_mask
+        prf_ready_mask_o = prf_ready_q & ~free_mask_q;
+        for (int unsigned w = 0; w < WB_PORTS; w = w + 1) begin
+            if (wb_valid_i[w]) begin
+                prf_ready_mask_o[wb_tag_i[w*TAG_W +: TAG_W]] = 1'b1;
+            end
+        end
+        prf_ready_mask_o = prf_ready_mask_o & ~free_mask_q;
     end
 
     // -------------------------------------------------------------------------

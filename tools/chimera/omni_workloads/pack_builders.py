@@ -127,11 +127,22 @@ def _base_pack(
     pack_req_ztso: int = 0,
     gmin: int = 1,
     gmax: int = 16,
+    parse_prog_entries: Optional[int] = None,
+    emitter_template_entries: Optional[int] = None,
 ) -> Dict[str, Any]:
     caps: List[str] = []
     for c in BASE_CAPS + hw_caps_req:
         if c not in caps:
             caps.append(c)
+    budgets: Dict[str, Any] = {
+        "ParseStepBudget": 128,
+        "ShortExpansionMax": 8,
+        "OverflowCamEntries": 32,
+    }
+    if parse_prog_entries is not None:
+        budgets["ParseProgEntries"] = int(parse_prog_entries)
+    if emitter_template_entries is not None:
+        budgets["EmitterTemplateEntries"] = int(emitter_template_entries)
     raw: Dict[str, Any] = {
         "schema_version": 2,
         "pack_name": pack_name,
@@ -144,11 +155,7 @@ def _base_pack(
         "spec_provenance": {"summary": provenance_note, "mode_val": mode_val},
         "omni_config": omni_config,
         "hw_caps_req": caps,
-        "budgets": {
-            "ParseStepBudget": 128,
-            "ShortExpansionMax": 8,
-            "OverflowCamEntries": 32,
-        },
+        "budgets": budgets,
         "stack_rat": stack_rat or {"enabled": False, "depth": 16, "local_slots": 16, "temp_ssa_regs": 8, "folding": False},
         "linmem_guard": linmem_guard or {"enabled": False, "addr_bits": 48, "guard_width_bits": 66, "page_bytes": 4096},
         "macro_boundary": {
@@ -552,44 +559,340 @@ def build_mips64_pack() -> Dict[str, Any]:
 # 3. T05: thumb2_v1 (0x12) - Exact 16b/32b + hw1[15] Branch vs ALU + IT Pred
 # =============================================================================
 
+def _v26_desc(
+    dst: int = 7,
+    rs1: int = 7,
+    rs2: int = 7,
+    imm_mode: int = 0,
+    fixed_r: int = 0,
+    imm13: int = 0,
+    alt_tmp: int = 0,
+) -> int:
+    return (
+        0x80000000
+        | (dst & 0x7)
+        | ((rs1 & 0x7) << 3)
+        | ((rs2 & 0x7) << 6)
+        | ((imm_mode & 0x7) << 9)
+        | ((fixed_r & 0x1F) << 12)
+        | ((imm13 & 0x1FFF) << 17)
+        | ((alt_tmp & 0x1) << 30)
+    )
+
+
 def build_thumb2_pack() -> Dict[str, Any]:
-    tpls = {
-        "T_T2_NOP": _tpl(0, "t2_ctrl", "BR_NOP", gmin=2, gmax=2),
-        "T_T2_SHIFT16": _tpl(1, "t2_alu16", "ALU_SLLW", gmin=2, gmax=2),
-        "T_T2_ALU16_IMM3": _tpl(2, "t2_alu16", "ALU_ADDW", gmin=2, gmax=2),
-        "T_T2_MOV_IMM8": _tpl(3, "t2_alu16", "ALU_PASSB", gmin=2, gmax=2),
-        "T_T2_CMP_IMM8": _tpl(4, "t2_alu16", "ALU_SUBS", gmin=2, gmax=2),
-        "T_T2_DP16": _tpl(5, "t2_alu16", "ALU_XOR", gmin=2, gmax=2),
-        "T_T2_SP_REL_ST": _tpl(6, "t2_mem16", "MEM_SW", uop_class="UOP_STORE", width="32b", gmin=2, gmax=2),
-        "T_T2_SP_REL_LD": _tpl(7, "t2_mem16", "MEM_LW", uop_class="UOP_LOAD", width="32b", gmin=2, gmax=2),
-        "T_T2_ADD_SP": _tpl(8, "t2_alu16", "ALU_ADDW", gmin=2, gmax=2),
-        "T_T2_CBZ": _tpl(9, "t2_br16", "BR_EQ", uop_class="UOP_BRANCH", gmin=2, gmax=2),
-        "T_T2_UXTB": _tpl(10, "t2_zbb", "ALU_AND", gmin=2, gmax=2),
-        # Single clean loop_bitmask op (no duplicate op!)
-        "T_T2_PUSH16": _tpl(11, "t2_bitmask", "MEM_SW", kind="loop_bitmask", uop_class="UOP_STORE", width="32b", op0_extra={"max_iters": 16}, gmin=2, gmax=2),
-        "T_T2_POP16": _tpl(12, "t2_bitmask", "MEM_LW", kind="loop_bitmask", uop_class="UOP_LOAD", width="32b", op0_extra={"max_iters": 16}, gmin=2, gmax=2),
-        "T_T2_IT_PRED": _tpl(13, "t2_it", "ALU_PASSB", gmin=2, gmax=2),
-        "T_T2_B_CC16": _tpl(14, "t2_br16", "BR_AUX6_CC", uop_class="UOP_BRANCH", gmin=2, gmax=2),
-        "T_T2_B16": _tpl(15, "t2_br16", "BR_JAL", uop_class="UOP_BRANCH", gmin=2, gmax=2),
-        "T_T2_BX16": _tpl(16, "t2_br16", "BR_JALR", uop_class="UOP_BRANCH", gmin=2, gmax=2),
-        "T_T2_POP_W": _tpl(17, "t2_bitmask32", "MEM_LW", kind="loop_bitmask", uop_class="UOP_LOAD", width="32b", op0_extra={"max_iters": 16}, gmin=4, gmax=4),
-        "T_T2_PUSH_W": _tpl(18, "t2_bitmask32", "MEM_SW", kind="loop_bitmask", uop_class="UOP_STORE", width="32b", op0_extra={"max_iters": 16}, gmin=4, gmax=4),
-        "T_T2_LDRD_W": _tpl(19, "t2_mem32", "MEM_LDP", uop_class="UOP_LOAD", width="32b", gmin=4, gmax=4),
-        "T_T2_STRD_W": _tpl(20, "t2_mem32", "MEM_STP", uop_class="UOP_STORE", width="32b", gmin=4, gmax=4),
-        "T_T2_ALU32_SH": _tpl(21, "t2_alu32", "ALU_XOR", gmin=4, gmax=4),
-        "T_T2_ALU32_IMM": _tpl(22, "t2_alu32", "ALU_ADDW", gmin=4, gmax=4),
-        "T_T2_MOVW_MOVT": _tpl(23, "t2_alu32", "ALU_PASSB", gmin=4, gmax=4),
-        "T_T2_BR32_BL": _tpl(24, "t2_br32", "BR_JAL", uop_class="UOP_BRANCH", gmin=4, gmax=4),
-        "T_T2_LDR32": _tpl(25, "t2_mem32", "MEM_LW", uop_class="UOP_LOAD", width="32b", gmin=4, gmax=4),
-        "T_T2_STR32": _tpl(26, "t2_mem32", "MEM_SW", uop_class="UOP_STORE", width="32b", gmin=4, gmax=4),
-        "T_T2_MUL32": _tpl(27, "t2_mul32", "MD_MULW", uop_class="UOP_MULDIV", gmin=4, gmax=4),
-        "T_T2_MLA32": _tpl(28, "t2_mul32", "MD_MULW", uop_class="UOP_MULDIV", gmin=4, gmax=4),
-        "T_T2_UXTB32": _tpl(29, "t2_zbb32", "ALU_AND", gmin=4, gmax=4),
-        "T_T2_ROR32": _tpl(30, "t2_zbb32", "ALU_RORW", gmin=4, gmax=4),
+    def _t2_alu(
+        tid: int,
+        cat: str,
+        rop: str,
+        imm32: int,
+        *,
+        use_imm: bool = False,
+        wr_aux6: bool = True,
+        rd_aux6: bool = False,
+        push_arity: int = 1,
+        amode: int = 5,
+        gmin: int = 2,
+        gmax: int = 2,
+    ) -> Dict[str, Any]:
+        d = _tpl(
+            tid,
+            cat,
+            rop,
+            width="32b",
+            push_arity=push_arity,
+            op0_extra={"imm32": f"0x{imm32:08X}", "use_imm": use_imm, "amode": amode},
+            gmin=gmin,
+            gmax=gmax,
+        )
+        if wr_aux6:
+            d["wr_aux6"] = True
+        if rd_aux6:
+            d["rd_aux6"] = True
+        return d
+
+    def _t2_bcc(tid: int, aux: int, flag1: bool = False, br_op1: bool = False) -> Dict[str, Any]:
+        d = _tpl(
+            tid,
+            "t2_br16",
+            "BR_AUX6_CC",
+            uop_class="UOP_BRANCH",
+            op0_extra={
+                "aux": aux,
+                "flag1": flag1,
+                "br_op1": br_op1,
+                "imm32": f"0x{_v26_desc(7, 7, 7, imm_mode=3, imm13=2):08X}",
+            },
+            gmin=2,
+            gmax=2,
+        )
+        d["rd_aux6"] = True
+        return d
+
+    push16_imm = 0x80000000 | (1 << 17) | (14 << 12) | (1 << 9) | (1 << 8) | 16
+    pop16_imm  = 0x80000000 | (1 << 17) | (14 << 12) | (1 << 11) | (1 << 10) | (1 << 9) | 16
+    stmia_imm  = 0x80000000 | (1 << 9) | 16
+    ldmia_imm  = 0x80000000 | (1 << 11) | (1 << 9) | 16
+
+    tpls: Dict[str, Dict[str, Any]] = {
+        # IDs 0..56: LUT-seeded acc[0] & 32b templates (all <= 63!)
+        "T_T2_NOP":        _tpl(0, "t2_ctrl", "BR_NOP", uop_class="UOP_BRANCH", gmin=2, gmax=2),
+        "T_T2_LSL_IMM":    _t2_alu(1, "t2_alu16", "ALU_SLLW", _v26_desc(0, 1, 7, 0), use_imm=True),
+        "T_T2_LSR_IMM":    _t2_alu(2, "t2_alu16", "ALU_SRLW", _v26_desc(0, 1, 7, 0), use_imm=True),
+        "T_T2_ASR_IMM":    _t2_alu(3, "t2_alu16", "ALU_SRAW", _v26_desc(0, 1, 7, 0), use_imm=True),
+        "T_T2_ADD_REG3":   _t2_alu(4, "t2_alu16", "ALU_ADDW", _v26_desc(0, 1, 2, 0), use_imm=False),
+        "T_T2_SUB_REG3":   _t2_alu(5, "t2_alu16", "ALU_SUBW", _v26_desc(0, 1, 2, 0), use_imm=False),
+        "T_T2_ADD_IMM":    _t2_alu(6, "t2_alu16", "ALU_ADDW", _v26_desc(0, 1, 7, 0), use_imm=True),
+        "T_T2_SUB_IMM":    _t2_alu(7, "t2_alu16", "ALU_SUBW", _v26_desc(0, 1, 7, 0), use_imm=True),
+        "T_T2_MOV_IMM8":   _t2_alu(8, "t2_alu16", "ALU_ADDW", _v26_desc(0, 7, 7, 0), use_imm=True),
+        "T_T2_CMP_IMM8":   _t2_alu(9, "t2_alu16", "ALU_SUBW", _v26_desc(7, 0, 7, 0), use_imm=True, push_arity=0),
+        # 14 ARM B<cc> condition templates (IDs 10..23 -> 0xD0..0xDD)
+        "T_T2_BCC_EQ":     _t2_bcc(10, 0, False),
+        "T_T2_BCC_NE":     _t2_bcc(11, 1, False),
+        "T_T2_BCC_CS":     _t2_bcc(12, 2, False),
+        "T_T2_BCC_CC":     _t2_bcc(13, 3, False),
+        "T_T2_BCC_MI":     _t2_bcc(14, 5, True),
+        "T_T2_BCC_PL":     _t2_bcc(15, 6, True),
+        "T_T2_BCC_VS":     _t2_bcc(16, 7, True, False),
+        "T_T2_BCC_VC":     _t2_bcc(17, 7, True, True),
+        "T_T2_BCC_HI":     _t2_bcc(18, 3, True),
+        "T_T2_BCC_LS":     _t2_bcc(19, 4, True),
+        "T_T2_BCC_GE":     _t2_bcc(20, 5, False),
+        "T_T2_BCC_LT":     _t2_bcc(21, 4, False),
+        "T_T2_BCC_GT":     _t2_bcc(22, 0, True),
+        "T_T2_BCC_LE":     _t2_bcc(23, 6, False),
+        # HI16 & PC/SP-rel & Memory (IDs 24..56, all <= 63!)
+        "T_T2_HI_ADD":     _t2_alu(24, "t2_alu16", "ALU_ADDW", _v26_desc(0, 0, 1, 0), use_imm=False, wr_aux6=False),
+        "T_T2_HI_CMP":     _t2_alu(25, "t2_alu16", "ALU_SUBW", _v26_desc(7, 0, 1, 0), use_imm=False, push_arity=0),
+        "T_T2_HI_MOV":     _t2_alu(26, "t2_alu16", "ALU_ADDW", _v26_desc(0, 1, 7, 0), use_imm=True, wr_aux6=False),
+        "T_T2_BX16":       _tpl(27, "t2_br16", "BR_JALR", uop_class="UOP_BRANCH", push_arity=0, op0_extra={"imm32": f"0x{_v26_desc(7, 1, 7, 0):08X}"}, gmin=2, gmax=2),
+        "T_T2_BLX16":      _tpl(28, "t2_br16", "BR_JALR", uop_class="UOP_BRANCH", push_arity=1, op0_extra={"aux": 2, "imm32": f"0x{_v26_desc(4, 1, 7, 0, fixed_r=15):08X}"}, gmin=2, gmax=2),
+        "T_T2_LDR_LIT":    _tpl(29, "t2_mem16", "MEM_LWU", uop_class="UOP_LOAD", width="32b", push_arity=1, op0_extra={"imm32": f"0x{_v26_desc(0, 7, 7, imm_mode=3, imm13=1):08X}"}, gmin=2, gmax=2),
+        "T_T2_STR_R":      _tpl(30, "t2_mem16", "MEM_SW", uop_class="UOP_STORE", width="32b", op0_extra={"imm32": f"0x{_v26_desc(7, 5, 0, 0):08X}"}, gmin=2, gmax=2),
+        "T_T2_STRH_R":     _tpl(31, "t2_mem16", "MEM_SH", uop_class="UOP_STORE", width="16b", op0_extra={"imm32": f"0x{_v26_desc(7, 5, 0, 0):08X}"}, gmin=2, gmax=2),
+        "T_T2_STRB_R":     _tpl(32, "t2_mem16", "MEM_SB", uop_class="UOP_STORE", width="8b", op0_extra={"imm32": f"0x{_v26_desc(7, 5, 0, 0):08X}"}, gmin=2, gmax=2),
+        "T_T2_LDRSB_R":    _tpl(33, "t2_mem16", "MEM_LB", uop_class="UOP_LOAD", width="8b", push_arity=1, op0_extra={"imm32": f"0x{_v26_desc(0, 5, 7, 0):08X}"}, gmin=2, gmax=2),
+        "T_T2_LDR_R":      _tpl(34, "t2_mem16", "MEM_LWU", uop_class="UOP_LOAD", width="32b", push_arity=1, op0_extra={"imm32": f"0x{_v26_desc(0, 5, 7, 0):08X}"}, gmin=2, gmax=2),
+        "T_T2_LDRH_R":     _tpl(35, "t2_mem16", "MEM_LHU", uop_class="UOP_LOAD", width="16b", push_arity=1, op0_extra={"imm32": f"0x{_v26_desc(0, 5, 7, 0):08X}"}, gmin=2, gmax=2),
+        "T_T2_LDRB_R":     _tpl(36, "t2_mem16", "MEM_LBU", uop_class="UOP_LOAD", width="8b", push_arity=1, op0_extra={"imm32": f"0x{_v26_desc(0, 5, 7, 0):08X}"}, gmin=2, gmax=2),
+        "T_T2_LDRSH_R":    _tpl(37, "t2_mem16", "MEM_LH", uop_class="UOP_LOAD", width="16b", push_arity=1, op0_extra={"imm32": f"0x{_v26_desc(0, 5, 7, 0):08X}"}, gmin=2, gmax=2),
+        "T_T2_STR_IMM":    _tpl(38, "t2_mem16", "MEM_SW", uop_class="UOP_STORE", width="32b", op0_extra={"imm32": f"0x{_v26_desc(7, 1, 0, 0):08X}"}, gmin=2, gmax=2),
+        "T_T2_LDR_IMM":    _tpl(39, "t2_mem16", "MEM_LWU", uop_class="UOP_LOAD", width="32b", push_arity=1, op0_extra={"imm32": f"0x{_v26_desc(0, 1, 7, 0):08X}"}, gmin=2, gmax=2),
+        "T_T2_STRB_IMM":   _tpl(40, "t2_mem16", "MEM_SB", uop_class="UOP_STORE", width="8b", op0_extra={"imm32": f"0x{_v26_desc(7, 1, 0, 0):08X}"}, gmin=2, gmax=2),
+        "T_T2_LDRB_IMM":   _tpl(41, "t2_mem16", "MEM_LBU", uop_class="UOP_LOAD", width="8b", push_arity=1, op0_extra={"imm32": f"0x{_v26_desc(0, 1, 7, 0):08X}"}, gmin=2, gmax=2),
+        "T_T2_STRH_IMM":   _tpl(42, "t2_mem16", "MEM_SH", uop_class="UOP_STORE", width="16b", op0_extra={"imm32": f"0x{_v26_desc(7, 1, 0, 0):08X}"}, gmin=2, gmax=2),
+        "T_T2_LDRH_IMM":   _tpl(43, "t2_mem16", "MEM_LHU", uop_class="UOP_LOAD", width="16b", push_arity=1, op0_extra={"imm32": f"0x{_v26_desc(0, 1, 7, 0):08X}"}, gmin=2, gmax=2),
+        "T_T2_SP_REL_ST":  _tpl(44, "t2_mem16", "MEM_SW", uop_class="UOP_STORE", width="32b", op0_extra={"imm32": f"0x{_v26_desc(7, 4, 0, 0, fixed_r=14):08X}"}, gmin=2, gmax=2),
+        "T_T2_SP_REL_LD":  _tpl(45, "t2_mem16", "MEM_LWU", uop_class="UOP_LOAD", width="32b", push_arity=1, op0_extra={"imm32": f"0x{_v26_desc(0, 4, 7, 0, fixed_r=14):08X}"}, gmin=2, gmax=2),
+        "T_T2_ADR":        _t2_alu(46, "t2_alu16", "ALU_ADDW", _v26_desc(0, 7, 7, imm_mode=3, imm13=1), use_imm=True, wr_aux6=False),
+        "T_T2_ADD_SP":     _t2_alu(47, "t2_alu16", "ALU_ADDW", _v26_desc(0, 4, 7, 0, fixed_r=14), use_imm=True, wr_aux6=False),
+        "T_T2_SUB_SP":     _t2_alu(48, "t2_alu16", "ALU_SUBW", _v26_desc(0, 4, 7, 0, fixed_r=14), use_imm=True, wr_aux6=False),
+        "T_T2_CBZ":        _tpl(49, "t2_br16", "BR_EQ", uop_class="UOP_BRANCH", width="32b", op0_extra={"aux": 0, "imm32": f"0x{_v26_desc(7, 0, 7, imm_mode=3, imm13=2):08X}"}, gmin=2, gmax=2),
+        "T_T2_CBNZ":       _tpl(50, "t2_br16", "BR_NE", uop_class="UOP_BRANCH", width="32b", op0_extra={"aux": 1, "imm32": f"0x{_v26_desc(7, 0, 7, imm_mode=3, imm13=2):08X}"}, gmin=2, gmax=2),
+        "T_T2_PUSH16":     _tpl(51, "t2_bitmask", "MEM_SW", kind="loop_bitmask", uop_class="UOP_STORE", width="32b", op0_extra={"max_iters": 16, "v26_mode": True, "imm32": f"0x{push16_imm:08X}"}, gmin=2, gmax=2),
+        "T_T2_POP16":      _tpl(52, "t2_bitmask", "MEM_LW", kind="loop_bitmask", uop_class="UOP_LOAD", width="32b", op0_extra={"max_iters": 16, "v26_mode": True, "imm32": f"0x{pop16_imm:08X}"}, gmin=2, gmax=2),
+        "T_T2_STMIA16":    _tpl(53, "t2_bitmask", "MEM_SW", kind="loop_bitmask", uop_class="UOP_STORE", width="32b", op0_extra={"max_iters": 16, "v26_mode": True, "imm32": f"0x{stmia_imm:08X}"}, gmin=2, gmax=2),
+        "T_T2_LDMIA16":    _tpl(54, "t2_bitmask", "MEM_LW", kind="loop_bitmask", uop_class="UOP_LOAD", width="32b", op0_extra={"max_iters": 16, "v26_mode": True, "imm32": f"0x{ldmia_imm:08X}"}, gmin=2, gmax=2),
+        "T_T2_B16":        _tpl(55, "t2_br16", "BR_JAL", uop_class="UOP_BRANCH", push_arity=0, op0_extra={"imm32": f"0x{_v26_desc(7, 7, 7, imm_mode=3, imm13=2):08X}"}, gmin=2, gmax=2),
+        "T_T2_SVC":        {**_tpl(56, "t2_ctrl", "SYS_INTERCEPT", uop_class="UOP_SYSTEM", gmin=2, gmax=2), "is_sys_intercept": True},
+        "T_T2_IT_PRED":    _tpl(57, "t2_it", "ALU_PASSB", gmin=2, gmax=2),
+        "T_T2_ALU32_SH":   _tpl(58, "t2_alu32", "ALU_XOR", gmin=4, gmax=4),
+        "T_T2_ALU32_IMM":  _tpl(59, "t2_alu32", "ALU_ADDW", gmin=4, gmax=4),
+        "T_T2_MOVW_MOVT":  _tpl(60, "t2_alu32", "ALU_PASSB", gmin=4, gmax=4),
+        "T_T2_POP_W":      _tpl(61, "t2_bitmask32", "MEM_LW", kind="loop_bitmask", uop_class="UOP_LOAD", width="32b", op0_extra={"max_iters": 16}, gmin=4, gmax=4),
+        "T_T2_BR32_BL":    _tpl(62, "t2_br32", "BR_JAL", uop_class="UOP_BRANCH", push_arity=1, op0_extra={"aux": 1, "imm32": f"0x{_v26_desc(4, 7, 7, imm_mode=3, imm13=2, fixed_r=15):08X}"}, gmin=4, gmax=4),
+        "T_T2_BR32_B":     _tpl(63, "t2_br32", "BR_JAL", uop_class="UOP_BRANCH", push_arity=0, op0_extra={"imm32": f"0x{_v26_desc(7, 7, 7, imm_mode=3, imm13=2):08X}"}, gmin=4, gmax=4),
+        # IDs 64..79: 16 DP16 sub-opcodes (dispatched in O(1) via f3 = 0x100 | (64 + op4)!)
+        "T_T2_ANDS":       _t2_alu(64, "t2_alu16", "ALU_AND",  _v26_desc(0, 0, 1, 0)),
+        "T_T2_EORS":       _t2_alu(65, "t2_alu16", "ALU_XOR",  _v26_desc(0, 0, 1, 0)),
+        "T_T2_LSLS_R":     _t2_alu(66, "t2_alu16", "ALU_SLLW", _v26_desc(0, 0, 1, 0)),
+        "T_T2_LSRS_R":     _t2_alu(67, "t2_alu16", "ALU_SRLW", _v26_desc(0, 0, 1, 0)),
+        "T_T2_ASRS_R":     _t2_alu(68, "t2_alu16", "ALU_SRAW", _v26_desc(0, 0, 1, 0)),
+        "T_T2_ADCS":       _t2_alu(69, "t2_alu16", "ALU_ADDW", _v26_desc(0, 0, 1, 0), rd_aux6=True),
+        "T_T2_SBCS":       _t2_alu(70, "t2_alu16", "ALU_SUBW", _v26_desc(0, 0, 1, 0), rd_aux6=True),
+        "T_T2_RORS_R":     _t2_alu(71, "t2_alu16", "ALU_RORW", _v26_desc(0, 0, 1, 0)),
+        "T_T2_TST":        _t2_alu(72, "t2_alu16", "ALU_AND",  _v26_desc(7, 0, 1, 0), push_arity=0),
+        "T_T2_RSBS":       _t2_alu(73, "t2_alu16", "ALU_SUBW", _v26_desc(0, 7, 1, 0)),
+        "T_T2_CMP_R":      _t2_alu(74, "t2_alu16", "ALU_SUBW", _v26_desc(7, 0, 1, 0), push_arity=0),
+        "T_T2_CMN_R":      _t2_alu(75, "t2_alu16", "ALU_ADDW", _v26_desc(7, 0, 1, 0), push_arity=0),
+        "T_T2_ORRS":       _t2_alu(76, "t2_alu16", "ALU_OR",   _v26_desc(0, 0, 1, 0)),
+        "T_T2_MULS":       {**_tpl(77, "t2_alu16", "MD_MULW", uop_class="UOP_MULDIV", width="32b", push_arity=1, op0_extra={"zext32": True, "imm32": f"0x{_v26_desc(0, 0, 1, 0):08X}"}, gmin=2, gmax=2), "zext32": True},
+        "T_T2_BICS":       _t2_alu(78, "t2_alu16", "ALU_ANDN", _v26_desc(0, 0, 1, 0)),
+        "T_T2_MVNS":       _t2_alu(79, "t2_alu16", "ALU_XOR",  _v26_desc(0, 1, 7, imm_mode=2, imm13=0x1FFF), use_imm=True),
+        # IDs 80..83: 4 EXT16 sub-opcodes (0xB2: SXTH, SXTB, UXTH, UXTB via f3 = 0x100 | (80 + sub2)!)
+        "T_T2_SXTH":       _t2_alu(80, "t2_zbb", "ALU_SEXT_H", _v26_desc(0, 1, 7, 0), wr_aux6=False),
+        "T_T2_SXTB":       _t2_alu(81, "t2_zbb", "ALU_SEXT_B", _v26_desc(0, 1, 7, 0), wr_aux6=False),
+        "T_T2_UXTH":       _t2_alu(82, "t2_zbb", "ALU_ZEXT_H", _v26_desc(0, 1, 7, 0), wr_aux6=False),
+        "T_T2_UXTB":       _t2_alu(83, "t2_zbb", "ALU_AND",    _v26_desc(0, 1, 7, imm_mode=2, imm13=0x00FF), use_imm=True, wr_aux6=False),
+        # IDs 84..92: Remaining 32-bit Thumb-2 templates (via f3 = 0x100 | tid)
+        "T_T2_PUSH_W":     _tpl(84, "t2_bitmask32", "MEM_SW", kind="loop_bitmask", uop_class="UOP_STORE", width="32b", op0_extra={"max_iters": 16}, gmin=4, gmax=4),
+        "T_T2_LDRD_W":     _tpl(85, "t2_mem32", "MEM_LDP", uop_class="UOP_LOAD", width="32b", gmin=4, gmax=4),
+        "T_T2_STRD_W":     _tpl(86, "t2_mem32", "MEM_STP", uop_class="UOP_STORE", width="32b", gmin=4, gmax=4),
+        "T_T2_LDR32":      _tpl(87, "t2_mem32", "MEM_LW", uop_class="UOP_LOAD", width="32b", gmin=4, gmax=4),
+        "T_T2_STR32":      _tpl(88, "t2_mem32", "MEM_SW", uop_class="UOP_STORE", width="32b", gmin=4, gmax=4),
+        "T_T2_MUL32":      _tpl(89, "t2_mul32", "MD_MULW", uop_class="UOP_MULDIV", gmin=4, gmax=4),
+        "T_T2_MLA32":      _tpl(90, "t2_mul32", "MD_MULW", uop_class="UOP_MULDIV", gmin=4, gmax=4),
+        "T_T2_UXTB32":     _tpl(91, "t2_zbb32", "ALU_AND", gmin=4, gmax=4),
+        "T_T2_ROR32":      _tpl(92, "t2_zbb32", "ALU_RORW", gmin=4, gmax=4),
+        # IDs 93..108: 8 x 2-beat [rn, rm] register-offset load/store pairs (Beat 0: tmp5 = (rn + rm) & 0xFFFFFFFF; Beat 1: MEM_* [tmp5])
+        "T_T2_STR_R_EA":   _t2_alu(93,  "t2_mem16", "ALU_ADDW", _v26_desc(5, 1, 2, 0), use_imm=False, wr_aux6=False),
+        "T_T2_STR_R_M":    _tpl(94,     "t2_mem16", "MEM_SW",  uop_class="UOP_STORE", width="32b", op0_extra={"imm32": f"0x{_v26_desc(7, 5, 0, 0):08X}"}, gmin=2, gmax=2),
+        "T_T2_STRH_R_EA":  _t2_alu(95,  "t2_mem16", "ALU_ADDW", _v26_desc(5, 1, 2, 0), use_imm=False, wr_aux6=False),
+        "T_T2_STRH_R_M":   _tpl(96,     "t2_mem16", "MEM_SH",  uop_class="UOP_STORE", width="16b", op0_extra={"imm32": f"0x{_v26_desc(7, 5, 0, 0):08X}"}, gmin=2, gmax=2),
+        "T_T2_STRB_R_EA":  _t2_alu(97,  "t2_mem16", "ALU_ADDW", _v26_desc(5, 1, 2, 0), use_imm=False, wr_aux6=False),
+        "T_T2_STRB_R_M":   _tpl(98,     "t2_mem16", "MEM_SB",  uop_class="UOP_STORE", width="8b",  op0_extra={"imm32": f"0x{_v26_desc(7, 5, 0, 0):08X}"}, gmin=2, gmax=2),
+        "T_T2_LDRSB_R_EA": _t2_alu(99,  "t2_mem16", "ALU_ADDW", _v26_desc(5, 1, 2, 0), use_imm=False, wr_aux6=False),
+        "T_T2_LDRSB_R_M":  _tpl(100,    "t2_mem16", "MEM_LB",  uop_class="UOP_LOAD",  width="8b",  push_arity=1, op0_extra={"imm32": f"0x{_v26_desc(0, 5, 7, 0):08X}"}, gmin=2, gmax=2),
+        "T_T2_LDR_R_EA":   _t2_alu(101, "t2_mem16", "ALU_ADDW", _v26_desc(5, 1, 2, 0), use_imm=False, wr_aux6=False),
+        "T_T2_LDR_R_M":    _tpl(102,    "t2_mem16", "MEM_LWU", uop_class="UOP_LOAD",  width="32b", push_arity=1, op0_extra={"imm32": f"0x{_v26_desc(0, 5, 7, 0):08X}"}, gmin=2, gmax=2),
+        "T_T2_LDRH_R_EA":  _t2_alu(103, "t2_mem16", "ALU_ADDW", _v26_desc(5, 1, 2, 0), use_imm=False, wr_aux6=False),
+        "T_T2_LDRH_R_M":   _tpl(104,    "t2_mem16", "MEM_LHU", uop_class="UOP_LOAD",  width="16b", push_arity=1, op0_extra={"imm32": f"0x{_v26_desc(0, 5, 7, 0):08X}"}, gmin=2, gmax=2),
+        "T_T2_LDRB_R_EA":  _t2_alu(105, "t2_mem16", "ALU_ADDW", _v26_desc(5, 1, 2, 0), use_imm=False, wr_aux6=False),
+        "T_T2_LDRB_R_M":   _tpl(106,    "t2_mem16", "MEM_LBU", uop_class="UOP_LOAD",  width="8b",  push_arity=1, op0_extra={"imm32": f"0x{_v26_desc(0, 5, 7, 0):08X}"}, gmin=2, gmax=2),
+        "T_T2_LDRSH_R_EA": _t2_alu(107, "t2_mem16", "ALU_ADDW", _v26_desc(5, 1, 2, 0), use_imm=False, wr_aux6=False),
+        "T_T2_LDRSH_R_M":  _tpl(108,    "t2_mem16", "MEM_LH",  uop_class="UOP_LOAD",  width="16b", push_arity=1, op0_extra={"imm32": f"0x{_v26_desc(0, 5, 7, 0):08X}"}, gmin=2, gmax=2),
     }
 
     pvm: List[Dict[str, Any]] = [
         {"label": "p_root_reject", "op": "REJECT", "aux_imm8": 1},
+
+        # 0x00..0x17: LSLS/LSRS/ASRS rd, rm, #imm5 (Note: LSR/ASR imm5==0 -> 32; LSL imm5==0 -> 0)
+        {"label": "p_t2_shift16", "op": "PEEK_LE", "dst": 1, "offset": 0, "nbytes": 2, "cond_mode": 5},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 2, "lo": 0, "shift": 0},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 5, "lo": 3, "shift": 8, "or_acc": True},
+        {"op": "SET_FIELD", "dst": 0, "src": 2, "cond_mode": 4, "imm32": 0x0101},
+        {"op": "BITFIELD_ASM", "dst": 1, "src": 1, "hi": 10, "lo": 6, "shift": 0, "to_field": True},
+        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 2}, {"op": "ACCEPT", "cond_mode": 1, "src": 0},
+
+        # 0x18..0x1B: ADDS/SUBS rd, rn, rm
+        {"label": "p_t2_reg3", "op": "PEEK_LE", "dst": 1, "offset": 0, "nbytes": 2, "cond_mode": 5},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 2, "lo": 0, "shift": 0},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 5, "lo": 3, "shift": 8, "or_acc": True},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 8, "lo": 6, "shift": 16, "or_acc": True},
+        {"op": "SET_FIELD", "dst": 0, "src": 2, "cond_mode": 4, "imm32": 0x010101},
+        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 2}, {"op": "ACCEPT", "cond_mode": 1, "src": 0},
+
+        # 0x1C..0x1F: ADDS/SUBS rd, rn, #imm3
+        {"label": "p_t2_imm3", "op": "PEEK_LE", "dst": 1, "offset": 0, "nbytes": 2, "cond_mode": 5},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 2, "lo": 0, "shift": 0},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 5, "lo": 3, "shift": 8, "or_acc": True},
+        {"op": "SET_FIELD", "dst": 0, "src": 2, "cond_mode": 4, "imm32": 0x0101},
+        {"op": "BITFIELD_ASM", "dst": 1, "src": 1, "hi": 8, "lo": 6, "shift": 0, "to_field": True},
+        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 2}, {"op": "ACCEPT", "cond_mode": 1, "src": 0},
+
+        # 0x20..0x3F: MOVS/CMP/ADDS/SUBS rdn, #imm8
+        {"label": "p_t2_imm8", "op": "PEEK_LE", "dst": 1, "offset": 0, "nbytes": 2, "cond_mode": 5},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 10, "lo": 8, "shift": 0},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 10, "lo": 8, "shift": 8, "or_acc": True},
+        {"op": "SET_FIELD", "dst": 0, "src": 2, "cond_mode": 4, "imm32": 0x0101},
+        {"op": "BITFIELD_ASM", "dst": 1, "src": 1, "hi": 7, "lo": 0, "shift": 0, "to_field": True},
+        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 2}, {"op": "ACCEPT", "cond_mode": 1, "src": 0},
+
+        # 0x40..0x43: 16 DP16 ops -> template ID = 64 + hw0[9:6]
+        {"label": "p_t2_dp16", "op": "PEEK_LE", "dst": 1, "offset": 0, "nbytes": 2, "cond_mode": 5},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 2, "lo": 0, "shift": 0},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 5, "lo": 3, "shift": 8, "or_acc": True},
+        {"op": "SET_FIELD", "dst": 0, "src": 2, "cond_mode": 4, "imm32": 0x0101},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 9, "lo": 6, "shift": 0},
+        {"op": "SET_FIELD", "dst": 3, "src": 2, "cond_mode": 4, "imm32": 0x100 + 64},
+        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 2}, {"op": "ACCEPT", "template": "T_T2_NOP"},
+
+        # 0x44..0x46: HI16 ADD/CMP/MOV rdn4 ({hw0[7], hw0[2:0]}), rm4 (hw0[6:3])
+        {"label": "p_t2_hi_alu", "op": "PEEK_LE", "dst": 1, "offset": 0, "nbytes": 2, "cond_mode": 5},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 2, "lo": 0, "shift": 0},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 7, "lo": 7, "shift": 3, "or_acc": True},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 6, "lo": 3, "shift": 8, "or_acc": True},
+        {"op": "SET_FIELD", "dst": 0, "src": 2, "cond_mode": 4, "imm32": 0x0101},
+        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 2}, {"op": "ACCEPT", "cond_mode": 1, "src": 0},
+
+        # 0x47: BX rm4 (hw0[7]==0) vs BLX rm4 (hw0[7]==1)
+        {"label": "p_t2_bx", "op": "PEEK_LE", "dst": 1, "offset": 0, "nbytes": 2, "cond_mode": 5},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 6, "lo": 3, "shift": 8},
+        {"op": "SET_FIELD", "dst": 0, "src": 2, "cond_mode": 4, "imm32": 0x0100},
+        {"op": "TEST_MASK", "src": 1, "cond_mode": 0, "imm32": 0x0080},
+        {"op": "BRANCH_FWD", "cond_mode": 1, "target": "_t2_blx"},
+        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 2}, {"op": "ACCEPT", "template": "T_T2_BX16"},
+        {"label": "_t2_blx", "op": "SET_LEN", "cond_mode": 0, "aux_imm8": 2}, {"op": "ACCEPT", "template": "T_T2_BLX16"},
+
+        # 0x48..0x4F (LDR lit), 0x90..0x9F (STR/LDR SP), 0xA0..0xAF (ADR / ADD rd, SP, #imm8*4)
+        {"label": "p_t2_rd_imm8x4", "op": "PEEK_LE", "dst": 1, "offset": 0, "nbytes": 2, "cond_mode": 5},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 10, "lo": 8, "shift": 0},
+        {"op": "SET_FIELD", "dst": 0, "src": 2, "cond_mode": 4, "imm32": 0x0001},
+        {"op": "BITFIELD_ASM", "dst": 1, "src": 1, "hi": 7, "lo": 0, "shift": 2, "to_field": True},
+        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 2}, {"op": "ACCEPT", "cond_mode": 1, "src": 0},
+
+        # 0x50..0x5F: STR/LDR rd, [rn, rm] -> 2-beat chain (93 + 2 * hw0[11:9], chain_extra = 1)
+        {"label": "p_t2_mem_reg", "op": "PEEK_LE", "dst": 1, "offset": 0, "nbytes": 2, "cond_mode": 5},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 2, "lo": 0, "shift": 0},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 5, "lo": 3, "shift": 8, "or_acc": True},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 8, "lo": 6, "shift": 16, "or_acc": True},
+        {"op": "SET_FIELD", "dst": 0, "src": 2, "cond_mode": 4, "imm32": 0x00010101},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 11, "lo": 9, "shift": 1},
+        {"op": "SET_FIELD", "dst": 3, "src": 2, "cond_mode": 4, "imm32": (1 << 20) | 0x100 | 93},
+        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 2}, {"op": "ACCEPT", "cond_mode": 1, "src": 0},
+
+        # 0x60..0x6F: STR/LDR rd, [rn, #imm5*4]
+        {"label": "p_t2_mem_imm5x4", "op": "PEEK_LE", "dst": 1, "offset": 0, "nbytes": 2, "cond_mode": 5},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 2, "lo": 0, "shift": 0},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 5, "lo": 3, "shift": 8, "or_acc": True},
+        {"op": "SET_FIELD", "dst": 0, "src": 2, "cond_mode": 4, "imm32": 0x0101},
+        {"op": "BITFIELD_ASM", "dst": 1, "src": 1, "hi": 10, "lo": 6, "shift": 2, "to_field": True},
+        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 2}, {"op": "ACCEPT", "cond_mode": 1, "src": 0},
+
+        # 0x70..0x7F: STRB/LDRB rd, [rn, #imm5]
+        {"label": "p_t2_mem_imm5x1", "op": "PEEK_LE", "dst": 1, "offset": 0, "nbytes": 2, "cond_mode": 5},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 2, "lo": 0, "shift": 0},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 5, "lo": 3, "shift": 8, "or_acc": True},
+        {"op": "SET_FIELD", "dst": 0, "src": 2, "cond_mode": 4, "imm32": 0x0101},
+        {"op": "BITFIELD_ASM", "dst": 1, "src": 1, "hi": 10, "lo": 6, "shift": 0, "to_field": True},
+        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 2}, {"op": "ACCEPT", "cond_mode": 1, "src": 0},
+
+        # 0x80..0x8F: STRH/LDRH rd, [rn, #imm5*2]
+        {"label": "p_t2_mem_imm5x2", "op": "PEEK_LE", "dst": 1, "offset": 0, "nbytes": 2, "cond_mode": 5},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 2, "lo": 0, "shift": 0},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 5, "lo": 3, "shift": 8, "or_acc": True},
+        {"op": "SET_FIELD", "dst": 0, "src": 2, "cond_mode": 4, "imm32": 0x0101},
+        {"op": "BITFIELD_ASM", "dst": 1, "src": 1, "hi": 10, "lo": 6, "shift": 1, "to_field": True},
+        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 2}, {"op": "ACCEPT", "cond_mode": 1, "src": 0},
+
+        # 0xB0: ADD SP, #imm7*4 (hw0[7]==0) vs SUB SP, #imm7*4 (hw0[7]==1)
+        {"label": "p_t2_adj_sp", "op": "PEEK_LE", "dst": 3, "offset": 0, "nbytes": 2, "cond_mode": 5},
+        {"op": "SET_FIELD", "dst": 0, "cond_mode": 1, "imm32": 14},
+        {"op": "BITFIELD_ASM", "dst": 1, "src": 3, "hi": 6, "lo": 0, "shift": 2, "to_field": True},
+        {"op": "TEST_MASK", "src": 3, "cond_mode": 0, "imm32": 0x0080},
+        {"op": "BRANCH_FWD", "cond_mode": 1, "target": "_t2_sub_sp"},
+        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 2}, {"op": "ACCEPT", "template": "T_T2_ADD_SP"},
+        {"label": "_t2_sub_sp", "op": "SET_LEN", "cond_mode": 0, "aux_imm8": 2}, {"op": "ACCEPT", "template": "T_T2_SUB_SP"},
+
+        # 0xB1/0xB3/0xB9/0xBB: CBZ/CBNZ rn, #imm
+        {"label": "p_t2_cbz", "op": "PEEK_LE", "dst": 3, "offset": 0, "nbytes": 2, "cond_mode": 5},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 3, "hi": 2, "lo": 0, "shift": 0},
+        {"op": "SET_FIELD", "dst": 0, "src": 2, "cond_mode": 4, "imm32": 1},
+        {"op": "BITFIELD_ASM", "dst": 1, "src": 3, "hi": 7, "lo": 3, "shift": 1},
+        {"op": "BITFIELD_ASM", "dst": 1, "src": 3, "hi": 9, "lo": 9, "shift": 6, "or_acc": True, "to_field": True},
+        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 2}, {"op": "ACCEPT", "cond_mode": 1, "src": 0},
+
+        # 0xB2: SXTH/SXTB/UXTH/UXTB rd, rm -> template ID = 80 + hw0[7:6]
+        {"label": "p_t2_ext16", "op": "PEEK_LE", "dst": 1, "offset": 0, "nbytes": 2, "cond_mode": 5},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 2, "lo": 0, "shift": 0},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 5, "lo": 3, "shift": 8, "or_acc": True},
+        {"op": "SET_FIELD", "dst": 0, "src": 2, "cond_mode": 4, "imm32": 0x0101},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 7, "lo": 6, "shift": 0},
+        {"op": "SET_FIELD", "dst": 3, "src": 2, "cond_mode": 4, "imm32": 0x100 + 80},
+        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 2}, {"op": "ACCEPT", "template": "T_T2_NOP"},
+
+        # 0xB4/0xB5 (PUSH) & 0xBC/0xBD (POP): f1 = (reglist8 << 1) | (M_or_P << 15)
+        {"label": "p_t2_pushpop", "op": "PEEK_LE", "dst": 3, "offset": 0, "nbytes": 2, "cond_mode": 5},
+        {"op": "BITFIELD_ASM", "dst": 1, "src": 3, "hi": 7, "lo": 0, "shift": 1},
+        {"op": "BITFIELD_ASM", "dst": 1, "src": 3, "hi": 8, "lo": 8, "shift": 15, "or_acc": True, "to_field": True},
+        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 2}, {"op": "ACCEPT", "cond_mode": 1, "src": 0},
+
+        # 0xC0..0xCF: STMIA / LDMIA rn!, {reglist8} -> f0[13:8] = rn + 1, f1 = reglist8 << 1
+        {"label": "p_t2_ldmstm", "op": "PEEK_LE", "dst": 1, "offset": 0, "nbytes": 2, "cond_mode": 5},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 10, "lo": 8, "shift": 8},
+        {"op": "SET_FIELD", "dst": 0, "src": 2, "cond_mode": 4, "imm32": 0x0100},
+        {"op": "BITFIELD_ASM", "dst": 1, "src": 1, "hi": 7, "lo": 0, "shift": 1, "to_field": True},
+        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 2}, {"op": "ACCEPT", "cond_mode": 1, "src": 0},
 
         # 0xBF: IT (lo4 != 0) vs NOP/hint (lo4 == 0)
         {"label": "p_t2_bf", "op": "PEEK_LE", "dst": 1, "offset": 0, "nbytes": 2, "cond_mode": 5},
@@ -597,10 +900,18 @@ def build_thumb2_pack() -> Dict[str, Any]:
         {"op": "TEST_MASK", "src": 2, "cond_mode": 0, "imm32": 0x0F},
         {"op": "BRANCH_FWD", "cond_mode": 2, "target": "_t2_nop"},
         {"op": "USTATE_SET", "dst": 3, "src": 2, "cond_mode": 0},
-        {"op": "SET_FIELD", "dst": 3, "cond_mode": 1, "imm32": tpls["T_T2_IT_PRED"]["id"] | 0x100},
         {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 2}, {"op": "ACCEPT", "template": "T_T2_IT_PRED"},
-        {"label": "_t2_nop", "op": "SET_FIELD", "dst": 3, "cond_mode": 1, "imm32": tpls["T_T2_NOP"]["id"] | 0x100},
-        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 2}, {"op": "ACCEPT", "template": "T_T2_NOP"},
+        {"label": "_t2_nop", "op": "SET_LEN", "cond_mode": 0, "aux_imm8": 2}, {"op": "ACCEPT", "template": "T_T2_NOP"},
+
+        # 0xD0..0xDD: B<cc> sext(imm8) << 1
+        {"label": "p_t2_bcc", "op": "PEEK_LE", "dst": 1, "offset": 0, "nbytes": 2, "cond_mode": 5},
+        {"op": "BITFIELD_ASM", "dst": 1, "src": 1, "hi": 7, "lo": 0, "shift": 1, "sign_ext": True, "to_field": True},
+        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 2}, {"op": "ACCEPT", "cond_mode": 1, "src": 0},
+
+        # 0xE0..0xE7: B sext(imm11) << 1
+        {"label": "p_t2_b16", "op": "PEEK_LE", "dst": 1, "offset": 0, "nbytes": 2, "cond_mode": 5},
+        {"op": "BITFIELD_ASM", "dst": 1, "src": 1, "hi": 10, "lo": 0, "shift": 1, "sign_ext": True, "to_field": True},
+        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 2}, {"op": "ACCEPT", "template": "T_T2_B16"},
 
         # 0xE9: push.w (hw0[6]==0) vs ldrd (hw0[6]==1 & hw0[4]==1) vs strd (hw0[6]==1 & hw0[4]==0)
         {"label": "p_t2_e9", "op": "PEEK_LE", "dst": 1, "offset": 0, "nbytes": 4, "cond_mode": 5},
@@ -608,86 +919,145 @@ def build_thumb2_pack() -> Dict[str, Any]:
         {"op": "BRANCH_FWD", "cond_mode": 2, "target": "_t2_push_w"},
         {"op": "TEST_MASK", "src": 1, "cond_mode": 0, "imm32": 0x0010},
         {"op": "BRANCH_FWD", "cond_mode": 1, "target": "_t2_ldrd_w"},
-        {"op": "SET_FIELD", "dst": 3, "cond_mode": 1, "imm32": tpls["T_T2_STRD_W"]["id"] | 0x100},
-        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 4}, {"op": "ACCEPT", "template": "T_T2_STRD_W"},
-        {"label": "_t2_push_w", "op": "SET_FIELD", "dst": 3, "cond_mode": 1, "imm32": tpls["T_T2_PUSH_W"]["id"] | 0x100},
-        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 4}, {"op": "ACCEPT", "template": "T_T2_PUSH_W"},
-        {"label": "_t2_ldrd_w", "op": "SET_FIELD", "dst": 3, "cond_mode": 1, "imm32": tpls["T_T2_LDRD_W"]["id"] | 0x100},
-        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 4}, {"op": "ACCEPT", "template": "T_T2_LDRD_W"},
+        {"op": "SET_FIELD", "dst": 3, "cond_mode": 1, "imm32": tpls["T_T2_STRD_W"]["id"] | 0x10100},
+        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 4}, {"op": "ACCEPT", "template": "T_T2_NOP"},
+        {"label": "_t2_push_w", "op": "SET_FIELD", "dst": 3, "cond_mode": 1, "imm32": tpls["T_T2_PUSH_W"]["id"] | 0x50100},
+        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 4}, {"op": "ACCEPT", "template": "T_T2_NOP"},
+        {"label": "_t2_ldrd_w", "op": "SET_FIELD", "dst": 3, "cond_mode": 1, "imm32": tpls["T_T2_LDRD_W"]["id"] | 0x10100},
+        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 4}, {"op": "ACCEPT", "template": "T_T2_NOP"},
 
         # 0xF0..0xF7: hw1[15] (bit 31 of 32b LE {hw1,hw0}) == 1 -> 32b Branch/BL; == 0 -> ALU32/MOVW/MOVT (from acc[0]!)
         {"label": "p_t2_f0_f7", "op": "PEEK_LE", "dst": 1, "offset": 0, "nbytes": 4, "cond_mode": 5},
         {"op": "TEST_MASK", "src": 1, "cond_mode": 0, "imm32": 0x80000000},
         {"op": "BRANCH_FWD", "cond_mode": 1, "target": "_t2_br32"},
         {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 4}, {"op": "ACCEPT", "cond_mode": 1, "src": 0},
-        {"label": "_t2_br32", "op": "SET_FIELD", "dst": 3, "cond_mode": 1, "imm32": tpls["T_T2_BR32_BL"]["id"] | 0x100},
+        {"label": "_t2_br32", "op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 26, "lo": 16, "shift": 1},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 9, "lo": 0, "shift": 12, "or_acc": True},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 10, "lo": 10, "shift": 22, "sign_ext": True, "or_acc": True},
+        {"op": "SET_FIELD", "dst": 1, "src": 2, "cond_mode": 0},
+        {"op": "TEST_MASK", "src": 1, "cond_mode": 0, "imm32": 0x40000000},
+        {"op": "BRANCH_FWD", "cond_mode": 2, "target": "_t2_b32_nolink"},
+        {"op": "SET_FIELD", "dst": 3, "cond_mode": 1, "imm32": tpls["T_T2_BR32_BL"]["id"] | 0x50100},
         {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 4}, {"op": "ACCEPT", "template": "T_T2_BR32_BL"},
+        {"label": "_t2_b32_nolink", "op": "SET_FIELD", "dst": 3, "cond_mode": 1, "imm32": tpls["T_T2_BR32_B"]["id"] | 0x50100},
+        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 4}, {"op": "ACCEPT", "template": "T_T2_BR32_B"},
 
         # 0xF8/0xF9: hw0[4]==1 -> LDR32, hw0[4]==0 -> STR32
         {"label": "p_t2_f8", "op": "PEEK_LE", "dst": 1, "offset": 0, "nbytes": 4, "cond_mode": 5},
         {"op": "TEST_MASK", "src": 1, "cond_mode": 0, "imm32": 0x0010},
         {"op": "BRANCH_FWD", "cond_mode": 1, "target": "_t2_ldr32"},
-        {"op": "SET_FIELD", "dst": 3, "cond_mode": 1, "imm32": tpls["T_T2_STR32"]["id"] | 0x100},
-        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 4}, {"op": "ACCEPT", "template": "T_T2_STR32"},
-        {"label": "_t2_ldr32", "op": "SET_FIELD", "dst": 3, "cond_mode": 1, "imm32": tpls["T_T2_LDR32"]["id"] | 0x100},
-        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 4}, {"op": "ACCEPT", "template": "T_T2_LDR32"},
+        {"op": "SET_FIELD", "dst": 3, "cond_mode": 1, "imm32": tpls["T_T2_STR32"]["id"] | 0x10100},
+        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 4}, {"op": "ACCEPT", "template": "T_T2_NOP"},
+        {"label": "_t2_ldr32", "op": "SET_FIELD", "dst": 3, "cond_mode": 1, "imm32": tpls["T_T2_LDR32"]["id"] | 0x10100},
+        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 4}, {"op": "ACCEPT", "template": "T_T2_NOP"},
 
         # 0xFA: UXTB.W (hw0[7:4]==5) vs ROR.W
         {"label": "p_t2_fa", "op": "PEEK_LE", "dst": 1, "offset": 0, "nbytes": 4, "cond_mode": 5},
         {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 7, "lo": 4, "shift": 0},
         {"op": "TEST_MASK", "src": 2, "cond_mode": 3, "imm32": 5},
         {"op": "BRANCH_FWD", "cond_mode": 1, "target": "_t2_uxtb32"},
-        {"op": "SET_FIELD", "dst": 3, "cond_mode": 1, "imm32": tpls["T_T2_ROR32"]["id"] | 0x100},
-        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 4}, {"op": "ACCEPT", "template": "T_T2_ROR32"},
-        {"label": "_t2_uxtb32", "op": "SET_FIELD", "dst": 3, "cond_mode": 1, "imm32": tpls["T_T2_UXTB32"]["id"] | 0x100},
-        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 4}, {"op": "ACCEPT", "template": "T_T2_UXTB32"},
+        {"op": "SET_FIELD", "dst": 3, "cond_mode": 1, "imm32": tpls["T_T2_ROR32"]["id"] | 0x10100},
+        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 4}, {"op": "ACCEPT", "template": "T_T2_NOP"},
+        {"label": "_t2_uxtb32", "op": "SET_FIELD", "dst": 3, "cond_mode": 1, "imm32": tpls["T_T2_UXTB32"]["id"] | 0x10100},
+        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 4}, {"op": "ACCEPT", "template": "T_T2_NOP"},
 
         # 0xFB: MUL (hw1[15:12]==0xF) vs MLA (hw1[15:12]!=0xF)
         {"label": "p_t2_fb", "op": "PEEK_LE", "dst": 1, "offset": 0, "nbytes": 4, "cond_mode": 5},
         {"op": "BITFIELD_ASM", "dst": 2, "src": 1, "hi": 31, "lo": 28, "shift": 0},
         {"op": "TEST_MASK", "src": 2, "cond_mode": 3, "imm32": 0xF},
         {"op": "BRANCH_FWD", "cond_mode": 1, "target": "_t2_mul32"},
-        {"op": "SET_FIELD", "dst": 3, "cond_mode": 1, "imm32": tpls["T_T2_MLA32"]["id"] | 0x100},
-        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 4}, {"op": "ACCEPT", "template": "T_T2_MLA32"},
-        {"label": "_t2_mul32", "op": "SET_FIELD", "dst": 3, "cond_mode": 1, "imm32": tpls["T_T2_MUL32"]["id"] | 0x100},
-        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 4}, {"op": "ACCEPT", "template": "T_T2_MUL32"},
+        {"op": "SET_FIELD", "dst": 3, "cond_mode": 1, "imm32": tpls["T_T2_MLA32"]["id"] | 0x10100},
+        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 4}, {"op": "ACCEPT", "template": "T_T2_NOP"},
+        {"label": "_t2_mul32", "op": "SET_FIELD", "dst": 3, "cond_mode": 1, "imm32": tpls["T_T2_MUL32"]["id"] | 0x10100},
+        {"op": "SET_LEN", "cond_mode": 0, "aux_imm8": 4}, {"op": "ACCEPT", "template": "T_T2_NOP"},
     ]
 
     lut: List[Dict[str, Any]] = []
-    for opc in range(0x00, 0x18):
-        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_shift16_{opc:02x}", "delegate_tier": "emit", "insn_len": 2, "template": "T_T2_SHIFT16", "category": "t2_alu16"})
-    for opc in range(0x18, 0x20):
-        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_addsub16_{opc:02x}", "delegate_tier": "emit", "insn_len": 2, "template": "T_T2_ALU16_IMM3", "category": "t2_alu16"})
+    for opc in range(0x00, 0x08):
+        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_lsl16_{opc:02x}", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_shift16", "template": "T_T2_LSL_IMM", "category": "t2_alu16"})
+    for opc in range(0x08, 0x10):
+        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_lsr16_{opc:02x}", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_shift16", "template": "T_T2_LSR_IMM", "category": "t2_alu16"})
+    for opc in range(0x10, 0x18):
+        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_asr16_{opc:02x}", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_shift16", "template": "T_T2_ASR_IMM", "category": "t2_alu16"})
+    for opc in (0x18, 0x19):
+        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_add_r3_{opc:02x}", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_reg3", "template": "T_T2_ADD_REG3", "category": "t2_alu16"})
+    for opc in (0x1A, 0x1B):
+        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_sub_r3_{opc:02x}", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_reg3", "template": "T_T2_SUB_REG3", "category": "t2_alu16"})
+    for opc in (0x1C, 0x1D):
+        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_add_i3_{opc:02x}", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_imm3", "template": "T_T2_ADD_IMM", "category": "t2_alu16"})
+    for opc in (0x1E, 0x1F):
+        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_sub_i3_{opc:02x}", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_imm3", "template": "T_T2_SUB_IMM", "category": "t2_alu16"})
     for opc in range(0x20, 0x28):
-        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_movi16_{opc:02x}", "delegate_tier": "emit", "insn_len": 2, "template": "T_T2_MOV_IMM8", "category": "t2_alu16"})
+        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_movi16_{opc:02x}", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_imm8", "template": "T_T2_MOV_IMM8", "category": "t2_alu16"})
     for opc in range(0x28, 0x30):
-        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_cmpi16_{opc:02x}", "delegate_tier": "emit", "insn_len": 2, "template": "T_T2_CMP_IMM8", "category": "t2_alu16"})
-    for opc in range(0x30, 0x40):
-        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_alu8_{opc:02x}", "delegate_tier": "emit", "insn_len": 2, "template": "T_T2_ALU16_IMM3", "category": "t2_alu16"})
-    for opc in range(0x40, 0x47):
-        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_dp16_{opc:02x}", "delegate_tier": "emit", "insn_len": 2, "template": "T_T2_DP16", "category": "t2_alu16"})
-    lut.append({"opcode": "0x47", "name": "t2_bx", "delegate_tier": "emit", "insn_len": 2, "template": "T_T2_BX16", "category": "t2_br16"})
+        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_cmpi16_{opc:02x}", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_imm8", "template": "T_T2_CMP_IMM8", "category": "t2_alu16"})
+    for opc in range(0x30, 0x38):
+        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_addi16_{opc:02x}", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_imm8", "template": "T_T2_ADD_IMM", "category": "t2_alu16"})
+    for opc in range(0x38, 0x40):
+        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_subi16_{opc:02x}", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_imm8", "template": "T_T2_SUB_IMM", "category": "t2_alu16"})
+    for opc in range(0x40, 0x44):
+        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_dp16_{opc:02x}", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_dp16", "template": "T_T2_NOP", "category": "t2_alu16"})
+    lut.append({"opcode": "0x44", "name": "t2_hi_add", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_hi_alu", "template": "T_T2_HI_ADD", "category": "t2_alu16"})
+    lut.append({"opcode": "0x45", "name": "t2_hi_cmp", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_hi_alu", "template": "T_T2_HI_CMP", "category": "t2_alu16"})
+    lut.append({"opcode": "0x46", "name": "t2_hi_mov", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_hi_alu", "template": "T_T2_HI_MOV", "category": "t2_alu16"})
+    lut.append({"opcode": "0x47", "name": "t2_bx", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_bx", "template": "T_T2_BX16", "category": "t2_br16"})
+    for opc in range(0x48, 0x50):
+        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_ldr_lit_{opc:02x}", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_rd_imm8x4", "template": "T_T2_LDR_LIT", "category": "t2_mem16"})
+    mem_r_tpls = [
+        "T_T2_STR_R", "T_T2_STRH_R", "T_T2_STRB_R", "T_T2_LDRSB_R",
+        "T_T2_LDR_R", "T_T2_LDRH_R", "T_T2_LDRB_R", "T_T2_LDRSH_R",
+    ]
+    for opc in range(0x50, 0x60):
+        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_mem_r_{opc:02x}", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_mem_reg", "template": mem_r_tpls[(opc - 0x50) >> 1], "category": "t2_mem16"})
+    for opc in range(0x60, 0x68):
+        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_str_i5_{opc:02x}", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_mem_imm5x4", "template": "T_T2_STR_IMM", "category": "t2_mem16"})
+    for opc in range(0x68, 0x70):
+        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_ldr_i5_{opc:02x}", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_mem_imm5x4", "template": "T_T2_LDR_IMM", "category": "t2_mem16"})
+    for opc in range(0x70, 0x78):
+        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_strb_i5_{opc:02x}", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_mem_imm5x1", "template": "T_T2_STRB_IMM", "category": "t2_mem16"})
+    for opc in range(0x78, 0x80):
+        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_ldrb_i5_{opc:02x}", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_mem_imm5x1", "template": "T_T2_LDRB_IMM", "category": "t2_mem16"})
+    for opc in range(0x80, 0x88):
+        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_strh_i5_{opc:02x}", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_mem_imm5x2", "template": "T_T2_STRH_IMM", "category": "t2_mem16"})
+    for opc in range(0x88, 0x90):
+        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_ldrh_i5_{opc:02x}", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_mem_imm5x2", "template": "T_T2_LDRH_IMM", "category": "t2_mem16"})
     for opc in range(0x90, 0x98):
-        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_str_sp_{opc:02x}", "delegate_tier": "emit", "insn_len": 2, "template": "T_T2_SP_REL_ST", "category": "t2_mem16"})
+        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_str_sp_{opc:02x}", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_rd_imm8x4", "template": "T_T2_SP_REL_ST", "category": "t2_mem16"})
     for opc in range(0x98, 0xA0):
-        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_ldr_sp_{opc:02x}", "delegate_tier": "emit", "insn_len": 2, "template": "T_T2_SP_REL_LD", "category": "t2_mem16"})
-    for opc in (0xA8, 0xA9, 0xAA, 0xAB, 0xB0):
-        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_add_sp_{opc:02x}", "delegate_tier": "emit", "insn_len": 2, "template": "T_T2_ADD_SP", "category": "t2_alu16"})
-    for opc in (0xB1, 0xB3, 0xB9, 0xBB):
-        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_cbz_{opc:02x}", "delegate_tier": "emit", "insn_len": 2, "template": "T_T2_CBZ", "category": "t2_br16"})
-    lut.append({"opcode": "0xB2", "name": "t2_uxtb", "delegate_tier": "emit", "insn_len": 2, "template": "T_T2_UXTB", "category": "t2_zbb"})
-    lut.append({"opcode": "0xB4", "name": "t2_push_nolr", "delegate_tier": "emit", "insn_len": 2, "template": "T_T2_PUSH16", "category": "t2_bitmask"})
-    lut.append({"opcode": "0xB5", "name": "t2_push", "delegate_tier": "emit", "insn_len": 2, "template": "T_T2_PUSH16", "category": "t2_bitmask"})
-    lut.append({"opcode": "0xBC", "name": "t2_pop_nopc", "delegate_tier": "emit", "insn_len": 2, "template": "T_T2_POP16", "category": "t2_bitmask"})
-    lut.append({"opcode": "0xBD", "name": "t2_pop", "delegate_tier": "emit", "insn_len": 2, "template": "T_T2_POP16", "category": "t2_bitmask"})
+        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_ldr_sp_{opc:02x}", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_rd_imm8x4", "template": "T_T2_SP_REL_LD", "category": "t2_mem16"})
+    for opc in range(0xA0, 0xA8):
+        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_adr_{opc:02x}", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_rd_imm8x4", "template": "T_T2_ADR", "category": "t2_alu16"})
+    for opc in range(0xA8, 0xB0):
+        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_add_sp_{opc:02x}", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_rd_imm8x4", "template": "T_T2_ADD_SP", "category": "t2_alu16"})
+    lut.append({"opcode": "0xB0", "name": "t2_adj_sp", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_adj_sp", "template": "T_T2_ADD_SP", "category": "t2_alu16"})
+    for opc in (0xB1, 0xB3):
+        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_cbz_{opc:02x}", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_cbz", "template": "T_T2_CBZ", "category": "t2_br16"})
+    for opc in (0xB9, 0xBB):
+        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_cbnz_{opc:02x}", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_cbz", "template": "T_T2_CBNZ", "category": "t2_br16"})
+    lut.append({"opcode": "0xB2", "name": "t2_ext16", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_ext16", "template": "T_T2_NOP", "category": "t2_zbb"})
+    lut.append({"opcode": "0xB4", "name": "t2_push_nolr", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_pushpop", "template": "T_T2_PUSH16", "category": "t2_bitmask"})
+    lut.append({"opcode": "0xB5", "name": "t2_push", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_pushpop", "template": "T_T2_PUSH16", "category": "t2_bitmask"})
+    lut.append({"opcode": "0xBC", "name": "t2_pop_nopc", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_pushpop", "template": "T_T2_POP16", "category": "t2_bitmask"})
+    lut.append({"opcode": "0xBD", "name": "t2_pop", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_pushpop", "template": "T_T2_POP16", "category": "t2_bitmask"})
     lut.append({"opcode": "0xBF", "name": "t2_it_nop", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_bf", "template": "T_T2_IT_PRED", "category": "t2_it"})
-    for opc in range(0xD0, 0xDE):
-        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_bcc_{opc:02x}", "delegate_tier": "emit", "insn_len": 2, "template": "T_T2_B_CC16", "category": "t2_br16"})
+    for opc in range(0xC0, 0xC8):
+        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_stmia_{opc:02x}", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_ldmstm", "template": "T_T2_STMIA16", "category": "t2_bitmask"})
+    for opc in range(0xC8, 0xD0):
+        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_ldmia_{opc:02x}", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_ldmstm", "template": "T_T2_LDMIA16", "category": "t2_bitmask"})
+    bcc_names = [
+        "T_T2_BCC_EQ", "T_T2_BCC_NE", "T_T2_BCC_CS", "T_T2_BCC_CC",
+        "T_T2_BCC_MI", "T_T2_BCC_PL", "T_T2_BCC_VS", "T_T2_BCC_VC",
+        "T_T2_BCC_HI", "T_T2_BCC_LS", "T_T2_BCC_GE", "T_T2_BCC_LT",
+        "T_T2_BCC_GT", "T_T2_BCC_LE",
+    ]
+    for idx_cc, opc in enumerate(range(0xD0, 0xDE)):
+        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_bcc_{opc:02x}", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_bcc", "template": bcc_names[idx_cc], "category": "t2_br16"})
+    lut.append({"opcode": "0xDF", "name": "t2_svc", "delegate_tier": "emit", "insn_len": 2, "template": "T_T2_SVC", "category": "t2_ctrl"})
     for opc in range(0xE0, 0xE8):
-        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_b16_{opc:02x}", "delegate_tier": "emit", "insn_len": 2, "template": "T_T2_B16", "category": "t2_br16"})
+        lut.append({"opcode": f"0x{opc:02X}", "name": f"t2_b16_{opc:02x}", "delegate_tier": "parsevm", "insn_len": 2, "parse_entry": "p_t2_b16", "template": "T_T2_B16", "category": "t2_br16"})
     lut.extend([
         {"opcode": "0xE8", "name": "t2_pop_w", "delegate_tier": "emit", "insn_len": 4, "template": "T_T2_POP_W", "category": "t2_bitmask32"},
-        {"opcode": "0xE9", "name": "t2_push_ldrd_w", "delegate_tier": "parsevm", "insn_len": 4, "parse_entry": "p_t2_e9", "template": "T_T2_PUSH_W", "category": "t2_bitmask32"},
+        {"opcode": "0xE9", "name": "t2_push_ldrd_w", "delegate_tier": "parsevm", "insn_len": 4, "parse_entry": "p_t2_e9", "template": "T_T2_NOP", "category": "t2_bitmask32"},
         {"opcode": "0xEA", "name": "t2_alu32_ea", "delegate_tier": "emit", "insn_len": 4, "template": "T_T2_ALU32_SH", "category": "t2_alu32"},
         {"opcode": "0xEB", "name": "t2_alu32_eb", "delegate_tier": "emit", "insn_len": 4, "template": "T_T2_ALU32_SH", "category": "t2_alu32"},
         {"opcode": "0xF0", "name": "t2_f0_alu_or_br", "delegate_tier": "parsevm", "insn_len": 4, "parse_entry": "p_t2_f0_f7", "template": "T_T2_ALU32_IMM", "category": "t2_alu32"},
@@ -698,18 +1068,18 @@ def build_thumb2_pack() -> Dict[str, Any]:
         {"opcode": "0xF5", "name": "t2_f5_cmp_or_br", "delegate_tier": "parsevm", "insn_len": 4, "parse_entry": "p_t2_f0_f7", "template": "T_T2_ALU32_IMM", "category": "t2_alu32"},
         {"opcode": "0xF6", "name": "t2_f6_movt_or_br", "delegate_tier": "parsevm", "insn_len": 4, "parse_entry": "p_t2_f0_f7", "template": "T_T2_MOVW_MOVT", "category": "t2_alu32"},
         {"opcode": "0xF7", "name": "t2_f7_bl_or_alu", "delegate_tier": "parsevm", "insn_len": 4, "parse_entry": "p_t2_f0_f7", "template": "T_T2_ALU32_IMM", "category": "t2_br32"},
-        {"opcode": "0xF8", "name": "t2_ldr_str_f8", "delegate_tier": "parsevm", "insn_len": 4, "parse_entry": "p_t2_f8", "template": "T_T2_LDR32", "category": "t2_mem32"},
-        {"opcode": "0xF9", "name": "t2_ldrb_f9", "delegate_tier": "parsevm", "insn_len": 4, "parse_entry": "p_t2_f8", "template": "T_T2_LDR32", "category": "t2_mem32"},
-        {"opcode": "0xFA", "name": "t2_ror_uxtb_fa", "delegate_tier": "parsevm", "insn_len": 4, "parse_entry": "p_t2_fa", "template": "T_T2_ROR32", "category": "t2_zbb32"},
-        {"opcode": "0xFB", "name": "t2_mul_mla_fb", "delegate_tier": "parsevm", "insn_len": 4, "parse_entry": "p_t2_fb", "template": "T_T2_MUL32", "category": "t2_mul32"},
+        {"opcode": "0xF8", "name": "t2_ldr_str_f8", "delegate_tier": "parsevm", "insn_len": 4, "parse_entry": "p_t2_f8", "template": "T_T2_NOP", "category": "t2_mem32"},
+        {"opcode": "0xF9", "name": "t2_ldrb_f9", "delegate_tier": "parsevm", "insn_len": 4, "parse_entry": "p_t2_f8", "template": "T_T2_NOP", "category": "t2_mem32"},
+        {"opcode": "0xFA", "name": "t2_ror_uxtb_fa", "delegate_tier": "parsevm", "insn_len": 4, "parse_entry": "p_t2_fa", "template": "T_T2_NOP", "category": "t2_zbb32"},
+        {"opcode": "0xFB", "name": "t2_mul_mla_fb", "delegate_tier": "parsevm", "insn_len": 4, "parse_entry": "p_t2_fb", "template": "T_T2_NOP", "category": "t2_mul32"},
     ])
     return _base_pack(
         pack_name="thumb2_v1",
         isa_family="armv7_thumb2_v1",
         mode_val="0x12",
-        provenance_note="ARMv7-E Thumb-2 16b/32b + ustate_mode=1 IT pred shift + exact 32b sub-op dispatch + loop_bitmask PUSH/POP",
+        provenance_note="ARMv7-E Thumb-2 16b/32b + ustate_mode=1 IT pred shift + full Thumb-1/BL32 execution + loop_bitmask PUSH/POP/LDM/STM",
         omni_config={"endian_be": False, "pkt_buf_mode": False, "pkt_fast": False, "be_extract": False, "ustate_mode": 1, "vreg_win": False, "vreg_acc": False, "vec_vlen256": False},
-        hw_caps_req=["CAP_ZBB", "CAP_ZICOND", "CAP_AUX6_RENAME", "CAP_PARSEVM_PREFIX"],
+        hw_caps_req=["CAP_ZBB", "CAP_ZICOND", "CAP_AUX6_RENAME", "CAP_PARSEVM_PREFIX", "CAP_SYS_INTERCEPT"],
         op_shift=8, op_mask=0xFF, lut_entries=lut, templates=tpls, parse_vm=pvm, gmin=2, gmax=4,
     )
 

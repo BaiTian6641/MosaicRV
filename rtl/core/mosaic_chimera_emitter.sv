@@ -134,6 +134,10 @@ module mosaic_chimera_emitter #(
     output logic [63:0]                     cstack_auto_cont_pc_o,
     output logic                            cstack_auto_commit_o,
     output logic                            cstack_auto_nocache_o,
+    // Wave 26 v2.6 Structured Bytecode CF-Descriptor & Frame Engine ports (defaulted -> 0 PINMISSING!)
+    input  logic                            cf_table_en_i            = 1'b0,
+    input  logic [63:0]                     cf_code_base_i           = 64'd0,
+    input  logic [EMIT_W*64-1:0]            in_cf_desc0_i            = '0,
 
     // Emitted native RVA23 micro-op bundle (EMIT_W lanes/cycle)
     output logic [EMIT_W-1:0]               emit_valid_o,
@@ -343,6 +347,45 @@ module mosaic_chimera_emitter #(
         end
     endfunction
 
+    function automatic logic [4:0] popcnt16_cnt(input logic [15:0] m);
+        logic [4:0] c_v;
+        begin
+            c_v = 5'd0;
+            for (int k = 0; k < 16; k = k + 1) begin
+                c_v = c_v + {4'd0, m[k]};
+            end
+            popcnt16_cnt = c_v;
+        end
+    endfunction
+
+    function automatic logic [5:0] map_v26_reg_sel(
+        input logic [2:0]  sel,
+        input logic [23:0] f0_regs,
+        input logic [4:0]  fixed_r,
+        input logic        alt_tmp,
+        input logic        idx31_z
+    );
+        case (sel)
+            3'd0:    map_v26_reg_sel = map_direct_reg(f0_regs[5:0],   idx31_z);
+            3'd1:    map_v26_reg_sel = map_direct_reg(f0_regs[11:6],  idx31_z);
+            3'd2:    map_v26_reg_sel = map_direct_reg(f0_regs[17:12], idx31_z);
+            3'd3:    map_v26_reg_sel = map_direct_reg(f0_regs[23:18], idx31_z);
+            3'd4:    map_v26_reg_sel = map_direct_reg({1'b0, fixed_r}, idx31_z);
+            3'd5:    map_v26_reg_sel = alt_tmp ? 6'd27 : 6'd29;
+            3'd6:    map_v26_reg_sel = alt_tmp ? 6'd28 : 6'd30;
+            default: map_v26_reg_sel = 6'd0;
+        endcase
+    endfunction
+
+    function automatic logic [5:0] map_global_reg6(input logic [1:0] gidx);
+        case (gidx)
+            2'd0:    map_global_reg6 = 6'd2;
+            2'd1:    map_global_reg6 = 6'd4;
+            2'd2:    map_global_reg6 = 6'd5;
+            default: map_global_reg6 = 6'd6;
+        endcase
+    endfunction
+
     function automatic logic [5:0] mem_access_bytes(input logic [2:0] sz);
         case (sz)
             MSZ_1B:  mem_access_bytes = 6'd1;
@@ -477,10 +520,16 @@ module mosaic_chimera_emitter #(
     logic                         macro_open_q;
     logic                         zic3_beat1_q;
 
-    // Wave 25 P5 bounded micro-loop state (`<=16` iterations, I16 guaranteed)
+    // Wave 25 P5 bounded micro-loop state (`<=16` iterations, I16 guaranteed) + v2.6 base writeback/return
     logic                         loop_active_q;
     logic                         loop_is_tile_q;
     logic                         loop_is_store_q;
+    logic                         loop_v26_q;
+    logic                         loop_wb_pend_q;
+    logic                         loop_ret_pend_q;
+    logic                         loop_zext_ld_q;
+    logic signed [7:0]            loop_base_off_q;
+    logic signed [7:0]            loop_wb_delta_q;
     logic [15:0]                  loop_mask_q;
     logic [5:0]                   loop_rem_q;
     logic [5:0]                   loop_idx_q;
@@ -489,6 +538,27 @@ module mosaic_chimera_emitter #(
     logic [2:0]                   loop_msz_q;
     logic [63:0]                  loop_pc_q;
     logic [3:0]                   loop_glen_q;
+
+    // v2.6 Generic Multi-Function Call-Frame & Table Jump Micro-Sequencer (`cf_table_en_i`)
+    logic                         wcf_active_q;
+    logic                         wcf_wait_redir_q;
+    logic                         wcf_top_exit_q;
+    logic [2:0]                   wcf_kind_q;
+    logic [2:0]                   wcf_phase_q;
+    logic [5:0]                   wcf_idx_q;
+    logic [63:0]                  wcf_pc_q;
+    logic [3:0]                   wcf_glen_q;
+    logic [63:0]                  wcf_tgt_pc_q;
+    logic [11:0]                  wcf_max_idx_q;
+    logic [19:0]                  wcf_tbl_off_q;
+    logic [3:0]                   wcf_n_params_q;
+    logic [5:0]                   wcf_n_locals_q;
+    logic [4:0]                   wcf_save_regs_q;
+    logic [3:0]                   wcf_rem_sp_q;
+    logic                         wcf_has_res_q;
+    logic [5:0]                   wcf_ret_src_q;
+    logic [5:0]                   wcall_sp_q;
+    logic [73:0]                  wcall_stk_q [0:63];
 
     logic [SP_W-1:0]              sp_depth_q;
     logic [3:0]                   temp_alloc_ptr_q;
@@ -524,6 +594,8 @@ module mosaic_chimera_emitter #(
     logic                         trap_any_c;
     logic                         eff_omni_tpl_en_c;
     logic                         eff_loop_active_c;
+    logic                         eff_wcf_active_c;
+    logic                         eff_wcf_hold_c;
     logic                         eff_zic3_beat1_c;
     logic                         eff_macro_open_c;
 
@@ -533,6 +605,7 @@ module mosaic_chimera_emitter #(
     logic [EMIT_W*8-1:0]          s1_ustate_w;
     logic [EMIT_W*64-1:0]         s1_f0_w;
     logic [EMIT_W*64-1:0]         s1_f1_w;
+    logic [EMIT_W*64-1:0]         s1_cf_desc0_w;
     logic [EMIT_W*TPL_IDX_W-1:0]  s1_tpl_id_w;
     logic [EMIT_W*64-1:0]         tpl_rdata_w;
     logic [EMIT_W*32-1:0]         p_tpl_imm32_w;
@@ -550,27 +623,29 @@ module mosaic_chimera_emitter #(
     logic [EMIT_W*64-1:0]         p_lane_imm_w;
     logic [EMIT_W-1:0]            p_zero_imm_w;
 
-    assign eff_omni_tpl_en_c = omni_tpl_en_i || vreg_win_en_i ||
-                               vreg_acc_en_i || (ustate_mode_i != 2'd0) || vec_vlen256_en_i;
+    assign eff_omni_tpl_en_c = !cf_table_en_i && (omni_tpl_en_i || vreg_win_en_i ||
+                               vreg_acc_en_i || (ustate_mode_i != 2'd0) || vec_vlen256_en_i);
     assign eff_loop_active_c = eff_omni_tpl_en_c && loop_active_q;
+    assign eff_wcf_active_c  = cf_table_en_i && wcf_active_q;
+    assign eff_wcf_hold_c    = cf_table_en_i && (wcf_active_q || wcf_wait_redir_q);
     assign eff_zic3_beat1_c  = (EMIT_W == 2) && zic3_beat1_q;
-    assign eff_macro_open_c  = eff_loop_active_c ? !loop_is_store_q
+    assign eff_macro_open_c  = eff_loop_active_c ? (!loop_is_store_q && !loop_v26_q)
                                                  : (eff_zic3_beat1_c ? 1'b1 : macro_open_q);
 
     // Decouple s0_can_accept_c (in_ready_o) from Stage-1 combinational trap_any_c:
     // eliminates the full emitter-to-frontend ready feedback loop!
     assign native_bypass_c  = (mode_key_i == 8'd0);
     assign s1_any_valid_c   = |s1_valid_q;
-    assign s1_out_advance_c = s1_any_valid_c && !eff_loop_active_c && !native_bypass_c &&
+    assign s1_out_advance_c = s1_any_valid_c && !eff_loop_active_c && !eff_wcf_hold_c && !native_bypass_c &&
                               !flush_i && !rollback_valid_i && !cfg_clear_all_i &&
                               !cstack_auto_hold_i && out_ready_i;
-    assign s1_advance_c     = s1_any_valid_c && !eff_loop_active_c && !native_bypass_c &&
+    assign s1_advance_c     = s1_any_valid_c && !eff_loop_active_c && !eff_wcf_hold_c && !native_bypass_c &&
                               !flush_i && !rollback_valid_i && !cfg_clear_all_i &&
                               !cstack_auto_hold_i && (out_ready_i || trap_any_c);
     assign s0_can_accept_c  = !native_bypass_c && active_valid_i && chimera_entered_i &&
                               !(cfg_tpl_we_i && (cfg_b_c == act_b_c)) &&
                               !flush_i && !rollback_valid_i && !cfg_clear_all_i &&
-                              !eff_loop_active_c && !cstack_auto_hold_i &&
+                              !eff_loop_active_c && !eff_wcf_hold_c && !cstack_auto_hold_i &&
                               (!s1_any_valid_c || (out_ready_i && !s1_hold_next_c));
     assign in_ready_o       = s0_can_accept_c;
 
@@ -718,6 +793,7 @@ module mosaic_chimera_emitter #(
         logic [63:0]           lane_defer_br_pc_q;
         logic [63:0]           lane_f0_q;
         logic [63:0]           lane_f1_q;
+        logic [63:0]           lane_cf_desc0_q;
         logic [TPL_IDX_W-1:0]  lane_tpl_id_q;
         logic [4:0]            in_len_raw_c;
         logic [3:0]            in_len_clamp_c;
@@ -839,6 +915,7 @@ module mosaic_chimera_emitter #(
                 lane_defer_br_pc_q <= in_defer_br_pc_i[b*64 +: 64];
                 lane_f0_q          <= in_field0_i[b*64 +: 64];
                 lane_f1_q          <= in_field1_i[b*64 +: 64];
+                lane_cf_desc0_q    <= in_cf_desc0_i[b*64 +: 64];
                 lane_tpl_id_q      <= bank_in_id_c;
             end
         end
@@ -857,18 +934,47 @@ module mosaic_chimera_emitter #(
         assign b_is_mmio_c     = bank_rdata_q[26];
         assign b_aux_ext_c     = bank_rdata_q[30:28];
         assign b_imm32_c       = bank_rdata_q[63:32];
-        assign b_is_linmem_c   = (b_kind_c == TPL_LINMEM_LOAD) ||
-                                 (b_kind_c == TPL_LINMEM_STORE) ||
-                                 (b_kind_c == TPL_LINMEM_AMO);
+
+        logic        b_v26_desc_en_c;
+        logic        b_is_reg_global_c;
+        logic [63:0] b_v26_sext13_c;
+        logic [63:0] b_v26_imm_c;
+        assign b_v26_desc_en_c   = !stack_rat_en_i && b_imm32_c[31] &&
+                                   !((b_kind_c == TPL_ALU) && b_ext_alu_c && (b_native_op_c >= OMNI_OP_GUARD));
+        assign b_is_reg_global_c = cf_table_en_i && stack_rat_en_i &&
+                                   ((b_kind_c == TPL_LINMEM_LOAD) || (b_kind_c == TPL_LINMEM_STORE)) &&
+                                   b_use_imm_c && (b_imm32_c == 32'h0000_4020);
+        assign b_v26_sext13_c    = {{51{b_imm32_c[29]}}, b_imm32_c[29:17]};
+        always_comb begin : comb_b_v26_imm
+            case (b_imm32_c[11:9])
+                3'd0:    b_v26_imm_c = lane_f1_q;
+                3'd1:    b_v26_imm_c = lane_f1_q + b_v26_sext13_c;
+                3'd2:    b_v26_imm_c = b_v26_sext13_c;
+                3'd3:    b_v26_imm_c = (b_imm32_c[17] ? ((lane_pc_q + 64'd4) & ~64'd3)
+                                                      : (lane_pc_q + (b_imm32_c[18] ? 64'd4 : 64'd0))) + lane_f1_q;
+                3'd4:    b_v26_imm_c = lane_pc_q + {60'd0, lane_len_q} +
+                                       (b_imm32_c[17] ? {63'd0, b_imm32_c[18]} : lane_f1_q);
+                3'd5:    b_v26_imm_c = {lane_pc_q[63:12], 12'd0} + lane_f1_q;
+                3'd6:    b_v26_imm_c = b_imm32_c[17] ? {{48{lane_f1_q[31]}}, lane_f1_q[31:16]} : {48'd0, lane_f1_q[31:16]};
+                default: b_v26_imm_c = b_imm32_c[17] ? {{48{lane_f1_q[15]}}, lane_f1_q[15:0]}  : {48'd0, lane_f1_q[15:0]};
+            endcase
+        end
+
+        assign b_is_linmem_c   = !b_is_reg_global_c &&
+                                 ((b_kind_c == TPL_LINMEM_LOAD) ||
+                                  (b_kind_c == TPL_LINMEM_STORE) ||
+                                  (b_kind_c == TPL_LINMEM_AMO));
         assign b_eff_msz_c     = ((b_dom_c == DOM_VEC) && (b_aux_ctrl_c == MSZ_16B) &&
                                   ((vec_vlen256_en_i && !lane_vhint_q[7]) ||
                                    (lane_vhint_q[7:5] == 3'b101)))
                                  ? MSZ_32B : b_aux_ctrl_c;
         assign b_acc_bytes_c   = mem_access_bytes(b_eff_msz_c);
-        assign b_static_off_c  = b_use_imm_c ? {32'd0, b_imm32_c} : lane_f1_q;
+        assign b_static_off_c  = b_v26_desc_en_c ? b_v26_imm_c : (b_use_imm_c ? {32'd0, b_imm32_c} : lane_f1_q);
 
         logic [63:0] b_eff_f0_off_c;
-        assign b_eff_f0_off_c  = (!stack_rat_en_i && !linmem_guard_en_i && bank_rdata_q[6]) ? 64'd0 : lane_f0_q;
+        assign b_eff_f0_off_c  = (cf_table_en_i ||
+                                  (!stack_rat_en_i && !linmem_guard_en_i && (bank_rdata_q[6] || b_v26_desc_en_c)))
+                                 ? 64'd0 : lane_f0_q;
         assign b_f0_plus_acc_c = {1'b0, b_eff_f0_off_c} + {59'd0, b_acc_bytes_c};
         assign b_end66_c       = {1'b0, b_f0_plus_acc_c} + {2'b00, b_static_off_c};
         assign b_oob_c         = (b_is_linmem_c && linmem_guard_en_i && !MUT_SKIP_BOUNDS_CHECK)
@@ -898,23 +1004,31 @@ module mosaic_chimera_emitter #(
         assign s1_ustate_w[b*8 +: 8]                 = lane_ustate_q;
         assign s1_f0_w[b*64 +: 64]                   = lane_f0_q;
         assign s1_f1_w[b*64 +: 64]                   = lane_f1_q;
+        assign s1_cf_desc0_w[b*64 +: 64]             = cf_table_en_i ? lane_cf_desc0_q : 64'd0;
         assign s1_tpl_id_w[b*TPL_IDX_W +: TPL_IDX_W] = lane_tpl_id_q;
         assign p_is_linmem_w[b]                      = b_is_linmem_c;
         assign p_oob_w[b]                            = b_oob_c;
-        assign p_side_eff_w[b]                       = (b_kind_c == TPL_LINMEM_STORE) ||
-                                                       (b_kind_c == TPL_LINMEM_AMO) ||
-                                                       b_is_mmio_c;
+        assign p_side_eff_w[b]                       = !b_is_reg_global_c &&
+                                                       ((b_kind_c == TPL_LINMEM_STORE) ||
+                                                        (b_kind_c == TPL_LINMEM_AMO) ||
+                                                        b_is_mmio_c);
         assign p_off_sum_w[b*64 +: 64]               = b_off_sum_c;
         assign b_f0_zero_c     = (lane_f0_q == 64'd0);
         assign b_f1_zero_c     = (lane_f1_q == 64'd0);
         assign b_imm32_zero_c  = (b_imm32_c == 32'd0);
-        assign p_zero_imm_w[b] = ((b_kind_c == TPL_REG_DIRECT) || !stack_rat_en_i)
-                                   ? b_f1_zero_c
-                                   : (b_use_imm_c ? b_f0_zero_c : b_imm32_zero_c);
+        assign p_zero_imm_w[b] = b_v26_desc_en_c
+                                   ? (b_v26_imm_c == 64'd0)
+                                   : (((b_kind_c == TPL_REG_DIRECT) || !stack_rat_en_i)
+                                      ? b_f1_zero_c
+                                      : (b_use_imm_c ? b_f0_zero_c : b_imm32_zero_c));
         assign b_br_rel_tgt_c  = lane_pc_q + (b_ext_alu_c ? {60'd0, lane_len_q} : 64'd0) + lane_f1_q;
-        assign p_lane_imm_w[b*64 +: 64]              = b_is_linmem_c ? b_ea_c :
-                                                       (eff_omni_tpl_en_c && (b_kind_c == TPL_ALU) && b_ext_alu_c && (b_native_op_c == OMNI_OP_GUARD) && !b_flag0_c) ? b_guard_imm_c :
-                                                       (eff_omni_tpl_en_c && (b_kind_c == TPL_ALU) && b_ext_alu_c && (b_native_op_c == OMNI_OP_FOLD_CSUM)) ? b_csum_imm_c :
+        assign p_lane_imm_w[b*64 +: 64]              = (cf_table_en_i && (lane_cf_desc0_q[2:0] >= 3'd1) && (lane_cf_desc0_q[2:0] <= 3'd3))
+                                                         ? (cf_code_base_i + {49'd0, lane_cf_desc0_q[17:3]}) :
+                                                       b_is_reg_global_c ? 64'd0 :
+                                                       b_is_linmem_c ? b_ea_c :
+                                                       b_v26_desc_en_c ? b_v26_imm_c :
+                                                       (eff_omni_tpl_en_c && !cf_table_en_i && (b_kind_c == TPL_ALU) && b_ext_alu_c && b_use_imm_c && (b_native_op_c == OMNI_OP_GUARD) && !b_flag0_c) ? b_guard_imm_c :
+                                                       (eff_omni_tpl_en_c && !cf_table_en_i && (b_kind_c == TPL_ALU) && b_ext_alu_c && b_use_imm_c && (b_native_op_c == OMNI_OP_FOLD_CSUM)) ? b_csum_imm_c :
                                                        ((b_kind_c == TPL_BRANCH) && b_flag0_c) ? b_br_rel_tgt_c :
                                                        (cstack_auto_en_i && (b_kind_c == TPL_BRANCH) && !b_flag0_c &&
                                                         ((b_native_op_c == 6'd2) || (b_native_op_c == 6'd3))) ? cstack_auto_br_tgt_i :
@@ -987,10 +1101,23 @@ module mosaic_chimera_emitter #(
 
     logic                  s1_active_c;
     assign s1_active_c = !native_bypass_c && !flush_i && !rollback_valid_i &&
-                         !cfg_clear_all_i && !eff_loop_active_c && !cstack_auto_hold_i && s1_any_valid_c;
+                         !cfg_clear_all_i && !eff_loop_active_c && !eff_wcf_hold_c &&
+                         !cstack_auto_hold_i && s1_any_valid_c;
 
     // Parallel per-lane pre-decoded fields, single-adder SP prefix, and base Stack-RAT reads
     logic [EMIT_W-1:0]                  p_lane_en_c;
+    logic [EMIT_W-1:0]                  p_v26_desc_c;
+    logic [EMIT_W-1:0]                  p_hi_local_c;
+    logic [EMIT_W-1:0]                  p_reg_global_c;
+    logic [EMIT_W-1:0][2:0]             p_cf_kind_c;
+    logic                               wcf_start_c;
+    logic                               loop_start_v26_c;
+    logic                               loop_start_wb_en_c;
+    logic                               loop_start_ret_en_c;
+    logic                               loop_start_zext_ld_c;
+    logic signed [7:0]                  loop_start_base_off_c;
+    logic signed [7:0]                  loop_start_wb_delta_c;
+    logic signed [7:0]                  loop_iter0_off_c;
     logic [EMIT_W-1:0]                  p_idx31_zero_c;
     logic [EMIT_W-1:0]                  p_is_omni_guard_c;
     logic [EMIT_W-1:0]                  p_is_omni_csum_c;
@@ -1120,6 +1247,10 @@ module mosaic_chimera_emitter #(
         p_pushes_c       = '0;
         p_delta_sp_c     = '0;
         p_pref_d_c       = '0;
+        p_v26_desc_c     = '0;
+        p_hi_local_c     = '0;
+        p_reg_global_c   = '0;
+        p_cf_kind_c      = '0;
         p_idx31_zero_c    = '0;
         p_is_omni_guard_c = '0;
         p_is_omni_csum_c  = '0;
@@ -1183,9 +1314,17 @@ module mosaic_chimera_emitter #(
             p_dst_loc_c[i]    = local_reg_id(p_f0_lo_c[i][LOCAL_IDX_W-1:0]);
             p_idx31_zero_c[i] = w_v[7] && ((p_kind_c[i] == TPL_REG_DIRECT) || !stack_rat_en_i);
 
-            p_is_omni_guard_c[i]= eff_omni_tpl_en_c && (p_kind_c[i] == TPL_ALU) && p_is_ext_alu_c[i] && (p_native_op_c[i] == OMNI_OP_GUARD) && !p_op_flag0_c[i];
-            p_is_omni_csum_c[i] = eff_omni_tpl_en_c && (p_kind_c[i] == TPL_ALU) && p_is_ext_alu_c[i] && (p_native_op_c[i] == OMNI_OP_FOLD_CSUM);
-            p_is_shape_ic_c[i]  = eff_omni_tpl_en_c && (p_kind_c[i] == TPL_ALU) && p_is_ext_alu_c[i] && (p_native_op_c[i] == OMNI_OP_GUARD) && p_op_flag0_c[i];
+            p_v26_desc_c[i]   = !stack_rat_en_i && w_v[63] &&
+                                !((p_kind_c[i] == TPL_ALU) && p_is_ext_alu_c[i] && (p_native_op_c[i] >= OMNI_OP_GUARD));
+            p_hi_local_c[i]   = cf_table_en_i && stack_rat_en_i && (s1_f0_w[i*64 + 4 +: 4] != 4'd0);
+            p_reg_global_c[i] = cf_table_en_i && stack_rat_en_i &&
+                                ((p_kind_c[i] == TPL_LINMEM_LOAD) || (p_kind_c[i] == TPL_LINMEM_STORE)) &&
+                                p_use_imm_c[i] && (w_v[63:32] == 32'h0000_4020);
+            p_cf_kind_c[i]    = cf_table_en_i ? s1_cf_desc0_w[i*64 +: 3] : 3'd0;
+
+            p_is_omni_guard_c[i]= eff_omni_tpl_en_c && !cf_table_en_i && (p_kind_c[i] == TPL_ALU) && p_is_ext_alu_c[i] && p_use_imm_c[i] && (p_native_op_c[i] == OMNI_OP_GUARD) && !p_op_flag0_c[i];
+            p_is_omni_csum_c[i] = eff_omni_tpl_en_c && !cf_table_en_i && (p_kind_c[i] == TPL_ALU) && p_is_ext_alu_c[i] && p_use_imm_c[i] && (p_native_op_c[i] == OMNI_OP_FOLD_CSUM);
+            p_is_shape_ic_c[i]  = eff_omni_tpl_en_c && !cf_table_en_i && (p_kind_c[i] == TPL_ALU) && p_is_ext_alu_c[i] && p_use_imm_c[i] && (p_native_op_c[i] == OMNI_OP_GUARD) && p_op_flag0_c[i];
             p_is_loop_mask_c[i] = eff_omni_tpl_en_c && (p_kind_c[i] == TPL_ALU) && p_is_ext_alu_c[i] && (p_native_op_c[i] == OMNI_OP_LOOP_MASK);
             p_is_loop_tile_c[i] = eff_omni_tpl_en_c && (p_kind_c[i] == TPL_ALU) && p_is_ext_alu_c[i] && (p_native_op_c[i] == OMNI_OP_LOOP_TILE);
             p_is_it4_c[i]       = !stack_rat_en_i && (ustate_mode_i == 2'd1) &&
@@ -1246,7 +1385,7 @@ module mosaic_chimera_emitter #(
             end
 
             for (int unsigned s = 0; s < STACK_DEPTH; s = s + 1) begin
-                p_base_alias_c[i][s] = (stack_rat_q[s*6 +: 6] == p_dst_loc_c[i]);
+                p_base_alias_c[i][s] = !cf_table_en_i && (stack_rat_q[s*6 +: 6] == p_dst_loc_c[i]);
             end
 
             raw_multi_v[i] = (stack_rat_en_i &&
@@ -1255,7 +1394,7 @@ module mosaic_chimera_emitter #(
                              (stack_rat_en_i && (p_kind_c[i] == TPL_STACK_OP) && (p_native_op_c[i] == STK_SELECT)) ||
                              (!stack_rat_en_i && p_push_en_c[i] && p_is_ext_alu_c[i]) ||
                              p_is_shape_ic_c[i] || p_is_loop_mask_c[i] || p_is_loop_tile_c[i] || p_is_it4_c[i] ||
-                             p_cs_any_c[i] ||
+                             p_cs_any_c[i] || (p_cf_kind_c[i] != 3'd0) ||
                              (!p_vreg_move_c[i] && (p_vreg_src_hi_c[i] || p_vreg_dst_hi_c[i]));
         end
 
@@ -1274,6 +1413,10 @@ module mosaic_chimera_emitter #(
             p_uses_stack_c[i] = stack_rat_en_i &&
                                 !p_cs_push_blk_c[i] && !p_cs_push_loop_c[i] &&
                                 !p_cs_pop_end_c[i] && !p_cs_func_exit_c[i] && !p_cs_unsup_cf_c[i] &&
+                                !(cf_table_en_i &&
+                                  ((p_cf_kind_c[i] == 3'd1) || (p_cf_kind_c[i] >= 3'd4) ||
+                                   ((p_cf_kind_c[i] == 3'd0) && (p_kind_c[i] == TPL_BRANCH) &&
+                                    !p_op_flag0_c[i] && (p_native_op_c[i] == 6'd0)))) &&
                                 (p_kind_c[i] != TPL_NOP) &&
                                 (p_kind_c[i] != TPL_REG_DIRECT) &&
                                 (p_kind_c[i] != TPL_TRAP);
@@ -1282,7 +1425,11 @@ module mosaic_chimera_emitter #(
             p_pushes_c[i] = '0;
             d_raw_v       = '0;
             if (p_uses_stack_c[i]) begin
-                case (p_kind_c[i])
+                if (cf_table_en_i && ((p_cf_kind_c[i] == 3'd2) || (p_cf_kind_c[i] == 3'd3))) begin
+                    p_pops_c[i]   = SP_W'(1);
+                    p_pushes_c[i] = SP_W'(0);
+                    d_raw_v       = SP_W'(0) - SP_W'(1);
+                end else case (p_kind_c[i])
                     TPL_PUSH_LOCAL, TPL_PUSH_IMM: begin p_pops_c[i] = SP_W'(0); p_pushes_c[i] = SP_W'(1); d_raw_v = SP_W'(1); end
                     TPL_POP_LOCAL:                begin p_pops_c[i] = SP_W'(1); p_pushes_c[i] = SP_W'(0); d_raw_v = SP_W'(0) - SP_W'(1); end
                     TPL_TEE_LOCAL:                begin p_pops_c[i] = SP_W'(1); p_pushes_c[i] = SP_W'(1); d_raw_v = SP_W'(0); end
@@ -1324,7 +1471,7 @@ module mosaic_chimera_emitter #(
                 open_v = p_macro_cont_c[i];
             end
 
-            if (p_lane_en_c[i] && stack_rat_en_i) begin
+            if (p_lane_en_c[i] && stack_rat_en_i && !(cf_table_en_i && (p_cf_kind_c[i] != 3'd0))) begin
                 act_is_tee_c[i]  = (p_kind_c[i] == TPL_TEE_LOCAL);
                 act_is_dup_c[i]  = (p_kind_c[i] == TPL_STACK_OP) && (p_native_op_c[i] == STK_DUP);
                 act_swap_en_c[i] = (p_kind_c[i] == TPL_STACK_OP) && (p_native_op_c[i] == STK_SWAP);
@@ -1530,7 +1677,7 @@ module mosaic_chimera_emitter #(
                               (p_kind_c[i] == TPL_ALU) && stack_rat_en_i &&
                               (p_pop_cnt_c[i] == 2'd2) && !p_use_imm_c[i] &&
                               !p_is_mmio_c[i] && !p_is_sys_c[i] &&
-                              !(p_is_ext_alu_c[i] && (p_native_op_c[i] >= OMNI_OP_GUARD)) &&
+                              !(!cf_table_en_i && p_is_ext_alu_c[i] && (p_native_op_c[i] >= OMNI_OP_GUARD)) &&
                               lp_v && lp_imm_ok_v &&
                               (lp_lane_v == SLOT_IDX_W'((i > 0) ? (i - 1) : 0)) &&
                               !p_open_in_c[i];
@@ -1539,7 +1686,7 @@ module mosaic_chimera_emitter #(
             // Fuses adjacent reg-reg [Compare/Flag-Producer (wr_aux6=1)] + [Cond Branch (rd_aux6=1)]
             // into 1 single native RVA23 conditional branch uop while strictly preserving branch target
             // immediates and AtomicMacro (I04-I06) framing in BOTH Stack-RAT and Register-Direct modes.
-            p_cmp_br_fuse_c[i] = p_lane_en_c[i] && (i > 0) &&
+            p_cmp_br_fuse_c[i] = !cf_table_en_i && p_lane_en_c[i] && (i > 0) &&
                                  (p_kind_c[i] == TPL_BRANCH) && p_rd_aux6_c[i] &&
                                  !p_push_en_c[i] &&
                                  !p_macro_cont_c[i] && !p_open_in_c[i] &&
@@ -1571,6 +1718,7 @@ module mosaic_chimera_emitter #(
             // [LOAD/STORE rd_tmp+0] into 1 single native Load/Store uop carrying scale in aux_ctrl[2:0]
             // (and store data in rs3[5:0]), saving 1 full AGU uop with 0 hardcoded guest opcodes!
             if (addr_mem_fuse_en_i && !vreg_win_en_i && p_lane_en_c[i] && (i > 0) && !stack_rat_en_i &&
+                !p_v26_desc_c[i] && !p_v26_desc_c[(i > 0) ? (i - 1) : 0] &&
                 ((p_kind_c[i] == TPL_LINMEM_LOAD) || (p_kind_c[i] == TPL_LINMEM_STORE)) &&
                 !p_macro_cont_c[i] && !p_open_in_c[i] && p_zero_imm_w[i] &&
                 !p_is_mmio_c[i] && !p_is_sys_c[i] &&
@@ -1600,12 +1748,31 @@ module mosaic_chimera_emitter #(
             end
 
             p_stk_fold_c[i] = p_lane_en_c[i] && stack_rat_en_i &&
+                              !p_hi_local_c[i] &&
+                              !(cf_table_en_i && (p_kind_c[i] == TPL_TEE_LOCAL)) &&
+                              !(!cf_table_en_i && p_is_ext_alu_c[p_lp_lane_c[i]] && (p_native_op_c[p_lp_lane_c[i]] == 6'd60)) &&
                               ((p_kind_c[i] == TPL_POP_LOCAL) || (p_kind_c[i] == TPL_TEE_LOCAL)) &&
                               lp_v && !p_alias_haz_c[i] && !p_macro_cont_c[i];
 
             if (p_lane_en_c[i]) begin
                 gops_v = gops_v + 3'd1;
-                if (p_cs_func_exit_c[i]) begin
+                if (cf_table_en_i && (p_cf_kind_c[i] >= 3'd4)) begin
+                    p_uop_delta_c[i]  = 2'd0;
+                    p_temp_delta_c[i] = 2'd0;
+                    lp_v              = 1'b0;
+                    lp_imm_ok_v       = 1'b0;
+                end else if (cf_table_en_i && ((p_cf_kind_c[i] >= 3'd1) && (p_cf_kind_c[i] <= 3'd3))) begin
+                    p_uop_delta_c[i]  = 2'd1;
+                    p_temp_delta_c[i] = 2'd0;
+                    lp_v              = 1'b0;
+                    lp_imm_ok_v       = 1'b0;
+                end else if (cf_table_en_i && (p_cf_kind_c[i] == 3'd0) &&
+                             (p_kind_c[i] == TPL_BRANCH) && !p_op_flag0_c[i] && (p_native_op_c[i] == 6'd0)) begin
+                    p_uop_delta_c[i]  = 2'd0;
+                    p_temp_delta_c[i] = 2'd0;
+                    lp_v              = 1'b0;
+                    lp_imm_ok_v       = 1'b0;
+                end else if (p_cs_func_exit_c[i]) begin
                     p_uop_delta_c[i]  = (stack_rat_en_i && (p_sp_in_c[i] != '0) && (EMIT_W >= 2)) ? 2'd2 : 2'd1;
                     p_temp_delta_c[i] = 2'd0;
                     lp_v              = 1'b0;
@@ -1622,9 +1789,17 @@ module mosaic_chimera_emitter #(
                         lp_imm_ok_v = 1'b0;
                     end
                     TPL_PUSH_LOCAL: begin
-                        if (stack_rat_en_i) flds_v = flds_v + 4'd1;
-                        lp_v        = 1'b0;
-                        lp_imm_ok_v = 1'b0;
+                        if (cf_table_en_i && stack_rat_en_i) begin
+                            p_uop_delta_c[i]  = 2'd1;
+                            p_temp_delta_c[i] = 2'd1;
+                            lp_v              = !p_macro_cont_c[i] && !p_open_in_c[i];
+                            lp_lane_v         = SLOT_IDX_W'(i);
+                            lp_imm_ok_v       = 1'b0;
+                        end else begin
+                            if (stack_rat_en_i) flds_v = flds_v + 4'd1;
+                            lp_v        = 1'b0;
+                            lp_imm_ok_v = 1'b0;
+                        end
                     end
                     TPL_POP_LOCAL,
                     TPL_TEE_LOCAL: begin
@@ -1782,12 +1957,20 @@ module mosaic_chimera_emitter #(
             end
         end
         /* verilator lint_on SELRANGE */
+        wcf_start_c             = 1'b0;
         zic3_split_req_c        = 1'b0;
         loop_start_c            = 1'b0;
         loop_more_after_start_c = 1'b0;
         loop_start_lane_c       = '0;
         loop_start_is_tile_c    = 1'b0;
         loop_start_is_store_c   = 1'b0;
+        loop_start_v26_c        = 1'b0;
+        loop_start_wb_en_c      = 1'b0;
+        loop_start_ret_en_c     = 1'b0;
+        loop_start_zext_ld_c    = 1'b0;
+        loop_start_base_off_c   = 8'sd0;
+        loop_start_wb_delta_c   = 8'sd0;
+        loop_iter0_off_c        = 8'sd0;
         loop_start_mask_c       = 16'h0001;
         loop_start_next_mask_c  = 16'd0;
         loop_start_iters_c      = 6'd1;
@@ -1824,34 +2007,57 @@ module mosaic_chimera_emitter #(
                 loop_start_is_tile_c  = p_is_loop_tile_c[i];
                 loop_start_is_store_c = p_op_flag1_c[i];
                 loop_start_msz_c      = p_aux_ctrl_c[i];
-                loop_start_base_reg_c = (s1_f0_w[i*64 + 8 +: 6] != 6'd0)
-                                        ? map_direct_reg(s1_f0_w[i*64 + 8 +: 6], p_idx31_zero_c[i])
-                                        : 6'd10;
-                loop_start_vd_reg_c   = (s1_f0_w[i*64 + 0 +: 6] != 6'd0)
-                                        ? s1_f0_w[i*64 + 0 +: 6]
-                                        : 6'd8;
+                loop_start_v26_c      = p_is_loop_mask_c[i] && p_op_flag0_c[i];
                 raw_lmask_v = (s1_f1_w[i*64 +: 16] != 16'd0)
                               ? s1_f1_w[i*64 +: 16]
                               : ((s1_f0_w[i*64 + 16 +: 16] != 16'd0)
                                  ? s1_f0_w[i*64 + 16 +: 16]
                                  : 16'h0001);
-                raw_lit6_v  = p_is_loop_tile_c[i]
-                              ? ((s1_f1_w[i*64 +: 6] != 6'd0) ? s1_f1_w[i*64 +: 6] : {1'b0, p_tpl_imm32_w[i*32 +: 5]})
-                              : ((s1_f1_w[i*64 + 16 +: 6] != 6'd0) ? s1_f1_w[i*64 + 16 +: 6] : {1'b0, p_tpl_imm32_w[i*32 +: 5]});
+                if (loop_start_v26_c) begin
+                    logic [4:0]  pcnt_v;
+                    logic [6:0]  tbytes_v;
+                    logic        pre_dec_v;
+                    pcnt_v                = popcnt16_cnt(raw_lmask_v);
+                    tbytes_v              = (p_aux_ctrl_c[i] == MSZ_8B) ? {pcnt_v[3:0], 3'b000} : {pcnt_v, 2'b00};
+                    pre_dec_v             = p_tpl_imm32_w[i*32 + 8];
+                    loop_start_wb_en_c    = p_tpl_imm32_w[i*32 + 9];
+                    loop_start_ret_en_c   = p_tpl_imm32_w[i*32 + 10] && raw_lmask_v[15];
+                    loop_start_zext_ld_c  = p_tpl_imm32_w[i*32 + 11];
+                    loop_start_base_reg_c = p_tpl_imm32_w[i*32 + 17]
+                                            ? map_direct_reg({1'b0, p_tpl_imm32_w[i*32 + 12 +: 5]}, p_idx31_zero_c[i])
+                                            : map_direct_reg(s1_f0_w[i*64 + 8 +: 6], p_idx31_zero_c[i]);
+                    loop_start_base_off_c = pre_dec_v ? -($signed({1'b0, tbytes_v})) : 8'sd0;
+                    loop_start_wb_delta_c = pre_dec_v ? -($signed({1'b0, tbytes_v})) : $signed({1'b0, tbytes_v});
+                    loop_iter0_off_c      = loop_start_base_off_c;
+                    loop_start_iters_c    = {1'b0, pcnt_v};
+                end else begin
+                    loop_start_base_reg_c = (s1_f0_w[i*64 + 8 +: 6] != 6'd0)
+                                            ? map_direct_reg(s1_f0_w[i*64 + 8 +: 6], p_idx31_zero_c[i])
+                                            : 6'd10;
+                    raw_lit6_v  = p_is_loop_tile_c[i]
+                                  ? ((s1_f1_w[i*64 +: 6] != 6'd0) ? s1_f1_w[i*64 +: 6] : {1'b0, p_tpl_imm32_w[i*32 +: 5]})
+                                  : ((s1_f1_w[i*64 + 16 +: 6] != 6'd0) ? s1_f1_w[i*64 + 16 +: 6] : {1'b0, p_tpl_imm32_w[i*32 +: 5]});
+                    if (MUT_LOOP_UNBOUNDED) begin
+                        loop_start_iters_c = (raw_lit6_v == 6'd0) ? 6'd16 : raw_lit6_v;
+                    end else begin
+                        loop_start_iters_c = ((raw_lit6_v == 6'd0) || (raw_lit6_v > 6'd16)) ? 6'd16 : raw_lit6_v;
+                    end
+                end
+                loop_start_vd_reg_c    = (s1_f0_w[i*64 + 0 +: 6] != 6'd0)
+                                         ? s1_f0_w[i*64 + 0 +: 6]
+                                         : 6'd8;
                 loop_start_mask_c      = raw_lmask_v;
                 loop_start_next_mask_c = raw_lmask_v & (raw_lmask_v - 16'd1);
-                if (MUT_LOOP_UNBOUNDED) begin
-                    loop_start_iters_c = (raw_lit6_v == 6'd0) ? 6'd16 : raw_lit6_v;
-                end else begin
-                    loop_start_iters_c = ((raw_lit6_v == 6'd0) || (raw_lit6_v > 6'd16)) ? 6'd16 : raw_lit6_v;
-                end
             end
         end
 
-        loop_more_after_start_c = loop_start_c && (loop_start_iters_c > 6'd1) &&
-                                  (loop_start_is_tile_c || (loop_start_next_mask_c != 16'd0));
+        wcf_start_c             = cf_table_en_i && p_lane_en_c[0] && (p_cf_kind_c[0] >= 3'd4);
+        loop_more_after_start_c = loop_start_c &&
+                                  (((loop_start_iters_c > 6'd1) &&
+                                    (loop_start_is_tile_c || (loop_start_next_mask_c != 16'd0))) ||
+                                   (loop_start_v26_c && (loop_start_wb_en_c || loop_start_ret_en_c)));
         s1_hold_next_c = s1_any_valid_c &&
-                         (lane1_defer_c || zic3_split_req_c || loop_more_after_start_c);
+                         (lane1_defer_c || zic3_split_req_c || loop_more_after_start_c || wcf_start_c);
 
         next_sp_c      = (|(p_lane_en_c & p_cs_func_exit_c)) ? '0 : p_final_sp_c;
         next_temp_c    = (|(p_lane_en_c & p_cs_func_exit_c)) ? 4'd0 : (temp_alloc_ptr_q + p_temp_pref_c[EMIT_W]);
@@ -1917,7 +2123,9 @@ module mosaic_chimera_emitter #(
             act_cow_new_c[i] = temp_reg_id(p_temp_base_c[i]);
             case (p_kind_c[i])
                 TPL_PUSH_LOCAL, TPL_TEE_LOCAL: begin
-                    act_static_wreg_c[i] = p_dst_loc_c[i];
+                    act_static_wreg_c[i] = cf_table_en_i
+                                           ? temp_reg_id(4'(act_widx_c[i]))
+                                           : p_dst_loc_c[i];
                     act_static_wdom_c[i] = p_dom_c[i];
                 end
                 TPL_PUSH_IMM: begin
@@ -2131,7 +2339,19 @@ module mosaic_chimera_emitter #(
                 s_top2_v     = p_stop2_c[i];
                 d_top0_v     = p_dtop0_c[i];
 
-                if (p_cs_func_exit_c[i]) begin
+                if (cf_table_en_i && ((p_cf_kind_c[i] >= 3'd1) && (p_cf_kind_c[i] <= 3'd3))) begin
+                    l_cls_c[i*3 +: 3] = UOP_BRANCH;
+                    l_dom_c[i*2 +: 2] = DOM_INT;
+                    l_rd_c[i*6 +: 6]  = 6'd0;
+                    l_rs1_c[i*6 +: 6] = (p_cf_kind_c[i] == 3'd1) ? 6'd0 : s_top0_v;
+                    l_rs2_c[i*6 +: 6] = 6'd0;
+                    l_rs3_c[i*6 +: 6] = 6'd0;
+                    l_op_c[i*6 +: 6]  = (p_cf_kind_c[i] == 3'd1) ? 6'd4 : 6'd2;
+                    l_aux_c[i*3 +: 3] = (p_cf_kind_c[i] == 3'd2) ? 3'b001 : 3'b000;
+                    l_use_imm_c[i]    = 1'b1;
+                    l_mfirst_c[i]     = !cur_open_v;
+                    l_mlast_c[i]      = !macro_cont_v;
+                end else if (p_cs_func_exit_c[i]) begin
                     if (stack_rat_en_i && (p_sp_in_c[i] != '0) && (EMIT_W >= 2)) begin
                         l_func_exit2_c[i] = 1'b1;
                         l_cls_c[i*3 +: 3] = UOP_ALU;
@@ -2167,18 +2387,58 @@ module mosaic_chimera_emitter #(
                     l_mfirst_c[i]     = !cur_open_v;
                     l_mlast_c[i]      = !macro_cont_v;
                 end else case (kind_v)
+                    TPL_PUSH_LOCAL: begin
+                        if (cf_table_en_i && stack_rat_en_i) begin
+                            dst_reg_v = temp_reg_id(4'(act_widx_c[i]));
+                            if (p_hi_local_c[i]) begin
+                                l_cls_c[i*3 +: 3]       = UOP_LOAD;
+                                l_dom_c[i*2 +: 2]       = DOM_INT;
+                                l_rd_c[i*6 +: 6]        = dst_reg_v;
+                                l_rs1_c[i*6 +: 6]       = 6'd3;
+                                l_msz_c[i*3 +: 3]       = MSZ_8B;
+                                l_use_imm_c[i]          = 1'b1;
+                                l_aux_imm_c[i*64 +: 64] = {56'd0, s1_f0_w[i*64 +: 5], 3'b000};
+                                l_vreg_fill2_c[i]       = 1'b1;
+                            end else begin
+                                l_cls_c[i*3 +: 3]       = UOP_ALU;
+                                l_dom_c[i*2 +: 2]       = DOM_INT;
+                                l_rd_c[i*6 +: 6]        = dst_reg_v;
+                                l_rs1_c[i*6 +: 6]       = dst_loc_v;
+                                l_op_c[i*6 +: 6]        = mosaic_pkg::ALU_ADD;
+                                l_use_imm_c[i]          = 1'b1;
+                                l_imm_zero_c[i]         = 1'b1;
+                            end
+                            l_mfirst_c[i] = !cur_open_v;
+                            l_mlast_c[i]  = !macro_cont_v;
+                        end
+                    end
                     TPL_POP_LOCAL,
                     TPL_TEE_LOCAL: begin
                         if (stack_rat_en_i && !p_stk_fold_c[i]) begin
-                            l_cls_c[i*3 +: 3] = (d_top0_v == DOM_FP)  ? UOP_FP  :
-                                                (d_top0_v == DOM_VEC) ? UOP_VEC : UOP_ALU;
-                            l_dom_c[i*2 +: 2] = d_top0_v;
-                            l_rd_c[i*6 +: 6]  = dst_loc_v;
-                            l_rs1_c[i*6 +: 6] = s_top0_v;
-                            l_rs2_c[i*6 +: 6] = (d_top0_v == DOM_FP) ? s_top0_v : 6'd0;
-                            l_tmp0_c[i*6 +: 6]= act_cow_new_c[i];
-                            l_op_c[i*6 +: 6]  = (d_top0_v == DOM_FP)  ? mosaic_pkg::FP_SGNJ :
-                                                (d_top0_v == DOM_VEC) ? 6'd0 : mosaic_pkg::ALU_ADD;
+                            if (p_hi_local_c[i]) begin
+                                l_cls_c[i*3 +: 3]       = UOP_STORE;
+                                l_dom_c[i*2 +: 2]       = DOM_INT;
+                                l_rd_c[i*6 +: 6]        = 6'd0;
+                                l_rs1_c[i*6 +: 6]       = 6'd3;
+                                l_rs2_c[i*6 +: 6]       = s_top0_v;
+                                l_msz_c[i*3 +: 3]       = MSZ_8B;
+                                l_use_imm_c[i]          = 1'b1;
+                                l_aux_imm_c[i*64 +: 64] = {56'd0, s1_f0_w[i*64 +: 5], 3'b000};
+                                l_vreg_spill2_c[i]      = 1'b1;
+                                l_st_auth_c[i]          = !macro_cont_v;
+                            end else begin
+                                l_cls_c[i*3 +: 3] = (d_top0_v == DOM_FP)  ? UOP_FP  :
+                                                    (d_top0_v == DOM_VEC) ? UOP_VEC : UOP_ALU;
+                                l_dom_c[i*2 +: 2] = d_top0_v;
+                                l_rd_c[i*6 +: 6]  = dst_loc_v;
+                                l_rs1_c[i*6 +: 6] = s_top0_v;
+                                l_rs2_c[i*6 +: 6] = (d_top0_v == DOM_FP) ? s_top0_v : 6'd0;
+                                l_tmp0_c[i*6 +: 6]= act_cow_new_c[i];
+                                l_op_c[i*6 +: 6]  = (d_top0_v == DOM_FP)  ? mosaic_pkg::FP_SGNJ :
+                                                    (d_top0_v == DOM_VEC) ? 6'd0 : mosaic_pkg::ALU_ADD;
+                                l_use_imm_c[i]    = cf_table_en_i && (d_top0_v == DOM_INT);
+                                l_imm_zero_c[i]   = cf_table_en_i && (d_top0_v == DOM_INT);
+                            end
                             l_mfirst_c[i]     = !cur_open_v;
                             l_mlast_c[i]      = !macro_cont_v;
                         end
@@ -2215,12 +2475,16 @@ module mosaic_chimera_emitter #(
                             l_rs1_c[i*6 +: 6]  = s_top2_v;
                             l_rs2_c[i*6 +: 6]  = s_top1_v;
                             l_rs3_c[i*6 +: 6]  = s_top0_v;
-                            l_tmp0_c[i*6 +: 6] = canon_rat_en_i
-                                                 ? temp_reg_id(4'd14)
-                                                 : temp_reg_id(p_temp_base_c[i]);
-                            l_tmp1_c[i*6 +: 6] = canon_rat_en_i
-                                                 ? temp_reg_id(4'd15)
-                                                 : temp_reg_id(p_temp_base_c[i] + 4'd1);
+                            l_tmp0_c[i*6 +: 6] = cf_table_en_i
+                                                 ? 6'd1
+                                                 : (canon_rat_en_i
+                                                    ? temp_reg_id(4'd14)
+                                                    : temp_reg_id(p_temp_base_c[i]));
+                            l_tmp1_c[i*6 +: 6] = cf_table_en_i
+                                                 ? 6'd7
+                                                 : (canon_rat_en_i
+                                                    ? temp_reg_id(4'd15)
+                                                    : temp_reg_id(p_temp_base_c[i] + 4'd1));
                             l_mfirst_c[i]      = !cur_open_v;
                             l_mlast_c[i]       = !macro_cont_v;
                         end
@@ -2242,7 +2506,14 @@ module mosaic_chimera_emitter #(
                         sh_off6_v = {p_aux_ext_c[i], aux_ctrl_v};
 
                         if (kind_v == TPL_REG_DIRECT || !stack_rat_en_i) begin
-                            if (p_op_flag1_c[i] && !p_is_linmem_w[i] &&
+                            if (p_v26_desc_c[i]) begin
+                                logic [23:0] f0_regs_v;
+                                f0_regs_v = {s1_f0_w[i*64 + 24 +: 6], s1_f0_w[i*64 + 16 +: 6],
+                                             s1_f0_w[i*64 + 8  +: 6], s1_f0_w[i*64 + 0  +: 6]};
+                                rs1_v = map_v26_reg_sel(timm32_v[5:3], f0_regs_v, timm32_v[16:12], timm32_v[30], p_idx31_zero_c[i]);
+                                rs2_v = map_v26_reg_sel(timm32_v[8:6], f0_regs_v, timm32_v[16:12], timm32_v[30], p_idx31_zero_c[i]);
+                                rs3_v = map_direct_reg(s1_f0_w[i*64 + 24 +: 6], p_idx31_zero_c[i]);
+                            end else if (p_op_flag1_c[i] && !p_is_linmem_w[i] &&
                                 !((kind_v == TPL_ALU) && p_is_ext_alu_c[i] && (native_op_v >= OMNI_OP_GUARD))) begin
                                 // Generic 2-op packed 4-bit nibble register mode (R01 ISA-agnostic):
                                 // field0[3:0] -> rd & rs1 (mapped to x8..x23), field0[7:4] -> rs2.
@@ -2316,7 +2587,14 @@ module mosaic_chimera_emitter #(
                             l_mlast_c[i]        = 1'b1;
                         end else begin
                             if (kind_v == TPL_REG_DIRECT || !stack_rat_en_i) begin
-                                if (p_op_flag1_c[i] && !p_is_linmem_w[i] &&
+                                if (p_v26_desc_c[i]) begin
+                                    logic [23:0] f0_regs_d_v;
+                                    f0_regs_d_v = {s1_f0_w[i*64 + 24 +: 6], s1_f0_w[i*64 + 16 +: 6],
+                                                   s1_f0_w[i*64 + 8  +: 6], s1_f0_w[i*64 + 0  +: 6]};
+                                    dst_reg_v = push_en_v
+                                                ? map_v26_reg_sel(timm32_v[2:0], f0_regs_d_v, timm32_v[16:12], timm32_v[30], p_idx31_zero_c[i])
+                                                : 6'd0;
+                                end else if (p_op_flag1_c[i] && !p_is_linmem_w[i] &&
                                     !((kind_v == TPL_ALU) && p_is_ext_alu_c[i] && (native_op_v >= OMNI_OP_GUARD))) begin
                                     dst_reg_v = push_en_v ? ({2'b00, s1_f0_w[i*64 + 0 +: 4]} + LOCAL_REG_BASE) : 6'd0;
                                 end else if (vreg_win_en_i) begin
@@ -2347,7 +2625,19 @@ module mosaic_chimera_emitter #(
                                 dst_reg_v = 6'd0;
                             end
 
-                            if (p_cs_func_exit_c[i]) begin
+                            if (cf_table_en_i && ((p_cf_kind_c[i] >= 3'd1) && (p_cf_kind_c[i] <= 3'd3))) begin
+                    l_cls_c[i*3 +: 3] = UOP_BRANCH;
+                    l_dom_c[i*2 +: 2] = DOM_INT;
+                    l_rd_c[i*6 +: 6]  = 6'd0;
+                    l_rs1_c[i*6 +: 6] = (p_cf_kind_c[i] == 3'd1) ? 6'd0 : s_top0_v;
+                    l_rs2_c[i*6 +: 6] = 6'd0;
+                    l_rs3_c[i*6 +: 6] = 6'd0;
+                    l_op_c[i*6 +: 6]  = (p_cf_kind_c[i] == 3'd1) ? 6'd4 : 6'd2;
+                    l_aux_c[i*3 +: 3] = (p_cf_kind_c[i] == 3'd2) ? 3'b001 : 3'b000;
+                    l_use_imm_c[i]    = 1'b1;
+                    l_mfirst_c[i]     = !cur_open_v;
+                    l_mlast_c[i]      = !macro_cont_v;
+                end else if (p_cs_func_exit_c[i]) begin
                     if (stack_rat_en_i && (p_sp_in_c[i] != '0) && (EMIT_W >= 2)) begin
                         l_func_exit2_c[i] = 1'b1;
                         l_cls_c[i*3 +: 3] = UOP_ALU;
@@ -2395,19 +2685,42 @@ module mosaic_chimera_emitter #(
                             endcase
 
                             // Wave 25 Omni P4/P5/P6 + P3 Sliding-VReg & IT-block decode
-                            if (p_is_loop_mask_c[i]) begin
+                            if (p_reg_global_c[i]) begin
+                                l_cls_c[i*3 +: 3] = UOP_ALU;
+                                l_dom_c[i*2 +: 2] = DOM_INT;
+                                l_rd_c[i*6 +: 6]  = (kind_v == TPL_LINMEM_LOAD) ? dst_reg_v : map_global_reg6(s1_f0_w[i*64 +: 2]);
+                                l_rs1_c[i*6 +: 6] = (kind_v == TPL_LINMEM_LOAD) ? map_global_reg6(s1_f0_w[i*64 +: 2]) : s_top0_v;
+                                l_op_c[i*6 +: 6]  = mosaic_pkg::ALU_ADD;
+                                l_use_imm_c[i]    = 1'b1;
+                                l_imm_zero_c[i]   = 1'b1;
+                                l_mfirst_c[i]     = !cur_open_v;
+                                l_mlast_c[i]      = !macro_cont_v;
+                            end else if (p_is_loop_mask_c[i]) begin
                                 // P5 loop_bitmask iteration 0: ctz16 lowest set register -> Load/Store
                                 lbit_v              = ctz16_idx(loop_start_mask_c);
                                 l_cls_c[i*3 +: 3]   = loop_start_is_store_c ? UOP_STORE : UOP_LOAD;
                                 l_dom_c[i*2 +: 2]   = DOM_INT;
-                                l_rd_c[i*6 +: 6]    = loop_start_is_store_c ? 6'd0 : (LOCAL_REG_BASE + {2'b00, lbit_v});
+                                l_rd_c[i*6 +: 6]    = loop_start_is_store_c
+                                                      ? 6'd0
+                                                      : (loop_start_v26_c
+                                                         ? ((lbit_v == 4'd15) ? 6'd30 : map_direct_reg({2'b00, lbit_v}, 1'b0))
+                                                         : (LOCAL_REG_BASE + {2'b00, lbit_v}));
                                 l_rs1_c[i*6 +: 6]   = loop_start_base_reg_c;
-                                l_rs2_c[i*6 +: 6]   = loop_start_is_store_c ? (LOCAL_REG_BASE + {2'b00, lbit_v}) : 6'd0;
+                                l_rs2_c[i*6 +: 6]   = loop_start_is_store_c
+                                                      ? (loop_start_v26_c
+                                                         ? map_direct_reg({2'b00, lbit_v}, 1'b0)
+                                                         : (LOCAL_REG_BASE + {2'b00, lbit_v}))
+                                                      : 6'd0;
                                 l_msz_c[i*3 +: 3]   = loop_start_msz_c;
+                                l_op_flag0_c[i]     = loop_start_v26_c && loop_start_zext_ld_c && !loop_start_is_store_c;
                                 l_use_imm_c[i]      = 1'b1;
-                                l_imm_zero_c[i]     = 1'b1;
-                                l_mfirst_c[i]       = loop_start_is_store_c ? 1'b1 : !cur_open_v;
-                                l_mlast_c[i]        = loop_start_is_store_c ? 1'b1 : (!loop_more_after_start_c && !macro_cont_v);
+                                l_imm_zero_c[i]     = !loop_start_v26_c;
+                                if (loop_start_v26_c) begin
+                                    l_aux_imm_c[i*64 +: 64] = {{56{loop_iter0_off_c[7]}}, loop_iter0_off_c};
+                                    l_vreg_fill2_c[i]       = 1'b1;
+                                end
+                                l_mfirst_c[i]       = (loop_start_is_store_c || loop_start_v26_c) ? 1'b1 : !cur_open_v;
+                                l_mlast_c[i]        = (loop_start_is_store_c || loop_start_v26_c) ? 1'b1 : (!loop_more_after_start_c && !macro_cont_v);
                                 l_st_auth_c[i]      = loop_start_is_store_c;
                             end else if (p_is_loop_tile_c[i]) begin
                                 // P5 loop_tile_mac iteration 0: {Tile-L0 VecLoad, VLEN=256 VecMAC}
@@ -2443,7 +2756,7 @@ module mosaic_chimera_emitter #(
                                 l_aux_imm_c[i*64 +: 64] = {10'd0, sh_off6_v, timm32_v[15:0], 16'hFFFF, timm32_v[31:16]};
                                 l_mfirst_c[i]       = !cur_open_v;
                                 l_mlast_c[i]        = !macro_cont_v;
-                            end else if (eff_omni_tpl_en_c && (kind_v == TPL_ALU) && p_is_ext_alu_c[i] && (native_op_v == OMNI_OP_GUARD)) begin
+                            end else if (p_is_omni_guard_c[i]) begin
                                 // P4 tag_guard_eq: 1-cycle parallel type/tag guard (or 2-uop Tile-L0 fill + guard on high VReg v16..254)
                                 l_cls_c[i*3 +: 3]   = UOP_ALU;
                                 l_dom_c[i*2 +: 2]   = DOM_INT;
@@ -2460,7 +2773,7 @@ module mosaic_chimera_emitter #(
                                 end
                                 l_mfirst_c[i]       = !cur_open_v;
                                 l_mlast_c[i]        = !macro_cont_v;
-                            end else if (eff_omni_tpl_en_c && (kind_v == TPL_ALU) && p_is_ext_alu_c[i] && (native_op_v == OMNI_OP_FOLD_CSUM)) begin
+                            end else if (p_is_omni_csum_c[i]) begin
                                 // P6 fold_csum: 1-cycle RFC 1071 ones'-complement 16b fold / CRC32C step (+ VReg spill/fill)
                                 l_cls_c[i*3 +: 3]   = UOP_ALU;
                                 l_dom_c[i*2 +: 2]   = DOM_INT;
@@ -2471,7 +2784,7 @@ module mosaic_chimera_emitter #(
                                 l_use_imm_c[i]      = 1'b1;
                                 l_is_ext_alu_c[i]   = 1'b1;
                                 l_op_flag0_c[i]     = p_op_flag0_c[i];
-                                l_op_flag1_c[i]     = p_op_flag1_c[i];
+                                l_op_flag1_c[i]     = 1'b1;
                                 if (p_vreg_src_hi_c[i]) begin
                                     l_vreg_fill2_c[i]       = 1'b1;
                                     l_tmp0_c[i*6 +: 6]      = TEMP_ACC_REG;
@@ -2695,11 +3008,309 @@ module mosaic_chimera_emitter #(
 
     logic [3:0]                    loop_cur_bit_c;
     logic [15:0]                   loop_next_mask_c;
+    logic                          loop_mask_done_c;
     logic                          loop_last_iter_c;
 
     assign loop_cur_bit_c   = ctz16_idx(loop_mask_q);
     assign loop_next_mask_c = loop_mask_q & (loop_mask_q - 16'd1);
-    assign loop_last_iter_c = (loop_rem_q <= 6'd1) || (!loop_is_tile_q && (loop_next_mask_c == 16'd0));
+    assign loop_mask_done_c = (loop_rem_q <= 6'd1) || (!loop_is_tile_q && (loop_next_mask_c == 16'd0));
+    assign loop_last_iter_c = (loop_rem_q != 6'd0)
+                              ? (loop_mask_done_c && !loop_wb_pend_q && !loop_ret_pend_q)
+                              : (loop_wb_pend_q ? !loop_ret_pend_q : 1'b1);
+
+    // v2.6 Multi-Function Call-Frame & Table Jump Micro-Sequencer Uop Generator (`cf_table_en_i`)
+    logic [2:0]  wcf_uop_cls_c;
+    logic [5:0]  wcf_uop_rd_c;
+    logic [5:0]  wcf_uop_rs1_c;
+    logic [5:0]  wcf_uop_rs2_c;
+    logic [5:0]  wcf_uop_op_c;
+    logic [2:0]  wcf_uop_msz_c;
+    logic [2:0]  wcf_uop_aux_c;
+    logic [63:0] wcf_uop_imm_c;
+    logic        wcf_uop_uimm_c;
+    logic        wcf_uop_f0_c;
+    logic        wcf_uop_sa_c;
+    logic        wcf_done_c;
+    logic        wcf_set_wait_c;
+    logic [73:0] wcall_top_entry_c;
+
+    assign wcall_top_entry_c = wcall_stk_q[(wcall_sp_q != 6'd0) ? (wcall_sp_q - 6'd1) : 6'd0];
+
+    always_comb begin : comb_wcf_seq
+        logic [3:0] ret_top_idx_v;
+        wcf_uop_cls_c  = UOP_ALU;
+        wcf_uop_rd_c   = 6'd0;
+        wcf_uop_rs1_c  = 6'd0;
+        wcf_uop_rs2_c  = 6'd0;
+        wcf_uop_op_c   = mosaic_pkg::ALU_ADD;
+        wcf_uop_msz_c  = MSZ_8B;
+        wcf_uop_aux_c  = 3'd0;
+        wcf_uop_imm_c  = 64'd0;
+        wcf_uop_uimm_c = 1'b1;
+        wcf_uop_f0_c   = 1'b0;
+        wcf_uop_sa_c   = 1'b0;
+        wcf_done_c     = 1'b0;
+        wcf_set_wait_c = 1'b0;
+        ret_top_idx_v  = wcall_top_entry_c[72:69];
+
+        if (eff_wcf_active_c) begin
+            case (wcf_kind_q)
+                3'd4: begin
+                    // Table jump: clamp index -> scale*4 -> add table base -> LWL -> JALR bit0-preserve
+                    case (wcf_phase_q)
+                        3'd0: begin
+                            wcf_uop_cls_c  = UOP_ALU;
+                            wcf_uop_op_c   = mosaic_pkg::ALU_ADD_UW;
+                            wcf_uop_rd_c   = 6'd1;
+                            wcf_uop_rs1_c  = wcf_ret_src_q;
+                            wcf_uop_rs2_c  = 6'd0;
+                            wcf_uop_uimm_c = 1'b0;
+                        end
+                        3'd1: begin
+                            wcf_uop_cls_c  = UOP_ALU;
+                            wcf_uop_op_c   = mosaic_pkg::ALU_MINU;
+                            wcf_uop_rd_c   = 6'd1;
+                            wcf_uop_rs1_c  = 6'd1;
+                            wcf_uop_uimm_c = 1'b1;
+                            wcf_uop_imm_c  = {52'd0, wcf_max_idx_q};
+                        end
+                        3'd2: begin
+                            wcf_uop_cls_c  = UOP_ALU;
+                            wcf_uop_op_c   = mosaic_pkg::ALU_SLL;
+                            wcf_uop_rd_c   = 6'd1;
+                            wcf_uop_rs1_c  = 6'd1;
+                            wcf_uop_uimm_c = 1'b1;
+                            wcf_uop_imm_c  = 64'd2;
+                        end
+                        3'd3: begin
+                            wcf_uop_cls_c  = UOP_ALU;
+                            wcf_uop_op_c   = mosaic_pkg::ALU_ADD;
+                            wcf_uop_rd_c   = 6'd1;
+                            wcf_uop_rs1_c  = 6'd1;
+                            wcf_uop_uimm_c = 1'b1;
+                            wcf_uop_imm_c  = linmem_base_q + {44'd0, wcf_tbl_off_q};
+                        end
+                        3'd4: begin
+                            wcf_uop_cls_c  = UOP_LOAD;
+                            wcf_uop_msz_c  = MSZ_4B;
+                            wcf_uop_f0_c   = 1'b1;
+                            wcf_uop_rd_c   = 6'd1;
+                            wcf_uop_rs1_c  = 6'd1;
+                            wcf_uop_uimm_c = 1'b1;
+                            wcf_uop_imm_c  = 64'd0;
+                        end
+                        default: begin
+                            wcf_uop_cls_c  = UOP_BRANCH;
+                            wcf_uop_op_c   = 6'd5;
+                            wcf_uop_aux_c  = 3'b001;
+                            wcf_uop_rd_c   = 6'd0;
+                            wcf_uop_rs1_c  = 6'd1;
+                            wcf_uop_uimm_c = 1'b1;
+                            wcf_uop_imm_c  = 64'd0;
+                            wcf_done_c     = 1'b1;
+                            wcf_set_wait_c = 1'b1;
+                        end
+                    endcase
+                end
+
+                3'd5: begin
+                    // Function return / function-level end
+                    if (wcf_top_exit_q) begin
+                        case (wcf_phase_q)
+                            3'd0: begin
+                                wcf_uop_cls_c  = UOP_ALU;
+                                wcf_uop_op_c   = mosaic_pkg::ALU_ADD;
+                                wcf_uop_rd_c   = 6'd24;
+                                wcf_uop_rs1_c  = wcf_has_res_q ? wcf_ret_src_q : 6'd0;
+                                wcf_uop_uimm_c = 1'b1;
+                                wcf_uop_imm_c  = 64'd0;
+                            end
+                            3'd1: begin
+                                wcf_uop_cls_c  = UOP_ALU;
+                                wcf_uop_op_c   = mosaic_pkg::ALU_ADD;
+                                wcf_uop_rd_c   = 6'd10;
+                                wcf_uop_rs1_c  = wcf_has_res_q ? 6'd24 : 6'd0;
+                                wcf_uop_uimm_c = 1'b1;
+                                wcf_uop_imm_c  = 64'd0;
+                            end
+                            default: begin
+                                wcf_uop_cls_c  = UOP_SYSTEM;
+                                wcf_uop_op_c   = 6'd0;
+                                wcf_uop_uimm_c = 1'b0;
+                                wcf_done_c     = 1'b1;
+                                wcf_set_wait_c = 1'b1;
+                            end
+                        endcase
+                    end else begin
+                        case (wcf_phase_q)
+                            3'd0: begin
+                                wcf_uop_cls_c  = UOP_ALU;
+                                wcf_uop_op_c   = mosaic_pkg::ALU_ADD;
+                                wcf_uop_rd_c   = 6'd7;
+                                wcf_uop_rs1_c  = wcf_ret_src_q;
+                                wcf_uop_uimm_c = 1'b1;
+                                wcf_uop_imm_c  = 64'd0;
+                            end
+                            3'd1: begin
+                                wcf_uop_cls_c  = UOP_ALU;
+                                wcf_uop_op_c   = mosaic_pkg::ALU_ADD;
+                                wcf_uop_rd_c   = 6'd3;
+                                wcf_uop_rs1_c  = 6'd3;
+                                wcf_uop_uimm_c = 1'b1;
+                                wcf_uop_imm_c  = -64'd512;
+                            end
+                            3'd2: begin
+                                wcf_uop_cls_c  = UOP_LOAD;
+                                wcf_uop_msz_c  = MSZ_8B;
+                                wcf_uop_rd_c   = LOCAL_REG_BASE + wcf_idx_q;
+                                wcf_uop_rs1_c  = 6'd3;
+                                wcf_uop_uimm_c = 1'b1;
+                                wcf_uop_imm_c  = {55'd0, wcf_idx_q, 3'b000};
+                            end
+                            3'd3: begin
+                                wcf_uop_cls_c  = UOP_LOAD;
+                                wcf_uop_msz_c  = MSZ_8B;
+                                wcf_uop_rd_c   = temp_reg_id(wcf_idx_q[3:0]);
+                                wcf_uop_rs1_c  = 6'd3;
+                                wcf_uop_uimm_c = 1'b1;
+                                wcf_uop_imm_c  = 64'd256 + {55'd0, wcf_idx_q, 3'b000};
+                            end
+                            3'd4: begin
+                                wcf_uop_cls_c  = UOP_ALU;
+                                wcf_uop_op_c   = mosaic_pkg::ALU_ADD;
+                                wcf_uop_rd_c   = temp_reg_id(ret_top_idx_v);
+                                wcf_uop_rs1_c  = 6'd7;
+                                wcf_uop_uimm_c = 1'b1;
+                                wcf_uop_imm_c  = 64'd0;
+                            end
+                            default: begin
+                                wcf_uop_cls_c  = UOP_BRANCH;
+                                wcf_uop_op_c   = 6'd4;
+                                wcf_uop_rd_c   = 6'd0;
+                                wcf_uop_uimm_c = 1'b1;
+                                wcf_uop_imm_c  = wcall_top_entry_c[63:0];
+                                wcf_done_c     = 1'b1;
+                                wcf_set_wait_c = 1'b1;
+                            end
+                        endcase
+                    end
+                end
+
+                default: begin
+                    // Direct call (kind 6) and indirect call (kind 7)
+                    case (wcf_phase_q)
+                        3'd0: begin
+                            // Indirect call only: compute table address & load target guest PC into x7
+                            if (wcf_idx_q == 6'd0) begin
+                                wcf_uop_cls_c  = UOP_ALU;
+                                wcf_uop_op_c   = mosaic_pkg::ALU_ADD_UW;
+                                wcf_uop_rd_c   = 6'd7;
+                                wcf_uop_rs1_c  = wcf_ret_src_q;
+                                wcf_uop_uimm_c = 1'b0;
+                            end else if (wcf_idx_q == 6'd1) begin
+                                wcf_uop_cls_c  = UOP_ALU;
+                                wcf_uop_op_c   = mosaic_pkg::ALU_SLL;
+                                wcf_uop_rd_c   = 6'd7;
+                                wcf_uop_rs1_c  = 6'd7;
+                                wcf_uop_uimm_c = 1'b1;
+                                wcf_uop_imm_c  = 64'd2;
+                            end else if (wcf_idx_q == 6'd2) begin
+                                wcf_uop_cls_c  = UOP_ALU;
+                                wcf_uop_op_c   = mosaic_pkg::ALU_ADD;
+                                wcf_uop_rd_c   = 6'd7;
+                                wcf_uop_rs1_c  = 6'd7;
+                                wcf_uop_uimm_c = 1'b1;
+                                wcf_uop_imm_c  = linmem_base_q + {44'd0, wcf_tbl_off_q};
+                            end else begin
+                                wcf_uop_cls_c  = UOP_LOAD;
+                                wcf_uop_msz_c  = MSZ_4B;
+                                wcf_uop_f0_c   = 1'b1;
+                                wcf_uop_rd_c   = 6'd7;
+                                wcf_uop_rs1_c  = 6'd7;
+                                wcf_uop_uimm_c = 1'b1;
+                                wcf_uop_imm_c  = 64'd0;
+                            end
+                        end
+                        3'd1: begin
+                            // Save caller locals x8..x8+save_regs-1
+                            wcf_uop_cls_c  = UOP_STORE;
+                            wcf_uop_msz_c  = MSZ_8B;
+                            wcf_uop_rs1_c  = 6'd3;
+                            wcf_uop_rs2_c  = LOCAL_REG_BASE + wcf_idx_q;
+                            wcf_uop_uimm_c = 1'b1;
+                            wcf_uop_imm_c  = {55'd0, wcf_idx_q, 3'b000};
+                            wcf_uop_sa_c   = 1'b1;
+                        end
+                        3'd2: begin
+                            // Save caller live eval stack x24..x24+rem_sp-1
+                            wcf_uop_cls_c  = UOP_STORE;
+                            wcf_uop_msz_c  = MSZ_8B;
+                            wcf_uop_rs1_c  = 6'd3;
+                            wcf_uop_rs2_c  = temp_reg_id(wcf_idx_q[3:0]);
+                            wcf_uop_uimm_c = 1'b1;
+                            wcf_uop_imm_c  = 64'd256 + {55'd0, wcf_idx_q, 3'b000};
+                            wcf_uop_sa_c   = 1'b1;
+                        end
+                        3'd3: begin
+                            // Move arguments from caller eval stack into callee L[0..n_params-1]
+                            wcf_uop_cls_c  = UOP_ALU;
+                            wcf_uop_op_c   = mosaic_pkg::ALU_ADD;
+                            wcf_uop_rd_c   = LOCAL_REG_BASE + wcf_idx_q;
+                            wcf_uop_rs1_c  = temp_reg_id(wcf_rem_sp_q + wcf_idx_q[3:0]);
+                            wcf_uop_uimm_c = 1'b1;
+                            wcf_uop_imm_c  = 64'd0;
+                        end
+                        3'd4: begin
+                            // Advance frame pointer x3 += 512 for callee frame
+                            wcf_uop_cls_c  = UOP_ALU;
+                            wcf_uop_op_c   = mosaic_pkg::ALU_ADD;
+                            wcf_uop_rd_c   = 6'd3;
+                            wcf_uop_rs1_c  = 6'd3;
+                            wcf_uop_uimm_c = 1'b1;
+                            wcf_uop_imm_c  = 64'd512;
+                        end
+                        3'd5: begin
+                            // Zero-initialize non-param locals L[n_params .. n_locals-1]
+                            if (wcf_idx_q < 6'd16) begin
+                                wcf_uop_cls_c  = UOP_ALU;
+                                wcf_uop_op_c   = mosaic_pkg::ALU_ADD;
+                                wcf_uop_rd_c   = LOCAL_REG_BASE + wcf_idx_q;
+                                wcf_uop_rs1_c  = 6'd0;
+                                wcf_uop_uimm_c = 1'b1;
+                                wcf_uop_imm_c  = 64'd0;
+                            end else begin
+                                wcf_uop_cls_c  = UOP_STORE;
+                                wcf_uop_msz_c  = MSZ_8B;
+                                wcf_uop_rs1_c  = 6'd3;
+                                wcf_uop_rs2_c  = 6'd0;
+                                wcf_uop_uimm_c = 1'b1;
+                                wcf_uop_imm_c  = {55'd0, wcf_idx_q, 3'b000};
+                                wcf_uop_sa_c   = 1'b1;
+                            end
+                        end
+                        default: begin
+                            // Jump to callee body PC
+                            wcf_uop_cls_c  = UOP_BRANCH;
+                            wcf_uop_rd_c   = 6'd0;
+                            wcf_uop_uimm_c = 1'b1;
+                            wcf_done_c     = 1'b1;
+                            if (wcf_kind_q == 3'd6) begin
+                                wcf_uop_op_c   = 6'd4;
+                                wcf_uop_imm_c  = wcf_tgt_pc_q;
+                                wcf_set_wait_c = 1'b1;
+                            end else begin
+                                wcf_uop_op_c   = 6'd5;
+                                wcf_uop_aux_c  = 3'b001;
+                                wcf_uop_rs1_c  = 6'd7;
+                                wcf_uop_imm_c  = 64'd0;
+                                wcf_set_wait_c = 1'b1;
+                            end
+                        end
+                    endcase
+                end
+            endcase
+        end
+    end
 
     always_comb begin : comb_compact_map
         logic [3:0] pos_v;
@@ -2711,7 +3322,10 @@ module mosaic_chimera_emitter #(
         pos_v        = 4'd0;
         m_v          = LEMIT_NONE;
 
-        if (eff_loop_active_c && !native_bypass_c && !flush_i && !rollback_valid_i && !cfg_clear_all_i) begin
+        if (eff_wcf_active_c && !native_bypass_c && !flush_i && !rollback_valid_i && !cfg_clear_all_i) begin
+            slot_valid_c[0] = 1'b1;
+            slot_sub_c[1:0] = 2'd0;
+        end else if (eff_loop_active_c && !native_bypass_c && !flush_i && !rollback_valid_i && !cfg_clear_all_i) begin
             slot_valid_c[0] = 1'b1;
             slot_sub_c[1:0] = 2'd1;
             if (loop_is_tile_q && (EMIT_W >= 2)) begin
@@ -2893,21 +3507,71 @@ module mosaic_chimera_emitter #(
             f1_val_c  = 64'd0;
             aux_imm_c = 64'd0;
 
-            if (eff_loop_active_c) begin
+            if (eff_wcf_active_c) begin
+                pc_c   = wcf_pc_q;
+                glen_c = wcf_glen_q;
+                cls_c  = wcf_uop_cls_c;
+                dom_c  = DOM_INT;
+                rd_c   = wcf_uop_rd_c;
+                rs1_c  = wcf_uop_rs1_c;
+                rs2_c  = wcf_uop_rs2_c;
+                op_c   = wcf_uop_op_c;
+                msz_c  = wcf_uop_msz_c;
+                aux_c  = wcf_uop_aux_c;
+                imm_c  = wcf_uop_imm_c;
+                uimm_c = wcf_uop_uimm_c;
+                f0_c   = wcf_uop_f0_c;
+                mf_c   = 1'b1;
+                ml_c   = 1'b1;
+                sa_c   = wcf_uop_sa_c;
+            end else if (eff_loop_active_c) begin
                 pc_c   = loop_pc_q;
                 glen_c = loop_glen_q;
                 if (!loop_is_tile_q) begin
-                    cls_c  = loop_is_store_q ? UOP_STORE : UOP_LOAD;
-                    dom_c  = DOM_INT;
-                    rd_c   = loop_is_store_q ? 6'd0 : (LOCAL_REG_BASE + {2'b00, loop_cur_bit_c});
-                    rs1_c  = loop_base_reg_q;
-                    rs2_c  = loop_is_store_q ? (LOCAL_REG_BASE + {2'b00, loop_cur_bit_c}) : 6'd0;
-                    msz_c  = loop_msz_q;
-                    uimm_c = 1'b1;
-                    imm_c  = (loop_msz_q == MSZ_8B) ? {55'd0, loop_idx_q, 3'b000} : {56'd0, loop_idx_q, 2'b00};
-                    mf_c   = loop_is_store_q ? 1'b1 : 1'b0;
-                    ml_c   = loop_is_store_q ? 1'b1 : loop_last_iter_c;
-                    sa_c   = loop_is_store_q;
+                    if (loop_rem_q != 6'd0) begin
+                        cls_c  = loop_is_store_q ? UOP_STORE : UOP_LOAD;
+                        dom_c  = DOM_INT;
+                        rd_c   = loop_is_store_q
+                                 ? 6'd0
+                                 : (loop_v26_q
+                                    ? ((loop_cur_bit_c == 4'd15) ? 6'd30 : map_direct_reg({2'b00, loop_cur_bit_c}, 1'b0))
+                                    : (LOCAL_REG_BASE + {2'b00, loop_cur_bit_c}));
+                        rs1_c  = loop_base_reg_q;
+                        rs2_c  = loop_is_store_q
+                                 ? (loop_v26_q
+                                    ? map_direct_reg({2'b00, loop_cur_bit_c}, 1'b0)
+                                    : (LOCAL_REG_BASE + {2'b00, loop_cur_bit_c}))
+                                 : 6'd0;
+                        msz_c  = loop_msz_q;
+                        f0_c   = loop_v26_q && loop_zext_ld_q && !loop_is_store_q;
+                        uimm_c = 1'b1;
+                        imm_c  = (loop_v26_q ? {{56{loop_base_off_q[7]}}, loop_base_off_q} : 64'd0) +
+                                 ((loop_msz_q == MSZ_8B) ? {55'd0, loop_idx_q, 3'b000} : {56'd0, loop_idx_q, 2'b00});
+                        mf_c   = (loop_is_store_q || loop_v26_q) ? 1'b1 : 1'b0;
+                        ml_c   = (loop_is_store_q || loop_v26_q) ? 1'b1 : loop_last_iter_c;
+                        sa_c   = loop_is_store_q;
+                    end else if (loop_wb_pend_q) begin
+                        cls_c  = UOP_ALU;
+                        dom_c  = DOM_INT;
+                        op_c   = mosaic_pkg::ALU_ADD;
+                        rd_c   = loop_base_reg_q;
+                        rs1_c  = loop_base_reg_q;
+                        uimm_c = 1'b1;
+                        imm_c  = {{56{loop_wb_delta_q[7]}}, loop_wb_delta_q};
+                        mf_c   = 1'b1;
+                        ml_c   = 1'b1;
+                    end else begin
+                        cls_c  = UOP_BRANCH;
+                        dom_c  = DOM_INT;
+                        op_c   = 6'd5;
+                        aux_c  = 3'd0;
+                        rd_c   = 6'd0;
+                        rs1_c  = 6'd30;
+                        uimm_c = 1'b1;
+                        imm_c  = 64'd0;
+                        mf_c   = 1'b1;
+                        ml_c   = 1'b1;
+                    end
                 end else begin
                     cls_c  = UOP_VEC;
                     dom_c  = DOM_VEC;
@@ -3270,8 +3934,8 @@ module mosaic_chimera_emitter #(
         end
 
         assign emit_valid_o[k]          = slot_valid_c[k];
-        assign emit_is_guard_o[k]       = slot_valid_c[k] && eff_omni_tpl_en_c && (cls_c == UOP_ALU) && ext_c && uimm_c && (op_c == OMNI_OP_GUARD);
-        assign emit_is_fold_csum_o[k]   = slot_valid_c[k] && eff_omni_tpl_en_c && (cls_c == UOP_ALU) && ext_c && uimm_c && (op_c == OMNI_OP_FOLD_CSUM);
+        assign emit_is_guard_o[k]       = slot_valid_c[k] && eff_omni_tpl_en_c && !cf_table_en_i && (cls_c == UOP_ALU) && ext_c && uimm_c && (op_c == OMNI_OP_GUARD);
+        assign emit_is_fold_csum_o[k]   = slot_valid_c[k] && eff_omni_tpl_en_c && !cf_table_en_i && (cls_c == UOP_ALU) && ext_c && uimm_c && f1_c && (op_c == OMNI_OP_FOLD_CSUM);
         assign emit_class_o[k*3 +: 3]   = slot_valid_c[k] ? cls_c  : UOP_ALU;
         assign emit_domain_o[k*2 +: 2]  = slot_valid_c[k] ? dom_c  : DOM_INT;
         assign emit_rd_o[k*6 +: 6]      = slot_valid_c[k] ? rd_c   : 6'd0;
@@ -3281,7 +3945,7 @@ module mosaic_chimera_emitter #(
         // Bulk 64b imm/pc are qualified by emit_valid_o[k] (removes 512 loads from trap_any_c!);
         // on 0-uop folded steps (e.g. leading TPL_PUSH_LOCAL), lane 0 exposes s1_pc_w[0] for UOC start-PC tracking.
         assign emit_imm_o[k*64 +: 64]   = imm_c;
-        assign emit_pc_o[k*64 +: 64]    = ((k == 0) && !slot_valid_c[0] && !eff_loop_active_c && (|p_lane_en_c))
+        assign emit_pc_o[k*64 +: 64]    = ((k == 0) && !slot_valid_c[0] && !eff_loop_active_c && !eff_wcf_active_c && (|p_lane_en_c))
                                           ? (p_lane_en_c[0] ? s1_pc_w[0 +: 64] : s1_pc_w[((EMIT_W > 1) ? 64 : 0) +: 64])
                                           : pc_c;
         assign emit_op_o[k*6 +: 6]      = slot_valid_c[k] ? op_c   : 6'd0;
@@ -3385,6 +4049,12 @@ module mosaic_chimera_emitter #(
             loop_active_q    <= 1'b0;
             loop_is_tile_q   <= 1'b0;
             loop_is_store_q  <= 1'b0;
+            loop_v26_q       <= 1'b0;
+            loop_wb_pend_q   <= 1'b0;
+            loop_ret_pend_q  <= 1'b0;
+            loop_zext_ld_q   <= 1'b0;
+            loop_base_off_q  <= 8'sd0;
+            loop_wb_delta_q  <= 8'sd0;
             loop_mask_q      <= 16'd0;
             loop_rem_q       <= 6'd0;
             loop_idx_q       <= 6'd0;
@@ -3393,6 +4063,25 @@ module mosaic_chimera_emitter #(
             loop_msz_q       <= MSZ_4B;
             loop_pc_q        <= 64'd0;
             loop_glen_q      <= 4'd4;
+
+            wcf_active_q     <= 1'b0;
+            wcf_wait_redir_q <= 1'b0;
+            wcf_top_exit_q   <= 1'b0;
+            wcf_kind_q       <= 3'd0;
+            wcf_phase_q      <= 3'd0;
+            wcf_idx_q        <= 6'd0;
+            wcf_pc_q         <= 64'd0;
+            wcf_glen_q       <= 4'd4;
+            wcf_tgt_pc_q     <= 64'd0;
+            wcf_max_idx_q    <= 12'd0;
+            wcf_tbl_off_q    <= 20'd0;
+            wcf_n_params_q   <= 4'd0;
+            wcf_n_locals_q   <= 6'd0;
+            wcf_save_regs_q  <= 5'd0;
+            wcf_rem_sp_q     <= 4'd0;
+            wcf_has_res_q    <= 1'b0;
+            wcf_ret_src_q    <= 6'd0;
+            wcall_sp_q       <= 6'd0;
 
             sp_depth_q       <= '0;
             temp_alloc_ptr_q <= 4'd0;
@@ -3437,20 +4126,186 @@ module mosaic_chimera_emitter #(
                 linmem_limit_q <= linmem_limit_i;
             end
 
+            if (native_bypass_c || cfg_clear_all_i) begin
+                wcall_sp_q <= 6'd0;
+            end
+
             if (native_bypass_c || flush_i || rollback_valid_i || cfg_clear_all_i) begin
-                s1_valid_q    <= {EMIT_W{1'b0}};
-                s1_tpl_ok_q   <= {EMIT_W{1'b0}};
-                zic3_beat1_q  <= 1'b0;
-                loop_active_q <= 1'b0;
+                s1_valid_q       <= {EMIT_W{1'b0}};
+                s1_tpl_ok_q      <= {EMIT_W{1'b0}};
+                zic3_beat1_q     <= 1'b0;
+                loop_active_q    <= 1'b0;
+                loop_wb_pend_q   <= 1'b0;
+                loop_ret_pend_q  <= 1'b0;
+                wcf_active_q     <= 1'b0;
+                wcf_wait_redir_q <= 1'b0;
+            end else if (eff_wcf_active_c) begin
+                if (out_ready_i) begin
+                    emit_uop_ctr_q <= emit_uop_ctr_q + 32'd1;
+                    if (wcf_done_c) begin
+                        wcf_active_q     <= 1'b0;
+                        wcf_wait_redir_q <= wcf_set_wait_c;
+                        macro_open_q     <= 1'b0;
+                        if (wcf_kind_q == 3'd5) begin
+                            if (wcf_top_exit_q) begin
+                                sp_depth_q       <= '0;
+                                temp_alloc_ptr_q <= 4'd0;
+                            end else begin
+                                logic [3:0] rsp_v;
+                                rsp_v            = wcall_top_entry_c[72:69] + {3'd0, wcall_top_entry_c[73]};
+                                sp_depth_q       <= {{(SP_W-4){1'b0}}, rsp_v};
+                                temp_alloc_ptr_q <= rsp_v;
+                                wcall_sp_q       <= (wcall_sp_q != 6'd0) ? (wcall_sp_q - 6'd1) : 6'd0;
+                            end
+                        end else if ((wcf_kind_q == 3'd6) || (wcf_kind_q == 3'd7)) begin
+                            wcall_stk_q[wcall_sp_q] <= {wcf_has_res_q, wcf_rem_sp_q, wcf_save_regs_q,
+                                                        wcf_pc_q + {60'd0, (wcf_glen_q != 4'd0) ? wcf_glen_q : 4'd4}};
+                            wcall_sp_q              <= wcall_sp_q + 6'd1;
+                            sp_depth_q              <= '0;
+                            temp_alloc_ptr_q        <= 4'd0;
+                        end
+                    end else begin
+                        case (wcf_kind_q)
+                            3'd4: begin
+                                wcf_phase_q <= wcf_phase_q + 3'd1;
+                            end
+                            3'd5: begin
+                                if (wcf_top_exit_q) begin
+                                    wcf_phase_q <= wcf_phase_q + 3'd1;
+                                end else begin
+                                    case (wcf_phase_q)
+                                        3'd0: wcf_phase_q <= 3'd1;
+                                        3'd1: begin
+                                            wcf_idx_q <= 6'd0;
+                                            if (wcall_top_entry_c[68:64] != 5'd0) begin
+                                                wcf_phase_q <= 3'd2;
+                                            end else if (wcall_top_entry_c[72:69] != 4'd0) begin
+                                                wcf_phase_q <= 3'd3;
+                                            end else if (wcall_top_entry_c[73]) begin
+                                                wcf_phase_q <= 3'd4;
+                                            end else begin
+                                                wcf_phase_q <= 3'd5;
+                                            end
+                                        end
+                                        3'd2: begin
+                                            if ((wcf_idx_q + 6'd1) < {1'b0, wcall_top_entry_c[68:64]}) begin
+                                                wcf_idx_q <= wcf_idx_q + 6'd1;
+                                            end else begin
+                                                wcf_idx_q <= 6'd0;
+                                                if (wcall_top_entry_c[72:69] != 4'd0) begin
+                                                    wcf_phase_q <= 3'd3;
+                                                end else if (wcall_top_entry_c[73]) begin
+                                                    wcf_phase_q <= 3'd4;
+                                                end else begin
+                                                    wcf_phase_q <= 3'd5;
+                                                end
+                                            end
+                                        end
+                                        3'd3: begin
+                                            if ((wcf_idx_q + 6'd1) < {2'b00, wcall_top_entry_c[72:69]}) begin
+                                                wcf_idx_q <= wcf_idx_q + 6'd1;
+                                            end else if (wcall_top_entry_c[73]) begin
+                                                wcf_phase_q <= 3'd4;
+                                            end else begin
+                                                wcf_phase_q <= 3'd5;
+                                            end
+                                        end
+                                        default: wcf_phase_q <= 3'd5;
+                                    endcase
+                                end
+                            end
+                            default: begin
+                                case (wcf_phase_q)
+                                    3'd0: begin
+                                        if (wcf_idx_q < 6'd3) begin
+                                            wcf_idx_q <= wcf_idx_q + 6'd1;
+                                        end else begin
+                                            wcf_idx_q <= 6'd0;
+                                            if (wcf_save_regs_q != 5'd0) begin
+                                                wcf_phase_q <= 3'd1;
+                                            end else if (wcf_rem_sp_q != 4'd0) begin
+                                                wcf_phase_q <= 3'd2;
+                                            end else if (wcf_n_params_q != 4'd0) begin
+                                                wcf_phase_q <= 3'd3;
+                                            end else begin
+                                                wcf_phase_q <= 3'd4;
+                                            end
+                                        end
+                                    end
+                                    3'd1: begin
+                                        if ((wcf_idx_q + 6'd1) < {1'b0, wcf_save_regs_q}) begin
+                                            wcf_idx_q <= wcf_idx_q + 6'd1;
+                                        end else begin
+                                            wcf_idx_q <= 6'd0;
+                                            if (wcf_rem_sp_q != 4'd0) begin
+                                                wcf_phase_q <= 3'd2;
+                                            end else if (wcf_n_params_q != 4'd0) begin
+                                                wcf_phase_q <= 3'd3;
+                                            end else begin
+                                                wcf_phase_q <= 3'd4;
+                                            end
+                                        end
+                                    end
+                                    3'd2: begin
+                                        if ((wcf_idx_q + 6'd1) < {2'b00, wcf_rem_sp_q}) begin
+                                            wcf_idx_q <= wcf_idx_q + 6'd1;
+                                        end else begin
+                                            wcf_idx_q <= 6'd0;
+                                            if (wcf_n_params_q != 4'd0) begin
+                                                wcf_phase_q <= 3'd3;
+                                            end else begin
+                                                wcf_phase_q <= 3'd4;
+                                            end
+                                        end
+                                    end
+                                    3'd3: begin
+                                        if ((wcf_idx_q + 6'd1) < {2'b00, wcf_n_params_q}) begin
+                                            wcf_idx_q <= wcf_idx_q + 6'd1;
+                                        end else begin
+                                            wcf_phase_q <= 3'd4;
+                                        end
+                                    end
+                                    3'd4: begin
+                                        wcf_idx_q <= {2'b00, wcf_n_params_q};
+                                        if ({2'b00, wcf_n_params_q} < wcf_n_locals_q) begin
+                                            wcf_phase_q <= 3'd5;
+                                        end else begin
+                                            wcf_phase_q <= 3'd6;
+                                        end
+                                    end
+                                    default: begin
+                                        if ((wcf_idx_q + 6'd1) < wcf_n_locals_q) begin
+                                            wcf_idx_q <= wcf_idx_q + 6'd1;
+                                        end else begin
+                                            wcf_phase_q <= 3'd6;
+                                        end
+                                    end
+                                endcase
+                            end
+                        endcase
+                    end
+                end
             end else if (eff_loop_active_c) begin
                 if (out_ready_i) begin
-                    loop_idx_q    <= loop_idx_q + 6'd1;
-                    loop_rem_q    <= loop_rem_q - 6'd1;
-                    loop_mask_q   <= loop_next_mask_c;
                     emit_uop_ctr_q <= emit_uop_ctr_q + ((loop_is_tile_q && (EMIT_W >= 2)) ? 32'd2 : 32'd1);
-                    if (loop_last_iter_c) begin
-                        loop_active_q <= 1'b0;
-                        macro_open_q  <= 1'b0;
+                    if (loop_rem_q != 6'd0) begin
+                        loop_idx_q  <= loop_idx_q + 6'd1;
+                        loop_rem_q  <= loop_mask_done_c ? 6'd0 : (loop_rem_q - 6'd1);
+                        loop_mask_q <= loop_next_mask_c;
+                        if (loop_last_iter_c) begin
+                            loop_active_q <= 1'b0;
+                            macro_open_q  <= 1'b0;
+                        end
+                    end else if (loop_wb_pend_q) begin
+                        loop_wb_pend_q <= 1'b0;
+                        if (!loop_ret_pend_q) begin
+                            loop_active_q <= 1'b0;
+                            macro_open_q  <= 1'b0;
+                        end
+                    end else begin
+                        loop_ret_pend_q <= 1'b0;
+                        loop_active_q   <= 1'b0;
+                        macro_open_q    <= 1'b0;
                     end
                 end
             end else begin
@@ -3537,21 +4392,90 @@ module mosaic_chimera_emitter #(
                 end else begin
                     sp_depth_q       <= next_sp_c;
                     temp_alloc_ptr_q <= next_temp_c;
-                    stack_rat_q      <= next_rat_c;
-                    stack_dom_q      <= next_dom_c;
-                    macro_open_q     <= loop_more_after_start_c ? !loop_start_is_store_c : next_open_c;
+                    if (cf_table_en_i) begin
+                        for (int unsigned cs = 0; cs < STACK_DEPTH; cs = cs + 1) begin
+                            stack_rat_q[cs*6 +: 6] <= temp_reg_id(4'(cs));
+                            stack_dom_q[cs*2 +: 2] <= DOM_INT;
+                        end
+                    end else begin
+                        stack_rat_q <= next_rat_c;
+                        stack_dom_q <= next_dom_c;
+                    end
+                    macro_open_q     <= loop_more_after_start_c ? (!loop_start_is_store_c && !loop_start_v26_c) : next_open_c;
                     guest_op_ctr_q   <= {guest_ctr_lo_sum_c[4] ? guest_ctr_hi_inc_c : guest_op_ctr_q[31:4],
                                          guest_ctr_lo_sum_c[3:0]};
                     emit_uop_ctr_q   <= {emit_ctr_lo_sum_c[4]  ? emit_ctr_hi_inc_c  : emit_uop_ctr_q[31:4],
                                          emit_ctr_lo_sum_c[3:0]};
                     fold_ctr_q       <= {fold_ctr_lo_sum_c[4]  ? fold_ctr_hi_inc_c  : fold_ctr_q[31:4],
                                          fold_ctr_lo_sum_c[3:0]};
-                    if (loop_more_after_start_c) begin
+                    if (wcf_start_c) begin
+                        logic [49:0] d0_v;
+                        logic [3:0]  np_v;
+                        logic [5:0]  nl_v;
+                        logic [4:0]  sv_v;
+                        logic [3:0]  rem_v;
+                        d0_v             = s1_cf_desc0_w[0 +: 50];
+                        np_v             = d0_v[21:18];
+                        nl_v             = d0_v[27:22];
+                        sv_v             = (nl_v > 6'd16) ? 5'd16 : nl_v[4:0];
+                        rem_v            = (d0_v[2:0] == 3'd6)
+                                           ? ((sp_depth_q >= {{(SP_W-4){1'b0}}, np_v})
+                                              ? (sp_depth_q[3:0] - np_v) : 4'd0)
+                                           : ((sp_depth_q >= ({{(SP_W-4){1'b0}}, np_v} + SP_W'(1)))
+                                              ? (sp_depth_q[3:0] - np_v - 4'd1) : 4'd0);
+                        wcf_active_q     <= 1'b1;
+                        wcf_kind_q       <= d0_v[2:0];
+                        wcf_pc_q         <= s1_pc_w[0 +: 64];
+                        wcf_glen_q       <= s1_len_w[0 +: 4];
+                        wcf_tgt_pc_q     <= cf_code_base_i + {49'd0, d0_v[17:3]};
+                        wcf_max_idx_q    <= d0_v[29:18];
+                        wcf_tbl_off_q    <= d0_v[49:30];
+                        wcf_n_params_q   <= np_v;
+                        wcf_n_locals_q   <= nl_v;
+                        wcf_save_regs_q  <= sv_v;
+                        wcf_rem_sp_q     <= rem_v;
+                        wcf_has_res_q    <= d0_v[28];
+                        wcf_ret_src_q    <= (sp_depth_q != '0) ? p_base_r0_c[0] : 6'd0;
+                        wcf_top_exit_q   <= (d0_v[2:0] == 3'd5) && (wcall_sp_q == 6'd0);
+                        wcf_idx_q        <= 6'd0;
+                        if (d0_v[2:0] == 3'd4) begin
+                            wcf_phase_q  <= 3'd0;
+                            sp_depth_q   <= (sp_depth_q != '0) ? (sp_depth_q - SP_W'(1)) : '0;
+                        end else if (d0_v[2:0] == 3'd5) begin
+                            if (wcall_sp_q == 6'd0) begin
+                                wcf_phase_q <= 3'd0;
+                            end else if (wcall_top_entry_c[73]) begin
+                                wcf_phase_q <= 3'd0;
+                            end else begin
+                                wcf_phase_q <= 3'd1;
+                            end
+                        end else if (d0_v[2:0] == 3'd7) begin
+                            wcf_phase_q <= 3'd0;
+                        end else begin
+                            if (sv_v != 5'd0) begin
+                                wcf_phase_q <= 3'd1;
+                            end else if (rem_v != 4'd0) begin
+                                wcf_phase_q <= 3'd2;
+                            end else if (np_v != 4'd0) begin
+                                wcf_phase_q <= 3'd3;
+                            end else begin
+                                wcf_phase_q <= 3'd4;
+                            end
+                        end
+                    end else if (loop_more_after_start_c) begin
                         loop_active_q   <= 1'b1;
                         loop_is_tile_q  <= loop_start_is_tile_c;
                         loop_is_store_q <= loop_start_is_store_c;
+                        loop_v26_q      <= loop_start_v26_c;
+                        loop_wb_pend_q  <= loop_start_v26_c && loop_start_wb_en_c;
+                        loop_ret_pend_q <= loop_start_v26_c && loop_start_ret_en_c;
+                        loop_zext_ld_q  <= loop_start_v26_c && loop_start_zext_ld_c;
+                        loop_base_off_q <= loop_start_base_off_c;
+                        loop_wb_delta_q <= loop_start_wb_delta_c;
                         loop_mask_q     <= loop_start_next_mask_c;
-                        loop_rem_q      <= loop_start_iters_c - 6'd1;
+                        loop_rem_q      <= ((loop_start_iters_c > 6'd1) &&
+                                            (loop_start_is_tile_c || (loop_start_next_mask_c != 16'd0)))
+                                           ? (loop_start_iters_c - 6'd1) : 6'd0;
                         loop_idx_q      <= 6'd1;
                         loop_base_reg_q <= loop_start_base_reg_c;
                         loop_vd_reg_q   <= loop_start_vd_reg_c;
@@ -3573,9 +4497,9 @@ module mosaic_chimera_emitter #(
     // Status, telemetry & observability outputs
     // -------------------------------------------------------------------------
     assign native_bypass_o  = native_bypass_c;
-    assign macro_inflight_o = !native_bypass_c && (s1_any_valid_c || eff_macro_open_c || eff_loop_active_c);
+    assign macro_inflight_o = !native_bypass_c && (s1_any_valid_c || eff_macro_open_c || eff_loop_active_c || eff_wcf_hold_c);
     assign macro_open_o     = eff_macro_open_c;
-    assign loop_busy_o      = eff_loop_active_c;
+    assign loop_busy_o      = eff_loop_active_c || loop_start_c || eff_wcf_hold_c || wcf_start_c;
     assign trap_valid_o     = !native_bypass_c && !flush_i && !rollback_valid_i && !cfg_clear_all_i && trap_any_c;
     assign trap_code_o      = trap_valid_o ? trap_code_c : FAULT_NONE;
     assign trap_pc_o        = trap_valid_o ? trap_pc_c   : 64'd0;
@@ -3609,7 +4533,10 @@ module mosaic_chimera_emitter #(
         out_step_valid_w = 1'b0;
         out_end_pc_w     = 64'd0;
         if (!native_bypass_c && !flush_i && !rollback_valid_i && !cfg_clear_all_i && !trap_any_c) begin
-            if (eff_loop_active_c) begin
+            if (eff_wcf_active_c) begin
+                out_step_valid_w = out_ready_i && wcf_done_c;
+                out_end_pc_w     = wcf_pc_q + {60'd0, (wcf_glen_q != 4'd0) ? wcf_glen_q : 4'd4};
+            end else if (eff_loop_active_c) begin
                 out_step_valid_w = out_ready_i;
                 out_end_pc_w     = loop_pc_q + {60'd0, (loop_glen_q != 4'd0) ? loop_glen_q : 4'd4};
             end else if (|p_lane_en_c) begin

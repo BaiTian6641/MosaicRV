@@ -385,12 +385,18 @@ def validate_and_compile_omni_pack(
     parse_step_budget = pc.parse_int(budgets.get("ParseStepBudget", pc.V2_PARSEVM_MAX_STEPS))
     short_exp_max = pc.parse_int(budgets.get("ShortExpansionMax", pc.V2_EMITTER_SHORT_EXP_MAX))
     max_cam_entries = pc.parse_int(budgets.get("OverflowCamEntries", pc.V2_CAM_ENTRIES))
+    max_parse_entries = pc.parse_int(budgets.get("ParseProgEntries", pc.V2_PARSEVM_PROG_ENTRIES))
+    max_tpl_entries = pc.parse_int(budgets.get("EmitterTemplateEntries", pc.V2_EMITTER_TEMPLATE_ENTRIES))
     if not (1 <= parse_step_budget <= pc.V2_PARSEVM_MAX_STEPS):
         raise OmniPackError(f"Pack '{pack_name}': ParseStepBudget={parse_step_budget} out of 1..128")
     if not (1 <= short_exp_max <= pc.V2_EMITTER_SHORT_EXP_MAX):
         raise OmniPackError(f"Pack '{pack_name}': ShortExpansionMax={short_exp_max} out of 1..16")
     if not (1 <= max_cam_entries <= pc.V2_CAM_ENTRIES):
         raise OmniPackError(f"Pack '{pack_name}': OverflowCamEntries={max_cam_entries} out of 1..32")
+    if not (1 <= max_parse_entries <= 2048):
+        raise OmniPackError(f"Pack '{pack_name}': ParseProgEntries={max_parse_entries} out of 1..2048")
+    if not (1 <= max_tpl_entries <= 512):
+        raise OmniPackError(f"Pack '{pack_name}': EmitterTemplateEntries={max_tpl_entries} out of 1..512")
 
     emit_kinds = dict(pc.V2_EMIT_OP_KINDS)
     emit_kinds.update(OMNI_EXTRA_EMIT_OP_KINDS)
@@ -398,8 +404,8 @@ def validate_and_compile_omni_pack(
     raw_templates = pack_data.get("emitter_templates", {})
     if not isinstance(raw_templates, dict) or not raw_templates:
         raise OmniPackError(f"Pack '{pack_name}': missing emitter_templates")
-    if len(raw_templates) > pc.V2_EMITTER_TEMPLATE_ENTRIES:
-        raise OmniPackError(f"Pack '{pack_name}': > {pc.V2_EMITTER_TEMPLATE_ENTRIES} templates")
+    if len(raw_templates) > max_tpl_entries:
+        raise OmniPackError(f"Pack '{pack_name}': > {max_tpl_entries} templates")
 
     used_omni_ext = omni_cfg is not None
     emitter_prog: List[int] = []
@@ -410,8 +416,8 @@ def validate_and_compile_omni_pack(
 
     for tname, tdef in raw_templates.items():
         tid = pc.parse_int(tdef["id"])
-        if not (0 <= tid < pc.V2_EMITTER_TEMPLATE_ENTRIES):
-            raise OmniPackError(f"Template '{tname}' id={tid} out of 0..255")
+        if not (0 <= tid < max_tpl_entries):
+            raise OmniPackError(f"Template '{tname}' id={tid} out of 0..{max_tpl_entries - 1}")
         if tid in used_tpl_ids:
             raise OmniPackError(f"Duplicate template id {tid} on '{tname}'")
         used_tpl_ids.add(tid)
@@ -605,8 +611,8 @@ def validate_and_compile_omni_pack(
         pvm_opcodes[u_op] = PVM_OP_PREFIX_ACC
 
     raw_parse = pack_data.get("parsevm_program", [])
-    if len(raw_parse) > pc.V2_PARSEVM_PROG_ENTRIES:
-        raise OmniPackError(f"Pack '{pack_name}': parsevm_program > {pc.V2_PARSEVM_PROG_ENTRIES}")
+    if len(raw_parse) > max_parse_entries:
+        raise OmniPackError(f"Pack '{pack_name}': parsevm_program > {max_parse_entries}")
 
     parse_labels: Dict[str, int] = {}
     for idx, insn in enumerate(raw_parse):
@@ -745,7 +751,9 @@ def validate_and_compile_omni_pack(
                     raise OmniPackError(f"ParseVM pc={idx}: undefined target '{tlbl}'")
                 target_pc = parse_labels[tlbl]
                 cmode |= 8
-                aux8 = target_pc
+                aux8 = target_pc & 0xFF
+                if target_pc >= 256:
+                    imm32 = target_pc
             else:
                 target_pc = (aux8 & 0xFF) if (cmode & 8) else (idx + (aux8 & 0xFF))
         elif op_name == "SEC_DISPATCH" and "target" in insn:
@@ -846,6 +854,8 @@ def validate_and_compile_omni_pack(
             if plbl not in parse_labels:
                 raise OmniPackError(f"sram_lut '{ename}': undefined parse_entry '{plbl}'")
             target_id = parse_labels[plbl]
+            if target_id >= 256:
+                raise OmniPackError(f"sram_lut '{ename}': parse_entry '{plbl}' pc={target_id} must be < 256")
             target_name = plbl
             parse_entry_points[plbl] = target_id
             if "template" in entry:
@@ -1069,13 +1079,13 @@ def validate_and_compile_omni_pack(
         "cam_used": len(cam_entries),
         "cam_capacity": max_cam_entries,
         "parsevm_used": len(parse_prog),
-        "parsevm_capacity": pc.V2_PARSEVM_PROG_ENTRIES,
+        "parsevm_capacity": max_parse_entries,
         "parsevm_entry_points": len(parse_entry_points),
         "parsevm_leb128_ops": leb128_ops_used,
         "parsevm_worst_steps": parse_worst_steps,
         "parsevm_step_budget": parse_step_budget,
         "templates_used": len(compiled_templates),
-        "templates_capacity": pc.V2_EMITTER_TEMPLATE_ENTRIES,
+        "templates_capacity": max_tpl_entries,
         "emitter_prog_used": len(emitter_prog),
         "emitter_prog_capacity": pc.V2_EMITTER_PROG_ENTRIES,
         "emitter_worst_uops": emitter_worst_uops,
@@ -1488,7 +1498,8 @@ def simulate_omni_decode(
             m = cm & 3
             take = (m == 0) or (m == 1 and pred) or (m == 2 and not pred)
             if take:
-                next_pc = aux8 if (cm & 8) else (p_pc + aux8)
+                br_arg = (imm32 & 0x7FF) if ((imm32 & 0x7FF) != 0) else aux8
+                next_pc = br_arg if (cm & 8) else (p_pc + br_arg)
                 if next_pc >= len(cp.parse_prog):
                     return {"status": "reject", "fault": 4, "ustate_out": ustate}
         elif op == 6:  # PVM_SET_FIELD
@@ -1519,7 +1530,7 @@ def simulate_omni_decode(
             else:
                 raw_tid = (acc[src] & 0x3F) if (cm & 1) else (aux8 & 0x3F)
                 f3_out = fields[3] if f3_wr else pfx_flags
-                eff_tid = (f3_out & 0xFF) if (f3_out & 0x100) else raw_tid
+                eff_tid = (f3_out & 0x1FF) if (f3_out & 0x1000) else ((f3_out & 0xFF) if (f3_out & 0x100) else raw_tid)
                 return _finish_accept(
                     stream_bytes + cand, eff_tid, fields[0], fields[1], fields[2], f3_out,
                     step + 1, "ustate_set" if ustate_set_this_insn else "parsevm"
