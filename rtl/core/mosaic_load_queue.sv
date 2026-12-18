@@ -936,6 +936,9 @@ module mosaic_load_queue #(
 
   // Track which SQ slots were resident / unresolved in the previous cycle and
   // detect precision per-slot L0->L1 coherence events + 1-cycle snoop hold.
+  // During a branch partial flush (`pflush_valid_i`), `can_viol_v` is suppressed,
+  // so hold `prev_sq_unk_d` high for any resident store that was unresolved or
+  // newly resolved this cycle so `sq_newly_res_m_c` fires on T+1 for surviving loads!
   always_comb begin : p_unk_sq_next
     prev_sq_id0_d = sq_id_c[0];
     prev_sq_cnt_d = sq_count_i;
@@ -944,7 +947,12 @@ module mosaic_load_queue #(
     if (!flush_valid_i) begin
       for (int unsigned j = 0; j < SQ_ENTRIES; j++) begin
         prev_sq_v_d[j]   = sq_res_raw_c[j];
-        prev_sq_unk_d[j] = sq_res_raw_c[j] && !sq_av_c[j];
+        prev_sq_unk_d[j] = sq_res_raw_c[j] &&
+                           (!sq_av_c[j] ||
+                            (pflush_valid_i &&
+                             ((sq_head_moved_c ? (((j + 1) < SQ_ENTRIES) ? prev_sq_unk_q[j + 1] : 1'b0)
+                                               : prev_sq_unk_q[j]) ||
+                              sq_newly_res_m_c[j])));
       end
     end
   end

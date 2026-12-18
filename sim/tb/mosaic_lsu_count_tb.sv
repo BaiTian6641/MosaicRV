@@ -160,7 +160,7 @@ module mosaic_lsu_count_tb #(
     .res_hit_i(hit), .res_set_valid_o(set_valid), .res_set_addr_o(set_addr),
     .res_check_valid_o(check_valid), .res_check_addr_o(check_addr), .res_consume_o(reservation_consume),
     .res_own_write_valid_o(own_valid), .res_own_write_addr_o(own_addr), .res_own_write_bytes_o(own_bytes),
-    .o_busy(), .o_pipe_busy(busy), .o_pipe_live(live),
+    .o_busy(), .o_load_busy(), .o_pipe_busy(busy), .o_pipe_live(live),
     .o_pipe_txn_id(), .o_pipe_txn_dev(), .o_pipe_txn_kind(),
     .o_txn_ctr(), .o_misaligned_ctr(), .o_access_fault_ctr(), .o_lr_ctr(), .o_sc_ok_ctr(), .o_sc_fail_ctr()
   );

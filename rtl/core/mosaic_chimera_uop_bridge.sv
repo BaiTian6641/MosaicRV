@@ -71,6 +71,7 @@ module mosaic_chimera_uop_bridge #(
     input  logic [EMIT_W-1:0]           emit_macro_last_i    = {EMIT_W{1'b1}},
     input  logic [EMIT_W-1:0]           emit_wr_aux6_i       = '0,
     input  logic [EMIT_W-1:0]           emit_rd_aux6_i       = '0,
+    input  logic [EMIT_W-1:0]           emit_no_irq_i        = '0,
     input  logic                        guest_meta_pack_en_i = 1'b0,
     input  logic                        vec_vlen256_en_i     = 1'b0,
 
@@ -917,7 +918,7 @@ module mosaic_chimera_uop_bridge #(
                                     ((cls_v == UOP_VEC) && vec_vlen256_en_i && f1_v),
                                     ((cls_v == UOP_ALU) && ext_v && uimm_v && f1_v && (op_v == 6'd60) && !emit_rd_i[k*6 + 5] && (emit_rs2_i[k*6 +: 6] == 6'd0)),
                                     ((cls_v == UOP_ALU) && ext_v && uimm_v && (op_v == 6'd59) && (emit_rd_i[k*6 +: 6] == 6'd0) && (emit_rs2_i[k*6 +: 6] == 6'd0)),
-                                    1'b0,
+                                    emit_no_irq_i[k],
                                     raux_v,
                                     waux_v,
                                     mlast_v,

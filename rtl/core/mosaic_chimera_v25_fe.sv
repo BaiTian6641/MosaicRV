@@ -328,6 +328,7 @@ module mosaic_chimera_v25_fe #(
     output logic [EMIT_W-1:0]               emit_macro_first_o,
     output logic [EMIT_W-1:0]               emit_macro_last_o,
     output logic [EMIT_W-1:0]               emit_store_auth_o,
+    output logic [EMIT_W-1:0]               emit_no_irq_o,
 
     // Status, C-Stack & Traps
     output logic                            cstack_br_valid_o,
@@ -1179,6 +1180,7 @@ module mosaic_chimera_v25_fe #(
     logic [EMIT_W-1:0]     uc_uop_mf_w;
     logic [EMIT_W-1:0]     uc_uop_ml_w;
     logic [EMIT_W-1:0]     uc_uop_sa_w;
+    logic [EMIT_W-1:0]     uc_uop_no_irq_w;
     logic [EMIT_W*64-1:0]  uc_uop_imm_w;
     /* verilator lint_off UNUSEDSIGNAL */
     logic [31:0]           uc_inv_ctr_unused_w;
@@ -1193,9 +1195,6 @@ module mosaic_chimera_v25_fe #(
     // `i_base_fe` across a miss superblock and commits directly into `i_uop_cache.rf_*` on flush/full!
     logic                  af_open_macro_q;
     logic                  af_skip_macro_q;
-    logic [1:0]            af_chunk_id_q;
-    logic                  af_chunk_next_q;
-    logic [7:0]            af_orig_ustate_q;
     logic [63:0]           af_pc_q;
     logic [4:0]            af_sp_entry_q;
     logic [4:0]            af_sp_exit_q;
@@ -1626,9 +1625,6 @@ module mosaic_chimera_v25_fe #(
     (* keep = "true" *) logic                  af_c_nxt_commit_w;
     (* keep = "true" *) logic                  af_c_nxt_open_macro_w;
     (* keep = "true" *) logic                  af_c_nxt_skip_macro_w;
-    (* keep = "true" *) logic [1:0]            af_c_nxt_chunk_id_w;
-    (* keep = "true" *) logic                  af_c_nxt_chunk_next_w;
-    (* keep = "true" *) logic [7:0]            af_c_nxt_orig_ustate_w;
     (* keep = "true" *) logic                  af_c_nxt_next_seq_v_w;
     (* keep = "true" *) logic [63:0]           af_c_nxt_next_seq_pc_w;
     (* keep = "true" *) logic                  af_c_nxt_exec_ok_w;
@@ -1716,8 +1712,6 @@ module mosaic_chimera_v25_fe #(
         logic [4:0]  eff_sp_ext_v;
         logic        sp0_wait_v;
         logic        nc_more_v;
-        logic        chunk_idemp_v;
-        logic [7:0]  orig_us_v;
 
         cnt_v                      = '0;
         slot_v                     = '0;
@@ -1749,16 +1743,11 @@ module mosaic_chimera_v25_fe #(
         eff_sp_ext_v               = 5'd0;
         sp0_wait_v                 = 1'b0;
         nc_more_v                  = 1'b0;
-        chunk_idemp_v              = 1'b1;
-        orig_us_v                  = 8'd0;
 
         af_c_nxt_active_w          = af_active_q;
         af_c_nxt_commit_w          = 1'b0;
         af_c_nxt_open_macro_w      = af_open_macro_q;
         af_c_nxt_skip_macro_w      = af_skip_macro_q;
-        af_c_nxt_chunk_id_w        = af_chunk_id_q;
-        af_c_nxt_chunk_next_w      = af_chunk_next_q;
-        af_c_nxt_orig_ustate_w     = af_orig_ustate_q;
         af_c_nxt_next_seq_v_w      = af_next_seq_v_q;
         af_c_nxt_next_seq_pc_w     = af_next_seq_pc_q;
         af_c_nxt_exec_ok_w         = af_exec_ok_q;
@@ -1810,22 +1799,7 @@ module mosaic_chimera_v25_fe #(
         af_c_nxt_has_sys_w         = af_has_sys_q;
         af_c_nxt_linmem_base_w     = af_linmem_base_q;
 
-        if (af_chunk_next_q) begin
-            // 1-cycle clean boundary after committing Chunk c (ciso_valid_q is guaranteed 0 on this cycle).
-            af_c_nxt_chunk_next_w  = 1'b0;
-            af_c_nxt_active_w      = 1'b1;
-            af_c_nxt_uop_cnt_w     = '0;
-            af_c_nxt_uop_valid_w   = '0;
-            af_c_nxt_gbytes_w      = 7'd0;
-            af_c_nxt_gops_w        = 4'd0;
-            af_c_nxt_tail_kind_w   = 3'd0;
-            af_c_nxt_br_tgt_w      = 64'd0;
-            af_c_nxt_ckpt_valid_w  = 1'b0;
-            af_c_nxt_imm_ok_w      = 1'b1;
-            af_c_nxt_has_sys_w     = 1'b0;
-            af_c_nxt_ustate_ent_w  = {1'b1, af_chunk_id_q, af_orig_ustate_q[4:0]};
-            af_c_nxt_ustate_ext_w  = {1'b1, af_chunk_id_q, af_orig_ustate_q[4:0]};
-        end else if (uoc_lk_valid_i && !af_active_q && !af_skip_macro_q) begin
+        if (uoc_lk_valid_i && !af_active_q && !af_skip_macro_q) begin
             af_c_nxt_active_w      = 1'b1;
             af_c_nxt_open_macro_w  = 1'b0;
             af_c_nxt_next_seq_v_w  = 1'b0;
@@ -1889,14 +1863,10 @@ module mosaic_chimera_v25_fe #(
             af_c_nxt_active_w      = 1'b0;
             af_c_nxt_open_macro_w  = 1'b0;
             af_c_nxt_skip_macro_w  = 1'b0;
-            af_c_nxt_chunk_id_w    = 2'd0;
-            af_c_nxt_chunk_next_w  = 1'b0;
             af_c_nxt_ckpt_valid_w  = 1'b0;
             af_c_nxt_next_seq_v_w  = 1'b0;
         end else if (af_skip_macro_q) begin
             af_c_nxt_next_seq_v_w = 1'b0;
-            af_c_nxt_chunk_id_w   = 2'd0;
-            af_c_nxt_chunk_next_w = 1'b0;
             if ((|iso_emit_valid_w) && out_ready_i) begin
                 for (int unsigned sl = 0; sl < EMIT_W; sl = sl + 1) begin
                     if (iso_emit_valid_w[sl]) begin
@@ -1912,18 +1882,18 @@ module mosaic_chimera_v25_fe #(
                 end
             end
         end else if (af_cold_fire_raw_c) begin : blk_af_cap
-            cnt_v         = (af_active_q && !af_chunk_next_q) ? af_uop_cnt_q : '0;
+            cnt_v         = af_active_q ? af_uop_cnt_q : '0;
             has_br_v      = 1'b0;
-            has_sys_v     = (af_active_q && !af_chunk_next_q) ? af_has_sys_q : 1'b0;
+            has_sys_v     = af_active_q ? af_has_sys_q : 1'b0;
             ovf_v         = 1'b0;
             cut4_v        = 1'b0;
             br_cut_v      = 1'b0;
             cut4_end_pc_v = 64'd0;
-            open_macro_v  = (af_active_q && !af_chunk_next_q) ? af_open_macro_q : 1'b0;
+            open_macro_v  = af_active_q ? af_open_macro_q : 1'b0;
             is_guard49_v  = 1'b0;
             br_t_v        = 64'd0;
             br_op_v       = 6'd0;
-            ok_all_v      = (af_active_q && !af_chunk_next_q) ? (af_imm_ok_q && (fe_linmem_base_w == af_linmem_base_q)) : 1'b1;
+            ok_all_v      = af_active_q ? (af_imm_ok_q && (fe_linmem_base_w == af_linmem_base_q)) : 1'b1;
             raw_imm_v     = 64'd0;
             lo_diff_v     = 33'd0;
             hi_eq0_v      = 1'b0;
@@ -1934,12 +1904,12 @@ module mosaic_chimera_v25_fe #(
                               ((iso_emit_pc_w[0 +: 64] - af_next_seq_pc_q) <= 64'd16)));
             start_pc_v    = use_seq_pc_v ? af_next_seq_pc_q : iso_emit_pc_w[0 +: 64];
             eff_base_pc_v = (af_active_q && (af_pc_q != 64'd0) &&
-                             !(!stack_rat_en_o && (af_chunk_id_q == 2'd0) && (af_uop_cnt_q == '0) && (af_gbytes_q == 7'd0) && (af_gops_q == 4'd0) && iso_emit_valid_w[0] && !use_seq_pc_v))
+                             !(!stack_rat_en_o && (af_uop_cnt_q == '0) && (af_gbytes_q == 7'd0) && (af_gops_q == 4'd0) && iso_emit_valid_w[0] && !use_seq_pc_v))
                             ? af_pc_q : start_pc_v;
             last_pc_v     = eff_base_pc_v;
             last_glen_v   = 4'd4;
             eff_sp_ent_v  = (af_active_q &&
-                             !(!stack_rat_en_o && (af_chunk_id_q == 2'd0) && (af_uop_cnt_q == '0) && (af_gbytes_q == 7'd0) && (af_gops_q == 4'd0) && iso_emit_valid_w[0] && !use_seq_pc_v))
+                             !(!stack_rat_en_o && (af_uop_cnt_q == '0) && (af_gbytes_q == 7'd0) && (af_gops_q == 4'd0) && iso_emit_valid_w[0] && !use_seq_pc_v))
                             ? af_sp_entry_q : {{(5-SP_W){1'b0}}, iso_sp_depth_w};
             eff_sp_ext_v  = {{(5-SP_W){1'b0}}, base_sp_depth_w};
 
@@ -1960,7 +1930,7 @@ module mosaic_chimera_v25_fe #(
                 end
             end else if (af_uop_cnt_q == '0) begin
                 af_c_nxt_exec_ok_w = 1'b1;
-                if ((af_gbytes_q == 7'd0) && (af_chunk_id_q == 2'd0)) begin
+                if (af_gbytes_q == 7'd0) begin
                     if (!stack_rat_en_o && (af_gops_q == 4'd0) && iso_emit_valid_w[0] && !use_seq_pc_v) begin
                         af_c_nxt_pc_w       = start_pc_v;
                         af_c_nxt_sp_entry_w = {{(5-SP_W){1'b0}}, iso_sp_depth_w};
@@ -1970,7 +1940,7 @@ module mosaic_chimera_v25_fe #(
                         has_sys_v = 1'b1;
                     end
                 end
-                if (iso_emit_valid_w[0] && (!iso_emit_mf_w[0] || iso_chain_cont_w || ((af_chunk_id_q == 2'd0) && iso_loop_cont_w))) begin
+                if (iso_emit_valid_w[0] && (!iso_emit_mf_w[0] || iso_chain_cont_w || iso_loop_cont_w)) begin
                     has_sys_v = 1'b1;
                 end
             end
@@ -2114,26 +2084,11 @@ module mosaic_chimera_v25_fe #(
                 end
                 af_c_nxt_br_tgt_w    = br_t_v;
             end
-            // Generic multi-chunk idempotency check (R01 == 0): safe to chunk multi-beat loop ops
-            // when every uop in the chunk preserves its base register (no load clobbering rs1).
-            orig_us_v     = (af_chunk_id_q == 2'd0) ? af_c_nxt_ustate_ent_w : af_orig_ustate_q;
-            chunk_idemp_v = 1'b1;
-            for (int unsigned cl = 0; cl < EMIT_W; cl = cl + 1) begin
-                if (af_c_nxt_uop_valid_w[cl]) begin
-                    if ((af_c_nxt_uop_cls_w[cl*3 +: 3] == 3'd2) &&
-                        (af_c_nxt_uop_rd_w[cl*6 +: 6] == af_c_nxt_uop_rs1_w[cl*6 +: 6])) begin
-                        chunk_idemp_v = 1'b0;
-                    end
-                    if ((af_c_nxt_uop_cls_w[cl*3 +: 3] != 3'd2) &&
-                        (af_c_nxt_uop_cls_w[cl*3 +: 3] != 3'd3)) begin
-                        chunk_idemp_v = 1'b0;
-                    end
-                end
-            end
             if (ovf_v || ((open_macro_v || iso_loop_more_w) && (cnt_v >= AF_CNT_W'(EMIT_W)))) begin
-                // Multi-beat macro or superblock exceeded EMIT_W native uops: salvage last canonical prefix if valid,
-                // OR generically chunk idempotent multi-beat register/memory loops via ustate[7:5] (R01 == 0)!
-                if (af_active_q && af_ckpt_valid_q && (af_chunk_id_q == 2'd0)) begin
+                // Multi-beat macro or >EMIT_W loop_v26 op exceeded EMIT_W native uops: salvage last
+                // canonical prefix if valid; never emit split gbytes==0 UOC chunks (strict I04-I06!).
+                // Complete single-chunk <=EMIT_W loop_v26 ops still cache atomically with gbytes!=0 below.
+                if (af_active_q && af_ckpt_valid_q) begin
                     af_c_nxt_uop_valid_w  = (EMIT_W'(1) << af_ckpt_cnt_q) - EMIT_W'(1);
                     af_c_nxt_uop_cnt_w    = af_ckpt_cnt_q;
                     af_c_nxt_gbytes_w     = af_ckpt_gbytes_q;
@@ -2150,26 +2105,6 @@ module mosaic_chimera_v25_fe #(
                     af_c_nxt_ckpt_valid_w = 1'b0;
                     af_c_nxt_open_macro_w = 1'b0;
                     af_c_nxt_skip_macro_w = open_macro_v || iso_loop_more_w;
-                    af_c_nxt_chunk_id_w   = 2'd0;
-                    af_c_nxt_chunk_next_w = 1'b0;
-                end else if (EFF_COLD_MCP2_EN && iso_loop_more_w && !open_macro_v && !ovf_v &&
-                             !stack_rat_en_o && !has_sys_v && ok_all_v && !has_br_v &&
-                             (af_chunk_id_q < 2'd3) && (orig_us_v[7:5] == 3'd0) && chunk_idemp_v) begin
-                    // Generic 0-byte UOC chunk link via ustate[7:5] = {1'b1, next_chunk[1:0]}
-                    af_c_nxt_gbytes_w      = 7'd0;
-                    af_c_nxt_gops_w        = 4'd0;
-                    af_c_nxt_ustate_ext_w  = {1'b1, (af_chunk_id_q + 2'd1), orig_us_v[4:0]};
-                    af_c_nxt_tail_kind_w   = 3'd0;
-                    af_c_nxt_br_tgt_w      = 64'd0;
-                    af_c_nxt_next_seq_v_w  = 1'b0;
-                    af_c_nxt_commit_w      = 1'b1;
-                    af_c_nxt_active_w      = 1'b1;
-                    af_c_nxt_ckpt_valid_w  = 1'b0;
-                    af_c_nxt_open_macro_w  = 1'b0;
-                    af_c_nxt_skip_macro_w  = 1'b0;
-                    af_c_nxt_chunk_id_w    = af_chunk_id_q + 2'd1;
-                    af_c_nxt_chunk_next_w  = 1'b1;
-                    af_c_nxt_orig_ustate_w = orig_us_v;
                 end else begin
                     if (!open_macro_v && !iso_loop_more_w) begin
                         // Solo oversized >EMIT_W macro finished on this same cycle: pulse dummy commit (imm_ok=0)
@@ -2184,19 +2119,14 @@ module mosaic_chimera_v25_fe #(
                     af_c_nxt_ckpt_valid_w = 1'b0;
                     af_c_nxt_open_macro_w = 1'b0;
                     af_c_nxt_skip_macro_w = open_macro_v || iso_loop_more_w;
-                    af_c_nxt_chunk_id_w   = 2'd0;
-                    af_c_nxt_chunk_next_w = 1'b0;
                 end
             end else if (open_macro_v || iso_loop_more_w) begin
-                // Wait for remaining beats of multi-beat AtomicMacro or multi-beat loop op
+                // Wait for remaining beats of multi-beat AtomicMacro or <=EMIT_W loop_v26 op
                 af_c_nxt_active_w = 1'b1;
-            end else if ((cnt_v >= AF_CNT_W'(EMIT_W)) || has_br_v || has_sys_v || !ok_all_v || fetch_bundle_flush_i || (af_chunk_id_q != 2'd0)) begin
-                if (af_chunk_id_q != 2'd0) begin
-                    af_c_nxt_ustate_ext_w = af_orig_ustate_q;
-                end
+            end else if ((cnt_v >= AF_CNT_W'(EMIT_W)) || has_br_v || has_sys_v || !ok_all_v || fetch_bundle_flush_i) begin
                 if ((cnt_v != '0) && !has_sys_v && ok_all_v && !sp0_wait_v) begin
                     af_c_nxt_commit_w = 1'b1;
-                end else if (af_active_q && af_ckpt_valid_q && (af_chunk_id_q == 2'd0)) begin
+                end else if (af_active_q && af_ckpt_valid_q) begin
                     af_c_nxt_uop_valid_w  = (EMIT_W'(1) << af_ckpt_cnt_q) - EMIT_W'(1);
                     af_c_nxt_uop_cnt_w    = af_ckpt_cnt_q;
                     af_c_nxt_gbytes_w     = af_ckpt_gbytes_q;
@@ -2218,8 +2148,6 @@ module mosaic_chimera_v25_fe #(
                 end
                 af_c_nxt_active_w     = 1'b0;
                 af_c_nxt_ckpt_valid_w = 1'b0;
-                af_c_nxt_chunk_id_w   = 2'd0;
-                af_c_nxt_chunk_next_w = 1'b0;
             end else begin
                 af_c_nxt_active_w = 1'b1;
                 if ((cnt_v != '0) && ok_all_v && !sp0_wait_v) begin
@@ -2296,9 +2224,6 @@ module mosaic_chimera_v25_fe #(
             af_commit_q          <= 1'b0;
             af_open_macro_q      <= 1'b0;
             af_skip_macro_q      <= 1'b0;
-            af_chunk_id_q        <= 2'd0;
-            af_chunk_next_q      <= 1'b0;
-            af_orig_ustate_q     <= 8'd0;
             af_next_seq_v_q      <= 1'b0;
             af_next_seq_pc_q     <= 64'd0;
             af_exec_ok_q         <= 1'b0;
@@ -2353,12 +2278,10 @@ module mosaic_chimera_v25_fe #(
             af_commit_q <= 1'b0;
             if (!uoc_auto_rf_en_i || flush_i || rollback_valid_i || fence_i_i || uoc_inv_all_i ||
                 coh_inv_valid_i || iso_trap_valid_w ||
-                (!stack_rat_en_o && ext_state_sync_we_i && (af_uop_cnt_q == '0) && (af_gbytes_q == 7'd0) && (af_chunk_id_q == 2'd0))) begin
+                (!stack_rat_en_o && ext_state_sync_we_i && (af_uop_cnt_q == '0) && (af_gbytes_q == 7'd0))) begin
                 af_active_q     <= 1'b0;
                 af_open_macro_q <= 1'b0;
                 af_skip_macro_q <= 1'b0;
-                af_chunk_id_q   <= 2'd0;
-                af_chunk_next_q <= 1'b0;
                 af_next_seq_v_q <= 1'b0;
                 af_exec_ok_q    <= 1'b0;
                 af_ckpt_valid_q <= 1'b0;
@@ -2371,8 +2294,6 @@ module mosaic_chimera_v25_fe #(
                 af_active_q     <= 1'b0;
                 af_open_macro_q <= 1'b0;
                 af_skip_macro_q <= 1'b0;
-                af_chunk_id_q   <= 2'd0;
-                af_chunk_next_q <= 1'b0;
                 af_next_seq_v_q <= 1'b0;
                 af_ckpt_valid_q <= 1'b0;
                 af_uop_cnt_q    <= '0;
@@ -2435,8 +2356,6 @@ module mosaic_chimera_v25_fe #(
                 af_active_q     <= 1'b0;
                 af_open_macro_q <= 1'b0;
                 af_skip_macro_q <= 1'b0;
-                af_chunk_id_q   <= 2'd0;
-                af_chunk_next_q <= 1'b0;
                 af_next_seq_v_q <= 1'b0;
                 af_exec_ok_q    <= 1'b0;
                 af_ckpt_valid_q <= 1'b0;
@@ -2448,8 +2367,6 @@ module mosaic_chimera_v25_fe #(
                 // Stage-2 warm hit: 1-gate late reset right at `af_*_q/D`
                 af_active_q     <= 1'b0;
                 af_open_macro_q <= 1'b0;
-                af_chunk_id_q   <= 2'd0;
-                af_chunk_next_q <= 1'b0;
                 af_next_seq_v_q <= 1'b0;
                 af_exec_ok_q    <= 1'b0;
                 af_ckpt_valid_q <= 1'b0;
@@ -2465,9 +2382,6 @@ module mosaic_chimera_v25_fe #(
                 af_commit_q          <= af_c_nxt_commit_w;
                 af_open_macro_q      <= af_c_nxt_open_macro_w;
                 af_skip_macro_q      <= af_c_nxt_skip_macro_w;
-                af_chunk_id_q        <= af_c_nxt_chunk_id_w;
-                af_chunk_next_q      <= af_c_nxt_chunk_next_w;
-                af_orig_ustate_q     <= af_c_nxt_orig_ustate_w;
                 af_next_seq_v_q      <= af_c_nxt_next_seq_v_w;
                 af_next_seq_pc_q     <= af_c_nxt_next_seq_pc_w;
                 af_exec_ok_q         <= af_c_nxt_exec_ok_w;
@@ -2638,15 +2552,19 @@ module mosaic_chimera_v25_fe #(
         assign cold_uoc_block_c = use_uc_c;
     end
 
-    // Wave 27 Phase 2: Refill-time 4-lane backward dead-flag elimination (R01 == 0, 0 SRAM, 0 ns warm path).
-    // Clears `wr_aux6` on an earlier lane i when a later non-ext ALU lane j > i unconditionally overwrites
-    // all 6 aux6 bits (`waux=1`, `raux=0`, `op != ALU_PASSB`, `!is_nop`) with no intervening lane reading
-    // aux6 or crossing a potential trap/branch/ext boundary (LOAD/STORE/BRANCH/SYSTEM/FP/VEC/ext_alu).
+    // Wave 27 Phase 2: Refill-time 4-lane backward dead-flag elimination (R01 == 0, 0 extra SRAM, 0 ns warm path).
+    // Clears `wr_aux6` on an earlier integer ALU lane i when a later non-ext ALU lane j > i unconditionally
+    // overwrites all 6 aux6 bits (`waux=1`, `raux=0`, `op != ALU_PASSB`, `!is_nop`) with no intervening lane
+    // reading aux6 or crossing a potential trap/branch/ext boundary (LOAD/STORE/BRANCH/SYSTEM/FP/VEC/ext_alu).
+    // Marks lanes i+1..j with `no_irq` so async interrupts defer <=3 cycles until j retires with exact saux6!
     logic [EMIT_W-1:0] af_uop_waux_opt_c;
+    logic [EMIT_W-1:0] af_uop_no_irq_c;
     always_comb begin : comb_af_dead_flag_elim
-        logic [EMIT_W-1:0] waux_v;
-        logic              next_kills_v;
+        logic [EMIT_W-1:0] waux_v, elided_v, no_irq_v;
+        logic              next_kills_v, pend_elided_v;
         waux_v       = af_uop_waux_q;
+        elided_v     = '0;
+        no_irq_v     = '0;
         next_kills_v = 1'b0;
         for (int idx = int'(EMIT_W) - 1; idx >= 0; idx = idx - 1) begin
             logic [2:0] cls_v;
@@ -2662,13 +2580,15 @@ module mosaic_chimera_v25_fe #(
             ext_v       = af_uop_ext_q[idx];
             is_nop_v    = (rd_v == 6'd0) && uimm_v &&
                           (af_uop_imm32_q[idx*32 +: 32] == 32'd0) &&
+                          (af_uop_imm_hi17_q[idx*17 +: 17] == 17'd0) &&
                           (rs1_v == 6'd0);
             full_wr_v   = af_uop_valid_q[idx] && (cls_v == 3'd0) && !ext_v &&
                           w_v && !r_v && !is_nop_v && (op_v != 6'd15);
             safe_pass_v = !af_uop_valid_q[idx] ||
                           (!r_v && (((cls_v == 3'd0) && !ext_v) || (cls_v == 3'd2)));
-            if (af_uop_valid_q[idx] && w_v && next_kills_v) begin
-                waux_v[idx] = 1'b0;
+            if (af_uop_valid_q[idx] && (cls_v == 3'd0) && !ext_v && w_v && next_kills_v) begin
+                waux_v[idx]   = 1'b0;
+                elided_v[idx] = 1'b1;
             end
             if (full_wr_v) begin
                 next_kills_v = 1'b1;
@@ -2676,7 +2596,20 @@ module mosaic_chimera_v25_fe #(
                 next_kills_v = 1'b0;
             end
         end
+        pend_elided_v = 1'b0;
+        for (int unsigned fi = 0; fi < EMIT_W; fi = fi + 1) begin
+            if (pend_elided_v && af_uop_valid_q[fi]) begin
+                no_irq_v[fi] = 1'b1;
+                if (waux_v[fi]) begin
+                    pend_elided_v = 1'b0;
+                end
+            end
+            if (elided_v[fi]) begin
+                pend_elided_v = 1'b1;
+            end
+        end
         af_uop_waux_opt_c = waux_v;
+        af_uop_no_irq_c   = no_irq_v;
     end
 
     mosaic_chimera_uop_cache #(
@@ -2760,6 +2693,7 @@ module mosaic_chimera_v25_fe #(
         .lk_uop_macro_first_o(uc_uop_mf_w),
         .lk_uop_macro_last_o (uc_uop_ml_w),
         .lk_uop_store_auth_o (uc_uop_sa_w),
+        .lk_uop_no_irq_o     (uc_uop_no_irq_w),
         .lk_uop_imm_o        (uc_uop_imm_w),
         .lk_guest_bytes_o    (uoc_guest_bytes_o),
         .lk_guest_ops_o      (uoc_guest_ops_o),
@@ -2816,6 +2750,7 @@ module mosaic_chimera_v25_fe #(
         .rf_uop_store_auth_i (use_af_data_c ? af_uop_sa_q     : uoc_rf_uop_store_auth_i),
         .rf_uop_macro_cont_prev_i (use_af_data_c ? af_uop_mprev_q : uoc_rf_uop_macro_cont_prev_i),
         .rf_uop_macro_cont_next_i (use_af_data_c ? af_uop_mnext_q : uoc_rf_uop_macro_cont_next_i),
+        .rf_uop_no_irq_i          (use_af_data_c ? af_uop_no_irq_c : '0),
         .rf_uop_imm_i        (use_af_data_c ? af_rf_imm64_c   : uoc_rf_uop_imm_i),
         .rf_imm_prechecked_i (use_af_data_c),
         .rf_imm_pre_ok_i     (af_imm_ok_q && (native_uoc_mode_c || (fe_linmem_base_w == af_linmem_base_q))),
@@ -2900,7 +2835,8 @@ module mosaic_chimera_v25_fe #(
                                     stack_rat_en_o && use_uc_c && !uoc_s2_squash_i && !native_bypass_o &&
                                     out_ready_i && !nat_s2_hold_c && !filt_sys_hit_c;
     assign uoc_trace_br0_alt_pc_o = (uoc_lk_sp_ovr_i && !uoc_trace_has_br0_o)
-                                  ? {26'd0, base_stack_rat_canon_w, eff_cur_parse_ustate_c,
+                                  ? {13'd0, iso_ustate_ent_w, {{(5-SP_W){1'b0}}, iso_sp_depth_w},
+                                     base_stack_rat_canon_w, eff_cur_parse_ustate_c,
                                      af_ustate_ext_q, af_sp_exit_q,
                                      (af_tail_kind_q == 3'd1), (af_br_tgt_q <= af_pc_q),
                                      (af_pc_q[5:0] ^ af_pc_q[11:6]), uoc_ustate_exit_w}
@@ -2987,6 +2923,7 @@ module mosaic_chimera_v25_fe #(
 
     assign emit_macro_first_o   = use_uc_c ? uc_uop_mf_w    : iso_emit_mf_w;
     assign emit_macro_last_o    = use_uc_c ? uc_uop_ml_w    : iso_emit_ml_w;
+    assign emit_no_irq_o        = use_uc_c ? uc_uop_no_irq_w : '0;
     assign emit_sys_intercept_o = filt_sys_int_c;
     assign sys_intercept_hit_o  = filt_sys_hit_c;
     assign sys_intercept_op_o   = filt_sys_op_c;

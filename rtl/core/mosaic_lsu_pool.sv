@@ -41,6 +41,7 @@ module mosaic_lsu_pool #(
     output logic [63:0] res_own_write_addr_o,
     output logic [3:0] res_own_write_bytes_o,
     output logic o_busy,
+    output logic o_load_busy,
     output logic [N-1:0] o_pipe_busy, o_pipe_live,
     output mosaic_uop_pkg::uop_id_t o_pipe_txn_id [N],
     output logic [N-1:0] o_pipe_txn_dev,
@@ -140,6 +141,7 @@ module mosaic_lsu_pool #(
   assign rsp_o = response[rsp_idx];
   assign owner_o = owner_q[rsp_idx];
   assign o_busy = |o_pipe_busy;
+  assign o_load_busy = |(o_pipe_busy & ~owner_q);
   // Locality uses only the selected beat's virtual page and ROB lookup index.
   // Full architectural identities travel on the per-pipe tagged metadata.
   logic fast_pool_sel_c;
