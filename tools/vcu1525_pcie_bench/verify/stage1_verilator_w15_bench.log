@@ -1,0 +1,25 @@
+
+====================================================================
+ STAGE 1B: Full W1.5 v5.6 Bare+Sv39 CoreMark/Dhrystone on VCU1525
+====================================================================
+  [PASS] Preloaded W1.5 benchmark binary (/Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-vcu1525-pcie-bench-d3d7fb8b/tools/vcu1525_pcie_bench/build/fw_v55_sv39_bench.bin) into Emulated XIP Flash
+
+=== W1.5 v5.5 FULL 4096-UOC COREMARK 1.0 & DHRYSTONE 2.2 RE-SIGNOFF (BARE & SV39) ===
+[BENCH_CFG] mmu=1 pmp=1 l1d=1 l2_lat=5 uoc_entries=4096 opt1_5=1
+[V55_BENCH_ROW] mode=bare bench=coremark engine=native_rv64_o3 sig=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A cyc=448403 instret=525977 ipc_x1000=1173 score_x1000=4460 l0_h=102761 l0_m=153 l1d_h=139 l1d_m=22 l1i_h=324724 l1i_m=31 l2_h=18 l2_m=0 xip_h=33 xip_m=1 uoc_h=0 uoc_m=0 tlb_h=0 tlb_m=0 tlb_w=0 status=PASS
+[V55_BENCH_ROW] mode=bare bench=dhrystone engine=native_rv64_o3 sig=0x6B705F33111484FF exp=0x6B705F33111484FF cyc=94139 instret=97894 ipc_x1000=1039 score_x1000=1209 l0_h=12399 l0_m=403 l1d_h=2603 l1d_m=0 l1i_h=58458 l1i_m=11 l2_h=0 l2_m=0 xip_h=10 xip_m=0 uoc_h=0 uoc_m=0 tlb_h=0 tlb_m=0 tlb_w=0 status=PASS
+[V55_BENCH_ROW] mode=bare bench=coremark engine=chimera_thumb2_hw sig=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A cyc=403859 instret=325352 ipc_x1000=805 score_x1000=2476 l0_h=68618 l0_m=153 l1d_h=50 l1d_m=103 l1i_h=6040 l1i_m=353 l2_h=440 l2_m=0 xip_h=14 xip_m=2 uoc_h=333537 uoc_m=6527 tlb_h=0 tlb_m=0 tlb_w=0 status=PASS
+[V55_BENCH_ROW] mode=bare bench=dhrystone engine=chimera_thumb2_hw sig=0x6B705F33111484FF exp=0x6B705F33111484FF cyc=205731 instret=159964 ipc_x1000=777 score_x1000=553 l0_h=39047 l0_m=439 l1d_h=209 l1d_m=32 l1i_h=881 l1i_m=114 l2_h=131 l2_m=0 xip_h=16 xip_m=1 uoc_h=160077 uoc_m=969 tlb_h=0 tlb_m=0 tlb_w=0 status=PASS
+[V55_BENCH_ROW] mode=bare bench=coremark engine=chimera_wasm_hw sig=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A cyc=510765 instret=817980 ipc_x1000=1601 score_x1000=1957 l0_h=54965 l0_m=123 l1d_h=303 l1d_m=246 l1i_h=5465 l1i_m=361 l2_h=590 l2_m=0 xip_h=17 xip_m=0 uoc_h=428390 uoc_m=7712 tlb_h=0 tlb_m=0 tlb_w=0 status=PASS
+[V55_BENCH_ROW] mode=bare bench=dhrystone engine=chimera_wasm_hw sig=0x6B705F33111484FF exp=0x6B705F33111484FF cyc=145253 instret=271770 ipc_x1000=1871 score_x1000=783 l0_h=21298 l0_m=232 l1d_h=533 l1d_m=92 l1i_h=1358 l1i_m=180 l2_h=253 l2_m=0 xip_h=21 xip_m=0 uoc_h=134395 uoc_m=1891 tlb_h=0 tlb_m=0 tlb_w=0 status=PASS
+[V55_BENCH_ROW] mode=sv39 bench=coremark engine=native_rv64_o3 sig=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A cyc=574436 instret=526585 ipc_x1000=916 score_x1000=3481 l0_h=101020 l0_m=125 l1d_h=130 l1d_m=3 l1i_h=344509 l1i_m=31 l2_h=18 l2_m=0 xip_h=29 xip_m=1 uoc_h=0 uoc_m=0 tlb_h=548107 tlb_m=5 tlb_w=5 status=PASS
+[V55_BENCH_ROW] mode=sv39 bench=dhrystone engine=native_rv64_o3 sig=0x6B705F33111484FF exp=0x6B705F33111484FF cyc=111250 instret=97894 ipc_x1000=879 score_x1000=1023 l0_h=11204 l0_m=403 l1d_h=2603 l1d_m=0 l1i_h=60070 l1i_m=11 l2_h=3 l2_m=0 xip_h=10 xip_m=0 uoc_h=0 uoc_m=0 tlb_h=103338 tlb_m=1 tlb_w=1 status=PASS
+[V55_BENCH_ROW] mode=sv39 bench=coremark engine=chimera_thumb2_hw sig=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A cyc=486737 instret=325352 ipc_x1000=668 score_x1000=2054 l0_h=67431 l0_m=153 l1d_h=50 l1d_m=103 l1i_h=9811 l1i_m=351 l2_h=459 l2_m=0 xip_h=15 xip_m=1 uoc_h=333496 uoc_m=6581 tlb_h=97458 tlb_m=7 tlb_w=7 status=PASS
+[V55_BENCH_ROW] mode=sv39 bench=dhrystone engine=chimera_thumb2_hw sig=0x6B705F33111484FF exp=0x6B705F33111484FF cyc=244101 instret=159964 ipc_x1000=655 score_x1000=466 l0_h=38848 l0_m=439 l1d_h=407 l1d_m=32 l1i_h=1559 l1i_m=113 l2_h=148 l2_m=0 xip_h=17 xip_m=0 uoc_h=160078 uoc_m=969 tlb_h=71772 tlb_m=6 tlb_w=6 status=PASS
+[V55_BENCH_ROW] mode=sv39 bench=coremark engine=chimera_wasm_hw sig=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A cyc=588293 instret=817980 ipc_x1000=1390 score_x1000=1699 l0_h=55269 l0_m=123 l1d_h=303 l1d_m=246 l1i_h=9321 l1i_m=360 l2_h=733 l2_m=0 xip_h=17 xip_m=0 uoc_h=428368 uoc_m=7712 tlb_h=80168 tlb_m=48 tlb_w=48 status=PASS
+[V55_BENCH_ROW] mode=sv39 bench=dhrystone engine=chimera_wasm_hw sig=0x6B705F33111484FF exp=0x6B705F33111484FF cyc=172033 instret=271770 ipc_x1000=1579 score_x1000=661 l0_h=21096 l0_m=232 l1d_h=533 l1d_m=92 l1i_h=2296 l1i_m=180 l2_h=292 l2_m=0 xip_h=21 xip_m=0 uoc_h=134397 uoc_m=1891 tlb_h=37421 tlb_m=13 tlb_w=13 status=PASS
+[V55_BENCH_DONE] pass=12 fail=0
+  [PASS] Reached [V55_BENCH_DONE] line over VCU1525 Virtual UART POP4
+  [PASS] All 12/12 Bare + Sv39 Native/Thumb-2/Wasm CoreMark & Dhrystone runs PASSED on VCU1525 harness!
+
+SUMMARY [VCU1525_STAGE1_VERILATOR]: 3 PASS, 0 FAIL

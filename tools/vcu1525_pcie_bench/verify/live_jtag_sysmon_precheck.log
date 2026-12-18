@@ -1,0 +1,7 @@
+======================================================================
+ VCU1525 Platform Status  (transport = jtag(baitian6641@192.168.8.235:localhost:3121))
+======================================================================
+  SYSMON4 Die Temp : 30.20 C  (max 30.20 C, soft-guard 85.0 C, HW OT <= 95.0 C)
+  Rails            : VCCINT=0.867 V  VCCAUX=1.854 V  VCCBRAM=0.853 V
+  Thermal Alarms   : soft_alarm=False  ot_alarm=False  trip_sticky=False  trips=0
+  Fabric Status    : No VCU1525 bench bitstream loaded on FPGA yet.
