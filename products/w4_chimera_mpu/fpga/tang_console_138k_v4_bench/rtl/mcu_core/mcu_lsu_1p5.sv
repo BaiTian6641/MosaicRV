@@ -759,6 +759,7 @@ module mcu_lsu_1p5 #(
   //   verify/formal_v56_snoop/ together with canonical `mosaic_tile_l0`).
   logic l0_fill_cap_ok_c;
   wire  l0_snp_c           = snoop_inv_i && is_ddr3_addr(snoop_inv_pa_i);
+  wire  l0_mem_snp_haz_c   = l0_snp_c && (snoop_inv_pa_i[29:6] == np_eff_pa0_c[29:6]);
   wire  l0_rd_ar_hs_c      = dmem_arvalid_o && dmem_arready_i;
 
 `ifdef GOWIN_FPGA_FIT
@@ -770,6 +771,7 @@ module mcu_lsu_1p5 #(
                            l0_en_i && !mem_dtcm_blk_c &&
                            !(mem_q.l0_probed && mem_q.l0_hit) &&
                            l0_fill_pend_q && l0_fill_dom_ok_c && !l0_inv_all_c && !stb_b_err_now_c &&
+                           !l0_mem_snp_haz_c &&
                            !stb_fwd_any_c && !np_mem_ar_sent_q &&
                            (np_eff_pa0_c[29:6] == l0_fill_pa24_q) &&
                            (np_eff_pa0_c[5] ? l0_fill_sm_q[2] : l0_fill_sm_q[0]);
@@ -821,7 +823,7 @@ module mcu_lsu_1p5 #(
   // Coherent pure-FF L0 hit ready (write-through l0_upd_v_c keeps resident L0 lines coherent!)
   wire mem_l0_hit_ready_c = np_mem_ld_go_c && !mem_split_c && np_mem_is_ddr_c && np_mem_cacheable_c &&
                             l0_en_i && !mem_dtcm_blk_c &&
-                            !l0_inv_all_c && !stb_b_err_now_c &&
+                            !l0_inv_all_c && !stb_b_err_now_c && !l0_mem_snp_haz_c &&
                             mem_q.l0_probed && mem_q.l0_hit && !np_mem_miss_q;
   (* syn_maxfan = 32 *) wire [3:0] l0_dom_c = l0_domain_id_i;
 

@@ -1,0 +1,17 @@
+=== [1/4] mcu_l1d_cache_16k -DGOWIN_FPGA_FIT L1D=1 ===
+- V e r i l a t i o n   R e p o r t: Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905
+- Verilator: Built from 0.067 MB sources in 2 modules, into 0.262 MB in 3 C++ files needing 0.000 MB
+- Verilator: Walltime 0.032 s (elab=0.003, cvt=0.021, bld=0.000); cpu 0.032 s on 1 threads; allocated 15.516 MB
+=== [2/4] mcu_l1d_cache_16k -DGOWIN_FPGA_FIT L1D=0 ===
+- V e r i l a t i o n   R e p o r t: Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905
+- Verilator: Built from 0.067 MB sources in 2 modules, into 0.043 MB in 3 C++ files needing 0.000 MB
+- Verilator: Walltime 0.009 s (elab=0.001, cvt=0.003, bld=0.000); cpu 0.009 s on 1 threads; allocated 11.703 MB
+=== [3/4] tang_axi4_smart_hub -DGOWIN_FPGA_FIT EXT_DMA_EN=1 ===
+- V e r i l a t i o n   R e p o r t: Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905
+- Verilator: Built from 0.167 MB sources in 5 modules, into 0.496 MB in 3 C++ files needing 0.000 MB
+- Verilator: Walltime 0.077 s (elab=0.010, cvt=0.052, bld=0.000); cpu 0.077 s on 1 threads; allocated 25.375 MB
+=== [4/4] tang_axi4_smart_hub -DGOWIN_FPGA_FIT EXT_DMA_EN=0 ===
+- V e r i l a t i o n   R e p o r t: Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905
+- Verilator: Built from 0.167 MB sources in 5 modules, into 0.471 MB in 3 C++ files needing 0.000 MB
+- Verilator: Walltime 0.077 s (elab=0.010, cvt=0.053, bld=0.000); cpu 0.077 s on 1 threads; allocated 25.062 MB
+PASS: All v5.6 snoop/hub modules 0-warning clean under -DGOWIN_FPGA_FIT (0 UNOPTFLAT waivers).

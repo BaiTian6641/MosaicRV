@@ -1,0 +1,4 @@
+python3 -B /Users/flare/.gemini/antigravity/worktrees/5358f70c-df71-45fe-b9c3-31c3ecf2e81e/swarm-v56-snoop-eeff296d/tools/chimera/isa_oracles.py --check-r01
+R01 CHECK PASS: 14 Chimera RTL files clean
+python3 -B -c 'import glob,re,sys; pat=re.compile(r"\b(wasm|webassembly|thumb-?2|cortex-?m|x86|arm7|arm64|aarch64|dalvik|jvm|ebpf)\b",re.I); files=sorted(glob.glob("rtl/**/*.sv",recursive=True))+sorted(glob.glob("pnr/icsprout55_v5_asic/rtl_asic_overrides/*.sv")); hits=[(p,i,l.strip()) for p in files for i,l in enumerate(open(p),1) if pat.search(l)]; print(f"R01_LOCAL_RTL_HITS={len(hits)} (scanned {len(files)} files)"); [print(f"  {p}:{i}: {t}") for p,i,t in hits]; sys.exit(1 if hits else 0)'
+R01_LOCAL_RTL_HITS=0 (scanned 60 files)
