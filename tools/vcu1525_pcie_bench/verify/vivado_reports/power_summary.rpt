@@ -1,0 +1,214 @@
+Copyright 1986-2022 Xilinx, Inc. All Rights Reserved. Copyright 2022-2026 Advanced Micro Devices, Inc. All Rights Reserved.
+-------------------------------------------------------------------------------------------------------------------------------------------------
+| Tool Version     : Vivado v.2026.2 (lin64) Build 6713330 Sat Nov 07 07:29:37 UTC 2026
+| Date             : Thu Dec 17 23:08:53 2026
+| Host             : fedora-ms-02-ultra running 64-bit Fedora Linux 44 (KDE Plasma Desktop Edition)
+| Command          : report_power -file /home/baitian6641/mosaicrv_vcu1525_work/vivado_out_xcu200-fsgd2104-2-e/reports/power_summary.rpt
+| Design           : vcu1525_pcie_shell_top
+| Device           : xcu200-fsgd2104-2-e
+| Design State     : routed
+| Grade            : extended
+| Process          : typical
+| Characterization : Production
+-------------------------------------------------------------------------------------------------------------------------------------------------
+
+Power Report
+
+Table of Contents
+-----------------
+1. Summary
+1.1 On-Chip Components
+1.2 Power Supply Summary
+1.3 Confidence Level
+2. Settings
+2.1 Environment
+2.2 Clock Constraints
+3. Detailed Reports
+3.1 By Hierarchy
+
+1. Summary
+----------
+
++--------------------------+--------------+
+| Total On-Chip Power (W)  | 4.874        |
+| Design Power Budget (W)  | Unspecified* |
+| Power Budget Margin (W)  | NA           |
+| Dynamic (W)              | 2.299        |
+| Device Static (W)        | 2.575        |
+| Effective TJA (C/W)      | 0.5          |
+| Max Ambient (C)          | 97.5         |
+| Junction Temperature (C) | 27.5         |
+| Confidence Level         | Medium       |
+| Setting File             | ---          |
+| Simulation Activity File | ---          |
+| Design Nets Matched      | NA           |
++--------------------------+--------------+
+* Specify Design Power Budget using, set_operating_conditions -design_power_budget <value in Watts>
+
+
+1.1 On-Chip Components
+----------------------
+
++--------------------------+-----------+----------+-----------+-----------------+
+| On-Chip                  | Power (W) | Used     | Available | Utilization (%) |
++--------------------------+-----------+----------+-----------+-----------------+
+| Clocks                   |     0.195 |       22 |       --- |             --- |
+| CLB Logic                |     0.159 |   224854 |       --- |             --- |
+|   LUT as Logic           |     0.092 |   115643 |   1182240 |            9.78 |
+|   LUT as Distributed RAM |     0.053 |    11766 |    591840 |            1.99 |
+|   Register               |     0.011 |    67313 |   2364480 |            2.85 |
+|   CARRY8                 |     0.003 |     2559 |    147780 |            1.73 |
+|   LUT as Shift Register  |    <0.001 |       83 |    591840 |            0.01 |
+|   BUFG                   |    <0.001 |        3 |       240 |            1.25 |
+|   Others                 |     0.000 |     1490 |       --- |             --- |
+|   F7/F8 Muxes            |     0.000 |     3576 |   1182240 |            0.30 |
+| Signals                  |     0.174 |   248588 |       --- |             --- |
+| Block RAM                |     0.264 |    166.5 |      2160 |            7.71 |
+| URAM                     |     0.030 |      192 |       960 |           20.00 |
+| MMCM                     |     0.093 |        0 |       --- |             --- |
+| DSPs                     |    <0.001 |       22 |      6840 |            0.32 |
+| I/O                      |     0.009 |        8 |       676 |            1.18 |
+| GTY                      |     1.203 |        4 |        24 |           16.67 |
+| SYSMON                   |     0.014 |        1 |       --- |             --- |
+| Hard IPs                 |     0.157 |        1 |       --- |             --- |
+|   PCIE                   |     0.157 |        1 |       --- |             --- |
+| Static Power             |     2.575 |          |           |                 |
+| Total                    |     4.874 |          |           |                 |
++--------------------------+-----------+----------+-----------+-----------------+
+
+
+1.2 Power Supply Summary
+------------------------
+
++------------------+-------------+-----------+-------------+------------+-------------+-------------+------------+
+| Source           | Voltage (V) | Total (A) | Dynamic (A) | Static (A) | Powerup (A) | Budget (A)  | Margin (A) |
++------------------+-------------+-----------+-------------+------------+-------------+-------------+------------+
+| Vccint           |       0.850 |     2.173 |       1.308 |      0.865 |       NA    | Unspecified | NA         |
+| Vccint_io        |       0.850 |     0.265 |       0.001 |      0.264 |       NA    | Unspecified | NA         |
+| Vccbram          |       0.850 |     0.055 |       0.036 |      0.019 |       NA    | Unspecified | NA         |
+| Vccaux           |       1.800 |     0.700 |       0.052 |      0.648 |       NA    | Unspecified | NA         |
+| Vccaux_io        |       1.800 |     0.189 |       0.004 |      0.185 |       NA    | Unspecified | NA         |
+| Vcco33           |       3.300 |     0.000 |       0.000 |      0.000 |       NA    | Unspecified | NA         |
+| Vcco25           |       2.500 |     0.000 |       0.000 |      0.000 |       NA    | Unspecified | NA         |
+| Vcco18           |       1.800 |     0.000 |       0.000 |      0.000 |       NA    | Unspecified | NA         |
+| Vcco15           |       1.500 |     0.000 |       0.000 |      0.000 |       NA    | Unspecified | NA         |
+| Vcco135          |       1.350 |     0.000 |       0.000 |      0.000 |       NA    | Unspecified | NA         |
+| Vcco12           |       1.200 |     0.000 |       0.000 |      0.000 |       NA    | Unspecified | NA         |
+| Vcco10           |       1.000 |     0.000 |       0.000 |      0.000 |       NA    | Unspecified | NA         |
+| Vccadc           |       1.800 |     0.024 |       0.000 |      0.024 |       NA    | Unspecified | NA         |
+| VMGTAVCC (GTY)   |       0.900 |     0.242 |       0.206 |      0.036 |       NA    | Unspecified | NA         |
+| VMGTAVTT (GTY)   |       1.200 |     0.707 |       0.689 |      0.018 |       NA    | Unspecified | NA         |
+| VMGTVCCAUX (GTY) |       1.800 |     0.026 |       0.023 |      0.002 |       NA    | Unspecified | NA         |
++------------------+-------------+-----------+-------------+------------+-------------+-------------+------------+
+
+
+1.3 Confidence Level
+--------------------
+
++-----------------------------+------------+-------------------------------------------------------+------------------------------------------------------------------------------------------------------------+
+| User Input Data             | Confidence | Details                                               | Action                                                                                                     |
++-----------------------------+------------+-------------------------------------------------------+------------------------------------------------------------------------------------------------------------+
+| Design implementation state | High       | Design is routed                                      |                                                                                                            |
+| Clock nodes activity        | High       | User specified more than 95% of clocks                |                                                                                                            |
+| I/O nodes activity          | Medium     | More than 5% of inputs are missing user specification | Provide missing input activity with simulation results or by editing the "By Resource Type -> I/Os" view   |
+| Internal nodes activity     | Medium     | User specified less than 25% of internal nodes        | Provide missing internal nodes activity with simulation results or by editing the "By Resource Type" views |
+| Device models               | High       | Device models are Production                          |                                                                                                            |
+|                             |            |                                                       |                                                                                                            |
+| Overall confidence level    | Medium     |                                                       |                                                                                                            |
++-----------------------------+------------+-------------------------------------------------------+------------------------------------------------------------------------------------------------------------+
+
+
+2. Settings
+-----------
+
+2.1 Environment
+---------------
+
++-----------------------+--------------------------+
+| Ambient Temp (C)      | 25.0                     |
+| ThetaJA (C/W)         | 0.5                      |
+| Airflow (LFM)         | 250                      |
+| Heat Sink             | medium (Medium Profile)  |
+| ThetaSA (C/W)         | 0.7                      |
+| Board Selection       | medium (10"x10")         |
+| # of Board Layers     | 12to15 (12 to 15 Layers) |
+| Board Temperature (C) | 25.0                     |
++-----------------------+--------------------------+
+
+
+2.2 Clock Constraints
+---------------------
+
++-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+-----------------+
+| Clock                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Domain                                                                                                                                                                                                                                                                                                                                                                                                                                             | Constraint (ns) |
++-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+-----------------+
+| GTYE4_CHANNEL_TXOUTCLK[0]                                                                                                                                                                                                                                                                                                                                                                                                                                         | u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_channel_container[32].gen_enabled_channel.gtye4_channel_wrapper_inst/channel_inst/GTYE4_CHANNEL_TXOUTCLK[0]                                                       |             2.0 |
+| GTYE4_CHANNEL_TXOUTCLK[1]                                                                                                                                                                                                                                                                                                                                                                                                                                         | u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_channel_container[32].gen_enabled_channel.gtye4_channel_wrapper_inst/channel_inst/GTYE4_CHANNEL_TXOUTCLK[1]                                                       |             2.0 |
+| GTYE4_CHANNEL_TXOUTCLK[2]                                                                                                                                                                                                                                                                                                                                                                                                                                         | u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_channel_container[32].gen_enabled_channel.gtye4_channel_wrapper_inst/channel_inst/GTYE4_CHANNEL_TXOUTCLK[2]                                                       |             2.0 |
+| GTYE4_CHANNEL_TXOUTCLK[3]                                                                                                                                                                                                                                                                                                                                                                                                                                         | u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_channel_container[32].gen_enabled_channel.gtye4_channel_wrapper_inst/channel_inst/GTYE4_CHANNEL_TXOUTCLK[3]                                                       |             2.0 |
+| clk_raw_unbuf_w                                                                                                                                                                                                                                                                                                                                                                                                                                                   | u_host_bd/clk_wiz_0/inst/clk_out1                                                                                                                                                                                                                                                                                                                                                                                                                  |            40.0 |
+| dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/SERIES7_BSCAN.bscan_inst/INTERNAL_TCK                                                                                                                                                                                                                                                                                                                                                               | dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/DRCK                                                                                                                                                                                                                                                                                                                                                                                 |            50.0 |
+| pcie_refclk_100                                                                                                                                                                                                                                                                                                                                                                                                                                                   | pcie_mgt_clkp                                                                                                                                                                                                                                                                                                                                                                                                                                      |            10.0 |
+| pipe_clk                                                                                                                                                                                                                                                                                                                                                                                                                                                          | u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/phy_clk_i/CLK_PCLK2_GT                                                                                                                                                                                                                                                                                                                |             4.0 |
+| qpll0outclk_out[0]                                                                                                                                                                                                                                                                                                                                                                                                                                                | u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_common.gen_common_container[32].gen_enabled_common.gtye4_common_wrapper_inst/common_inst/qpll0outclk_out[0]                                                       |             0.2 |
+| qpll0outrefclk_out[0]                                                                                                                                                                                                                                                                                                                                                                                                                                             | u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_common.gen_common_container[32].gen_enabled_common.gtye4_common_wrapper_inst/common_inst/qpll0outrefclk_out[0]                                                    |            10.0 |
+| qpll1outclk_out[0]                                                                                                                                                                                                                                                                                                                                                                                                                                                | u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_common.gen_common_container[32].gen_enabled_common.gtye4_common_wrapper_inst/common_inst/qpll1outclk_out[0]                                                       |             0.2 |
+| qpll1outrefclk_out[0]                                                                                                                                                                                                                                                                                                                                                                                                                                             | u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_common.gen_common_container[32].gen_enabled_common.gtye4_common_wrapper_inst/common_inst/qpll1outrefclk_out[0]                                                    |            10.0 |
+| sysclk1_300_p                                                                                                                                                                                                                                                                                                                                                                                                                                                     | sysclk1_300_p                                                                                                                                                                                                                                                                                                                                                                                                                                      |             3.3 |
+| u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_cpll_cal_gtye4.gen_cpll_cal_inst[0].gen_inst_cpll_cal.gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_inst/gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_tx_i/bufg_gt_txoutclkmon_inst/O | u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_cpll_cal_gtye4.gen_cpll_cal_inst[0].gen_inst_cpll_cal.gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_inst/gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_tx_i/txoutclkmon |             8.0 |
+| u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_cpll_cal_gtye4.gen_cpll_cal_inst[1].gen_inst_cpll_cal.gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_inst/gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_tx_i/bufg_gt_txoutclkmon_inst/O | u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_cpll_cal_gtye4.gen_cpll_cal_inst[1].gen_inst_cpll_cal.gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_inst/gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_tx_i/txoutclkmon |             8.0 |
+| u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_cpll_cal_gtye4.gen_cpll_cal_inst[2].gen_inst_cpll_cal.gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_inst/gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_tx_i/bufg_gt_txoutclkmon_inst/O | u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_cpll_cal_gtye4.gen_cpll_cal_inst[2].gen_inst_cpll_cal.gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_inst/gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_tx_i/txoutclkmon |             8.0 |
+| u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_cpll_cal_gtye4.gen_cpll_cal_inst[3].gen_inst_cpll_cal.gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_inst/gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_tx_i/bufg_gt_txoutclkmon_inst/O | u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_cpll_cal_gtye4.gen_cpll_cal_inst[3].gen_inst_cpll_cal.gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_inst/gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_tx_i/txoutclkmon |             8.0 |
+| u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/phy_clk_i/bufg_gt_intclk/O                                                                                                                                                                                                                                                                                                                           | u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/phy_clk_i/CLK_INTCLK                                                                                                                                                                                                                                                                                                                  |          1000.0 |
+| vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i_n_31                                                                                                                                                                                                                                                                                                                                                                                                                       | u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/phy_clk_i/PHY_MCAPCLK                                                                                                                                                                                                                                                                                                                 |             8.0 |
+| xdma_0_axi_aclk                                                                                                                                                                                                                                                                                                                                                                                                                                                   | u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/phy_clk_i/PHY_CORECLK                                                                                                                                                                                                                                                                                                                 |             4.0 |
++-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+-----------------+
+
+
+3. Detailed Reports
+-------------------
+
+3.1 By Hierarchy
+----------------
+
++-------------------------------+-----------+
+| Name                          | Power (W) |
++-------------------------------+-----------+
+| vcu1525_pcie_shell_top        |     2.299 |
+|   dbg_hub                     |     0.001 |
+|     inst                      |     0.001 |
+|       BSCANID.u_xsdbm_id      |     0.001 |
+|   u_bench_core                |     0.148 |
+|     u_ctrl_regs               |     0.003 |
+|     u_dut_w15                 |     0.095 |
+|       u_axi_hub               |     0.002 |
+|       u_cpu                   |     0.082 |
+|       u_xip_cache             |     0.006 |
+|     u_emu_flash_psram         |     0.011 |
+|       u_flash_uram            |     0.005 |
+|       u_psram_uram            |     0.005 |
+|     u_emu_periph              |     0.002 |
+|     u_emu_ram                 |     0.021 |
+|       gen_uram_bank[0].u_bank |     0.005 |
+|       gen_uram_bank[1].u_bank |     0.005 |
+|       gen_uram_bank[2].u_bank |     0.005 |
+|       gen_uram_bank[3].u_bank |     0.005 |
+|     u_sysmon_guard            |     0.015 |
+|   u_host_bd                   |     2.148 |
+|     axi_cc_lite               |     0.002 |
+|       inst                    |     0.002 |
+|     axi_cc_mm                 |     0.026 |
+|       inst                    |     0.026 |
+|     clk_wiz_0                 |     0.096 |
+|       inst                    |     0.096 |
+|     jtag_axi_0                |     0.003 |
+|       inst                    |     0.003 |
+|     refclk_buf                |     0.006 |
+|       U0                      |     0.006 |
+|     smartconnect_0            |     0.018 |
+|       inst                    |     0.018 |
+|     xdma_0                    |     1.999 |
+|       inst                    |     1.999 |
++-------------------------------+-----------+
+
+

@@ -1,0 +1,43 @@
+
+====================================================================
+ STAGE 1: Full VCU1525 Platform + Certified W1.5 v5.6 BFM Suite
+====================================================================
+  [PASS] Control BAR MAGIC == 0x56435531 ('VCU1')
+  [PASS] vcu_host_router 64-bit JTAG-AXI/M_AXI read of Control BAR +0x0004 == 0x00010056
+  [PASS] Emulated storage capabilities report 4 MiB Main RAM + 2 MiB Flash/PSRAM
+  [PASS] SYSMONE4 hardware millidegree readout = 31018 mC (~31.0 C idle)
+  [PASS] SYSMONE4 default soft guard = 0xB794 (85.0 C) and DRP EOC active
+  [PASS] Attempt to raise thermal guard > 85.0 C clamped to 0xB794
+  [PASS] 4 MiB Main RAM top-page 16-beat burst write OKAY
+  [PASS] 4 MiB Main RAM top-page 16-beat burst readback exact match
+  [PASS] Main RAM OOB read @ 0x4040_0000 returns clean AXI DECERR (2'b11)
+  [PASS] Driverless BAR0 Indirect Memory Window 64-bit write -> PSRAM verified via AXI4 DMA
+  [PASS] Preloaded /Users/flare/.gemini/antigravity/worktrees/51e8bbf8-fe87-4033-8b31-645697aea78e/swarm-vcu1525-pcie-bench-d3d7fb8b/tools/vcu1525_pcie_bench/build/fw_vcu1525_diag.bin into Emulated XIP Flash (0x2000_0000)
+  [PASS] BUFGCE clock-gate halt freezes DUT mcycle (0)
+  [PASS] Exact 40-cycle hardware burst single-step: mcycle 0 -> 40 (PC=0x20000000)
+  [PASS] 1024-entry PC/AXI trace ring buffer captured 3 entries during single-step
+[VCU1525_DIAG] BOOT OK on W1.5 v5.6
+[VCU1525_DIAG] BOARD_ID=0x5643553135323550
+[VCU1525_DIAG] PSRAM_ERR=0
+[VCU1525_DIAG] LCD_DMA_DONE=1
+[VCU1525_DIAG] READY_FOR_HOST
+  [PASS] W1.5 booted from Emulated XIP Flash and reached READY_FOR_HOST
+  [PASS] W1.5 CS1# QSPI PSRAM coherent R/W + flush err == 0
+  [PASS] 32 KiB XIP/PSRAM cache committed 16 dirty 32B lines to Emulated PSRAM
+  [PASS] Virtual ST7735S LCD BRAM captured M2 DMA pixels (dw0=0xF80007E0001FFFFF)
+[VCU1525_DIAG] RX_ECHO=PONG
+[VCU1525_DIAG] GPIO_LOOPBACK=0xA5
+  [PASS] Virtual UART RX->TX echo ('G' -> 'PONG') verified
+  [PASS] Virtual GPIO LED=0xA5 & WS2812=[0x123456, 0x654321] verified
+  [PASS] M3 Write-DMA Injector completed 128 bursts / 512 beats with exact 128 hardware snoops (got 128)
+  [PASS] Posted round_seq & nwords
+[VCU1525_DIAG] M3_SNOOP_STALE=0
+[VCU1525_DIAG] ALL_PASS
+  [PASS] W1.5 CPU confirmed 0 stale words across all 512 cached words after M3 Write-DMA!
+  [PASS] Thermal spike (86.9 C >= 85.0 C) immediately gated BUFGCE clock, held DUT reset, set sticky trip & MSI
+  [PASS] DUT mcycle frozen at 39083 during thermal trip
+  [PASS] Thermal ack rejected at 78.0 C (> 75.0 C hysteresis) -- sticky protection remains engaged
+  [PASS] Sticky thermal trip remains latched after cooldown until host writes 'THMC' ack
+  [PASS] Thermal ack at 32.0 C cleanly cleared sticky trip and restored BUFGCE DUT clock!
+
+SUMMARY [VCU1525_STAGE1_VERILATOR]: 28 PASS, 0 FAIL

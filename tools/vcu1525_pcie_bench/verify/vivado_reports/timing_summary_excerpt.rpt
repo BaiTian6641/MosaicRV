@@ -1,0 +1,409 @@
+Copyright 1986-2022 Xilinx, Inc. All Rights Reserved. Copyright 2022-2026 Advanced Micro Devices, Inc. All Rights Reserved.
+------------------------------------------------------------------------------------------------------------------------------------------------------------------
+| Tool Version      : Vivado v.2026.2 (lin64) Build 6713330 Sat Nov 07 07:29:37 UTC 2026
+| Date              : Thu Dec 17 23:08:21 2026
+| Host              : fedora-ms-02-ultra running 64-bit Fedora Linux 44 (KDE Plasma Desktop Edition)
+| Command           : report_timing_summary -max_paths 20 -file /home/baitian6641/mosaicrv_vcu1525_work/vivado_out_xcu200-fsgd2104-2-e/reports/timing_summary.rpt
+| Design            : vcu1525_pcie_shell_top
+| Device            : xcu200-fsgd2104
+| Speed File        : -2  PRODUCTION 1.28 03-30-2022
+| Design State      : Routed
+| Temperature Grade : E
+------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+Timing Summary Report
+
+------------------------------------------------------------------------------------------------
+| Timer Settings
+| --------------
+------------------------------------------------------------------------------------------------
+
+  Enable Multi Corner Analysis               :  Yes
+  Enable Pessimism Removal                   :  Yes
+  Pessimism Removal Resolution               :  Nearest Common Node
+  Enable Input Delay Default Clock           :  No
+  Enable Preset / Clear Arcs                 :  No
+  Disable Flight Delays                      :  No
+  Ignore I/O Paths                           :  No
+  Timing Early Launch at Borrowing Latches   :  No
+  Borrow Time for Max Delay Exceptions       :  Yes
+  Merge Timing Exceptions                    :  Yes
+  Inter-SLR Compensation                     :  Conservative
+
+  Corner  Analyze    Analyze    
+  Name    Max Paths  Min Paths  
+  ------  ---------  ---------  
+  Slow    Yes        Yes        
+  Fast    Yes        Yes        
+
+
+------------------------------------------------------------------------------------------------
+| Report Methodology
+| ------------------
+------------------------------------------------------------------------------------------------
+
+Rule       Severity  Description                                 Violations  
+---------  --------  ------------------------------------------  ----------  
+LUTAR-1    Warning   LUT drives async reset alert                12          
+SYNTH-4    Warning   Shallow depth for a dedicated block RAM     1           
+SYNTH-6    Warning   Timing of a RAM block might be sub-optimal  206         
+TIMING-9   Warning   Unknown CDC Logic                           1           
+TIMING-24  Warning   Overridden Max delay datapath only          14          
+CLKC-56    Advisory  MMCME4 with global clock driver has no LOC  1           
+RTGT-1     Advisory  RAM retargeting possibility                 24          
+
+Note: This report is based on the most recent report_methodology run and may not be up-to-date. Run report_methodology on the current design for the latest report.
+
+
+
+check_timing report
+
+Table of Contents
+-----------------
+1. checking no_clock (0)
+2. checking constant_clock (0)
+3. checking pulse_width_clock (0)
+4. checking unconstrained_internal_endpoints (0)
+5. checking no_input_delay (2)
+6. checking no_output_delay (4)
+7. checking multiple_clock (0)
+8. checking generated_clocks (0)
+9. checking loops (0)
+10. checking partial_input_delay (0)
+11. checking partial_output_delay (0)
+12. checking latch_loops (0)
+
+1. checking no_clock (0)
+------------------------
+ There are 0 register/latch pins with no clock.
+
+
+2. checking constant_clock (0)
+------------------------------
+ There are 0 register/latch pins with constant_clock.
+
+
+3. checking pulse_width_clock (0)
+---------------------------------
+ There are 0 register/latch pins which need pulse_width check
+
+
+4. checking unconstrained_internal_endpoints (0)
+------------------------------------------------
+ There are 0 pins that are not constrained for maximum delay.
+
+ There are 0 pins that are not constrained for maximum delay due to constant clock.
+
+
+5. checking no_input_delay (2)
+------------------------------
+ There are 0 input ports with no input delay specified.
+
+ There are 2 input ports with no input delay but user has a false path constraint. (MEDIUM)
+
+
+6. checking no_output_delay (4)
+-------------------------------
+ There are 0 ports with no output delay specified.
+
+ There are 4 ports with no output delay but user has a false path constraint (MEDIUM)
+
+ There are 0 ports with no output delay but with a timing clock defined on it or propagating through it
+
+
+7. checking multiple_clock (0)
+------------------------------
+ There are 0 register/latch pins with multiple clocks.
+
+
+8. checking generated_clocks (0)
+--------------------------------
+ There are 0 generated clocks that are not connected to a clock source.
+
+
+9. checking loops (0)
+---------------------
+ There are 0 combinational loops in the design.
+
+
+10. checking partial_input_delay (0)
+------------------------------------
+ There are 0 input ports with partial input delay specified.
+
+
+11. checking partial_output_delay (0)
+-------------------------------------
+ There are 0 ports with partial output delay specified.
+
+
+12. checking latch_loops (0)
+----------------------------
+ There are 0 combinational latch loops in the design through latch input
+
+
+
+------------------------------------------------------------------------------------------------
+| Design Timing Summary
+| ---------------------
+------------------------------------------------------------------------------------------------
+
+    WNS(ns)      TNS(ns)  TNS Failing Endpoints  TNS Total Endpoints      WHS(ns)      THS(ns)  THS Failing Endpoints  THS Total Endpoints     WPWS(ns)     TPWS(ns)  TPWS Failing Endpoints  TPWS Total Endpoints  
+    -------      -------  ---------------------  -------------------      -------      -------  ---------------------  -------------------     --------     --------  ----------------------  --------------------  
+      0.061        0.000                      0               301808        0.010        0.000                      0               301744        0.000        0.000                       0                 83225  
+
+
+All user specified timing constraints are met.
+
+
+------------------------------------------------------------------------------------------------
+| Clock Summary
+| -------------
+------------------------------------------------------------------------------------------------
+
+Clock                                                                                                                                                                                                                                                                                                                                                                                                                                                              Waveform(ns)           Period(ns)      Frequency(MHz)
+-----                                                                                                                                                                                                                                                                                                                                                                                                                                                              ------------           ----------      --------------
+dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/SERIES7_BSCAN.bscan_inst/INTERNAL_TCK                                                                                                                                                                                                                                                                                                                                                                {0.000 25.000}         50.000          20.000          
+pcie_refclk_100                                                                                                                                                                                                                                                                                                                                                                                                                                                    {0.000 5.000}          10.000          100.000         
+  qpll0outclk_out[0]                                                                                                                                                                                                                                                                                                                                                                                                                                               {0.000 0.100}          0.200           5000.000        
+  qpll0outrefclk_out[0]                                                                                                                                                                                                                                                                                                                                                                                                                                            {0.000 5.000}          10.000          100.000         
+  qpll1outclk_out[0]                                                                                                                                                                                                                                                                                                                                                                                                                                               {0.000 0.100}          0.200           5000.000        
+    GTYE4_CHANNEL_TXOUTCLK[0]                                                                                                                                                                                                                                                                                                                                                                                                                                      {0.000 1.000}          2.000           500.000         
+    GTYE4_CHANNEL_TXOUTCLK[1]                                                                                                                                                                                                                                                                                                                                                                                                                                      {0.000 1.000}          2.000           500.000         
+    GTYE4_CHANNEL_TXOUTCLK[2]                                                                                                                                                                                                                                                                                                                                                                                                                                      {0.000 1.000}          2.000           500.000         
+    GTYE4_CHANNEL_TXOUTCLK[3]                                                                                                                                                                                                                                                                                                                                                                                                                                      {0.000 1.000}          2.000           500.000         
+      pipe_clk                                                                                                                                                                                                                                                                                                                                                                                                                                                     {0.000 2.000}          4.000           250.000         
+      vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i_n_31                                                                                                                                                                                                                                                                                                                                                                                                                  {0.000 4.000}          8.000           125.000         
+      xdma_0_axi_aclk                                                                                                                                                                                                                                                                                                                                                                                                                                              {0.000 2.000}          4.000           250.000         
+  qpll1outrefclk_out[0]                                                                                                                                                                                                                                                                                                                                                                                                                                            {0.000 5.000}          10.000          100.000         
+sysclk1_300_p                                                                                                                                                                                                                                                                                                                                                                                                                                                      {0.000 1.666}          3.333           300.030         
+  clk_raw_unbuf_w                                                                                                                                                                                                                                                                                                                                                                                                                                                  {0.000 19.998}         39.996          25.003          
+u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_cpll_cal_gtye4.gen_cpll_cal_inst[0].gen_inst_cpll_cal.gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_inst/gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_tx_i/bufg_gt_txoutclkmon_inst/O  {0.000 4.000}          8.000           125.000         
+u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_cpll_cal_gtye4.gen_cpll_cal_inst[1].gen_inst_cpll_cal.gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_inst/gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_tx_i/bufg_gt_txoutclkmon_inst/O  {0.000 4.000}          8.000           125.000         
+u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_cpll_cal_gtye4.gen_cpll_cal_inst[2].gen_inst_cpll_cal.gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_inst/gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_tx_i/bufg_gt_txoutclkmon_inst/O  {0.000 4.000}          8.000           125.000         
+u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_cpll_cal_gtye4.gen_cpll_cal_inst[3].gen_inst_cpll_cal.gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_inst/gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_tx_i/bufg_gt_txoutclkmon_inst/O  {0.000 4.000}          8.000           125.000         
+u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/phy_clk_i/bufg_gt_intclk/O                                                                                                                                                                                                                                                                                                                            {0.000 500.000}        1000.000        1.000           
+
+
+------------------------------------------------------------------------------------------------
+| Intra Clock Table
+| -----------------
+------------------------------------------------------------------------------------------------
+
+Clock                                                                                                                                                                                                                                                                                                                                                                                                                                                                  WNS(ns)      TNS(ns)  TNS Failing Endpoints  TNS Total Endpoints      WHS(ns)      THS(ns)  THS Failing Endpoints  THS Total Endpoints     WPWS(ns)     TPWS(ns)  TPWS Failing Endpoints  TPWS Total Endpoints  
+-----                                                                                                                                                                                                                                                                                                                                                                                                                                                                  -------      -------  ---------------------  -------------------      -------      -------  ---------------------  -------------------     --------     --------  ----------------------  --------------------  
+dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/SERIES7_BSCAN.bscan_inst/INTERNAL_TCK                                                                                                                                                                                                                                                                                                                                                                     13.603        0.000                      0                  992        0.013        0.000                      0                  992       24.468        0.000                       0                   479  
+pcie_refclk_100                                                                                                                                                                                                                                                                                                                                                                                                                                                          7.463        0.000                      0                 3694        0.012        0.000                      0                 3694        3.200        0.000                       0                  1776  
+    GTYE4_CHANNEL_TXOUTCLK[0]                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        0.710        0.000                       0                     1  
+    GTYE4_CHANNEL_TXOUTCLK[1]                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        0.710        0.000                       0                     1  
+    GTYE4_CHANNEL_TXOUTCLK[2]                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        0.710        0.000                       0                     1  
+    GTYE4_CHANNEL_TXOUTCLK[3]                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        0.710        0.000                       0                     5  
+      pipe_clk                                                                                                                                                                                                                                                                                                                                                                                                                                                           1.266        0.000                      0                 2400        0.017        0.000                      0                 2400        0.000        0.000                       0                  1138  
+      vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i_n_31                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    0.000        0.000                       0                     1  
+      xdma_0_axi_aclk                                                                                                                                                                                                                                                                                                                                                                                                                                                    0.061        0.000                      0                55480        0.010        0.000                      0                55480        0.191        0.000                       0                 20246  
+sysclk1_300_p                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        0.500        0.000                       0                     2  
+  clk_raw_unbuf_w                                                                                                                                                                                                                                                                                                                                                                                                                                                        0.340        0.000                      0               238297        0.011        0.000                      0               238249       18.398        0.000                       0                 59438  
+u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_cpll_cal_gtye4.gen_cpll_cal_inst[0].gen_inst_cpll_cal.gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_inst/gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_tx_i/bufg_gt_txoutclkmon_inst/O        6.967        0.000                      0                   50        0.059        0.000                      0                   50        3.725        0.000                       0                    31  
+u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_cpll_cal_gtye4.gen_cpll_cal_inst[1].gen_inst_cpll_cal.gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_inst/gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_tx_i/bufg_gt_txoutclkmon_inst/O        7.062        0.000                      0                   50        0.066        0.000                      0                   50        3.725        0.000                       0                    31  
+u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_cpll_cal_gtye4.gen_cpll_cal_inst[2].gen_inst_cpll_cal.gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_inst/gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_tx_i/bufg_gt_txoutclkmon_inst/O        7.155        0.000                      0                   50        0.060        0.000                      0                   50        3.725        0.000                       0                    31  
+u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_cpll_cal_gtye4.gen_cpll_cal_inst[3].gen_inst_cpll_cal.gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_inst/gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_tx_i/bufg_gt_txoutclkmon_inst/O        6.943        0.000                      0                   50        0.051        0.000                      0                   50        3.725        0.000                       0                    31  
+u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/phy_clk_i/bufg_gt_intclk/O                                                                                                                                                                                                                                                                                                                                999.104        0.000                      0                   20        0.050        0.000                      0                   20      499.725        0.000                       0                    13  
+
+
+------------------------------------------------------------------------------------------------
+| Inter Clock Table
+| -----------------
+------------------------------------------------------------------------------------------------
+
+From Clock                                                                                           To Clock                                                                                                 WNS(ns)      TNS(ns)  TNS Failing Endpoints  TNS Total Endpoints      WHS(ns)      THS(ns)  THS Failing Endpoints  THS Total Endpoints  
+----------                                                                                           --------                                                                                                 -------      -------  ---------------------  -------------------      -------      -------  ---------------------  -------------------  
+clk_raw_unbuf_w                                                                                      dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/SERIES7_BSCAN.bscan_inst/INTERNAL_TCK       39.531        0.000                      0                    8                                                                        
+xdma_0_axi_aclk                                                                                      pipe_clk                                                                                                   3.097        0.000                      0                    1        0.052        0.000                      0                    1  
+pipe_clk                                                                                             xdma_0_axi_aclk                                                                                            2.167        0.000                      0                    3        0.389        0.000                      0                    3  
+dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/SERIES7_BSCAN.bscan_inst/INTERNAL_TCK  clk_raw_unbuf_w                                                                                           49.507        0.000                      0                    8                                                                        
+
+
+------------------------------------------------------------------------------------------------
+| Other Path Groups Table
+| -----------------------
+------------------------------------------------------------------------------------------------
+
+Path Group                                                                                                                                                                                                                                                                                                                                                                                                                                                         From Clock                                                                                                                                                                                                                                                                                                                                                                                                                                                         To Clock                                                                                                                                                                                                                                                                                                                                                                                                                                                               WNS(ns)      TNS(ns)  TNS Failing Endpoints  TNS Total Endpoints      WHS(ns)      THS(ns)  THS Failing Endpoints  THS Total Endpoints  
+----------                                                                                                                                                                                                                                                                                                                                                                                                                                                         ----------                                                                                                                                                                                                                                                                                                                                                                                                                                                         --------                                                                                                                                                                                                                                                                                                                                                                                                                                                               -------      -------  ---------------------  -------------------      -------      -------  ---------------------  -------------------  
+**async_default**                                                                                                                                                                                                                                                                                                                                                                                                                                                  clk_raw_unbuf_w                                                                                                                                                                                                                                                                                                                                                                                                                                                    clk_raw_unbuf_w                                                                                                                                                                                                                                                                                                                                                                                                                                                         38.588        0.000                      0                  214        0.111        0.000                      0                  214  
+**async_default**                                                                                                                                                                                                                                                                                                                                                                                                                                                  dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/SERIES7_BSCAN.bscan_inst/INTERNAL_TCK                                                                                                                                                                                                                                                                                                                                                                dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/SERIES7_BSCAN.bscan_inst/INTERNAL_TCK                                                                                                                                                                                                                                                                                                                                                                     48.211        0.000                      0                  100        0.116        0.000                      0                  100  
+**async_default**                                                                                                                                                                                                                                                                                                                                                                                                                                                  pcie_refclk_100                                                                                                                                                                                                                                                                                                                                                                                                                                                    pcie_refclk_100                                                                                                                                                                                                                                                                                                                                                                                                                                                          7.529        0.000                      0                  131        0.136        0.000                      0                  131  
+**async_default**                                                                                                                                                                                                                                                                                                                                                                                                                                                  pipe_clk                                                                                                                                                                                                                                                                                                                                                                                                                                                           pipe_clk                                                                                                                                                                                                                                                                                                                                                                                                                                                                 2.317        0.000                      0                   13        0.186        0.000                      0                   13  
+**async_default**                                                                                                                                                                                                                                                                                                                                                                                                                                                  u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_cpll_cal_gtye4.gen_cpll_cal_inst[0].gen_inst_cpll_cal.gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_inst/gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_tx_i/bufg_gt_txoutclkmon_inst/O  u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_cpll_cal_gtye4.gen_cpll_cal_inst[0].gen_inst_cpll_cal.gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_inst/gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_tx_i/bufg_gt_txoutclkmon_inst/O        7.434        0.000                      0                   18        0.108        0.000                      0                   18  
+**async_default**                                                                                                                                                                                                                                                                                                                                                                                                                                                  u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_cpll_cal_gtye4.gen_cpll_cal_inst[1].gen_inst_cpll_cal.gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_inst/gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_tx_i/bufg_gt_txoutclkmon_inst/O  u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_cpll_cal_gtye4.gen_cpll_cal_inst[1].gen_inst_cpll_cal.gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_inst/gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_tx_i/bufg_gt_txoutclkmon_inst/O        7.406        0.000                      0                   18        0.144        0.000                      0                   18  
+**async_default**                                                                                                                                                                                                                                                                                                                                                                                                                                                  u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_cpll_cal_gtye4.gen_cpll_cal_inst[2].gen_inst_cpll_cal.gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_inst/gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_tx_i/bufg_gt_txoutclkmon_inst/O  u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_cpll_cal_gtye4.gen_cpll_cal_inst[2].gen_inst_cpll_cal.gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_inst/gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_tx_i/bufg_gt_txoutclkmon_inst/O        7.473        0.000                      0                   18        0.147        0.000                      0                   18  
+**async_default**                                                                                                                                                                                                                                                                                                                                                                                                                                                  u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_cpll_cal_gtye4.gen_cpll_cal_inst[3].gen_inst_cpll_cal.gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_inst/gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_tx_i/bufg_gt_txoutclkmon_inst/O  u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_cpll_cal_gtye4.gen_cpll_cal_inst[3].gen_inst_cpll_cal.gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_inst/gtwizard_ultrascale_v1_7_24_gtye4_cpll_cal_tx_i/bufg_gt_txoutclkmon_inst/O        7.369        0.000                      0                   18        0.124        0.000                      0                   18  
+**async_default**                                                                                                                                                                                                                                                                                                                                                                                                                                                  xdma_0_axi_aclk                                                                                                                                                                                                                                                                                                                                                                                                                                                    xdma_0_axi_aclk                                                                                                                                                                                                                                                                                                                                                                                                                                                          0.946        0.000                      0                  175        0.110        0.000                      0                  175  
+
+
+------------------------------------------------------------------------------------------------
+| Timing Details
+| --------------
+------------------------------------------------------------------------------------------------
+
+
+---------------------------------------------------------------------------------------------------
+From Clock:  dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/SERIES7_BSCAN.bscan_inst/INTERNAL_TCK
+  To Clock:  dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/SERIES7_BSCAN.bscan_inst/INTERNAL_TCK
+
+Setup :            0  Failing Endpoints,  Worst Slack       13.603ns,  Total Violation        0.000ns
+Hold  :            0  Failing Endpoints,  Worst Slack        0.013ns,  Total Violation        0.000ns
+PW    :            0  Failing Endpoints,  Worst Slack       24.468ns,  Total Violation        0.000ns
+---------------------------------------------------------------------------------------------------
+
+
+Max Delay Paths
+--------------------------------------------------------------------------------------
+Slack (MET) :             13.603ns  (required time - arrival time)
+  Source:                 dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_switch/state_reg[1]/C
+                            (rising edge-triggered cell FDRE clocked by dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/SERIES7_BSCAN.bscan_inst/INTERNAL_TCK  {rise@0.000ns fall@25.000ns period=50.000ns})
+  Destination:            dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/SERIES7_BSCAN.bscan_inst/TDO
+                            (falling edge-triggered cell BSCANE2 clocked by dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/SERIES7_BSCAN.bscan_inst/INTERNAL_TCK  {rise@0.000ns fall@25.000ns period=50.000ns})
+  Path Group:             dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/SERIES7_BSCAN.bscan_inst/INTERNAL_TCK
+  Path Type:              Setup (Max at Slow Process Corner)
+  Requirement:            25.000ns  (dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/SERIES7_BSCAN.bscan_inst/INTERNAL_TCK fall@25.000ns - dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/SERIES7_BSCAN.bscan_inst/INTERNAL_TCK rise@0.000ns)
+  Data Path Delay:        2.180ns  (logic 0.382ns (17.526%)  route 1.798ns (82.474%))
+  Logic Levels:           3  (LUT3=1 LUT5=1 LUT6=1)
+  Clock Path Skew:        -8.982ns (DCD - SCD + CPR)
+    Destination Clock Delay (DCD):    0.000ns = ( 25.000 - 25.000 ) 
+    Source Clock Delay      (SCD):    8.982ns
+    Clock Pessimism Removal (CPR):    0.000ns
+  Clock Uncertainty:      0.235ns  ((TSJ^2 + TIJ^2)^1/2 + DJ) / 2 + PE + DCD
+    Total System Jitter     (TSJ):    0.071ns
+    Total Input Jitter      (TIJ):    0.000ns
+    Discrete Jitter          (DJ):    0.000ns
+    Phase Error              (PE):    0.000ns
+    Duty Cycle Distortion   (DCD):    0.200ns
+  Clock Net Delay (Source):      2.268ns (routing 1.421ns, distribution 0.847ns)
+
+    Location             Delay type                Incr(ns)  Path(ns)    Netlist Resource(s)
+  -------------------------------------------------------------------    -------------------
+                         (clock dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/SERIES7_BSCAN.bscan_inst/INTERNAL_TCK rise edge)
+                                                      0.000     0.000 r  
+    CONFIG_SITE_X0Y1     BSCANE2                      0.000     0.000 r  dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/SERIES7_BSCAN.bscan_inst/INTERNAL_TCK
+    CONFIG_SITE_X0Y1     BSCANE2 (Prop_BSCAN1_CONFIG_SITE_INTERNAL_TCK_TCK)
+                                                      4.300     4.300 r  dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/SERIES7_BSCAN.bscan_inst/TCK
+                         net (fo=1, routed)           2.386     6.686    dbg_hub/inst/BSCANID.u_xsdbm_id/tck_bs
+    BUFGCE_X0Y145        BUFGCE (Prop_BUFCE_BUFGCE_I_O)
+                                                      0.028     6.714 r  dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.u_bufg_icon_tck/O
+    X5Y7 (CLOCK_ROOT)    net (fo=478, routed)         2.268     8.982    dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_switch/s_bscan_tck
+    SLICE_X156Y471       FDRE                                         r  dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_switch/state_reg[1]/C
+  -------------------------------------------------------------------    -------------------
+    SLICE_X156Y471       FDRE (Prop_EFF_SLICEM_C_Q)
+                                                      0.076     9.058 r  dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_switch/state_reg[1]/Q
+                         net (fo=50, routed)          0.525     9.583    dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_switch/state[1]
+    SLICE_X157Y468       LUT5 (Prop_G6LUT_SLICEL_I4_O)
+                                                      0.123     9.706 r  dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_switch/m_bscan_bscanid_en_INST_0/O
+                         net (fo=35, routed)          0.186     9.893    dbg_hub/inst/BSCANID.u_xsdbm_id/bscanid_en_int
+    SLICE_X157Y468       LUT3 (Prop_F6LUT_SLICEL_I1_O)
+                                                      0.035     9.928 r  dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_switch_i_1/O
+                         net (fo=2, routed)           0.058     9.986    dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_switch/m_bscan_tdo[0]
+    SLICE_X157Y468       LUT6 (Prop_B6LUT_SLICEL_I5_O)
+                                                      0.148    10.134 r  dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_switch/s_bscan_tdo_INST_0/O
+                         net (fo=1, routed)           1.028    11.162    dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/TDO
+    CONFIG_SITE_X0Y1     BSCANE2                                      r  dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/SERIES7_BSCAN.bscan_inst/TDO
+  -------------------------------------------------------------------    -------------------
+
+                         (clock dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/SERIES7_BSCAN.bscan_inst/INTERNAL_TCK fall edge)
+                                                     25.000    25.000 f  
+    CONFIG_SITE_X0Y1     BSCANE2                      0.000    25.000 f  dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/SERIES7_BSCAN.bscan_inst/INTERNAL_TCK
+                         clock pessimism              0.000    25.000    
+                         clock uncertainty           -0.235    24.765    
+    CONFIG_SITE_X0Y1     BSCANE2 (Setup_BSCAN1_CONFIG_SITE_INTERNAL_TCK_TDO)
+                                                      0.000    24.765    dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/SERIES7_BSCAN.bscan_inst
+  -------------------------------------------------------------------
+                         required time                         24.765    
+                         arrival time                         -11.162    
+  -------------------------------------------------------------------
+                         slack                                 13.603    
+
+Slack (MET) :             21.013ns  (required time - arrival time)
+  Source:                 dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/SERIES7_BSCAN.bscan_inst/INTERNAL_TCK
+                            (falling edge-triggered cell BSCANE2 clocked by dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/SERIES7_BSCAN.bscan_inst/INTERNAL_TCK  {rise@0.000ns fall@25.000ns period=50.000ns})
+  Destination:            dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_switch/shiftreg_reg[4]/R
+                            (rising edge-triggered cell FDRE clocked by dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/SERIES7_BSCAN.bscan_inst/INTERNAL_TCK  {rise@0.000ns fall@25.000ns period=50.000ns})
+  Path Group:             dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/SERIES7_BSCAN.bscan_inst/INTERNAL_TCK
+  Path Type:              Setup (Max at Fast Process Corner)
+  Requirement:            25.000ns  (dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/SERIES7_BSCAN.bscan_inst/INTERNAL_TCK rise@50.000ns - dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/SERIES7_BSCAN.bscan_inst/INTERNAL_TCK fall@25.000ns)
+  Data Path Delay:        6.662ns  (logic 5.152ns (77.334%)  route 1.510ns (22.666%))
+  Logic Levels:           1  (LUT5=1)
+  Clock Path Skew:        2.955ns (DCD - SCD + CPR)
+    Destination Clock Delay (DCD):    2.955ns = ( 52.955 - 50.000 ) 
+    Source Clock Delay      (SCD):    0.000ns = ( 25.000 - 25.000 ) 
+    Clock Pessimism Removal (CPR):    0.000ns
+  Clock Uncertainty:      0.235ns  ((TSJ^2 + TIJ^2)^1/2 + DJ) / 2 + PE + DCD
+    Total System Jitter     (TSJ):    0.071ns
+    Total Input Jitter      (TIJ):    0.000ns
+    Discrete Jitter          (DJ):    0.000ns
+    Phase Error              (PE):    0.000ns
+    Duty Cycle Distortion   (DCD):    0.200ns
+  Clock Net Delay (Destination): 1.250ns (routing 0.768ns, distribution 0.482ns)
+
+    Location             Delay type                Incr(ns)  Path(ns)    Netlist Resource(s)
+  -------------------------------------------------------------------    -------------------
+                         (clock dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/SERIES7_BSCAN.bscan_inst/INTERNAL_TCK fall edge)
+                                                     25.000    25.000 f  
+    CONFIG_SITE_X0Y1     BSCANE2                      0.000    25.000 f  dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/SERIES7_BSCAN.bscan_inst/INTERNAL_TCK
+  -------------------------------------------------------------------    -------------------
+    CONFIG_SITE_X0Y1     BSCANE2 (Prop_BSCAN1_CONFIG_SITE_INTERNAL_TCK_RESET)
+                                                      5.100    30.100 r  dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_inst/SERIES7_BSCAN.bscan_inst/RESET
+                         net (fo=79, routed)          0.872    30.972    dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_switch/s_bscan_reset
+    SLICE_X157Y470       LUT5 (Prop_B5LUT_SLICEL_I0_O)
+                                                      0.052    31.024 r  dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_switch/shiftreg[31]_i_1/O
+                         net (fo=32, routed)          0.638    31.662    dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_switch/shiftreg[31]_i_1_n_0
+    SLICE_X157Y472       FDRE                                         r  dbg_hub/inst/BSCANID.u_xsdbm_id/SWITCH_N_EXT_BSCAN.bscan_switch/shiftreg_reg[4]/R
+  -------------------------------------------------------------------    -------------------
+
+
+=== WORST SETUP PATH ON clk_raw_unbuf_w_1 (25.0 MHz W1.5 + URAM Fabric) ===
+
+=== WORST SETUP PATH ON xdma_0_axi_aclk (250.0 MHz PCIe Gen3 x4 XDMA) ===
+7651:  Path Group:             xdma_0_axi_aclk
+7652-  Path Type:              Setup (Max at Slow Process Corner)
+7653-  Requirement:            4.000ns  (xdma_0_axi_aclk rise@4.000ns - xdma_0_axi_aclk rise@0.000ns)
+7654-  Data Path Delay:        3.700ns  (logic 0.079ns (2.135%)  route 3.621ns (97.865%))
+7655-  Logic Levels:           0  
+7656-  Clock Path Skew:        -0.118ns (DCD - SCD + CPR)
+7657-    Destination Clock Delay (DCD):    2.132ns = ( 6.132 - 4.000 ) 
+7658-    Source Clock Delay      (SCD):    2.375ns
+7659-    Clock Pessimism Removal (CPR):    0.125ns
+7660-  Clock Uncertainty:      0.046ns  ((TSJ^2 + DJ^2)^1/2) / 2 + PE
+7661-    Total System Jitter     (TSJ):    0.071ns
+7662-    Discrete Jitter          (DJ):    0.060ns
+7663-    Phase Error              (PE):    0.000ns
+7664-  Clock Net Delay (Source):      2.160ns (routing 1.043ns, distribution 1.117ns)
+7665-  Clock Net Delay (Destination): 1.940ns (routing 0.945ns, distribution 0.995ns)
+7666-
+7667-    Location             Delay type                Incr(ns)  Path(ns)    Netlist Resource(s)
+7668-  -------------------------------------------------------------------    -------------------
+7669-                         (clock xdma_0_axi_aclk rise edge)
+7670-                                                      0.000     0.000 r  
+7671-    GTYE4_CHANNEL_X1Y35  GTYE4_CHANNEL                0.000     0.000 r  u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_channel_container[32].gen_enabled_channel.gtye4_channel_wrapper_inst/channel_inst/gtye4_channel_gen.gen_gtye4_channel_inst[3].GTYE4_CHANNEL_PRIM_INST/TXOUTCLK
+7672-                         net (fo=6, routed)           0.085     0.085    u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/phy_clk_i/CLK_TXOUTCLK
+7673-    BUFG_GT_X1Y211       BUFG_GT (Prop_BUFG_GT_I_O)
+7674-                                                      0.130     0.215 r  u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/phy_clk_i/bufg_gt_coreclk/O
+7675-    X4Y6 (CLOCK_ROOT)    net (fo=20246, routed)       2.160     2.375    u_host_bd/xdma_0/inst/udma_wrapper/dma_top/user_clk
+7676-    SLICE_X145Y357       FDCE                                         r  u_host_bd/xdma_0/inst/udma_wrapper/dma_top/user_rst_n_3ff_reg[0]_rep__10/C
+7677-  -------------------------------------------------------------------    -------------------
+7678-    SLICE_X145Y357       FDCE (Prop_EFF_SLICEL_C_Q)
+7679-                                                      0.079     2.454 f  u_host_bd/xdma_0/inst/udma_wrapper/dma_top/user_rst_n_3ff_reg[0]_rep__10/Q
+7680-                         net (fo=290, routed)         3.621     6.075    u_host_bd/xdma_0/inst/udma_wrapper/dma_top/dma_pcie_req/dma_pcie_rq/resource_reduction_disable_1.wpl_dwa_dat_503_reg[183]_0
+7681-    SLICE_X160Y394       FDRE                                         r  u_host_bd/xdma_0/inst/udma_wrapper/dma_top/dma_pcie_req/dma_pcie_rq/resource_reduction_disable_1.wpl_dwa_dat_503_reg[23]/R  (IS_INVERTED)
+7682-  -------------------------------------------------------------------    -------------------
+7683-
+7684-                         (clock xdma_0_axi_aclk rise edge)
+7685-                                                      4.000     4.000 r  
+7686-    GTYE4_CHANNEL_X1Y35  GTYE4_CHANNEL                0.000     4.000 r  u_host_bd/xdma_0/inst/pcie4_ip_i/inst/vcu_host_bd_xdma_0_0_pcie4_ip_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/gt_wizard.gtwizard_top_i/vcu_host_bd_xdma_0_0_pcie4_ip_gt_i/inst/gen_gtwizard_gtye4_top.vcu_host_bd_xdma_0_0_pcie4_ip_gt_gtwizard_gtye4_inst/gen_gtwizard_gtye4.gen_channel_container[32].gen_enabled_channel.gtye4_channel_wrapper_inst/channel_inst/gtye4_channel_gen.gen_gtye4_channel_inst[3].GTYE4_CHANNEL_PRIM_INST/TXOUTCLK
+--
+7707:  Path Group:             xdma_0_axi_aclk
+7708-  Path Type:              Setup (Max at Slow Process Corner)
+7709-  Requirement:            4.000ns  (xdma_0_axi_aclk rise@4.000ns - xdma_0_axi_aclk rise@0.000ns)
+7710-  Data Path Delay:        3.682ns  (logic 0.079ns (2.145%)  route 3.603ns (97.855%))
+7711-  Logic Levels:           0  
+7712-  Clock Path Skew:        -0.119ns (DCD - SCD + CPR)
+7713-    Destination Clock Delay (DCD):    2.131ns = ( 6.131 - 4.000 ) 
+7714-    Source Clock Delay      (SCD):    2.375ns
