@@ -55,7 +55,8 @@ module mcu_core_top #(
     parameter bit          ASIC_PIPE_OPT     = ASIC_ICS55_OPT,
     parameter bit          MMU_EN            = 1'b1,
     parameter bit          PMP_EN            = 1'b1,
-    parameter bit          L1D_CACHE_EN      = 1'b1
+    parameter bit          L1D_CACHE_EN      = 1'b1,
+    parameter int unsigned TLB_SETS          = 8
 ) (
     input  logic         clk_i,
     input  logic         rst_i,
@@ -107,6 +108,14 @@ module mcu_core_top #(
     output logic [63:0]  l0_pmu_invs_o,
     output logic [63:0]  l0_pmu_scrubs_o,
     output logic         l0_scrub_busy_o,
+
+    // v5.6 External Write-DMA Snoop-Invalidate (valid/ready; SoC hub holds
+    // valid + 32B-aligned PA until ready). Accepted snoops (`valid && ready`)
+    // clear the exact L1D line AND the matching 64B Tile-L0 line/fill buffer.
+    input  logic         snoop_inv_valid_i = 1'b0,
+    input  logic [63:0]  snoop_inv_pa_i    = 64'd0,
+    output logic         snoop_inv_ready_o,
+    output logic [63:0]  snoop_pmu_invs_o,
 
     // Dedicated Port-A True Dual-Port Stage-0 BRAM I-Fetch (16 KiB window)
     output logic         bram_if_en_o,
@@ -1431,6 +1440,14 @@ module mcu_core_top #(
       .md_res_data_o      (md_res_data_w)
   );
 
+  // v5.6 External Write-DMA Snoop handshake (see u_l1d_cache below)
+  logic l1d_snp_ready_w;
+  logic snp_acc_c;
+
+  // v5.6 CPU Store Write-Tap from u_lsu_1p5 (consumer: u_chimera_fe UOC retention filter)
+  logic        lsu_st_tap0_v_w, lsu_st_tap1_v_w;
+  logic [63:3] lsu_st_tap0_pa_w, lsu_st_tap1_pa_w;
+
   mcu_lsu_1p5 #(.RESET_PC(RESET_PC)) u_lsu_1p5 (
       .clk_i                   (clk_i),
       .rst_i                   (rst_lsu_c),
@@ -1466,6 +1483,12 @@ module mcu_core_top #(
       .l0_pmu_invs_o           (l0_pmu_invs_raw_w),
       .l0_pmu_scrubs_o         (l0_pmu_scrubs_raw_w),
       .l0_scrub_busy_o         (l0_scrub_busy_o),
+      .snoop_inv_i             (snp_acc_c),
+      .snoop_inv_pa_i          (snoop_inv_pa_i),
+      .st_tap0_v_o             (lsu_st_tap0_v_w),
+      .st_tap0_pa_o            (lsu_st_tap0_pa_w),
+      .st_tap1_v_o             (lsu_st_tap1_v_w),
+      .st_tap1_pa_o            (lsu_st_tap1_pa_w),
       .in_npipe_i              (in_pipe_c),
       .np_enter_i              (np_enter_c),
       .np_flush_mem_i          (np_flush_all_c),
@@ -1658,6 +1681,9 @@ module mcu_core_top #(
       .m_bvalid_i           (dmem_bvalid_i),
       .m_bready_o           (dmem_bready_o),
       .m_bresp_i            (dmem_bresp_i),
+      .snoop_inv_valid_i    (snoop_inv_valid_i),
+      .snoop_inv_pa_i       (snoop_inv_pa_i),
+      .snoop_inv_ready_o    (l1d_snp_ready_w),
       .l1d_pmu_hits_o       (l1d_pmu_hits_raw_w),
       .l1d_pmu_misses_o     (l1d_pmu_misses_raw_w),
       .mbist_en_i           (mb_en_l1d_c),
@@ -1668,11 +1694,23 @@ module mcu_core_top #(
       .mbist_dout_o         (l1d_mbist_dout_w)
   );
 
-  // v5.5 Micro-MMU (Unmodified Canonical mosaic_tlb + mosaic_ptw + mosaic_pmp + 1-Entry Micro-ITLB)
+  // v5.6 Snoop accept = L1D exact tag clear done (0-wait when L1D_CACHE_EN=0);
+  // the SAME cycle pulses Tile-L0 `inv_snoop_i` + fill-buffer squash in u_lsu_1p5.
+  assign snoop_inv_ready_o = l1d_snp_ready_w;
+  assign snp_acc_c         = snoop_inv_valid_i && l1d_snp_ready_w;
+
+  logic [63:0] snp_pmu_q;
+  assign snoop_pmu_invs_o = snp_pmu_q;
+  always_ff @(posedge clk_i) begin : ff_snoop_pmu
+    if (rst_i)          snp_pmu_q <= '0;
+    else if (snp_acc_c) snp_pmu_q <= snp_pmu_q + 1'b1;
+  end
+
+  // v5.5 Micro-MMU (Unmodified Canonical mosaic_tlb + mosaic_ptw + mosaic_pmp + Micro-ITLB/DTLB)
   mcu_mmu_wrap #(
       .MMU_EN   (MMU_EN),
       .PMP_EN   (PMP_EN),
-      .TLB_SETS (8),
+      .TLB_SETS (TLB_SETS),
       .TLB_WAYS (2)
   ) u_mmu_wrap (
       .clk_i                (clk_i),
@@ -1958,6 +1996,15 @@ module mcu_core_top #(
       .chim_cfg_data_i       (chim_cfg_data_w),
       .chim_cstack_flush_i   (chim_cstack_flush_w),
       .chim_guest_flush_i    (chim_guest_flush_w),
+      // v5.6 UOC Context-Retention Filter: PA==VA guest fetch only (satp.MODE == Bare, no DTCM);
+      // every CPU store (posted STB enqueue + non-posted AW) and accepted DMA snoop is tapped.
+      .uoc_keep_allow_i      (!(MMU_EN && (satp_mode_w != 4'd0)) && !l0_dtcm_en_i),
+      .uoc_wr_tap0_v_i       (lsu_st_tap0_v_w),
+      .uoc_wr_tap0_pa_i      (lsu_st_tap0_pa_w),
+      .uoc_wr_tap1_v_i       (lsu_st_tap1_v_w),
+      .uoc_wr_tap1_pa_i      (lsu_st_tap1_pa_w),
+      .uoc_wr_tap2_v_i       (snp_acc_c),
+      .uoc_wr_tap2_pa_i      (snoop_inv_pa_i[63:5]),
       .host_csr_wr_en_i      (host_csr_wr_en_c),
       .host_csr_addr_i       (dec_ctl_q.csr_addr),
       .host_csr_wdata_i      (csr_wdata_w),

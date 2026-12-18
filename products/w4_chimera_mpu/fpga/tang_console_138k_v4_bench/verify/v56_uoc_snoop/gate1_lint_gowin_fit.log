@@ -1,0 +1,22 @@
+=== [GOWIN_FPGA_FIT 1/5] Full SoC tang_console_138k_soc_top -DGOWIN_FPGA_FIT (EXT_DMA_EN=1, L1D=1, OPT2=1) ===
+- V e r i l a t i o n   R e p o r t: Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905
+- Verilator: Built from 65.199 MB sources in 62 modules, into 15.050 MB in 17 C++ files needing 0.000 MB
+- Verilator: Walltime 2.775 s (elab=0.209, cvt=2.198, bld=0.000); cpu 2.770 s on 1 threads; allocated 298.672 MB
+=== [GOWIN_FPGA_FIT 2/5] Full SoC tang_console_138k_soc_top -DGOWIN_FPGA_FIT (EXT_DMA_EN=0, L1D=1, OPT2=0) ===
+- V e r i l a t i o n   R e p o r t: Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905
+- Verilator: Built from 65.199 MB sources in 62 modules, into 14.980 MB in 17 C++ files needing 0.000 MB
+- Verilator: Walltime 2.682 s (elab=0.218, cvt=2.108, bld=0.000); cpu 2.677 s on 1 threads; allocated 295.328 MB
+=== [GOWIN_FPGA_FIT 3/5] Full SoC tang_console_138k_soc_top -DGOWIN_FPGA_FIT (EXT_DMA_EN=0, L1D=0, MMU=0) ===
+- V e r i l a t i o n   R e p o r t: Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905
+- Verilator: Built from 65.199 MB sources in 62 modules, into 12.413 MB in 14 C++ files needing 0.000 MB
+- Verilator: Walltime 2.495 s (elab=0.216, cvt=1.928, bld=0.000); cpu 2.486 s on 1 threads; allocated 267.281 MB
+=== [ASIC_OVR 4/5] 55nm ASIC Override Core mcu_core_top (-GASIC_PIPE_OPT=1) ===
+- V e r i l a t i o n   R e p o r t: Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905
+- Verilator: Built from 31.236 MB sources in 59 modules, into 17.845 MB in 22 C++ files needing 0.000 MB
+- Verilator: Walltime 3.555 s (elab=0.229, cvt=2.939, bld=0.000); cpu 3.546 s on 1 threads; allocated 330.750 MB
+=== [ASIC_OVR 5/5] 55nm ASIC Override Full-SoC tang_console_138k_soc_top (-DW15_DEFAULT_ASIC_ICS55_OPT) ===
+- V e r i l a t i o n   R e p o r t: Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905
+- Verilator: Built from 67.365 MB sources in 75 modules, into 20.553 MB in 22 C++ files needing 0.000 MB
+- Verilator: Walltime 3.717 s (elab=0.277, cvt=3.017, bld=0.000); cpu 3.709 s on 1 threads; allocated 373.328 MB
+UNOPTFLAT_HITS=0
+PASS: Full-SoC -DGOWIN_FPGA_FIT (3 configs) + 55nm ASIC Override Core & Full-SoC Verilator -Wall clean (0 warnings, 0 UNOPTFLAT waivers).

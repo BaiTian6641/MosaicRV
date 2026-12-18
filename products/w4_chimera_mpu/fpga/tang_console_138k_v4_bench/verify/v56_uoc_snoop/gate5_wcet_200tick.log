@@ -1,0 +1,139 @@
+
+=== W1.5 v5.5 WCET/GC BENCHMARK: GROUP 1 (ZERO-GC HW/NATIVE) + GROUP 3 (I16 WDT) ===
+[WCET_RUN] engine=native_rv64_o3 mode=bare regime=zero_gc_native pack=rv64imac_b_zicond heap_cfg=0 gc_thresh=0 sig=0x0C1012CB2E1DFB99 exp=0x0C1012CB2E1DFB99 tick0_cyc=19869 tot_cyc=139087 uoc_h=0 uoc_m=0 uoc_warm_h=0 uoc_warm_m=0 gc_count=0 gc_tot_cyc=0 heap_peak=0 heap_end=0 status=PASS
+[WCET_TICKS] engine=native_rv64_o3 mode=bare regime=zero_gc_native off=0 vals=19869,607,604,599,600,600,600,600,599,599,599,599,599,599,599,599,599,599,599,599
+[WCET_TICKS] engine=native_rv64_o3 mode=bare regime=zero_gc_native off=20 vals=599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599
+[WCET_TICKS] engine=native_rv64_o3 mode=bare regime=zero_gc_native off=40 vals=599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599
+[WCET_TICKS] engine=native_rv64_o3 mode=bare regime=zero_gc_native off=60 vals=599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599
+[WCET_TICKS] engine=native_rv64_o3 mode=bare regime=zero_gc_native off=80 vals=599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599
+[WCET_TICKS] engine=native_rv64_o3 mode=bare regime=zero_gc_native off=100 vals=599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599
+[WCET_TICKS] engine=native_rv64_o3 mode=bare regime=zero_gc_native off=120 vals=599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599
+[WCET_TICKS] engine=native_rv64_o3 mode=bare regime=zero_gc_native off=140 vals=599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599
+[WCET_TICKS] engine=native_rv64_o3 mode=bare regime=zero_gc_native off=160 vals=599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599
+[WCET_TICKS] engine=native_rv64_o3 mode=bare regime=zero_gc_native off=180 vals=599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599,599
+[WCET_RUN] engine=chimera_wasm_c_hw mode=bare regime=zero_gc_hw pack=wasm_core_v1 heap_cfg=0 gc_thresh=0 sig=0x0C1012CB2E1DFB99 exp=0x0C1012CB2E1DFB99 tick0_cyc=10698 tot_cyc=185720 uoc_h=138913 uoc_m=524 uoc_warm_h=138523 uoc_warm_m=3 gc_count=0 gc_tot_cyc=0 heap_peak=0 heap_end=0 status=PASS
+[WCET_TICKS] engine=chimera_wasm_c_hw mode=bare regime=zero_gc_hw off=0 vals=10698,971,887,880,876,876,891,879,879,876,876,876,876,891,879,879,876,876,876,876
+[WCET_TICKS] engine=chimera_wasm_c_hw mode=bare regime=zero_gc_hw off=20 vals=891,879,879,876,876,876,876,891,879,879,876,876,876,876,891,879,879,876,876,876
+[WCET_TICKS] engine=chimera_wasm_c_hw mode=bare regime=zero_gc_hw off=40 vals=876,891,879,879,876,876,876,876,891,879,879,876,876,876,876,891,879,879,876,876
+[WCET_TICKS] engine=chimera_wasm_c_hw mode=bare regime=zero_gc_hw off=60 vals=876,876,891,879,879,876,876,876,876,891,879,879,876,876,876,876,891,879,879,876
+[WCET_TICKS] engine=chimera_wasm_c_hw mode=bare regime=zero_gc_hw off=80 vals=876,876,876,891,879,879,876,876,876,876,891,879,879,876,876,876,876,891,879,879
+[WCET_TICKS] engine=chimera_wasm_c_hw mode=bare regime=zero_gc_hw off=100 vals=876,876,876,876,891,879,879,876,876,876,876,891,879,879,876,876,876,876,891,879
+[WCET_TICKS] engine=chimera_wasm_c_hw mode=bare regime=zero_gc_hw off=120 vals=879,876,876,876,876,891,879,879,876,876,876,876,891,879,879,876,876,876,876,891
+[WCET_TICKS] engine=chimera_wasm_c_hw mode=bare regime=zero_gc_hw off=140 vals=879,879,876,876,876,876,891,879,879,876,876,876,876,891,879,879,876,876,876,876
+[WCET_TICKS] engine=chimera_wasm_c_hw mode=bare regime=zero_gc_hw off=160 vals=891,879,879,876,876,876,876,891,879,879,876,876,876,876,891,879,879,876,876,876
+[WCET_TICKS] engine=chimera_wasm_c_hw mode=bare regime=zero_gc_hw off=180 vals=876,891,879,879,876,876,876,876,891,879,879,876,876,876,876,891,879,879,876,876
+[WCET_RUN] engine=chimera_js_assemblyscript_hw mode=bare regime=zero_gc_hw pack=wasm_core_v1 heap_cfg=0 gc_thresh=0 sig=0x0C1012CB2E1DFB99 exp=0x0C1012CB2E1DFB99 tick0_cyc=9459 tot_cyc=258467 uoc_h=258825 uoc_m=309 uoc_warm_h=257720 uoc_warm_m=0 gc_count=0 gc_tot_cyc=0 heap_peak=0 heap_end=0 status=PASS
+[WCET_TICKS] engine=chimera_js_assemblyscript_hw mode=bare regime=zero_gc_hw off=0 vals=9459,1281,1270,1246,1272,1263,1224,1230,1239,1266,1236,1230,1230,1239,1245,1236,1245,1248,1239,1269
+[WCET_TICKS] engine=chimera_js_assemblyscript_hw mode=bare regime=zero_gc_hw off=20 vals=1236,1254,1251,1242,1236,1257,1230,1236,1224,1224,1236,1257,1257,1239,1227,1251,1251,1248,1248,1269
+[WCET_TICKS] engine=chimera_js_assemblyscript_hw mode=bare regime=zero_gc_hw off=40 vals=1236,1224,1239,1254,1230,1257,1236,1233,1224,1242,1242,1242,1239,1233,1245,1248,1257,1269,1260,1239
+[WCET_TICKS] engine=chimera_js_assemblyscript_hw mode=bare regime=zero_gc_hw off=60 vals=1239,1254,1248,1263,1251,1254,1242,1236,1230,1230,1254,1257,1254,1248,1239,1236,1254,1248,1263,1248
+[WCET_TICKS] engine=chimera_js_assemblyscript_hw mode=bare regime=zero_gc_hw off=80 vals=1251,1245,1260,1245,1248,1260,1254,1248,1251,1233,1224,1254,1221,1269,1242,1263,1263,1242,1260,1257
+[WCET_TICKS] engine=chimera_js_assemblyscript_hw mode=bare regime=zero_gc_hw off=100 vals=1251,1266,1269,1263,1233,1257,1260,1266,1251,1254,1275,1242,1254,1260,1272,1254,1257,1272,1239,1257
+[WCET_TICKS] engine=chimera_js_assemblyscript_hw mode=bare regime=zero_gc_hw off=120 vals=1248,1236,1248,1233,1248,1260,1254,1248,1254,1260,1254,1245,1230,1239,1245,1254,1260,1260,1278,1245
+[WCET_TICKS] engine=chimera_js_assemblyscript_hw mode=bare regime=zero_gc_hw off=140 vals=1251,1224,1251,1227,1254,1263,1239,1251,1251,1266,1266,1239,1278,1236,1248,1260,1251,1275,1278,1275
+[WCET_TICKS] engine=chimera_js_assemblyscript_hw mode=bare regime=zero_gc_hw off=160 vals=1248,1263,1260,1293,1245,1260,1254,1251,1251,1266,1263,1263,1293,1260,1239,1269,1278,1266,1254,1266
+[WCET_TICKS] engine=chimera_js_assemblyscript_hw mode=bare regime=zero_gc_hw off=180 vals=1233,1242,1275,1260,1251,1269,1263,1266,1239,1281,1266,1260,1248,1269,1257,1254,1266,1257,1260,1248
+[WCET_RUN] engine=chimera_js_qjs_pack_hw mode=bare regime=zero_gc_hw pack=qjs_nano_v1 heap_cfg=0 gc_thresh=0 sig=0x0C1012CB2E1DFB99 exp=0x0C1012CB2E1DFB99 tick0_cyc=4528 tot_cyc=253536 uoc_h=258825 uoc_m=309 uoc_warm_h=257720 uoc_warm_m=0 gc_count=0 gc_tot_cyc=0 heap_peak=0 heap_end=0 status=PASS
+[WCET_TICKS] engine=chimera_js_qjs_pack_hw mode=bare regime=zero_gc_hw off=0 vals=4528,1281,1270,1246,1272,1263,1224,1230,1239,1266,1236,1230,1230,1239,1245,1236,1245,1248,1239,1269
+[WCET_TICKS] engine=chimera_js_qjs_pack_hw mode=bare regime=zero_gc_hw off=20 vals=1236,1254,1251,1242,1236,1257,1230,1236,1224,1224,1236,1257,1257,1239,1227,1251,1251,1248,1248,1269
+[WCET_TICKS] engine=chimera_js_qjs_pack_hw mode=bare regime=zero_gc_hw off=40 vals=1236,1224,1239,1254,1230,1257,1236,1233,1224,1242,1242,1242,1239,1233,1245,1248,1257,1269,1260,1239
+[WCET_TICKS] engine=chimera_js_qjs_pack_hw mode=bare regime=zero_gc_hw off=60 vals=1239,1254,1248,1263,1251,1254,1242,1236,1230,1230,1254,1257,1254,1248,1239,1236,1254,1248,1263,1248
+[WCET_TICKS] engine=chimera_js_qjs_pack_hw mode=bare regime=zero_gc_hw off=80 vals=1251,1245,1260,1245,1248,1260,1254,1248,1251,1233,1224,1254,1221,1269,1242,1263,1263,1242,1260,1257
+[WCET_TICKS] engine=chimera_js_qjs_pack_hw mode=bare regime=zero_gc_hw off=100 vals=1251,1266,1269,1263,1233,1257,1260,1266,1251,1254,1275,1242,1254,1260,1272,1254,1257,1272,1239,1257
+[WCET_TICKS] engine=chimera_js_qjs_pack_hw mode=bare regime=zero_gc_hw off=120 vals=1248,1236,1248,1233,1248,1260,1254,1248,1254,1260,1254,1245,1230,1239,1245,1254,1260,1260,1278,1245
+[WCET_TICKS] engine=chimera_js_qjs_pack_hw mode=bare regime=zero_gc_hw off=140 vals=1251,1224,1251,1227,1254,1263,1239,1251,1251,1266,1266,1239,1278,1236,1248,1260,1251,1275,1278,1275
+[WCET_TICKS] engine=chimera_js_qjs_pack_hw mode=bare regime=zero_gc_hw off=160 vals=1248,1263,1260,1293,1245,1260,1254,1251,1251,1266,1263,1263,1293,1260,1239,1269,1278,1266,1254,1266
+[WCET_TICKS] engine=chimera_js_qjs_pack_hw mode=bare regime=zero_gc_hw off=180 vals=1233,1242,1275,1260,1251,1269,1263,1266,1239,1281,1266,1260,1248,1269,1257,1254,1266,1257,1260,1248
+[WCET_RUN] engine=chimera_py_ast_wasm_hw mode=bare regime=zero_gc_hw pack=wasm_core_v1 heap_cfg=0 gc_thresh=0 sig=0x0C1012CB2E1DFB99 exp=0x0C1012CB2E1DFB99 tick0_cyc=10038 tot_cyc=277540 uoc_h=272597 uoc_m=369 uoc_warm_h=271435 uoc_warm_m=0 gc_count=0 gc_tot_cyc=0 heap_peak=0 heap_end=0 status=PASS
+[WCET_TICKS] engine=chimera_py_ast_wasm_hw mode=bare regime=zero_gc_hw off=0 vals=10038,1383,1359,1336,1363,1353,1322,1321,1333,1359,1328,1330,1320,1335,1330,1330,1339,1344,1334,1353
+[WCET_TICKS] engine=chimera_py_ast_wasm_hw mode=bare regime=zero_gc_hw off=20 vals=1331,1343,1347,1342,1335,1350,1325,1325,1318,1312,1327,1348,1352,1325,1324,1347,1351,1341,1337,1367
+[WCET_TICKS] engine=chimera_py_ast_wasm_hw mode=bare regime=zero_gc_hw off=40 vals=1332,1320,1329,1349,1316,1357,1326,1330,1322,1335,1333,1340,1339,1323,1347,1338,1352,1358,1361,1332
+[WCET_TICKS] engine=chimera_py_ast_wasm_hw mode=bare regime=zero_gc_hw off=60 vals=1336,1355,1336,1350,1336,1344,1340,1343,1321,1323,1331,1346,1345,1352,1330,1328,1340,1341,1365,1341
+[WCET_TICKS] engine=chimera_py_ast_wasm_hw mode=bare regime=zero_gc_hw off=80 vals=1346,1340,1359,1342,1359,1345,1346,1333,1351,1325,1320,1348,1323,1355,1332,1360,1353,1337,1355,1355
+[WCET_TICKS] engine=chimera_py_ast_wasm_hw mode=bare regime=zero_gc_hw off=100 vals=1342,1355,1360,1350,1329,1358,1352,1361,1352,1363,1365,1334,1348,1346,1356,1335,1349,1360,1333,1348
+[WCET_TICKS] engine=chimera_py_ast_wasm_hw mode=bare regime=zero_gc_hw off=120 vals=1341,1330,1346,1315,1348,1338,1346,1341,1344,1349,1353,1336,1327,1337,1340,1336,1350,1354,1357,1336
+[WCET_TICKS] engine=chimera_py_ast_wasm_hw mode=bare regime=zero_gc_hw off=140 vals=1354,1325,1346,1331,1344,1362,1335,1348,1340,1354,1360,1331,1373,1331,1340,1357,1347,1367,1367,1366
+[WCET_TICKS] engine=chimera_py_ast_wasm_hw mode=bare regime=zero_gc_hw off=160 vals=1336,1354,1361,1366,1349,1343,1336,1332,1363,1367,1354,1354,1388,1359,1335,1358,1362,1336,1343,1357
+[WCET_TICKS] engine=chimera_py_ast_wasm_hw mode=bare regime=zero_gc_hw off=180 vals=1331,1337,1366,1355,1349,1361,1351,1363,1329,1365,1356,1353,1345,1357,1350,1343,1360,1346,1351,1338
+[WCET_RUN] engine=chimera_py_mpy_pack_hw mode=bare regime=zero_gc_hw pack=mpy_nano_v1 heap_cfg=0 gc_thresh=0 sig=0x0C1012CB2E1DFB99 exp=0x0C1012CB2E1DFB99 tick0_cyc=5091 tot_cyc=272593 uoc_h=272597 uoc_m=369 uoc_warm_h=271435 uoc_warm_m=0 gc_count=0 gc_tot_cyc=0 heap_peak=0 heap_end=0 status=PASS
+[WCET_TICKS] engine=chimera_py_mpy_pack_hw mode=bare regime=zero_gc_hw off=0 vals=5091,1383,1359,1336,1363,1353,1322,1321,1333,1359,1328,1330,1320,1335,1330,1330,1339,1344,1334,1353
+[WCET_TICKS] engine=chimera_py_mpy_pack_hw mode=bare regime=zero_gc_hw off=20 vals=1331,1343,1347,1342,1335,1350,1325,1325,1318,1312,1327,1348,1352,1325,1324,1347,1351,1341,1337,1367
+[WCET_TICKS] engine=chimera_py_mpy_pack_hw mode=bare regime=zero_gc_hw off=40 vals=1332,1320,1329,1349,1316,1357,1326,1330,1322,1335,1333,1340,1339,1323,1347,1338,1352,1358,1361,1332
+[WCET_TICKS] engine=chimera_py_mpy_pack_hw mode=bare regime=zero_gc_hw off=60 vals=1336,1355,1336,1350,1336,1344,1340,1343,1321,1323,1331,1346,1345,1352,1330,1328,1340,1341,1365,1341
+[WCET_TICKS] engine=chimera_py_mpy_pack_hw mode=bare regime=zero_gc_hw off=80 vals=1346,1340,1359,1342,1359,1345,1346,1333,1351,1325,1320,1348,1323,1355,1332,1360,1353,1337,1355,1355
+[WCET_TICKS] engine=chimera_py_mpy_pack_hw mode=bare regime=zero_gc_hw off=100 vals=1342,1355,1360,1350,1329,1358,1352,1361,1352,1363,1365,1334,1348,1346,1356,1335,1349,1360,1333,1348
+[WCET_TICKS] engine=chimera_py_mpy_pack_hw mode=bare regime=zero_gc_hw off=120 vals=1341,1330,1346,1315,1348,1338,1346,1341,1344,1349,1353,1336,1327,1337,1340,1336,1350,1354,1357,1336
+[WCET_TICKS] engine=chimera_py_mpy_pack_hw mode=bare regime=zero_gc_hw off=140 vals=1354,1325,1346,1331,1344,1362,1335,1348,1340,1354,1360,1331,1373,1331,1340,1357,1347,1367,1367,1366
+[WCET_TICKS] engine=chimera_py_mpy_pack_hw mode=bare regime=zero_gc_hw off=160 vals=1336,1354,1361,1366,1349,1343,1336,1332,1363,1367,1354,1354,1388,1359,1335,1358,1362,1336,1343,1357
+[WCET_TICKS] engine=chimera_py_mpy_pack_hw mode=bare regime=zero_gc_hw off=180 vals=1331,1337,1366,1355,1349,1361,1351,1363,1329,1365,1356,1353,1345,1357,1350,1343,1360,1346,1351,1338
+[WCET_RUN] engine=native_rv64_o3 mode=sv39 regime=zero_gc_native pack=rv64imac_b_zicond heap_cfg=0 gc_thresh=0 sig=0x0C1012CB2E1DFB99 exp=0x0C1012CB2E1DFB99 tick0_cyc=1012 tot_cyc=126594 uoc_h=0 uoc_m=0 uoc_warm_h=0 uoc_warm_m=0 gc_count=0 gc_tot_cyc=0 heap_peak=0 heap_end=0 status=PASS
+[WCET_TICKS] engine=native_rv64_o3 mode=sv39 regime=zero_gc_native off=0 vals=1012,639,636,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631
+[WCET_TICKS] engine=native_rv64_o3 mode=sv39 regime=zero_gc_native off=20 vals=631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631
+[WCET_TICKS] engine=native_rv64_o3 mode=sv39 regime=zero_gc_native off=40 vals=631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631
+[WCET_TICKS] engine=native_rv64_o3 mode=sv39 regime=zero_gc_native off=60 vals=631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631
+[WCET_TICKS] engine=native_rv64_o3 mode=sv39 regime=zero_gc_native off=80 vals=631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631
+[WCET_TICKS] engine=native_rv64_o3 mode=sv39 regime=zero_gc_native off=100 vals=631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631
+[WCET_TICKS] engine=native_rv64_o3 mode=sv39 regime=zero_gc_native off=120 vals=631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631
+[WCET_TICKS] engine=native_rv64_o3 mode=sv39 regime=zero_gc_native off=140 vals=631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631
+[WCET_TICKS] engine=native_rv64_o3 mode=sv39 regime=zero_gc_native off=160 vals=631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631
+[WCET_TICKS] engine=native_rv64_o3 mode=sv39 regime=zero_gc_native off=180 vals=631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631,631
+[WCET_RUN] engine=chimera_wasm_c_hw mode=sv39 regime=zero_gc_hw pack=wasm_core_v1 heap_cfg=0 gc_thresh=0 sig=0x0C1012CB2E1DFB99 exp=0x0C1012CB2E1DFB99 tick0_cyc=12326 tot_cyc=1347449 uoc_h=78000 uoc_m=104200 uoc_warm_h=77610 uoc_warm_m=103679 gc_count=0 gc_tot_cyc=0 heap_peak=0 heap_end=0 status=PASS
+[WCET_TICKS] engine=chimera_wasm_c_hw mode=sv39 regime=zero_gc_hw off=0 vals=12326,6711,6708,6708,6708,6708,6708,6711,6708,6708,6708,6708,6720,6720,6723,6720,6708,6708,6708,6708
+[WCET_TICKS] engine=chimera_wasm_c_hw mode=sv39 regime=zero_gc_hw off=20 vals=6708,6711,6708,6708,6708,6708,6708,6708,6711,6708,6708,6708,6708,6708,6708,6711,6708,6708,6708,6708
+[WCET_TICKS] engine=chimera_wasm_c_hw mode=sv39 regime=zero_gc_hw off=40 vals=6708,6708,6711,6708,6708,6708,6708,6708,6708,6711,6708,6708,6708,6708,6708,6708,6711,6708,6708,6708
+[WCET_TICKS] engine=chimera_wasm_c_hw mode=sv39 regime=zero_gc_hw off=60 vals=6708,6708,6708,6711,6720,6720,6720,6720,6720,6720,6723,6720,6708,6708,6708,6708,6708,6711,6708,6708
+[WCET_TICKS] engine=chimera_wasm_c_hw mode=sv39 regime=zero_gc_hw off=80 vals=6708,6708,6708,6708,6711,6708,6708,6708,6708,6708,6708,6711,6708,6708,6708,6708,6708,6708,6711,6708
+[WCET_TICKS] engine=chimera_wasm_c_hw mode=sv39 regime=zero_gc_hw off=100 vals=6708,6708,6708,6708,6708,6711,6708,6708,6708,6708,6708,6708,6711,6708,6708,6708,6708,6708,6708,6711
+[WCET_TICKS] engine=chimera_wasm_c_hw mode=sv39 regime=zero_gc_hw off=120 vals=6708,6708,6708,6708,6708,6708,6711,6708,6708,6708,6708,6708,6708,6711,6708,6708,6708,6708,6708,6708
+[WCET_TICKS] engine=chimera_wasm_c_hw mode=sv39 regime=zero_gc_hw off=140 vals=6711,6708,6708,6708,6708,6708,6708,6711,6708,6708,6708,6708,6708,6708,6711,6708,6708,6708,6708,6708
+[WCET_TICKS] engine=chimera_wasm_c_hw mode=sv39 regime=zero_gc_hw off=160 vals=6708,6711,6708,6708,6708,6708,6708,6708,6711,6708,6708,6708,6708,6708,6708,6711,6708,6708,6708,6708
+[WCET_TICKS] engine=chimera_wasm_c_hw mode=sv39 regime=zero_gc_hw off=180 vals=6708,6708,6711,6708,6708,6708,6708,6708,6708,6711,6708,6708,6708,6708,6708,6708,6711,6708,6708,6708
+[WCET_RUN] engine=chimera_js_assemblyscript_hw mode=sv39 regime=zero_gc_hw pack=wasm_core_v1 heap_cfg=0 gc_thresh=0 sig=0x0C1012CB2E1DFB99 exp=0x0C1012CB2E1DFB99 tick0_cyc=10887 tot_cyc=994158 uoc_h=220166 uoc_m=61800 uoc_warm_h=219061 uoc_warm_m=61491 gc_count=0 gc_tot_cyc=0 heap_peak=0 heap_end=0 status=PASS
+[WCET_TICKS] engine=chimera_js_assemblyscript_hw mode=sv39 regime=zero_gc_hw off=0 vals=10887,5033,4944,4923,4958,4948,4931,4919,4956,4932,4939,4919,4936,4955,4937,4935,4925,4919,4936,4949
+[WCET_TICKS] engine=chimera_js_assemblyscript_hw mode=sv39 regime=zero_gc_hw off=20 vals=4964,4949,4944,4933,4925,4949,4915,4924,4911,4919,4919,4946,4956,4923,4960,4936,4933,4930,4930,4941
+[WCET_TICKS] engine=chimera_js_assemblyscript_hw mode=sv39 regime=zero_gc_hw off=40 vals=4930,4955,4926,4947,4933,4924,4932,4938,4920,4941,4918,4924,4920,4915,4930,4936,4941,4936,4953,4918
+[WCET_TICKS] engine=chimera_js_assemblyscript_hw mode=sv39 regime=zero_gc_hw off=60 vals=4928,4940,4927,4942,4944,4950,4921,4933,4918,4933,4920,4942,4933,4933,4918,4924,4933,4940,4950,4932
+[WCET_TICKS] engine=chimera_js_assemblyscript_hw mode=sv39 regime=zero_gc_hw off=80 vals=4946,4946,4959,4960,4938,4938,4920,4935,4932,4925,4933,4929,4932,4953,4922,4946,4948,4939,4947,4932
+[WCET_TICKS] engine=chimera_js_assemblyscript_hw mode=sv39 regime=zero_gc_hw off=100 vals=5429,4951,4951,4950,4954,4934,4940,4952,4945,4939,4962,4937,4963,4945,4953,4929,4936,4942,4930,4932
+[WCET_TICKS] engine=chimera_js_assemblyscript_hw mode=sv39 regime=zero_gc_hw off=120 vals=4935,4930,4957,4922,4926,4938,4939,4924,4934,4930,4960,4928,4921,4931,4940,4934,4952,4943,4940,4933
+[WCET_TICKS] engine=chimera_js_assemblyscript_hw mode=sv39 regime=zero_gc_hw off=140 vals=4925,4939,4937,4913,4921,4945,4923,4956,4928,4935,4942,4918,4939,4939,4947,4954,4953,4953,4954,4941
+[WCET_TICKS] engine=chimera_js_assemblyscript_hw mode=sv39 regime=zero_gc_hw off=160 vals=4944,4948,4945,4965,4927,4942,4936,4954,4941,4944,4938,4926,4949,4962,4936,4952,4955,4945,4931,4933
+[WCET_TICKS] engine=chimera_js_assemblyscript_hw mode=sv39 regime=zero_gc_hw off=180 vals=4937,4955,4964,4940,4937,4952,4955,4949,4939,4952,4936,4946,4919,4954,4939,4928,4946,4946,4942,4930
+[WCET_RUN] engine=chimera_js_qjs_pack_hw mode=sv39 regime=zero_gc_hw pack=qjs_nano_v1 heap_cfg=0 gc_thresh=0 sig=0x0C1012CB2E1DFB99 exp=0x0C1012CB2E1DFB99 tick0_cyc=6012 tot_cyc=988752 uoc_h=220166 uoc_m=61800 uoc_warm_h=219061 uoc_warm_m=61491 gc_count=0 gc_tot_cyc=0 heap_peak=0 heap_end=0 status=PASS
+[WCET_TICKS] engine=chimera_js_qjs_pack_hw mode=sv39 regime=zero_gc_hw off=0 vals=6012,4988,4944,4923,4958,4948,4931,4919,4956,4932,4939,4919,4936,4955,4937,4935,4925,4919,4936,4949
+[WCET_TICKS] engine=chimera_js_qjs_pack_hw mode=sv39 regime=zero_gc_hw off=20 vals=4964,4949,4944,4933,4925,4949,4915,4924,4911,4919,4919,4946,4956,4923,4960,4936,4933,4930,4930,4941
+[WCET_TICKS] engine=chimera_js_qjs_pack_hw mode=sv39 regime=zero_gc_hw off=40 vals=4930,4955,4926,4947,4933,4924,4932,4938,4920,4941,4918,4924,4920,4915,4930,4936,4941,4936,4953,4918
+[WCET_TICKS] engine=chimera_js_qjs_pack_hw mode=sv39 regime=zero_gc_hw off=60 vals=4928,4940,4927,4942,4944,4950,4921,4933,4918,4933,4920,4942,4933,4933,4918,4924,4933,4940,4950,4932
+[WCET_TICKS] engine=chimera_js_qjs_pack_hw mode=sv39 regime=zero_gc_hw off=80 vals=4946,4946,4959,4960,4938,4938,4920,4935,4932,4925,4933,4929,4932,4953,4922,4946,4948,4939,4947,4932
+[WCET_TICKS] engine=chimera_js_qjs_pack_hw mode=sv39 regime=zero_gc_hw off=100 vals=4943,4951,4951,4950,4954,4934,4940,4952,4945,4939,4962,4937,4963,4945,4953,4929,4936,4942,4930,4932
+[WCET_TICKS] engine=chimera_js_qjs_pack_hw mode=sv39 regime=zero_gc_hw off=120 vals=4935,4930,4957,4922,4926,4938,4939,4924,4934,4930,4960,4928,4921,4931,4940,4934,4952,4943,4940,4933
+[WCET_TICKS] engine=chimera_js_qjs_pack_hw mode=sv39 regime=zero_gc_hw off=140 vals=4925,4939,4937,4913,4921,4945,4923,4956,4928,4935,4942,4918,4939,4939,4947,4954,4953,4953,4954,4941
+[WCET_TICKS] engine=chimera_js_qjs_pack_hw mode=sv39 regime=zero_gc_hw off=160 vals=4944,4948,4945,4965,4927,4942,4936,4954,4941,4944,4938,4926,4949,4962,4936,4952,4955,4945,4931,4933
+[WCET_TICKS] engine=chimera_js_qjs_pack_hw mode=sv39 regime=zero_gc_hw off=180 vals=4937,4955,4964,4940,4937,4952,4955,4949,4939,4952,4936,4946,4919,4954,4939,4928,4946,4946,4942,4930
+[WCET_RUN] engine=chimera_py_ast_wasm_hw mode=sv39 regime=zero_gc_hw pack=wasm_core_v1 heap_cfg=0 gc_thresh=0 sig=0x0C1012CB2E1DFB99 exp=0x0C1012CB2E1DFB99 tick0_cyc=11665 tot_cyc=1133292 uoc_h=231465 uoc_m=73315 uoc_warm_h=230303 uoc_warm_m=72946 gc_count=0 gc_tot_cyc=0 heap_peak=0 heap_end=0 status=PASS
+[WCET_TICKS] engine=chimera_py_ast_wasm_hw mode=sv39 regime=zero_gc_hw off=0 vals=11665,5639,5611,5644,5680,5669,5605,5641,5623,5654,5607,5650,5661,5622,5596,5667,5649,5645,5662,5670
+[WCET_TICKS] engine=chimera_py_ast_wasm_hw mode=sv39 regime=zero_gc_hw off=20 vals=5689,5613,5613,5605,5654,5617,5642,5653,5578,5637,5584,6167,5624,5637,5631,5600,5602,5609,5667,5626
+[WCET_TICKS] engine=chimera_py_ast_wasm_hw mode=sv39 regime=zero_gc_hw off=40 vals=5598,5662,5635,5664,5640,5607,5585,5601,5597,5615,5648,5600,5604,5638,5609,5608,5654,5646,5631,5595
+[WCET_TICKS] engine=chimera_py_ast_wasm_hw mode=sv39 regime=zero_gc_hw off=60 vals=5651,5666,5648,5675,5657,5612,5656,5602,5639,5600,5662,5670,5601,5611,5648,5590,5640,5668,5698,5662
+[WCET_TICKS] engine=chimera_py_ast_wasm_hw mode=sv39 regime=zero_gc_hw off=80 vals=5659,5608,5603,5610,5671,5654,5594,5654,5610,5655,5666,5663,5656,5661,5601,5629,5600,5618,5597,5590
+[WCET_TICKS] engine=chimera_py_ast_wasm_hw mode=sv39 regime=zero_gc_hw off=100 vals=5651,5664,5661,5656,5665,5608,5664,5611,5652,5613,5627,5592,5616,5671,5665,5648,5599,5651,5647,5596
+[WCET_TICKS] engine=chimera_py_ast_wasm_hw mode=sv39 regime=zero_gc_hw off=120 vals=5607,5641,5616,5573,5654,5651,5657,5644,5657,5666,5669,5640,5649,5603,5662,5655,5617,5661,5667,5603
+[WCET_TICKS] engine=chimera_py_ast_wasm_hw mode=sv39 regime=zero_gc_hw off=140 vals=5604,5611,5607,5582,5643,5620,5593,5630,5647,5599,5611,5585,5609,5664,5616,5626,5675,5621,5674,5609
+[WCET_TICKS] engine=chimera_py_ast_wasm_hw mode=sv39 regime=zero_gc_hw off=160 vals=5653,5664,5603,5609,5656,5610,5652,5674,5682,5689,5611,5602,5633,5611,5601,5660,5631,5673,5606,5671
+[WCET_TICKS] engine=chimera_py_ast_wasm_hw mode=sv39 regime=zero_gc_hw off=180 vals=5600,5618,5620,5591,5676,5670,5669,5676,5620,5674,5661,5672,5647,5669,5590,5636,5618,5604,5619,5596
+[WCET_RUN] engine=chimera_py_mpy_pack_hw mode=sv39 regime=zero_gc_hw pack=mpy_nano_v1 heap_cfg=0 gc_thresh=0 sig=0x0C1012CB2E1DFB99 exp=0x0C1012CB2E1DFB99 tick0_cyc=6718 tot_cyc=1128345 uoc_h=231465 uoc_m=73315 uoc_warm_h=230303 uoc_warm_m=72946 gc_count=0 gc_tot_cyc=0 heap_peak=0 heap_end=0 status=PASS
+[WCET_TICKS] engine=chimera_py_mpy_pack_hw mode=sv39 regime=zero_gc_hw off=0 vals=6718,5639,5611,5644,5680,5669,5605,5641,5623,5654,5607,5650,5661,5622,5596,5667,5649,5645,5662,5670
+[WCET_TICKS] engine=chimera_py_mpy_pack_hw mode=sv39 regime=zero_gc_hw off=20 vals=5689,5613,5613,5605,5654,5617,5642,5653,5578,5637,5584,5667,5624,5637,5631,5600,5602,5609,5667,5626
+[WCET_TICKS] engine=chimera_py_mpy_pack_hw mode=sv39 regime=zero_gc_hw off=40 vals=5598,5662,5635,5664,5640,5607,5585,5601,5597,5615,5648,5600,5604,5638,5609,5608,5654,5646,5631,5595
+[WCET_TICKS] engine=chimera_py_mpy_pack_hw mode=sv39 regime=zero_gc_hw off=60 vals=5651,5666,5648,5675,5657,5612,5656,5602,5639,5600,5662,5670,5601,5611,5648,5590,5640,5668,5698,5662
+[WCET_TICKS] engine=chimera_py_mpy_pack_hw mode=sv39 regime=zero_gc_hw off=80 vals=5659,5608,5603,5610,5671,5654,5594,5654,5610,5655,5666,5663,5656,5661,5601,5629,5600,5618,5597,5590
+[WCET_TICKS] engine=chimera_py_mpy_pack_hw mode=sv39 regime=zero_gc_hw off=100 vals=5651,5664,5661,5656,5665,5608,5664,5611,5652,5613,5627,5592,5616,5671,5665,5648,5599,5651,5647,5596
+[WCET_TICKS] engine=chimera_py_mpy_pack_hw mode=sv39 regime=zero_gc_hw off=120 vals=5607,5641,5616,5573,5654,5651,5657,5644,5657,5666,5669,5640,5649,5603,5662,5655,5617,5661,5667,5603
+[WCET_TICKS] engine=chimera_py_mpy_pack_hw mode=sv39 regime=zero_gc_hw off=140 vals=5604,5611,5607,5582,5643,5620,5593,5630,5647,5599,5611,5585,5609,5664,5616,5626,5675,5621,5674,5609
+[WCET_TICKS] engine=chimera_py_mpy_pack_hw mode=sv39 regime=zero_gc_hw off=160 vals=5653,5664,5603,5609,5656,5610,5652,6174,5682,5689,5611,5602,5633,5611,5601,5660,5631,5673,5606,5671
+[WCET_TICKS] engine=chimera_py_mpy_pack_hw mode=sv39 regime=zero_gc_hw off=180 vals=5600,5618,5620,5591,5676,5670,5669,5676,5620,5674,5661,5672,5647,5669,5590,5636,5618,5604,5619,5596
+[WCET_WDT] pack=qjs_nano_v1 mode_key=0x21 quota=4096 measured_cyc=5634 cause=26 exp_cause=26 status=PASS
+[WCET_WDT] pack=mpy_nano_v1 mode_key=0x22 quota=4096 measured_cyc=4560 cause=26 exp_cause=26 status=PASS
+[WCET_WDT] pack=wasm_core_v1 mode_key=0x03 quota=4096 measured_cyc=4560 cause=26 exp_cause=26 status=PASS
+[WCET_DONE] suite=chimera_native_wdt pass=15 fail=0
+[SIM_EXIT] done=1 total_cyc=13327312

@@ -2096,7 +2096,10 @@ module mcu_chimera_fe #(
     logic        cmp_swap_v;
     logic [31:0] alu_r_insn_v;
     logic        pair_prod_tos_v;
-    logic        w1a_ok_v, w1d_ok_v;
+    logic        w1a_ok_v;
+`ifndef GOWIN_FPGA_FIT
+    logic        w1d_ok_v;
+`endif
     logic        s0_prod_set_v, s0_prod_tee_v, s0_w4_ok_v, w4_raw_v;
     logic [2:0]  w4_p1_slot_v;
     logic        w4_rat_ok_v;
@@ -2169,7 +2172,9 @@ module mcu_chimera_fe #(
     iss_is_redir_c      = 1'b0;
     pair_prod_tos_v     = 1'b0;
     w1a_ok_v            = 1'b0;
+`ifndef GOWIN_FPGA_FIT
     w1d_ok_v            = 1'b0;
+`endif
     iss_is_spec_br_c    = 1'b0;
     iss_is_f1_br_if_c   = 1'b0;
     iss_is_f1_if_c      = 1'b0;
@@ -2818,7 +2823,9 @@ module mcu_chimera_fe #(
         end else if ((p2_f3_c == 3'd0) && (p2_sub_c == 5'd2) && (p2_f7_c[3:0] != 4'd0) && (eff_rat_cnt_c >= 4'd1)) begin // W1d: Push + Binary Compare
           iss_valid_c              = 1'b1;
           pair_prod_tos_v          = 1'b1;
+`ifndef GOWIN_FPGA_FIT
           w1d_ok_v                 = 1'b1;
+`endif
           iss_p0_sb_c              = '0;
           iss_p0_sb_c.rd_bank      = BANK_WORK;
           iss_p0_sb_c.cmp_to_rd    = 1'b1;
@@ -3496,11 +3503,16 @@ module mcu_chimera_fe #(
   assign      cold_fold_ok_c = OPT2_FILLOPT_EN && cold_disp_go_c && !pred_blk_act_c &&
                                prev_uoc_v_q && !prev_uoc_is_trace_q && (cur_pc_q == prev_uoc_next_pc_q) &&
                                fo_sup_fold_v_w;
+  wire        prev_msz3_need_c = !prev_uoc_msz_q[3] && (
+                                   (prev_uoc_ir_q[6:0] == OP_SUPER) ||
+                                   ((prev_uoc_ir_q[6:0] == OP_CUSTOM0) && (prev_uoc_ir_q[14:12] != 3'd0) &&
+                                    (prev_uoc_ir_q[14:12] != 3'd4) && (prev_uoc_ir_q[14:12] != 3'd6))
+                                 );
   wire        warm_sup_wr_c  = OPT2_FILLOPT_EN && learn_seq_ok_c && !prev_uoc_is_trace_q && !sup_rd_clash_c &&
-                               (fo_sup_fold_v_w || fo_dfe_fold_v_w || !prev_uoc_msz_q[3]);
+                               (fo_sup_fold_v_w || fo_dfe_fold_v_w || prev_msz3_need_c);
   assign sup_wr_en_c    = warm_sup_wr_c || cold_fold_ok_c;
   assign sup_wr_clr_p2_c= fo_sup_fold_v_w;
-  assign sup_wr_b1_c    = fo_sup_fold_v_w || !prev_uoc_msz_q[3];
+  assign sup_wr_b1_c    = fo_sup_fold_v_w || prev_msz3_need_c;
   assign sup_reclaim_c  = warm_sup_wr_c && sup_wr_clr_p2_c && !uoc_rd_p2_valid_w && !st0_redir_c && !st0_leave_c;
   assign pair_wr_en_c   = learn_seq_ok_c && (
                             prev_uoc_is_trace_q

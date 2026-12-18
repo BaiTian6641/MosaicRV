@@ -1,0 +1,35 @@
+
+=== W1.5 v5.5 FULL 4096-UOC COREMARK 1.0 & DHRYSTONE 2.2 RE-SIGNOFF (BARE & SV39) ===
+[BENCH_CFG] mmu=1 pmp=1 l1d=1 l2_lat=5 uoc_entries=4096 opt1_5=1
+[V55_BENCH_ROW] mode=bare bench=coremark engine=native_rv64_o3 sig=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A cyc=476648 instret=525979 ipc_x1000=1103 score_x1000=4195 l0_h=102761 l0_m=153 l1d_h=139 l1d_m=22 l1i_h=325039 l1i_m=31 l2_h=21277 l2_m=5 xip_h=34 xip_m=1 uoc_h=0 uoc_m=0 tlb_h=0 tlb_m=0 tlb_w=0 status=PASS
+[V55_BENCH_ROW] mode=bare bench=dhrystone engine=native_rv64_o3 sig=0x6B705F33111484FF exp=0x6B705F33111484FF cyc=98450 instret=97894 ipc_x1000=994 score_x1000=1156 l0_h=12200 l0_m=403 l1d_h=2603 l1d_m=0 l1i_h=58458 l1i_m=11 l2_h=10621 l2_m=6 xip_h=10 xip_m=0 uoc_h=0 uoc_m=0 tlb_h=0 tlb_m=0 tlb_w=0 status=PASS
+[V55_BENCH_ROW] mode=bare bench=coremark engine=chimera_thumb2_hw sig=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A cyc=417977 instret=325352 ipc_x1000=778 score_x1000=2392 l0_h=68617 l0_m=153 l1d_h=50 l1d_m=103 l1i_h=6040 l1i_m=353 l2_h=18285 l2_m=11 xip_h=13 xip_m=3 uoc_h=333537 uoc_m=6527 tlb_h=0 tlb_m=0 tlb_w=0 status=PASS
+[V55_BENCH_ROW] mode=bare bench=dhrystone engine=chimera_thumb2_hw sig=0x6B705F33111484FF exp=0x6B705F33111484FF cyc=210135 instret=159964 ipc_x1000=761 score_x1000=541 l0_h=39047 l0_m=439 l1d_h=209 l1d_m=32 l1i_h=881 l1i_m=114 l2_h=18777 l2_m=11 xip_h=17 xip_m=0 uoc_h=160077 uoc_m=969 tlb_h=0 tlb_m=0 tlb_w=0 status=PASS
+[V55_BENCH_ROW] mode=bare bench=coremark engine=chimera_wasm_hw sig=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A cyc=523709 instret=817980 ipc_x1000=1561 score_x1000=1909 l0_h=54624 l0_m=123 l1d_h=303 l1d_m=246 l1i_h=5465 l1i_m=361 l2_h=14681 l2_m=402 xip_h=17 xip_m=0 uoc_h=428391 uoc_m=7712 tlb_h=0 tlb_m=0 tlb_w=0 status=PASS
+[V55_BENCH_ROW] mode=bare bench=dhrystone engine=chimera_wasm_hw sig=0x6B705F33111484FF exp=0x6B705F33111484FF cyc=151319 instret=271770 ipc_x1000=1796 score_x1000=752 l0_h=21298 l0_m=232 l1d_h=533 l1d_m=92 l1i_h=1358 l1i_m=180 l2_h=9906 l2_m=103 xip_h=21 xip_m=0 uoc_h=134395 uoc_m=1891 tlb_h=0 tlb_m=0 tlb_w=0 status=PASS
+[V55_BENCH_ROW] mode=sv39 bench=coremark engine=native_rv64_o3 sig=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A cyc=600187 instret=526580 ipc_x1000=877 score_x1000=3332 l0_h=100769 l0_m=125 l1d_h=130 l1d_m=3 l1i_h=344556 l1i_m=31 l2_h=21342 l2_m=5 xip_h=29 xip_m=1 uoc_h=0 uoc_m=0 tlb_h=548131 tlb_m=5 tlb_w=5 status=PASS
+[V55_BENCH_ROW] mode=sv39 bench=dhrystone engine=native_rv64_o3 sig=0x6B705F33111484FF exp=0x6B705F33111484FF cyc=112798 instret=97894 ipc_x1000=867 score_x1000=1009 l0_h=11202 l0_m=403 l1d_h=2603 l1d_m=0 l1i_h=60070 l1i_m=11 l2_h=10624 l2_m=6 xip_h=10 xip_m=0 uoc_h=0 uoc_m=0 tlb_h=103338 tlb_m=1 tlb_w=1 status=PASS
+[V55_BENCH_ROW] mode=sv39 bench=coremark engine=chimera_thumb2_hw sig=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A cyc=497096 instret=325352 ipc_x1000=654 score_x1000=2011 l0_h=66887 l0_m=153 l1d_h=50 l1d_m=103 l1i_h=9811 l1i_m=351 l2_h=18368 l2_m=16 xip_h=14 xip_m=2 uoc_h=333496 uoc_m=6581 tlb_h=97458 tlb_m=7 tlb_w=7 status=PASS
+[V55_BENCH_ROW] mode=sv39 bench=dhrystone engine=chimera_thumb2_hw sig=0x6B705F33111484FF exp=0x6B705F33111484FF cyc=246638 instret=159964 ipc_x1000=648 score_x1000=461 l0_h=38848 l0_m=241 l1d_h=209 l1d_m=32 l1i_h=1559 l1i_m=113 l2_h=20191 l2_m=16 xip_h=17 xip_m=0 uoc_h=160078 uoc_m=969 tlb_h=71772 tlb_m=6 tlb_w=6 status=PASS
+[V55_BENCH_ROW] mode=sv39 bench=coremark engine=chimera_wasm_hw sig=0xE9F5E7141FD78E3A exp=0xE9F5E7141FD78E3A cyc=602181 instret=817980 ipc_x1000=1358 score_x1000=1660 l0_h=54781 l0_m=123 l1d_h=303 l1d_m=246 l1i_h=9321 l1i_m=360 l2_h=14873 l2_m=430 xip_h=17 xip_m=0 uoc_h=428367 uoc_m=7712 tlb_h=80168 tlb_m=48 tlb_w=48 status=PASS
+[V55_BENCH_ROW] mode=sv39 bench=dhrystone engine=chimera_wasm_hw sig=0x6B705F33111484FF exp=0x6B705F33111484FF cyc=177004 instret=271770 ipc_x1000=1535 score_x1000=643 l0_h=21096 l0_m=232 l1d_h=533 l1d_m=92 l1i_h=2296 l1i_m=180 l2_h=11141 l2_m=114 xip_h=21 xip_m=0 uoc_h=134397 uoc_m=1891 tlb_h=37421 tlb_m=13 tlb_w=13 status=PASS
+[V55_BENCH_DONE] pass=12 fail=0
+
+==========================================================================
+ W1.5 v5.5 4096-UOC CoreMark 1.0 & Dhrystone 2.2 Bare vs Sv39 (cyc=10118096)
+==========================================================================
+  [PASS] Reached [V55_BENCH_DONE] cleanly over real UART
+  [PASS] All 12/12 benchmark runs (6 Bare + 6 Sv39) passed with bit-exact golden signatures
+  [PASS] bare / coremark / native_rv64_o3 PASS
+  [PASS] bare / coremark / chimera_thumb2_hw PASS
+  [PASS] bare / coremark / chimera_wasm_hw PASS
+  [PASS] bare / dhrystone / native_rv64_o3 PASS
+  [PASS] bare / dhrystone / chimera_thumb2_hw PASS
+  [PASS] bare / dhrystone / chimera_wasm_hw PASS
+  [PASS] sv39 / coremark / native_rv64_o3 PASS
+  [PASS] sv39 / coremark / chimera_thumb2_hw PASS
+  [PASS] sv39 / coremark / chimera_wasm_hw PASS
+  [PASS] sv39 / dhrystone / native_rv64_o3 PASS
+  [PASS] sv39 / dhrystone / chimera_thumb2_hw PASS
+  [PASS] sv39 / dhrystone / chimera_wasm_hw PASS
+SUMMARY [V55_SV39_BENCH]: 14 PASS, 0 FAIL

@@ -78,6 +78,11 @@ module mcu_l1d_cache_16k #(
     output logic         m_bready_o,
     input  logic [1:0]   m_bresp_i,
 
+    // v5.6 External Write-DMA Snoop-Invalidate (valid/ready, hold until ready)
+    input  logic         snoop_inv_valid_i = 1'b0,
+    input  logic [63:0]  snoop_inv_pa_i    = 64'd0,
+    output logic         snoop_inv_ready_o,
+
     // 64-Bit Hardware PMUs
     output logic [63:0]  l1d_pmu_hits_o,
     output logic [63:0]  l1d_pmu_misses_o,
@@ -103,8 +108,11 @@ module mcu_l1d_cache_16k #(
     if (!L1D_CACHE_EN) begin : g_l1d_bypass
       /* verilator lint_off UNUSEDSIGNAL */
       wire unused_l1d_byp_w = &{1'b0, clk_i, rst_i, flush_i, s_ar_cacheable_i,
-                                mbist_en_i, mbist_we_i, mbist_sel_i, mbist_addr_i, mbist_din_i};
+                                mbist_en_i, mbist_we_i, mbist_sel_i, mbist_addr_i, mbist_din_i,
+                                snoop_inv_valid_i, snoop_inv_pa_i};
       /* verilator lint_on UNUSEDSIGNAL */
+
+      assign snoop_inv_ready_o = 1'b1;
 
       assign m_arvalid_o       = s_arvalid_i;
       assign s_arready_o       = m_arready_i;
@@ -158,7 +166,8 @@ module mcu_l1d_cache_16k #(
         ST_MISS_ERR = 4'd7,
         ST_BYP_AR   = 4'd8,
         ST_BYP_R    = 4'd9,
-        ST_WR_UPD   = 4'd10
+        ST_WR_UPD   = 4'd10,
+        ST_SNP_CHK  = 4'd12
       } l1d_st_e;
 
       l1d_st_e      st_q;
@@ -217,6 +226,19 @@ module mcu_l1d_cache_16k #(
       assign m_bready_o  = wr_b_wait_q && s_bready_i && wr_b_ok_c;
       assign s_bresp_o   = m_bresp_i;
 
+      // v5.6 External Write-DMA Snoop-Invalidate (valid/ready handshake)
+      logic [30:0]  snp_line_q;
+      wire          snp_cache_c     = is_l1d_pa_cacheable(snoop_inv_pa_i);
+      wire          snp_req_c       = snoop_inv_valid_i && snp_cache_c;
+      wire          snp_rd_match_c  = snoop_inv_valid_i && (snoop_inv_pa_i[35:5] == rd_addr_q[35:5]);
+      wire          snp_fill_haz_c  = snp_rd_match_c;
+      wire          snp_chk_match_c = snoop_inv_valid_i && (snoop_inv_pa_i[35:5] == snp_line_q);
+      wire [7:0]    snp_set_c       = snp_line_q[7:0];
+      wire [22:0]   snp_tag_c       = snp_line_q[30:8];
+
+      assign snoop_inv_ready_o = ((st_q == ST_SNP_CHK) && snp_chk_match_c) ||
+                                 (snoop_inv_valid_i && !snp_cache_c);
+
       wire        wr_in_flight_c  = wr_aw_seen_q || wr_b_wait_q || wr_aw_fire_c;
       wire [30:0] wr_live_line_c  = wr_aw_fire_c ? s_awaddr_i[35:5] : wr_addr_q[35:5];
       wire        ar_wr_haz_c     = wr_in_flight_c && (s_araddr_i[35:5] == wr_live_line_c);
@@ -244,6 +266,8 @@ module mcu_l1d_cache_16k #(
       wire        wu_hit_w1_c     = !flush_i && valid_w1_q[wu_set_c] && (tag_w1_c == wu_tag_c);
       wire        wu_hit_any_c    = wu_hit_w0_c || wu_hit_w1_c;
       wire        wu_hit_way_c    = wu_hit_w1_c ? 1'b1 : 1'b0;
+      wire        snp_hit_w0_c    = valid_w0_q[snp_set_c] && (tag_w0_c == snp_tag_c);
+      wire        snp_hit_w1_c    = valid_w1_q[snp_set_c] && (tag_w1_c == snp_tag_c);
 
       wire [255:0] sram_line256_c = {dat_q_w[3], dat_q_w[2], dat_q_w[1], dat_q_w[0]};
 
@@ -285,7 +309,10 @@ module mcu_l1d_cache_16k #(
         dat_wbit_c     = 64'd0;
 
         if (st_q == ST_IDLE) begin
-          if (wr_upd_pend_q && !flush_i) begin
+          if (snp_req_c) begin
+            tag_re_c   = 1'b1;
+            tag_addr_c = {1'b0, snoop_inv_pa_i[12:5]};
+          end else if (wr_upd_pend_q && !flush_i) begin
             tag_re_c   = 1'b1;
             tag_addr_c = {1'b0, wu_set_c};
           end else if (s_arvalid_i && !ar_wr_haz_c && ar_cache_go_c) begin
@@ -310,7 +337,7 @@ module mcu_l1d_cache_16k #(
             dat_addr_c = {rd_hit_way_c, rd_set_c};
           end
         end else if (st_q == ST_FILL_WR) begin
-          if (!flush_i && !rd_flushed_q && !miss_err_q && !fill_wr_haz_c) begin
+          if (!flush_i && !rd_flushed_q && !miss_err_q && !fill_wr_haz_c && !snp_fill_haz_c) begin
             tag_we_c       = 1'b1;
             tag_addr_c     = {1'b0, rd_set_c};
             tag_wdata_c    = {9'd0, rd_tag_c, 9'd0, rd_tag_c};
@@ -373,7 +400,7 @@ module mcu_l1d_cache_16k #(
       wire unused_tag_hi_w = &{1'b0, tag_q_w[63:55], tag_q_w[31:23]};
       /* verilator lint_on UNUSEDSIGNAL */
 
-      assign s_arready_o = (st_q == ST_IDLE) && !wr_upd_pend_q && !ar_wr_haz_c;
+      assign s_arready_o = (st_q == ST_IDLE) && !snp_req_c && !wr_upd_pend_q && !ar_wr_haz_c;
 
       assign m_arvalid_o = (st_q == ST_MISS_AR) || (st_q == ST_BYP_AR);
       assign m_araddr_o  = (st_q == ST_BYP_AR)  ? rd_addr_q
@@ -397,7 +424,7 @@ module mcu_l1d_cache_16k #(
               s_rdata_o         = sram_line256_c[{rd_off_c, 6'd0} +: 64];
               s_rresp_o         = 2'b00;
               s_rlast_o         = 1'b1;
-              s_fill256_valid_o = 1'b1;
+              s_fill256_valid_o = !snp_fill_haz_c;
               s_fill256_data_o  = sram_line256_c;
             end
           end
@@ -406,7 +433,7 @@ module mcu_l1d_cache_16k #(
             s_rdata_o         = sram_line256_c[{rd_off_c, 6'd0} +: 64];
             s_rresp_o         = 2'b00;
             s_rlast_o         = 1'b1;
-            s_fill256_valid_o = !flush_i && !rd_flushed_q;
+            s_fill256_valid_o = !flush_i && !rd_flushed_q && !snp_fill_haz_c;
             s_fill256_data_o  = sram_line256_c;
           end
           ST_HIT_HOLD: begin
@@ -414,7 +441,7 @@ module mcu_l1d_cache_16k #(
             s_rdata_o         = refill_buf_q[{rd_off_c, 6'd0} +: 64];
             s_rresp_o         = 2'b00;
             s_rlast_o         = 1'b1;
-            s_fill256_valid_o = !rd_flushed_q;
+            s_fill256_valid_o = !rd_flushed_q && !snp_fill_haz_c;
             s_fill256_data_o  = refill_buf_q;
           end
           ST_FILL_WR: begin
@@ -422,7 +449,7 @@ module mcu_l1d_cache_16k #(
             s_rdata_o         = refill_buf_q[{rd_off_c, 6'd0} +: 64];
             s_rresp_o         = 2'b00;
             s_rlast_o         = 1'b1;
-            s_fill256_valid_o = !flush_i && !rd_flushed_q && !miss_err_q && !fill_wr_haz_c;
+            s_fill256_valid_o = !flush_i && !rd_flushed_q && !miss_err_q && !fill_wr_haz_c && !snp_fill_haz_c;
             s_fill256_data_o  = refill_buf_q;
           end
           ST_MISS_ERR: begin
@@ -453,6 +480,7 @@ module mcu_l1d_cache_16k #(
           st_q            <= ST_IDLE;
           rd_addr_q       <= 64'd0;
           rd_flushed_q    <= 1'b0;
+          snp_line_q      <= 31'd0;
           rd_spec_way_q   <= 1'b0;
           rd_victim_way_q <= 1'b0;
           miss_burst4_q   <= 1'b0;
@@ -512,9 +540,19 @@ module mcu_l1d_cache_16k #(
             end
           end
 
+          if (snp_rd_match_c && (st_q != ST_IDLE) && (st_q != ST_SNP_CHK) && (st_q != ST_WR_UPD)) begin
+            rd_flushed_q <= 1'b1;
+          end
+          if (snoop_inv_valid_i && wr_upd_pend_q && (snoop_inv_pa_i[35:5] == wr_upd_addr_q[32:2])) begin
+            wr_upd_pend_q <= 1'b0;
+          end
+
           unique case (st_q)
             ST_IDLE: begin
-              if (wr_upd_pend_q) begin
+              if (snp_req_c) begin
+                snp_line_q <= snoop_inv_pa_i[35:5];
+                st_q       <= ST_SNP_CHK;
+              end else if (wr_upd_pend_q) begin
                 if (flush_i) begin
                   wr_upd_pend_q <= 1'b0;
                 end else begin
@@ -537,6 +575,14 @@ module mcu_l1d_cache_16k #(
 
             ST_WR_UPD: begin
               if (!wr_b_new_upd_c) wr_upd_pend_q <= 1'b0;
+              st_q <= ST_IDLE;
+            end
+
+            ST_SNP_CHK: begin
+              if (snp_chk_match_c) begin
+                if (snp_hit_w0_c) valid_w0_q[snp_set_c] <= 1'b0;
+                if (snp_hit_w1_c) valid_w1_q[snp_set_c] <= 1'b0;
+              end
               st_q <= ST_IDLE;
             end
 
@@ -633,7 +679,7 @@ module mcu_l1d_cache_16k #(
             end
 
             ST_FILL_WR: begin
-              if (!flush_i && !rd_flushed_q && !miss_err_q && !fill_wr_haz_c) begin
+              if (!flush_i && !rd_flushed_q && !miss_err_q && !fill_wr_haz_c && !snp_fill_haz_c) begin
                 if (rd_victim_way_q) valid_w1_q[rd_set_c] <= 1'b1;
                 else                 valid_w0_q[rd_set_c] <= 1'b1;
                 lru_q[rd_set_c] <= ~rd_victim_way_q;
