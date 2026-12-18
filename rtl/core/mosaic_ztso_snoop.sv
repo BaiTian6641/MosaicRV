@@ -29,8 +29,8 @@ module mosaic_ztso_snoop #(
     // (no generation bit), so `ROB_ENTRIES` MUST be a power of 2 equal to
     // `2**ROB_W` (e.g., 16/32/64; never a non-pow2 depth like 48).
     parameter int unsigned ROB_ENTRIES = (1 << ROB_W),
-    localparam int unsigned LQ_IDX_W   = (LQ_DEPTH <= 1) ? 1 : $clog2(LQ_DEPTH),
-    localparam int unsigned CL_TAG_W   = PA_W - CL_OFF_W
+    localparam int unsigned LQ_IDX_W      = (LQ_DEPTH <= 1) ? 1 : $clog2(LQ_DEPTH),
+    localparam int unsigned ZTSO_CL_TAG_W = PA_W - CL_OFF_W
 ) (
     input  logic                clk_i,
     input  logic                rst_i,
@@ -74,9 +74,9 @@ module mosaic_ztso_snoop #(
     // Observability & telemetry
     output logic [LQ_DEPTH-1:0] tracked_valid_o,
 `ifdef FORMAL
-    output logic [LQ_DEPTH*ROB_W-1:0]    f_rob_flat_o,
-    output logic [LQ_DEPTH*CL_TAG_W-1:0] f_tag_flat_o,
-    output logic                         f_replay_valid_q_o,
+    output logic [LQ_DEPTH*ROB_W-1:0]         f_rob_flat_o,
+    output logic [LQ_DEPTH*ZTSO_CL_TAG_W-1:0] f_tag_flat_o,
+    output logic                              f_replay_valid_q_o,
     output logic [ROB_W-1:0]             f_replay_rob_q_o,
     output logic [LQ_IDX_W-1:0]          f_replay_idx_q_o,
 `endif
@@ -100,16 +100,16 @@ module mosaic_ztso_snoop #(
 
   // Bulk payload arrays (clock-only unreset FFs, guarded by reset-clean valid_q
   // and replay_valid_q, write-gated by ztso_en_i for 0% RVWMO switching power)
-  logic [ROB_W-1:0]    rob_q    [0:LQ_DEPTH-1];
-  logic [CL_TAG_W-1:0] cl_tag_q [0:LQ_DEPTH-1];
-  logic [ROB_W-1:0]    replay_rob_q;
-  logic [LQ_IDX_W-1:0] replay_lq_idx_q;
+  logic [ROB_W-1:0]         rob_q    [0:LQ_DEPTH-1];
+  logic [ZTSO_CL_TAG_W-1:0] cl_tag_q [0:LQ_DEPTH-1];
+  logic [ROB_W-1:0]         replay_rob_q;
+  logic [LQ_IDX_W-1:0]      replay_lq_idx_q;
 
   // Precomputed tags and modular ROB age distances
-  logic [CL_TAG_W-1:0] exec_tag_c;
-  logic [CL_TAG_W-1:0] snoop_tag_c;
-  logic [ROB_W-1:0]    flush_dist_c;
-  logic [ROB_W-1:0]    exec_dist_c;
+  logic [ZTSO_CL_TAG_W-1:0] exec_tag_c;
+  logic [ZTSO_CL_TAG_W-1:0] snoop_tag_c;
+  logic [ROB_W-1:0]         flush_dist_c;
+  logic [ROB_W-1:0]         exec_dist_c;
 
   assign exec_tag_c   = ld_exec_pa_i[PA_W-1:CL_OFF_W];
   assign snoop_tag_c  = snoop_inv_pa_i[PA_W-1:CL_OFF_W];
@@ -118,10 +118,10 @@ module mosaic_ztso_snoop #(
 
   // Effective speculative load table for this cycle (incorporating same-cycle
   // flush, retire, and speculative load execute before snoop matching).
-  logic [LQ_DEPTH-1:0] eff_valid_c;
-  logic [ROB_W-1:0]    eff_rob_c    [0:LQ_DEPTH-1];
-  logic [ROB_W-1:0]    eff_age_c    [0:LQ_DEPTH-1];
-  logic [CL_TAG_W-1:0] eff_tag_c    [0:LQ_DEPTH-1];
+  logic [LQ_DEPTH-1:0]      eff_valid_c;
+  logic [ROB_W-1:0]         eff_rob_c    [0:LQ_DEPTH-1];
+  logic [ROB_W-1:0]         eff_age_c    [0:LQ_DEPTH-1];
+  logic [ZTSO_CL_TAG_W-1:0] eff_tag_c    [0:LQ_DEPTH-1];
   logic [LQ_DEPTH-1:0] snoop_hit_c;
 
   always_comb begin : comb_eff_and_snoop
@@ -284,8 +284,8 @@ module mosaic_ztso_snoop #(
   assign f_replay_idx_q_o     = replay_lq_idx_q;
   always_comb begin : comb_formal_obs
     for (int unsigned i = 0; i < LQ_DEPTH; i++) begin
-      f_rob_flat_o[i*ROB_W +: ROB_W]          = rob_q[i];
-      f_tag_flat_o[i*CL_TAG_W +: CL_TAG_W]    = cl_tag_q[i];
+      f_rob_flat_o[i*ROB_W +: ROB_W]               = rob_q[i];
+      f_tag_flat_o[i*ZTSO_CL_TAG_W +: ZTSO_CL_TAG_W] = cl_tag_q[i];
     end
   end
 `endif

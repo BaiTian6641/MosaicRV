@@ -51,6 +51,7 @@ module mosaic_chimera_uop_bridge #(
     input  logic                        trap_valid_i,
     input  logic                        oob_trap_i,
     input  logic [63:0]                 trap_pc_i,
+    input  logic                        virtual_trap_i       = 1'b0,
 
     // Wave 19B D3: Generic Virtualization Intercept, CFI Software-Check Bridge & Pointer-Tag Metadata
     // (all inputs safely defaulted to 0 -> 100% backwards compatible with existing callers!)
@@ -291,9 +292,10 @@ module mosaic_chimera_uop_bridge #(
                 ctl_v.illegal           = 1'b0;
                 ctl_v.is_system         = 1'b1;
                 ctl_v.is_fetch_fault    = 1'b1;
-                ctl_v.fetch_fault_cause = (trap_valid_i && oob_trap_i) ? CAUSE_LOAD_ACCESS
-                                        : (trap_valid_i                ? CAUSE_ILLEGAL_INSN
-                                                                       : CAUSE_SW_CHECK);
+                ctl_v.fetch_fault_cause = (trap_valid_i && oob_trap_i)     ? CAUSE_LOAD_ACCESS
+                                        : (trap_valid_i && virtual_trap_i) ? CAUSE_VIRTUAL_INSN
+                                        : (trap_valid_i                    ? CAUSE_ILLEGAL_INSN
+                                                                           : CAUSE_SW_CHECK);
                 comb_inj_valid_c           = 1'b1;
                 comb_inj_count_c           = CNT_W'(1);
                 comb_inj_pc_c[0 +: XLEN]   = trap_valid_i ? trap_pc_i[XLEN-1:0] : solo_cfi_pc_v[XLEN-1:0];

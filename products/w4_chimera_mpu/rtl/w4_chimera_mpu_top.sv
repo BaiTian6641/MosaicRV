@@ -914,7 +914,36 @@ module w4_chimera_mpu_top #(
       .o_coh_cmo_valid         (coh_cmo_valid_o),
       .o_coh_cmo_op            (coh_cmo_op_o),
       .o_coh_cmo_pa            (coh_cmo_pa_o),
-      .coh_cmo_ready_i         (coh_cmo_ready_i)
+      .coh_cmo_ready_i         (coh_cmo_ready_i),
+      // Explicit unconnected ties for unused Pod Donor Ring outputs (0 slang warnings)
+      .pod_donor_worker_busy_o     (),
+      .pod_donor_m_ins0_valid_o    (),
+      .pod_donor_m_ins0_pay_o      (),
+      .pod_donor_m_ins1_valid_o    (),
+      .pod_donor_m_ins1_pay_o      (),
+      .pod_donor_m_md_valid_o      (),
+      .pod_donor_m_md_pay_o        (),
+      .pod_donor_m_wu_valid_o      (),
+      .pod_donor_m_wu_pay_o        (),
+      .pod_donor_m_flush_o         (),
+      .pod_donor_m_pflush_v_o      (),
+      .pod_donor_m_pflush_head_o   (),
+      .pod_donor_m_pflush_keep_o   (),
+      .pod_donor_m_wb_ready_o      (),
+      .pod_donor_m_redir_ack_o     (),
+      .pod_donor_w_iq_cnt_o        (),
+      .pod_donor_w_flush_busy_o    (),
+      .pod_donor_w_md_ready_o      (),
+      .pod_donor_w_wb_valid_o      (),
+      .pod_donor_w_wb_ev_o         (),
+      .pod_donor_w_redir_valid_o   (),
+      .pod_donor_w_redir_pay_o     (),
+      .pod_donor_w_md_wb_valid_o   (),
+      .pod_donor_w_md_wb_ev_o      (),
+      .pod_donor_local_issue_inc_o (),
+      .pod_donor_local_exec_inc_o  (),
+      .pod_donor_local_wb_inc_o    (),
+      .pod_donor_worker_exec_inc_o ()
   );
   /* verilator lint_on PINCONNECTEMPTY */
 

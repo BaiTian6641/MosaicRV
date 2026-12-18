@@ -509,7 +509,7 @@ module mosaic_chimera_v2_fe #(
 
     assign ext_cfg_is_lut_c   = (cfg_op_i == CFG_LUT_ENTRY) || (cfg_op_i == CFG_LUT_CTRL) ||
                                 (cfg_op_i == CFG_OMNI_CTRL) ||
-                                (!USE_ICS55_HARD_SRAM && (cfg_op_i == CFG_CF_DESC));
+                                (OMNI_EN && (cfg_op_i == CFG_CF_DESC));
     // R16: shadow-bank SRAM writes (`COLD_SHADOW_BANK_EN == 1`) proceed concurrently with active
     // Bank A decode (`!fe_macro_inflight_c` required only for Nano single-bank mode!).
     assign ext_cfg_sram_ok_c  = cfg_valid_i && (cfg_lock_i == 2'b00) &&
@@ -525,7 +525,7 @@ module mosaic_chimera_v2_fe #(
                                 (cfg_subword_i <= 3'd2);
     assign omni_cfg_we_c      = ext_cfg_mani_ok_c &&
                                 (cfg_op_i == CFG_OMNI_CTRL) && (cfg_subword_i == 3'd0);
-    assign cf_desc_we_c       = !USE_ICS55_HARD_SRAM && ext_cfg_sram_ok_c && (cfg_op_i == CFG_CF_DESC);
+    assign cf_desc_we_c       = OMNI_EN && ext_cfg_sram_ok_c && (cfg_op_i == CFG_CF_DESC);
     assign eff_omni_cfg_c     = OMNI_EN ? (omni_cfg_i | active_omni_cfg_c) : 32'd0;
     assign eff_omni_tpl_en_c  = OMNI_EN && !omni_cf_table_c && !omni_cstack_auto_c &&
                                 (active_omni_valid_c || (omni_cfg_i != 32'd0) || !ctrl_stack_rat_en_w);
@@ -1478,53 +1478,268 @@ module mosaic_chimera_v2_fe #(
     logic                        fe_emit_can_accept_c;
     logic                        fe_emit_flush_c;
 
-    // v2.6 Software-Loaded Control-Flow Descriptor Table (`CFG_CF_DESC`, 32K x 64b)
+    // v2.7 Synthesizable 1RW 2-Way 1024x64 (8 KiB) Bounded Linear-Probing CF-Cache (`CFG_CF_DESC`)
+    // Identical cycle-for-cycle behavior in Sim (`USE_ICS55_HARD_SRAM=0`) and ASIC (`USE_ICS55_HARD_SRAM=1`).
     logic [EMIT_W*64-1:0]        fe_emit_cf_desc_c;
     logic                        fe_emit_has_wcf_seq_c;
+    logic                        cf_probe_stall_c;
     logic [2:0]                  s1_cf_kind0_q;
-    if (!USE_ICS55_HARD_SRAM) begin : g_cf_desc_sram
-        (* ram_style = "block" *) logic [63:0] cf_mem_q [0:32767];
-        logic [7:0]                            cf_tag_q [0:32767];
-        logic [7:0]                            cf_gen_q;
-        logic [14:0]                           cf_widx_c;
-        logic [EMIT_W-1:0][63:0]               cf_lane_rdata_q;
-        logic [EMIT_W-1:0][7:0]                cf_lane_rtag_q;
 
-        assign cf_widx_c = {cfg_subword_i[1:0], cfg_data_i[62:60], cfg_idx_i};
+    if (OMNI_EN) begin : g_cf_desc_cache
+        function automatic logic [63:0] unpack_cf_desc(input logic [34:0] pw);
+            logic       is_tbl_v;
+            logic [2:0] k_v;
+            k_v      = pw[2:0];
+            is_tbl_v = (k_v == 3'd4) || (k_v == 3'd7);
+            unpack_cf_desc = {
+                14'd0,
+                is_tbl_v ? {pw[34:30], pw[29:15]} : 20'd0,
+                pw[14:3],
+                is_tbl_v ? 15'd0 : pw[29:15],
+                k_v
+            };
+        endfunction
 
-        always_ff @(posedge clk_i) begin : ff_cf_gen
-            if (!rst_n_i) begin
-                cf_gen_q <= 8'd1;
-            end else if (cold_en_i && (ctrl_cfg_clear_all_w ||
-                         (ext_cfg_mani_ok_c && (cfg_op_i == CFG_OMNI_CTRL) && (cfg_subword_i == 3'd2)))) begin
-                cf_gen_q <= (cf_gen_q == 8'hFF) ? 8'd1 : (cf_gen_q + 8'd1);
-            end
-        end
+        logic [1:0][511:0] cf_valid_q;
+        logic [511:0]      cf_probe_more_q;
+        logic              cf_clear_c;
+        logic [14:0]       cf_widx_c;
+        logic              cf_w_is_tbl_c;
+        logic [63:0]       cf_wdata_c;
+        logic              cf_wfound_c;
+        logic [8:0]        cf_wb_sel_c;
+        logic              cf_wway_sel_c;
+        logic [3:0]        cf_wdist_c;
+        logic              cf_we0_c;
+        logic              cf_we1_c;
 
-        always_ff @(posedge clk_i) begin : ff_cf_mem_wr
-            if (cold_en_i && cf_desc_we_c) begin
-                cf_mem_q[cf_widx_c] <= {4'd0, cfg_data_i[59:0]};
-                cf_tag_q[cf_widx_c] <= cf_gen_q;
-            end
-        end
+        logic [63:0]       cf_init_off64_c;
+        logic              cf_init_in_rng_c;
+        logic [14:0]       cf_init_key_c;
+        logic [8:0]        cf_init_b0_c;
+        logic              cf_start_new_c;
+        logic              cf_need_more_step_c;
+        logic              cf_re_c;
+        logic [8:0]        cf_raddr_c;
+        logic [8:0]        cf_next_b_c;
+        logic [3:0]        cf_next_step_c;
 
-        for (genvar ck = 0; ck < EMIT_W; ck++) begin : g_cf_rd_lane
-            logic [14:0] cf_ridx_c;
-            assign cf_ridx_c = emit_in_pc_c[ck*64 +: 15] - cf_code_base_q[14:0];
-            always_ff @(posedge clk_i) begin : ff_cf_mem_rd
-                if (cold_en_i && (!fe_emit_valid_q[ck] || fe_emit_pop_ready_c)) begin
-                    cf_lane_rdata_q[ck] <= cf_mem_q[cf_ridx_c];
-                    cf_lane_rtag_q[ck]  <= cf_tag_q[cf_ridx_c];
+        /* verilator lint_off UNUSEDSIGNAL */
+        logic [63:0]       cf_rdata0_w;
+        logic [63:0]       cf_rdata1_w;
+        /* verilator lint_on UNUSEDSIGNAL */
+
+        logic [14:0]       cf_probe_key_q;
+        logic              cf_probe_in_rng_q;
+        logic [8:0]        cf_probe_b_q;
+        logic [3:0]        cf_probe_step_q;
+        logic              cf_probe_v0_q;
+        logic              cf_probe_v1_q;
+        logic              cf_probe_more_d1_q;
+        logic              cf_probe_fresh_q;
+        logic              cf_probe_retry_q;
+        logic              cf_probe_done_q;
+        logic [63:0]       cf_probe_res_q;
+
+        logic              cf_hit0_c;
+        logic              cf_hit1_c;
+        logic              cf_hit_any_c;
+        logic [63:0]       cf_live_desc_c;
+
+        assign cf_clear_c    = ctrl_cfg_clear_all_w ||
+                               (ext_cfg_mani_ok_c && (cfg_op_i == CFG_OMNI_CTRL) && (cfg_subword_i == 3'd2));
+        assign cf_widx_c     = {cfg_subword_i[1:0], cfg_data_i[62:60], cfg_idx_i};
+        assign cf_w_is_tbl_c = (cfg_data_i[2:0] == 3'd4) || (cfg_data_i[2:0] == 3'd7);
+        assign cf_wdata_c    = {
+            14'd0,
+            cf_widx_c,
+            cf_w_is_tbl_c ? cfg_data_i[49:45] : 5'd0,
+            cf_w_is_tbl_c ? cfg_data_i[44:30] : cfg_data_i[17:3],
+            cfg_data_i[29:18],
+            cfg_data_i[2:0]
+        };
+
+        always_comb begin : comb_cf_write_alloc
+            logic [8:0] b_v;
+            cf_wfound_c   = 1'b0;
+            cf_wb_sel_c   = cf_widx_c[8:0];
+            cf_wway_sel_c = 1'b0;
+            cf_wdist_c    = 4'd0;
+            b_v           = 9'd0;
+            for (int unsigned d = 0; d < 16; d = d + 1) begin
+                b_v = cf_widx_c[8:0] + 9'(d);
+                if (!cf_wfound_c) begin
+                    if (!cf_valid_q[0][b_v]) begin
+                        cf_wfound_c   = 1'b1;
+                        cf_wb_sel_c   = b_v;
+                        cf_wway_sel_c = 1'b0;
+                        cf_wdist_c    = 4'(d);
+                    end else if (!cf_valid_q[1][b_v]) begin
+                        cf_wfound_c   = 1'b1;
+                        cf_wb_sel_c   = b_v;
+                        cf_wway_sel_c = 1'b1;
+                        cf_wdist_c    = 4'(d);
+                    end
                 end
             end
-            assign fe_emit_cf_desc_c[ck*64 +: 64] = (omni_cf_table_c && (cf_lane_rtag_q[ck] == cf_gen_q))
-                                                    ? cf_lane_rdata_q[ck] : 64'd0;
         end
-    end else begin : g_no_cf_desc_sram
+
+        assign cf_we0_c = cold_en_i && cf_desc_we_c && cf_wfound_c && !cf_wway_sel_c;
+        assign cf_we1_c = cold_en_i && cf_desc_we_c && cf_wfound_c &&  cf_wway_sel_c;
+
+        assign cf_init_off64_c  = emit_in_pc_c[0 +: 64] - cf_code_base_q;
+        assign cf_init_in_rng_c = (cf_init_off64_c[63:15] == 49'd0);
+        assign cf_init_key_c    = cf_init_off64_c[14:0];
+        assign cf_init_b0_c     = cf_init_key_c[8:0];
+
+        assign cf_hit0_c        = cf_probe_fresh_q && cf_probe_in_rng_q && cf_probe_v0_q &&
+                                  (cf_rdata0_w[49:35] == cf_probe_key_q);
+        assign cf_hit1_c        = cf_probe_fresh_q && cf_probe_in_rng_q && cf_probe_v1_q &&
+                                  (cf_rdata1_w[49:35] == cf_probe_key_q);
+        assign cf_hit_any_c     = cf_hit0_c || cf_hit1_c;
+        assign cf_live_desc_c   = cf_hit0_c ? unpack_cf_desc(cf_rdata0_w[34:0]) :
+                                  (cf_hit1_c ? unpack_cf_desc(cf_rdata1_w[34:0]) : 64'd0);
+
+        assign cf_need_more_step_c = omni_cf_table_c && fe_emit_valid_q[0] &&
+                                     !cf_probe_done_q && cf_probe_in_rng_q &&
+                                     (cf_probe_retry_q ||
+                                      (cf_probe_fresh_q && !cf_hit_any_c &&
+                                       cf_probe_more_d1_q && (cf_probe_step_q < 4'd15)));
+        assign cf_probe_stall_c    = cf_need_more_step_c;
+
+        assign cf_next_b_c         = cf_probe_retry_q ? cf_probe_b_q    : (cf_probe_b_q + 9'd1);
+        assign cf_next_step_c      = cf_probe_retry_q ? cf_probe_step_q : (cf_probe_step_q + 4'd1);
+
+        assign cf_start_new_c      = omni_cf_table_c && emit_in_valid_c[0] && fe_emit_can_accept_c &&
+                                     !fe_emit_flush_c && !(omni_cstack_auto_c && emit_trap_valid_w);
+        assign cf_re_c             = cold_en_i && !cf_desc_we_c &&
+                                     ((cf_start_new_c && cf_init_in_rng_c) || cf_need_more_step_c);
+        assign cf_raddr_c          = cf_need_more_step_c ? cf_next_b_c : cf_init_b0_c;
+
+        if (USE_ICS55_HARD_SRAM) begin : g_cf_sram_hard
+            w4_chimera_cf_sram_ics55 u_cf_sram (
+                .clk_i    (clk_i),
+                .rst_ni   (rst_n_i),
+                .re_i     (cf_re_c),
+                .raddr_i  (cf_raddr_c),
+                .rdata0_o (cf_rdata0_w),
+                .rdata1_o (cf_rdata1_w),
+                .we0_i    (cf_we0_c),
+                .we1_i    (cf_we1_c),
+                .waddr_i  (cf_wb_sel_c),
+                .wdata_i  (cf_wdata_c)
+            );
+        end else begin : g_cf_sram_behav
+            (* ram_style = "block" *) logic [63:0] cf_way0_mem_q [0:511];
+            (* ram_style = "block" *) logic [63:0] cf_way1_mem_q [0:511];
+            logic [63:0] cf_way0_q;
+            logic [63:0] cf_way1_q;
+
+            always_ff @(posedge clk_i) begin : ff_cf_sram_behav
+                if (cf_we0_c) begin
+                    cf_way0_mem_q[cf_wb_sel_c] <= cf_wdata_c;
+                end else if (cf_re_c) begin
+                    cf_way0_q <= cf_way0_mem_q[cf_raddr_c];
+                end
+                if (cf_we1_c) begin
+                    cf_way1_mem_q[cf_wb_sel_c] <= cf_wdata_c;
+                end else if (cf_re_c) begin
+                    cf_way1_q <= cf_way1_mem_q[cf_raddr_c];
+                end
+            end
+
+            assign cf_rdata0_w = cf_way0_q;
+            assign cf_rdata1_w = cf_way1_q;
+        end
+
+        always_ff @(posedge clk_i) begin : ff_cf_cache_ctrl
+            if (!rst_n_i) begin
+                cf_valid_q[0]      <= 512'd0;
+                cf_valid_q[1]      <= 512'd0;
+                cf_probe_more_q    <= 512'd0;
+                cf_probe_key_q     <= 15'd0;
+                cf_probe_in_rng_q  <= 1'b0;
+                cf_probe_b_q       <= 9'd0;
+                cf_probe_step_q    <= 4'd0;
+                cf_probe_v0_q      <= 1'b0;
+                cf_probe_v1_q      <= 1'b0;
+                cf_probe_more_d1_q <= 1'b0;
+                cf_probe_fresh_q   <= 1'b0;
+                cf_probe_retry_q   <= 1'b0;
+                cf_probe_done_q    <= 1'b0;
+                cf_probe_res_q     <= 64'd0;
+            end else if (cold_en_i) begin
+                if (cf_clear_c) begin
+                    cf_valid_q[0]   <= 512'd0;
+                    cf_valid_q[1]   <= 512'd0;
+                    cf_probe_more_q <= 512'd0;
+                end else if (cf_desc_we_c && cf_wfound_c) begin
+                    cf_valid_q[cf_wway_sel_c][cf_wb_sel_c] <= 1'b1;
+                    for (int unsigned d = 0; d < 15; d = d + 1) begin
+                        if (4'(d) < cf_wdist_c) begin
+                            cf_probe_more_q[cf_widx_c[8:0] + 9'(d)] <= 1'b1;
+                        end
+                    end
+                end
+
+                if (cf_clear_c || fe_emit_flush_c || (omni_cstack_auto_c && emit_trap_valid_w)) begin
+                    cf_probe_in_rng_q  <= 1'b0;
+                    cf_probe_step_q    <= 4'd0;
+                    cf_probe_v0_q      <= 1'b0;
+                    cf_probe_v1_q      <= 1'b0;
+                    cf_probe_more_d1_q <= 1'b0;
+                    cf_probe_fresh_q   <= 1'b0;
+                    cf_probe_retry_q   <= 1'b0;
+                    cf_probe_done_q    <= 1'b0;
+                    cf_probe_res_q     <= 64'd0;
+                end else if (cf_need_more_step_c) begin
+                    cf_probe_b_q       <= cf_next_b_c;
+                    cf_probe_step_q    <= cf_next_step_c;
+                    cf_probe_v0_q      <= cf_valid_q[0][cf_next_b_c];
+                    cf_probe_v1_q      <= cf_valid_q[1][cf_next_b_c];
+                    cf_probe_more_d1_q <= cf_probe_more_q[cf_next_b_c];
+                    cf_probe_fresh_q   <= !cf_desc_we_c;
+                    cf_probe_retry_q   <= cf_desc_we_c;
+                    cf_probe_done_q    <= 1'b0;
+                end else if (fe_emit_can_accept_c) begin
+                    if (cf_start_new_c && cf_init_in_rng_c) begin
+                        cf_probe_key_q     <= cf_init_key_c;
+                        cf_probe_in_rng_q  <= 1'b1;
+                        cf_probe_b_q       <= cf_init_b0_c;
+                        cf_probe_step_q    <= 4'd0;
+                        cf_probe_v0_q      <= cf_valid_q[0][cf_init_b0_c];
+                        cf_probe_v1_q      <= cf_valid_q[1][cf_init_b0_c];
+                        cf_probe_more_d1_q <= cf_probe_more_q[cf_init_b0_c];
+                        cf_probe_fresh_q   <= !cf_desc_we_c;
+                        cf_probe_retry_q   <= cf_desc_we_c;
+                        cf_probe_done_q    <= 1'b0;
+                    end else begin
+                        cf_probe_in_rng_q  <= 1'b0;
+                        cf_probe_step_q    <= 4'd0;
+                        cf_probe_fresh_q   <= 1'b0;
+                        cf_probe_retry_q   <= 1'b0;
+                        cf_probe_done_q    <= 1'b0;
+                    end
+                end else if (fe_emit_valid_q[0] && !cf_probe_done_q) begin
+                    cf_probe_done_q  <= 1'b1;
+                    cf_probe_res_q   <= cf_live_desc_c;
+                    cf_probe_fresh_q <= 1'b0;
+                    cf_probe_retry_q <= 1'b0;
+                end
+            end
+        end
+
+        always_comb begin : comb_fe_emit_cf_desc
+            fe_emit_cf_desc_c = '0;
+            if (omni_cf_table_c && fe_emit_valid_q[0] && !cf_probe_stall_c) begin
+                fe_emit_cf_desc_c[0 +: 64] = cf_probe_done_q ? cf_probe_res_q : cf_live_desc_c;
+            end
+        end
+    end else begin : g_no_cf_desc_cache
+        assign cf_probe_stall_c  = 1'b0;
         assign fe_emit_cf_desc_c = '0;
     end
-    assign fe_emit_has_wcf_seq_c = omni_cf_table_c && fe_emit_valid_q[0] && (fe_emit_cf_desc_c[2:0] >= 3'd4);
-    assign wcf_s1_hold_c         = omni_cf_table_c && wcf_br_pend_i && ei_f_s1_valid_w[0] && (s1_cf_kind0_q >= 3'd5);
+    assign fe_emit_has_wcf_seq_c = omni_cf_table_c && fe_emit_valid_q[0] && (fe_emit_cf_desc_c[2:0] >= 3'd5);
 
     // Combinational decode & superblock packing helpers
     logic                   duc_len_ready_c;
@@ -1564,13 +1779,14 @@ module mosaic_chimera_v2_fe #(
     assign fe_emit_flush_c      = native_bypass_c || flush_i || rollback_valid_i ||
                                   ctrl_cfg_clear_all_w || cstack_trap_c ||
                                   eff_pod_quiesce_c;
-    assign fe_emit_pop_ready_c  = !POD_HOOKS_EN
-                                  ? emit_in_ready_w
-                                  : (eff_pod_fused_peer_c
-                                     ? pod_peer_pop_ready_i
-                                     : (eff_pod_fused_host_c
-                                        ? pod_host_fire_s0_i
-                                        : (emit_in_ready_w && !emit_spill_busy_w)));
+    assign fe_emit_pop_ready_c  = !cf_probe_stall_c &&
+                                  (!POD_HOOKS_EN
+                                   ? emit_in_ready_w
+                                   : (eff_pod_fused_peer_c
+                                      ? pod_peer_pop_ready_i
+                                      : (eff_pod_fused_host_c
+                                         ? pod_host_fire_s0_i
+                                         : (emit_in_ready_w && !emit_spill_busy_w))));
     assign fe_emit_can_accept_c = (!(|fe_emit_valid_q)) || fe_emit_pop_ready_c;
     assign bbuf_end_pc_c        = bbuf_base_pc_q + {59'd0, bbuf_total_len_q};
 
@@ -2017,7 +2233,9 @@ module mosaic_chimera_v2_fe #(
                 s1_cf_kind0_q        <= 3'd0;
             end else begin
                 if ((|fe_emit_valid_q) && fe_emit_pop_ready_c) begin
-                    s1_no_cache_q   <= fe_emit_no_cache_q || fe_emit_has_wcf_seq_c;
+                    // Note: Wasm `kind>=5` non-cache gating is driven dynamically by `ei_loop_busy_unused_w`
+                    // so pre-call `canon_flush_req_c` argument materialization remains UOC-cacheable!
+                    s1_no_cache_q   <= fe_emit_no_cache_q;
                     s1_chain_cont_q <= fe_emit_chain_cont_q;
                     s1_chain_more_q <= fe_emit_chain_more_q;
                     s1_ustate_ent_q <= fe_emit_ustate_q[7:0];
@@ -2352,8 +2570,10 @@ module mosaic_chimera_v2_fe #(
     logic [63:0]                     ei_emit_end_pc_w;
     /* verilator lint_on UNUSEDSIGNAL */
 
+    assign wcf_s1_hold_c = omni_cf_table_c && wcf_br_pend_i && ei_f_s1_valid_w[0] && (s1_cf_kind0_q >= 3'd5);
+
     if (!POD_HOOKS_EN) begin : g_ei_in_standalone
-            assign ei_in_valid_c  = fe_emit_valid_q;
+            assign ei_in_valid_c  = cf_probe_stall_c ? {EMIT_W{1'b0}} : fe_emit_valid_q;
             assign ei_in_tpl_id_c = fe_emit_tpl_q;
             assign ei_in_pc_c     = fe_emit_pc_q;
             assign ei_in_len_c    = fe_emit_len_q;
@@ -2369,9 +2589,11 @@ module mosaic_chimera_v2_fe #(
                 ei_in_f1_c     = {(EMIT_INT_W*64){1'b0}};
                 if (!eff_pod_quiesce_c) begin
                     if (!eff_pod_fused_peer_c) begin
-                        ei_in_valid_c[0 +: EMIT_W]            = eff_pod_fused_host_c
-                                                                ? (pod_host_fire_s0_i ? fe_emit_valid_q : {EMIT_W{1'b0}})
-                                                                : (emit_spill_busy_w  ? {EMIT_W{1'b0}}  : fe_emit_valid_q);
+                        ei_in_valid_c[0 +: EMIT_W]            = cf_probe_stall_c
+                                                                ? {EMIT_W{1'b0}}
+                                                                : (eff_pod_fused_host_c
+                                                                   ? (pod_host_fire_s0_i ? fe_emit_valid_q : {EMIT_W{1'b0}})
+                                                                   : (emit_spill_busy_w  ? {EMIT_W{1'b0}}  : fe_emit_valid_q));
                         ei_in_tpl_id_c[0 +: EMIT_W*TPL_IDX_W] = fe_emit_tpl_q;
                         ei_in_pc_c[0 +: EMIT_W*64]            = fe_emit_pc_q;
                         ei_in_len_c[0 +: EMIT_W*5]            = fe_emit_len_q;
@@ -2398,7 +2620,7 @@ module mosaic_chimera_v2_fe #(
                 ei_in_f0_c     = {(EMIT_INT_W*64){1'b0}};
                 ei_in_f1_c     = {(EMIT_INT_W*64){1'b0}};
                 if (!eff_pod_quiesce_c && !eff_pod_fused_peer_c) begin
-                    ei_in_valid_c[0 +: EMIT_W]            = emit_spill_busy_w ? {EMIT_W{1'b0}} : fe_emit_valid_q;
+                    ei_in_valid_c[0 +: EMIT_W]            = (emit_spill_busy_w || cf_probe_stall_c) ? {EMIT_W{1'b0}} : fe_emit_valid_q;
                     ei_in_tpl_id_c[0 +: EMIT_W*TPL_IDX_W] = fe_emit_tpl_q;
                     ei_in_pc_c[0 +: EMIT_W*64]            = fe_emit_pc_q;
                     ei_in_len_c[0 +: EMIT_W*5]            = fe_emit_len_q;
@@ -3079,7 +3301,7 @@ module mosaic_chimera_v2_fe #(
         end
     end
 
-    assign pod_dec_valid_o          = fe_emit_valid_q;
+    assign pod_dec_valid_o          = cf_probe_stall_c ? {EMIT_W{1'b0}} : fe_emit_valid_q;
     assign pod_dec_tpl_id_o         = fe_emit_tpl_q;
     assign pod_dec_pc_o             = fe_emit_pc_q;
     assign pod_dec_len_o            = fe_emit_len_q;
@@ -3094,7 +3316,8 @@ module mosaic_chimera_v2_fe #(
     end
     assign pod_pre_emit_busy_o      = (fe_state_q != FE_IDLE) || (bbuf_cnt_q != 3'd0) ||
                                       (bbuf_chain_rem_q != 2'd0) || spill_valid_q || parse_vm_run_unused_w ||
-                                      parse_chunk_active_w || fe_fault_valid_q || cstack_br_hold_q;
+                                      parse_chunk_active_w || fe_fault_valid_q || cstack_br_hold_q ||
+                                      cf_probe_stall_c;
     assign pod_emit_in_ready_o      = emit_in_ready_w && !emit_spill_busy_w && !eff_pod_quiesce_c;
 
     assign o_cstack_push_ctr_o      = cstack_push_ctr_q;

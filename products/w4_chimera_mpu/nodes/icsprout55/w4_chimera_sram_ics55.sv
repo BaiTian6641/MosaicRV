@@ -1,23 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 // ============================================================================
-// w4_chimera_sram_ics55.sv -- Official 20-Macro ICsprout55 55nm Hard-SRAM
-// Wrapper Suite for Chimera-Omni R16 Dual-Bank Frontend (`56.0 KiB` Raw)
+// w4_chimera_sram_ics55.sv -- Official 24-Macro ICsprout55 55nm Hard-SRAM
+// Wrapper Suite for Chimera-Omni R16 Dual-Bank Frontend (`84.0 KiB` Raw)
 //
-// Macro inventory (`USE_ICS55_HARD_SRAM = 1'b1`, `COLD_SHADOW_BANK_EN = 1'b1`):
+// Macro inventory (`USE_ICS55_HARD_SRAM = 1'b1`, `COLD_SHADOW_BANK_EN = 1'b1`,
+// unified `PROG_ENTRIES = 1024`, `TPL_DEPTH = 512`, `CF-Cache = 1024x64`):
 //   1. `w4_chimera_uoc_sram_ics55`  : 8x `ics55_ecos_sram_256x128_m4`     (32.0 KiB)
 //      - 512-entry x up to 512b synchronous 1RW superblock cache data array
 //        organized as 2 banks (`addr[8]`) x 4 bit-write 128b slices (shared A/B).
-//   2. `w4_chimera_pvm_sram_ics55`  : 3x `ics55_ecos_sram_256x64_m4_ww`/b (12.0 KiB, A+B=6)
-//      - Macro 0: 256x64b ParseVM microprogram store (`prog_mem`)
+//   2. `w4_chimera_pvm_sram_ics55`  : 2x `ics55_ecos_sram_512x64_m4` +
+//                                     2x `ics55_ecos_sram_256x64_m4_ww`/b (24.0 KiB, A+B=8)
+//      - Macro 0: 1024x64b ParseVM microprogram store (`2x 512x64_m4` / `1x 256x64` @ 256)
 //      - Macro 1: 256x64b Tier-1 primary-opcode descriptor store (`lut_desc`)
-//      - Macro 2: 256x64b packed `{5'd0, lut_meta[22:0], lut_imm[35:0]}` with
-//        init-bitmap fast-write + 1-cycle pre-read RMW + writeback queue +
+//      - Macro 2: 256x64b packed `{1'b0, lut_meta_ext[3:0], lut_meta[22:0], lut_imm[35:0]}`
+//        with init-bitmap fast-write + 1-cycle pre-read RMW + writeback queue +
 //        `m2_wbq_busy_o` drain-before-flip guard + combinational read-bypass.
 //   3. `w4_chimera_cam_sram_ics55`  : 1x `ics55_ecos_sram_256x64_m4_ww`/b ( 4.0 KiB, A+B=2)
 //      - 32-entry x 5-subword (`160 <= 256` rows, `{subword[2:0], idx[4:0]}`)
 //        Tier-2 sequential 1RW CAM rule store (0 CAM key FFs, full 32 rules!).
-//   4. `w4_chimera_emit_sram_ics55` : 2x `ics55_ecos_sram_256x64_m4_ww`/b ( 8.0 KiB, A+B=4)
-//      - Total: 8x(4 KiB) + (6+2+4)x(2 KiB) = 20 macros (56.0 KiB raw).
+//   4. `w4_chimera_emit_sram_ics55` : 2x `ics55_ecos_sram_512x64_m4`/b    (16.0 KiB, A+B=4)
+//      - 512x64b per cold emit lane (`2x 512x64_m4` / `2x 256x64` @ 256).
+//   5. `w4_chimera_cf_sram_ics55`   : 2x `ics55_ecos_sram_512x64_m4`      ( 8.0 KiB, shared)
+//      - 1RW 2-way 1024x64b hash-tagged control-flow descriptor cache (cold-only).
+//      - Total: 8x(4 KiB) + 10x(4 KiB) + 6x(2 KiB) = 24 macros (84.0 KiB raw).
 //
 // Strictly R01-clean (zero external ISA identifiers) and zero `$dlatch/$div/$mod`.
 // Negative-control compile-time mutants (NEVER defined in shipping builds):
@@ -30,6 +35,8 @@
 `define W4_CHIMERA_SRAM_ICS55_SV_
 
 `default_nettype none
+
+/* verilator lint_off DECLFILENAME */
 
 // ----------------------------------------------------------------------------
 // 1. Chimera-DuC-512 Data Array: 8x `ics55_ecos_sram_256x128_m4` (2 banks x 4)
@@ -160,81 +167,144 @@ module w4_chimera_uoc_sram_ics55 #(
 endmodule
 
 // ----------------------------------------------------------------------------
-// 2. ParseVM LUT + Program Store: 3x `ics55_ecos_sram_256x64_m4_ww`
-//    - Macro 0: `prog` (256x64b)
-//    - Macro 1: `lut_desc` (256x64b)
-//    - Macro 2: `{5'd0, lut_meta[22:0], lut_imm[35:0]}` (256x64b)
+// 2. ParseVM LUT + Program Store:
+//    - Macro 0: `prog` (1024x64b via 2x `512x64_m4`, or 256x64b via `256x64_m4_ww`)
+//    - Macro 1: `lut_desc` (256x64b via `256x64_m4_ww`)
+//    - Macro 2: `{1'b0, lut_meta_ext[3:0], lut_meta[22:0], lut_imm[35:0]}` (256x64b)
 // ----------------------------------------------------------------------------
 module w4_chimera_pvm_sram_ics55 #(
-    parameter int unsigned WBQ_DEPTH = 32
+    parameter int unsigned PROG_ENTRIES = 256,
+    parameter int unsigned WBQ_DEPTH    = 32,
+    localparam int unsigned PROG_ADDR_W = (PROG_ENTRIES <= 1) ? 1 : $clog2(PROG_ENTRIES)
 ) (
-    input  logic        clk_i,
-    input  logic        rst_ni,
-    input  logic        clear_all_i,
+    input  logic                   clk_i,
+    input  logic                   rst_ni,
+    input  logic                   clear_all_i,
 
     // Macro 0: ParseVM Program 1RW port
-    input  logic        prog_re_i,
-    input  logic        prog_we_i,
-    input  logic [7:0]  prog_addr_i,
-    input  logic [63:0] prog_wdata_i,
-    output logic [63:0] prog_rdata_o,
+    input  logic                   prog_re_i,
+    input  logic                   prog_we_i,
+    input  logic [PROG_ADDR_W-1:0] prog_addr_i,
+    input  logic [63:0]            prog_wdata_i,
+    output logic [63:0]            prog_rdata_o,
 
     // Macro 1 + Macro 2: Tier-1 LUT 1RW ports
-    input  logic        lut_re_i,
-    input  logic [7:0]  lut_addr_i,
-    input  logic        lut_meta_we_i,
-    input  logic [22:0] lut_meta_wdata_i,
-    output logic [22:0] lut_meta_rdata_o,
-    input  logic        lut_desc_we_i,
-    input  logic [63:0] lut_desc_wdata_i,
-    output logic [63:0] lut_desc_rdata_o,
-    input  logic        lut_imm_we_i,
-    input  logic [35:0] lut_imm_wdata_i,
-    output logic [35:0] lut_imm_rdata_o,
-    output logic        m2_wbq_busy_o
+    input  logic                   lut_re_i,
+    input  logic [7:0]             lut_addr_i,
+    input  logic                   lut_meta_we_i,
+    input  logic [22:0]            lut_meta_wdata_i,
+    output logic [22:0]            lut_meta_rdata_o,
+    input  logic [3:0]             lut_meta_ext_wdata_i = 4'd0,
+    output logic [3:0]             lut_meta_ext_rdata_o,
+    input  logic                   lut_desc_we_i,
+    input  logic [63:0]            lut_desc_wdata_i,
+    output logic [63:0]            lut_desc_rdata_o,
+    input  logic                   lut_imm_we_i,
+    input  logic [35:0]            lut_imm_wdata_i,
+    output logic [35:0]            lut_imm_rdata_o,
+    output logic                   m2_wbq_busy_o
 );
-    // ---- Macro 0: ParseVM Program (256x64b) ----
-    logic        m0_ce_c, m0_we_c, m0_ceb_c, m0_gweb_c;
-    logic [63:0] m0_q_w;
-    logic        m0_rd_v_d1_q;
-    logic [63:0] m0_hold_q;
+    // ---- Macro 0: ParseVM Program (1024x64b via 2x 512x64_m4 OR 256x64b via 256x64_m4_ww) ----
+    if (PROG_ENTRIES == 1024) begin : g_prog_1024
+        logic [1:0][63:0] m0_bank_q_w;
+        for (genvar gpb = 0; gpb < 2; gpb = gpb + 1) begin : g_prog_bank
+            logic        pb_sel_c, pb_we_c, pb_re_c, pb_ce_c;
+            logic        pb_ceb_c, pb_gweb_c;
+            logic [63:0] pb_web_c;
 
-    assign m0_we_c   = prog_we_i;
-    assign m0_ce_c   = prog_we_i || prog_re_i;
-    assign m0_ceb_c  = ~m0_ce_c;
+            assign pb_sel_c = (prog_addr_i[9] == (gpb == 1));
+            assign pb_we_c  = prog_we_i && pb_sel_c;
+            assign pb_re_c  = prog_re_i && !prog_we_i && pb_sel_c;
+            assign pb_ce_c  = pb_we_c || pb_re_c;
+            assign pb_ceb_c = ~pb_ce_c;
 `ifdef MOSAIC_CHIMERA_SRAM_MUTANT_BAD_WEB
-    assign m0_gweb_c = m0_we_c;
+            assign pb_gweb_c = pb_we_c;
+            assign pb_web_c  = {64{pb_we_c}};
 `else
-    assign m0_gweb_c = ~m0_we_c;
+            assign pb_gweb_c = ~pb_we_c;
+            assign pb_web_c  = {64{~pb_we_c}};
 `endif
 
-    ics55_ecos_sram_256x64_m4_ww
+            ics55_ecos_sram_512x64_m4
 `ifndef SYNTHESIS
 `ifndef ICS55_SRAM_STUB
-        #(.Q_NO_TOG(0))
+                #(.Q_NO_TOG(0))
 `endif
 `endif
-    u_pvm_prog_sram (
-        .CLK  (clk_i),
-        .CEB  (m0_ceb_c),
-        .GWEB (m0_gweb_c),
-        .A    (prog_addr_i),
-        .D    (prog_wdata_i),
-        .Q    (m0_q_w),
-        .MARE (1'b0),
-        .MAR  (4'b1000)
-    );
-
-    always_ff @(posedge clk_i) begin : ff_m0_hold
-        if (!rst_ni) begin
-            m0_rd_v_d1_q <= 1'b0;
-            m0_hold_q    <= 64'd0;
-        end else begin
-            if (m0_rd_v_d1_q) m0_hold_q <= m0_q_w;
-            m0_rd_v_d1_q <= prog_re_i && !prog_we_i;
+            u_pvm_prog_sram (
+                .CLK  (clk_i),
+                .CEB  (pb_ceb_c),
+                .GWEB (pb_gweb_c),
+                .WEB  (pb_web_c),
+                .A    (prog_addr_i[8:0]),
+                .D    (prog_wdata_i),
+                .Q    (m0_bank_q_w[gpb]),
+                .MARE (1'b0),
+                .MAR  (4'b1000)
+            );
         end
+
+        logic        m0_rd_v_d1_q;
+        logic        m0_rd_bank_q;
+        logic [63:0] m0_hold_q;
+        logic [63:0] m0_live_c;
+
+        assign m0_live_c = m0_bank_q_w[m0_rd_bank_q];
+        always_ff @(posedge clk_i) begin : ff_m0_hold1024
+            if (!rst_ni) begin
+                m0_rd_v_d1_q <= 1'b0;
+                m0_rd_bank_q <= 1'b0;
+                m0_hold_q    <= 64'd0;
+            end else begin
+                if (m0_rd_v_d1_q) m0_hold_q <= m0_live_c;
+                m0_rd_v_d1_q <= prog_re_i && !prog_we_i;
+                if (prog_re_i && !prog_we_i) m0_rd_bank_q <= prog_addr_i[9];
+            end
+        end
+        assign prog_rdata_o = m0_rd_v_d1_q ? m0_live_c : m0_hold_q;
+    end else begin : g_prog_256
+        logic        m0_ce_c, m0_we_c, m0_ceb_c, m0_gweb_c;
+        logic [63:0] m0_q_w;
+        logic        m0_rd_v_d1_q;
+        logic [63:0] m0_hold_q;
+
+        assign m0_we_c   = prog_we_i;
+        assign m0_ce_c   = prog_we_i || prog_re_i;
+        assign m0_ceb_c  = ~m0_ce_c;
+`ifdef MOSAIC_CHIMERA_SRAM_MUTANT_BAD_WEB
+        assign m0_gweb_c = m0_we_c;
+`else
+        assign m0_gweb_c = ~m0_we_c;
+`endif
+
+        ics55_ecos_sram_256x64_m4_ww
+`ifndef SYNTHESIS
+`ifndef ICS55_SRAM_STUB
+            #(.Q_NO_TOG(0))
+`endif
+`endif
+        u_pvm_prog_sram (
+            .CLK  (clk_i),
+            .CEB  (m0_ceb_c),
+            .GWEB (m0_gweb_c),
+            .A    (prog_addr_i[7:0]),
+            .D    (prog_wdata_i),
+            .Q    (m0_q_w),
+            .MARE (1'b0),
+            .MAR  (4'b1000)
+        );
+
+        always_ff @(posedge clk_i) begin : ff_m0_hold
+            if (!rst_ni) begin
+                m0_rd_v_d1_q <= 1'b0;
+                m0_hold_q    <= 64'd0;
+            end else begin
+                if (m0_rd_v_d1_q) m0_hold_q <= m0_q_w;
+                m0_rd_v_d1_q <= prog_re_i && !prog_we_i;
+            end
+        end
+        assign prog_rdata_o = m0_rd_v_d1_q ? m0_q_w : m0_hold_q;
     end
-    assign prog_rdata_o = m0_rd_v_d1_q ? m0_q_w : m0_hold_q;
 
     // ---- Macro 1: LUT Descriptor (256x64b) ----
     logic        m1_ce_c, m1_we_c, m1_ceb_c, m1_gweb_c;
@@ -279,7 +349,10 @@ module w4_chimera_pvm_sram_ics55 #(
     end
     assign lut_desc_rdata_o = m1_rd_v_d1_q ? m1_q_w : m1_hold_q;
 
-    // ---- Macro 2: Packed `{5'd0, lut_meta[22:0], lut_imm[35:0]}` (256x64b) ----
+    // ---- Macro 2: Packed `{1'b0, lut_meta_ext[3:0], lut_meta[22:0], lut_imm[35:0]}` (256x64b) ----
+    logic [26:0]  meta27_wdata_c;
+    assign meta27_wdata_c = {lut_meta_ext_wdata_i, lut_meta_wdata_i};
+
     logic [255:0] meta_init_q;
     logic [255:0] imm_init_q;
 
@@ -287,28 +360,28 @@ module w4_chimera_pvm_sram_ics55 #(
     logic         pend_valid_q;
     logic [7:0]   pend_addr_q;
     logic         pend_has_meta_q;
-    logic [22:0]  pend_meta_q;
+    logic [26:0]  pend_meta_q;
     logic [35:0]  pend_imm_q;
 
-    // Full-59b writeback queue (`wbq`) for deferred 1-cycle writes
+    // Full-63b writeback queue (`wbq`) for deferred 1-cycle writes
     logic [WBQ_DEPTH-1:0]       wbq_valid_q;
     logic [WBQ_DEPTH-1:0][7:0]  wbq_addr_q;
-    logic [WBQ_DEPTH-1:0][58:0] wbq_data_q;
+    logic [WBQ_DEPTH-1:0][62:0] wbq_data_q;
 
     /* verilator lint_off UNUSEDSIGNAL */
     logic [63:0]  m2_q_w;
     /* verilator lint_on UNUSEDSIGNAL */
-    logic [58:0]  pend_merged_c;
+    logic [62:0]  pend_merged_c;
 
     assign pend_merged_c = {
-        pend_has_meta_q ? pend_meta_q : m2_q_w[58:36],
+        pend_has_meta_q ? pend_meta_q : m2_q_w[62:36],
         pend_has_meta_q ? m2_q_w[35:0] : pend_imm_q
     };
 
     // Combinational probe of `wbq` for `lut_addr_i`
     logic        wbq_hit_c;
     logic [$clog2(WBQ_DEPTH)-1:0] wbq_hit_idx_c;
-    logic [58:0] wbq_hit_data_c;
+    logic [62:0] wbq_hit_data_c;
     logic        wbq_any_c;
     logic [$clog2(WBQ_DEPTH)-1:0] wbq_head_idx_c;
     logic        wbq_free_c;
@@ -317,7 +390,7 @@ module w4_chimera_pvm_sram_ics55 #(
     always_comb begin : comb_wbq_lookup
         wbq_hit_c      = 1'b0;
         wbq_hit_idx_c  = '0;
-        wbq_hit_data_c = 59'd0;
+        wbq_hit_data_c = 63'd0;
         wbq_any_c      = 1'b0;
         wbq_head_idx_c = '0;
         wbq_free_c     = 1'b0;
@@ -355,14 +428,14 @@ module w4_chimera_pvm_sram_ics55 #(
     // Macro 2 port arbitration
     logic        m2_ce_c, m2_we_c;
     logic [7:0]  m2_addr_c;
-    logic [58:0] m2_wdata59_c;
+    logic [62:0] m2_wdata63_c;
 
     logic        start_pend_rd_c;
     logic        commit_pend_direct_c;
     logic        push_pend_to_wbq_c;
     logic        drain_wbq_head_c;
     logic        upd_wbq_hit_c;
-    logic [58:0] upd_wbq_data_c;
+    logic [62:0] upd_wbq_data_c;
 
 `ifdef MOSAIC_CHIMERA_SRAM_MUTANT_BAD_RMW
     localparam bit MUT_BAD_RMW = 1'b1;
@@ -374,13 +447,13 @@ module w4_chimera_pvm_sram_ics55 #(
         m2_ce_c              = 1'b0;
         m2_we_c              = 1'b0;
         m2_addr_c            = lut_addr_i;
-        m2_wdata59_c         = 59'd0;
+        m2_wdata63_c         = 63'd0;
         start_pend_rd_c      = 1'b0;
         commit_pend_direct_c = 1'b0;
         push_pend_to_wbq_c   = 1'b0;
         drain_wbq_head_c     = 1'b0;
         upd_wbq_hit_c        = 1'b0;
-        upd_wbq_data_c       = 59'd0;
+        upd_wbq_data_c       = 63'd0;
 
         if (MUT_BAD_RMW) begin
             // NEGATIVE CONTROL: naive word overwrite clobbers untouched half!
@@ -388,19 +461,19 @@ module w4_chimera_pvm_sram_ics55 #(
                 m2_ce_c      = 1'b1;
                 m2_we_c      = 1'b1;
                 m2_addr_c    = lut_addr_i;
-                m2_wdata59_c = {lut_meta_we_i ? lut_meta_wdata_i : 23'd0,
-                                lut_imm_we_i  ? lut_imm_wdata_i  : 36'd0};
+                m2_wdata63_c = {lut_meta_we_i ? meta27_wdata_c  : 27'd0,
+                                lut_imm_we_i  ? lut_imm_wdata_i : 36'd0};
             end else if (eff_lut_re_c) begin
                 m2_ce_c   = 1'b1;
                 m2_we_c   = 1'b0;
                 m2_addr_c = lut_addr_i;
             end
         end else if (both_m2_we_c) begin
-            // Full 59b write directly to Macro 2
+            // Full 63b write directly to Macro 2
             m2_ce_c      = 1'b1;
             m2_we_c      = 1'b1;
             m2_addr_c    = lut_addr_i;
-            m2_wdata59_c = {lut_meta_wdata_i, lut_imm_wdata_i};
+            m2_wdata63_c = {meta27_wdata_c, lut_imm_wdata_i};
             if (pend_valid_q && !pend_addr_match_c) begin
                 push_pend_to_wbq_c = 1'b1;
             end
@@ -410,34 +483,34 @@ module w4_chimera_pvm_sram_ics55 #(
                 m2_ce_c              = 1'b1;
                 m2_we_c              = 1'b1;
                 m2_addr_c            = lut_addr_i;
-                m2_wdata59_c         = {lut_meta_we_i ? lut_meta_wdata_i : pend_merged_c[58:36],
-                                        lut_imm_we_i  ? lut_imm_wdata_i  : pend_merged_c[35:0]};
+                m2_wdata63_c         = {lut_meta_we_i ? meta27_wdata_c  : pend_merged_c[62:36],
+                                        lut_imm_we_i  ? lut_imm_wdata_i : pend_merged_c[35:0]};
                 commit_pend_direct_c = 1'b1;
             end else if (wbq_hit_c) begin
                 // Update existing `wbq` entry in-place; Macro 2 is free to commit `pend_q` or drain `wbq`!
                 upd_wbq_hit_c  = 1'b1;
-                upd_wbq_data_c = {lut_meta_we_i ? lut_meta_wdata_i : wbq_hit_data_c[58:36],
-                                  lut_imm_we_i  ? lut_imm_wdata_i  : wbq_hit_data_c[35:0]};
+                upd_wbq_data_c = {lut_meta_we_i ? meta27_wdata_c  : wbq_hit_data_c[62:36],
+                                  lut_imm_we_i  ? lut_imm_wdata_i : wbq_hit_data_c[35:0]};
                 if (pend_valid_q) begin
                     m2_ce_c              = 1'b1;
                     m2_we_c              = 1'b1;
                     m2_addr_c            = pend_addr_q;
-                    m2_wdata59_c         = pend_merged_c;
+                    m2_wdata63_c         = pend_merged_c;
                     commit_pend_direct_c = 1'b1;
                 end else begin
                     // Write updated entry straight through to Macro 2 as well!
                     m2_ce_c          = 1'b1;
                     m2_we_c          = 1'b1;
                     m2_addr_c        = lut_addr_i;
-                    m2_wdata59_c     = upd_wbq_data_c;
+                    m2_wdata63_c     = upd_wbq_data_c;
                 end
             end else if (part_known_zero_c) begin
                 // Uninitialized partner half is known 0 -> 1-cycle direct write!
                 m2_ce_c      = 1'b1;
                 m2_we_c      = 1'b1;
                 m2_addr_c    = lut_addr_i;
-                m2_wdata59_c = {lut_meta_we_i ? lut_meta_wdata_i : 23'd0,
-                                lut_imm_we_i  ? lut_imm_wdata_i  : 36'd0};
+                m2_wdata63_c = {lut_meta_we_i ? meta27_wdata_c  : 27'd0,
+                                lut_imm_we_i  ? lut_imm_wdata_i : 36'd0};
                 if (pend_valid_q) begin
                     push_pend_to_wbq_c = 1'b1;
                 end
@@ -457,7 +530,7 @@ module w4_chimera_pvm_sram_ics55 #(
                 m2_ce_c              = 1'b1;
                 m2_we_c              = 1'b1;
                 m2_addr_c            = pend_addr_q;
-                m2_wdata59_c         = pend_merged_c;
+                m2_wdata63_c         = pend_merged_c;
                 commit_pend_direct_c = 1'b1;
             end else if (wbq_hit_c) begin
                 // Read satisfied from `wbq_hit_data_c`; use free Macro 2 cycle to commit `pend_q` or drain `wbq`!
@@ -465,13 +538,13 @@ module w4_chimera_pvm_sram_ics55 #(
                     m2_ce_c              = 1'b1;
                     m2_we_c              = 1'b1;
                     m2_addr_c            = pend_addr_q;
-                    m2_wdata59_c         = pend_merged_c;
+                    m2_wdata63_c         = pend_merged_c;
                     commit_pend_direct_c = 1'b1;
                 end else if (wbq_any_c) begin
                     m2_ce_c          = 1'b1;
                     m2_we_c          = 1'b1;
                     m2_addr_c        = wbq_addr_q[wbq_head_idx_c];
-                    m2_wdata59_c     = wbq_data_q[wbq_head_idx_c];
+                    m2_wdata63_c     = wbq_data_q[wbq_head_idx_c];
                     drain_wbq_head_c = 1'b1;
                 end
             end else begin
@@ -489,13 +562,13 @@ module w4_chimera_pvm_sram_ics55 #(
                 m2_ce_c              = 1'b1;
                 m2_we_c              = 1'b1;
                 m2_addr_c            = pend_addr_q;
-                m2_wdata59_c         = pend_merged_c;
+                m2_wdata63_c         = pend_merged_c;
                 commit_pend_direct_c = 1'b1;
             end else if (wbq_any_c) begin
                 m2_ce_c          = 1'b1;
                 m2_we_c          = 1'b1;
                 m2_addr_c        = wbq_addr_q[wbq_head_idx_c];
-                m2_wdata59_c     = wbq_data_q[wbq_head_idx_c];
+                m2_wdata63_c     = wbq_data_q[wbq_head_idx_c];
                 drain_wbq_head_c = 1'b1;
             end
         end
@@ -520,7 +593,7 @@ module w4_chimera_pvm_sram_ics55 #(
         .CEB  (m2_ceb_c),
         .GWEB (m2_gweb_c),
         .A    (m2_addr_c),
-        .D    ({5'd0, m2_wdata59_c}),
+        .D    ({1'b0, m2_wdata63_c}),
         .Q    (m2_q_w),
         .MARE (1'b0),
         .MAR  (4'b1000)
@@ -528,11 +601,11 @@ module w4_chimera_pvm_sram_ics55 #(
 
     logic        m2_rd_v_d1_q;
     logic        m2_byp_v_q;
-    logic [58:0] m2_byp_data_q;
-    logic [58:0] m2_hold_q;
-    logic [58:0] m2_live59_c;
+    logic [62:0] m2_byp_data_q;
+    logic [62:0] m2_hold_q;
+    logic [62:0] m2_live63_c;
 
-    assign m2_live59_c = m2_byp_v_q ? m2_byp_data_q : m2_q_w[58:0];
+    assign m2_live63_c = m2_byp_v_q ? m2_byp_data_q : m2_q_w[62:0];
 
     always_ff @(posedge clk_i) begin : ff_m2_state
         if (!rst_ni) begin
@@ -541,18 +614,18 @@ module w4_chimera_pvm_sram_ics55 #(
             pend_valid_q    <= 1'b0;
             pend_addr_q     <= 8'd0;
             pend_has_meta_q <= 1'b0;
-            pend_meta_q     <= 23'd0;
+            pend_meta_q     <= 27'd0;
             pend_imm_q      <= 36'd0;
             wbq_valid_q     <= '0;
             wbq_addr_q      <= '0;
             wbq_data_q      <= '0;
             m2_rd_v_d1_q    <= 1'b0;
             m2_byp_v_q      <= 1'b0;
-            m2_byp_data_q   <= 59'd0;
-            m2_hold_q       <= 59'd0;
+            m2_byp_data_q   <= 63'd0;
+            m2_hold_q       <= 63'd0;
         end else begin
             if (m2_rd_v_d1_q) begin
-                m2_hold_q <= m2_live59_c;
+                m2_hold_q <= m2_live63_c;
             end
 
             if (clear_all_i) begin
@@ -602,7 +675,7 @@ module w4_chimera_pvm_sram_ics55 #(
                     pend_valid_q    <= 1'b1;
                     pend_addr_q     <= lut_addr_i;
                     pend_has_meta_q <= lut_meta_we_i;
-                    pend_meta_q     <= lut_meta_wdata_i;
+                    pend_meta_q     <= meta27_wdata_c;
                     pend_imm_q      <= lut_imm_wdata_i;
                 end else if (both_m2_we_c || commit_pend_direct_c || push_pend_to_wbq_c) begin
                     pend_valid_q <= 1'b0;
@@ -632,11 +705,12 @@ module w4_chimera_pvm_sram_ics55 #(
         end
     end
 
-    logic [58:0] m2_out59_c;
-    assign m2_out59_c       = m2_rd_v_d1_q ? m2_live59_c : m2_hold_q;
-    assign lut_meta_rdata_o = m2_out59_c[58:36];
-    assign lut_imm_rdata_o  = m2_out59_c[35:0];
-    assign m2_wbq_busy_o    = pend_valid_q || (|wbq_valid_q);
+    logic [62:0] m2_out63_c;
+    assign m2_out63_c           = m2_rd_v_d1_q ? m2_live63_c : m2_hold_q;
+    assign lut_meta_ext_rdata_o = m2_out63_c[62:59];
+    assign lut_meta_rdata_o     = m2_out63_c[58:36];
+    assign lut_imm_rdata_o      = m2_out63_c[35:0];
+    assign m2_wbq_busy_o        = pend_valid_q || (|wbq_valid_q);
 
 endmodule
 
@@ -700,30 +774,33 @@ module w4_chimera_cam_sram_ics55 (
 endmodule
 
 // ----------------------------------------------------------------------------
-// 4. Emitter Template Store (`COLD_EMIT_W=2`): 2x `ics55_ecos_sram_256x64_m4_ww`
+// 4. Emitter Template Store (`COLD_EMIT_W=2`):
+//    2x `ics55_ecos_sram_512x64_m4` (TPL_DEPTH=512) or 2x `256x64_m4_ww` (256)
 // ----------------------------------------------------------------------------
 module w4_chimera_emit_sram_ics55 #(
-    parameter int unsigned LANES = 2
+    parameter int unsigned LANES        = 2,
+    parameter int unsigned TPL_DEPTH    = 256,
+    localparam int unsigned TPL_ADDR_W  = (TPL_DEPTH <= 1) ? 1 : $clog2(TPL_DEPTH)
 ) (
-    input  logic                clk_i,
-    input  logic                rst_ni,
-    input  logic [LANES-1:0]    re_i,
-    input  logic [LANES*8-1:0]  raddr_i,
-    output logic [LANES*64-1:0] rdata_o,
-    input  logic                we_i,
-    input  logic [7:0]          waddr_i,
-    input  logic [63:0]         wdata_i
+    input  logic                       clk_i,
+    input  logic                       rst_ni,
+    input  logic [LANES-1:0]           re_i,
+    input  logic [LANES*TPL_ADDR_W-1:0] raddr_i,
+    output logic [LANES*64-1:0]        rdata_o,
+    input  logic                       we_i,
+    input  logic [TPL_ADDR_W-1:0]      waddr_i,
+    input  logic [63:0]                wdata_i
 );
     for (genvar gl = 0; gl < LANES; gl = gl + 1) begin : g_emit_lane
-        logic        l_ce_c, l_we_c, l_ceb_c, l_gweb_c;
-        logic [7:0]  l_addr_c;
-        logic [63:0] l_q_w;
-        logic        l_rd_v_d1_q;
-        logic [63:0] l_hold_q;
+        logic                  l_ce_c, l_we_c, l_ceb_c, l_gweb_c;
+        logic [TPL_ADDR_W-1:0] l_addr_c;
+        logic [63:0]           l_q_w;
+        logic                  l_rd_v_d1_q;
+        logic [63:0]           l_hold_q;
 
         assign l_we_c   = we_i;
         assign l_ce_c   = we_i || re_i[gl];
-        assign l_addr_c = we_i ? waddr_i : raddr_i[gl*8 +: 8];
+        assign l_addr_c = we_i ? waddr_i : raddr_i[gl*TPL_ADDR_W +: TPL_ADDR_W];
         assign l_ceb_c  = ~l_ce_c;
 `ifdef MOSAIC_CHIMERA_SRAM_MUTANT_BAD_WEB
         assign l_gweb_c = l_we_c;
@@ -731,22 +808,44 @@ module w4_chimera_emit_sram_ics55 #(
         assign l_gweb_c = ~l_we_c;
 `endif
 
-        ics55_ecos_sram_256x64_m4_ww
+        if (TPL_DEPTH == 512) begin : g_emit_512
+            logic [63:0] l_web_c;
+            assign l_web_c = {64{l_gweb_c}};
+            ics55_ecos_sram_512x64_m4
 `ifndef SYNTHESIS
 `ifndef ICS55_SRAM_STUB
-            #(.Q_NO_TOG(0))
+                #(.Q_NO_TOG(0))
 `endif
 `endif
-        u_emit_tpl_sram (
-            .CLK  (clk_i),
-            .CEB  (l_ceb_c),
-            .GWEB (l_gweb_c),
-            .A    (l_addr_c),
-            .D    (wdata_i),
-            .Q    (l_q_w),
-            .MARE (1'b0),
-            .MAR  (4'b1000)
-        );
+            u_emit_tpl_sram (
+                .CLK  (clk_i),
+                .CEB  (l_ceb_c),
+                .GWEB (l_gweb_c),
+                .WEB  (l_web_c),
+                .A    (l_addr_c[8:0]),
+                .D    (wdata_i),
+                .Q    (l_q_w),
+                .MARE (1'b0),
+                .MAR  (4'b1000)
+            );
+        end else begin : g_emit_256
+            ics55_ecos_sram_256x64_m4_ww
+`ifndef SYNTHESIS
+`ifndef ICS55_SRAM_STUB
+                #(.Q_NO_TOG(0))
+`endif
+`endif
+            u_emit_tpl_sram (
+                .CLK  (clk_i),
+                .CEB  (l_ceb_c),
+                .GWEB (l_gweb_c),
+                .A    (l_addr_c[7:0]),
+                .D    (wdata_i),
+                .Q    (l_q_w),
+                .MARE (1'b0),
+                .MAR  (4'b1000)
+            );
+        end
 
         always_ff @(posedge clk_i) begin : ff_emit_hold
             if (!rst_ni) begin
@@ -760,6 +859,80 @@ module w4_chimera_emit_sram_ics55 #(
 
         assign rdata_o[gl*64 +: 64] = l_rd_v_d1_q ? l_q_w : l_hold_q;
     end
+endmodule
+
+// ----------------------------------------------------------------------------
+// 5. Cold Control-Flow Descriptor Cache (2-Way 1024x64b = 8 KiB):
+//    2x `ics55_ecos_sram_512x64_m4` (Way 0 + Way 1, 1RW sync-read)
+// ----------------------------------------------------------------------------
+module w4_chimera_cf_sram_ics55 (
+    input  logic        clk_i,
+    input  logic        rst_ni,
+    input  logic        re_i,
+    input  logic [8:0]  raddr_i,
+    output logic [63:0] rdata0_o,
+    output logic [63:0] rdata1_o,
+    input  logic        we0_i,
+    input  logic        we1_i,
+    input  logic [8:0]  waddr_i,
+    input  logic [63:0] wdata_i
+);
+    logic [1:0][63:0] way_rdata_w;
+
+    for (genvar gw = 0; gw < 2; gw = gw + 1) begin : g_cf_way
+        logic        w_we_c, w_re_c, w_ce_c, w_ceb_c, w_gweb_c;
+        logic [8:0]  w_addr_c;
+        logic [63:0] w_web_c;
+        logic [63:0] w_q_w;
+        logic        w_rd_v_d1_q;
+        logic [63:0] w_hold_q;
+
+        assign w_we_c   = (gw == 0) ? we0_i : we1_i;
+        assign w_re_c   = re_i && !w_we_c;
+        assign w_ce_c   = w_we_c || w_re_c;
+        assign w_addr_c = w_we_c ? waddr_i : raddr_i;
+        assign w_ceb_c  = ~w_ce_c;
+`ifdef MOSAIC_CHIMERA_SRAM_MUTANT_BAD_WEB
+        assign w_gweb_c = w_we_c;
+        assign w_web_c  = {64{w_we_c}};
+`else
+        assign w_gweb_c = ~w_we_c;
+        assign w_web_c  = {64{~w_we_c}};
+`endif
+
+        ics55_ecos_sram_512x64_m4
+`ifndef SYNTHESIS
+`ifndef ICS55_SRAM_STUB
+            #(.Q_NO_TOG(0))
+`endif
+`endif
+        u_cf_way_sram (
+            .CLK  (clk_i),
+            .CEB  (w_ceb_c),
+            .GWEB (w_gweb_c),
+            .WEB  (w_web_c),
+            .A    (w_addr_c),
+            .D    (wdata_i),
+            .Q    (w_q_w),
+            .MARE (1'b0),
+            .MAR  (4'b1000)
+        );
+
+        always_ff @(posedge clk_i) begin : ff_cf_hold
+            if (!rst_ni) begin
+                w_rd_v_d1_q <= 1'b0;
+                w_hold_q    <= 64'd0;
+            end else begin
+                if (w_rd_v_d1_q) w_hold_q <= w_q_w;
+                w_rd_v_d1_q <= w_re_c;
+            end
+        end
+
+        assign way_rdata_w[gw] = w_rd_v_d1_q ? w_q_w : w_hold_q;
+    end
+
+    assign rdata0_o = way_rdata_w[0];
+    assign rdata1_o = way_rdata_w[1];
 endmodule
 
 `ifdef MOSAIC_W25_OMNI_UNIT_TB
@@ -960,26 +1133,28 @@ module tb_w25_chimera_omni_unit_top (
     );
 
     w4_chimera_pvm_sram_ics55 u_dut_pvm_sram (
-        .clk_i            (clk_i),
-        .rst_ni           (rst_ni),
-        .clear_all_i      (pvm_clear_i),
-        .prog_re_i        (pvm_prog_re_i),
-        .prog_we_i        (pvm_prog_we_i),
-        .prog_addr_i      (pvm_prog_addr_i),
-        .prog_wdata_i     (pvm_prog_wdata_i),
-        .prog_rdata_o     (pvm_prog_rdata_o),
-        .lut_re_i         (pvm_lut_re_i),
-        .lut_addr_i       (pvm_lut_addr_i),
-        .lut_meta_we_i    (pvm_lut_meta_we_i),
-        .lut_meta_wdata_i (pvm_lut_meta_wdata_i),
-        .lut_meta_rdata_o (pvm_lut_meta_rdata_o),
-        .lut_desc_we_i    (pvm_lut_desc_we_i),
-        .lut_desc_wdata_i (pvm_lut_desc_wdata_i),
-        .lut_desc_rdata_o (pvm_lut_desc_rdata_o),
-        .lut_imm_we_i     (pvm_lut_imm_we_i),
-        .lut_imm_wdata_i  (pvm_lut_imm_wdata_i),
-        .lut_imm_rdata_o  (pvm_lut_imm_rdata_o),
-        .m2_wbq_busy_o    (pvm_m2_wbq_busy_o)
+        .clk_i                (clk_i),
+        .rst_ni               (rst_ni),
+        .clear_all_i          (pvm_clear_i),
+        .prog_re_i            (pvm_prog_re_i),
+        .prog_we_i            (pvm_prog_we_i),
+        .prog_addr_i          (pvm_prog_addr_i),
+        .prog_wdata_i         (pvm_prog_wdata_i),
+        .prog_rdata_o         (pvm_prog_rdata_o),
+        .lut_re_i             (pvm_lut_re_i),
+        .lut_addr_i           (pvm_lut_addr_i),
+        .lut_meta_we_i        (pvm_lut_meta_we_i),
+        .lut_meta_wdata_i     (pvm_lut_meta_wdata_i),
+        .lut_meta_rdata_o     (pvm_lut_meta_rdata_o),
+        .lut_meta_ext_wdata_i (4'd0),
+        .lut_meta_ext_rdata_o (),
+        .lut_desc_we_i        (pvm_lut_desc_we_i),
+        .lut_desc_wdata_i     (pvm_lut_desc_wdata_i),
+        .lut_desc_rdata_o     (pvm_lut_desc_rdata_o),
+        .lut_imm_we_i         (pvm_lut_imm_we_i),
+        .lut_imm_wdata_i      (pvm_lut_imm_wdata_i),
+        .lut_imm_rdata_o      (pvm_lut_imm_rdata_o),
+        .m2_wbq_busy_o        (pvm_m2_wbq_busy_o)
     );
 
     w4_chimera_cam_sram_ics55 u_dut_cam_sram (

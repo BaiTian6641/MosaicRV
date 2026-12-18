@@ -34366,6 +34366,7 @@ module mosaic_core #(
       logic        cvm_fe_stack_rat_en_w;
       logic [4:0]  cvm_fe_sp_depth_w;
       logic        cvm_fe_macro_inflight_w;
+      logic [7:0]  cvm_fe_trap_code_w;
       logic        cvm_fe_sys_int_hit_w;
       logic [2:0]  cvm_fe_pack_state_w;
       logic [2:0]  cvm_fe_staged_state_w;
@@ -35400,8 +35401,8 @@ module mosaic_core #(
           .COLD_MCP2_EN        (1'b1),
           .CAM_SEQ_SRAM        (1'b1),
           .CAM_ENTRIES         (32),
-          .PROG_ENTRIES        (USE_ICS55_HARD_SRAM ? 256 : 2048),
-          .TPL_DEPTH           (USE_ICS55_HARD_SRAM ? 256 : 512),
+          .PROG_ENTRIES        (1024),
+          .TPL_DEPTH           (512),
           .TPL_XOR_COMPACT     (1'b0),
           .UOC_ENTRIES         (512),
           .UOC_WAYS            (4),
@@ -35410,7 +35411,8 @@ module mosaic_core #(
           .USE_ICS55_HARD_SRAM (USE_ICS55_HARD_SRAM),
           .CHIMERA_NANO_EN     (CHIMERA_NANO_EN),
           .WARM_ONLY_EN        (WARM_ONLY_EN),
-          .COLD_SHADOW_BANK_EN (CVM_SHADOW_BANK)
+          .COLD_SHADOW_BANK_EN (CVM_SHADOW_BANK),
+          .CALL_STACK_EN       (1'b0)
       ) u_cvm_fe (
           .clk_i                    (clk),
           .rst_n_i                  (!rst),
@@ -35600,7 +35602,7 @@ module mosaic_core #(
           .macro_inflight_o         (cvm_fe_macro_inflight_w),
           .trap_valid_o             (cvm_fe_trap_valid_w),
           .oob_trap_o               (cvm_fe_oob_trap_w),
-          .trap_code_o              (),
+          .trap_code_o              (cvm_fe_trap_code_w),
           .trap_pc_o                (cvm_fe_trap_pc_w),
           .trap_tval_o              (),
           .o_duc_hit_ctr_o          (),
@@ -35833,6 +35835,7 @@ module mosaic_core #(
           .trap_valid_i          (cvm_eff_trap_valid_c),
           .oob_trap_i            (cvm_fe_oob_trap_w),
           .trap_pc_i             (cvm_fe_trap_pc_w),
+          .virtual_trap_i        ((cvm_fe_trap_code_w == 8'd28) || (cvm_fe_trap_code_w == 8'd29)),
           .sys_intercept_mask_i  (csr_ssys_intercept[31:0]),
           .emit_sys_intercept_i  (cvm_eff_sys_int_c),
           .emit_macro_first_i    (cvm_emit_macro_first_w),

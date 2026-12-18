@@ -41,6 +41,7 @@ module mosaic_chimera_uop_cache #(
     parameter bit          USTATE_TAG_EN       = 1'b0,
     parameter bit          USE_ICS55_HARD_SRAM = 1'b0,
     parameter bit          COLD_SHADOW_BANK_EN = 1'b1,
+    parameter bit          CALL_STACK_EN       = 1'b1,
     // Wave 27.3B: Optional Way-4 high-PC XOR (`PC[26:20]`) breaking 1..8 MiB power-of-2
     // stride aliasing (hardware fallback vs 0-HW-cost software layout stagger).
     // Default 1'b0 preserves frozen W4_STD_PROD behavior 100% bit-exact.
@@ -658,9 +659,23 @@ module mosaic_chimera_uop_cache #(
             logic [7:0]           s2_ustate_q;
             logic [HDR_EXT_W-1:0] s2_hdr_q;
             logic [UOP_W-1:0]     s2_l0_q, s2_l1_q, s2_l2_q, s2_l3_q;
+            logic                 same_bank_diff_slot_c;
+            logic                 same_addr_rw_c;
+            logic                 s1_hit_eff_c;
             logic                 data_sram_re_c;
 
-            assign data_sram_re_c = any_hit_c && !lk_hold_i;
+            // Match 2-bank 1RW `w4_chimera_uoc_sram_ics55` exact bank conflict & same-addr bypass
+            // when ENTRIES==512 && EMIT_W==4 for 100% cycle-for-cycle Sim == ASIC parity!
+            if ((ENTRIES == 512) && (EMIT_W == 4)) begin : g_uoc_1rw_parity
+                assign same_bank_diff_slot_c = do_rf_we_c && (rf_slot_c[8] == hit_slot_c[8]) &&
+                                               (rf_slot_c != hit_slot_c);
+                assign same_addr_rw_c        = do_rf_we_c && (rf_slot_c == hit_slot_c);
+            end else begin : g_uoc_1r1w_legacy
+                assign same_bank_diff_slot_c = 1'b0;
+                assign same_addr_rw_c        = 1'b0;
+            end
+            assign s1_hit_eff_c   = any_hit_c && !same_bank_diff_slot_c;
+            assign data_sram_re_c = s1_hit_eff_c && !lk_hold_i;
 
             always_ff @(posedge clk_i) begin : ff_sync_uoc_u2
                 if (!rst_n_i) begin
@@ -674,7 +689,7 @@ module mosaic_chimera_uop_cache #(
                     s2_hit_q      <= 1'b0;
                     s2_lk_v_q     <= 1'b0;
                 end else if (!lk_hold_i) begin
-                    s2_hit_q      <= any_hit_c;
+                    s2_hit_q      <= s1_hit_eff_c;
                     s2_lk_v_q     <= en_i && lk_valid_i;
                     s2_pc_q       <= lk_pc_i;
                     s2_pc_hi_p1_q <= lk_pc_i[63:7] + 57'd1;
@@ -684,11 +699,11 @@ module mosaic_chimera_uop_cache #(
             end
             always_ff @(posedge clk_i) begin : ff_sync_uoc_data
                 if (data_sram_re_c) begin
-                    s2_hdr_q <= hdr_mem_q[hit_slot_c];
-                    s2_l0_q  <= lane0_mem_q[hit_slot_c];
-                    s2_l1_q  <= lane1_mem_q[hit_slot_c];
-                    s2_l2_q  <= lane2_mem_q[hit_slot_c];
-                    s2_l3_q  <= lane3_mem_q[hit_slot_c];
+                    s2_hdr_q <= same_addr_rw_c ? rf_hdr_c        : hdr_mem_q[hit_slot_c];
+                    s2_l0_q  <= same_addr_rw_c ? rf_lane_w_c[0]  : lane0_mem_q[hit_slot_c];
+                    s2_l1_q  <= same_addr_rw_c ? rf_lane_w_c[1]  : lane1_mem_q[hit_slot_c];
+                    s2_l2_q  <= same_addr_rw_c ? rf_lane_w_c[2]  : lane2_mem_q[hit_slot_c];
+                    s2_l3_q  <= same_addr_rw_c ? rf_lane_w_c[3]  : lane3_mem_q[hit_slot_c];
                 end
             end
             assign eff_hit_c         = s2_hit_q && en_i && exec_perm_ok_i && !inv_all_i && !coh_inv_valid_i;
@@ -1097,35 +1112,62 @@ module mosaic_chimera_uop_cache #(
     end
 
     // -------------------------------------------------------------------------
-    // Hardware 4-Window Call-Frame Stack (1-Cycle Zero-Trampoline Call/Return)
+    // Hardware 4-Window Call-Frame Stack (Optional via `CALL_STACK_EN`; elides
+    // 2,208 dead FFs when unused inside `mosaic_core`, preserves bit-exact
+    // behavior for standalone `CALL_STACK_EN=1` benches).
     // -------------------------------------------------------------------------
-    (* ram_style = "block" *) logic [68:0] cframe_mem_q [0:CALL_DEPTH-1]; // {caller_sp[4:0], ret_pc[63:0]}
-    logic [5:0]  call_depth_q;
-    logic [2:0]  call_win_q;
-    logic [CALL_W-1:0] pop_idx_c;
-    logic [68:0] pop_entry_c;
+    if (CALL_STACK_EN) begin : g_call_stack_on
+        (* ram_style = "block" *) logic [68:0] cframe_mem_q [0:CALL_DEPTH-1]; // {caller_sp[4:0], ret_pc[63:0]}
+        logic [5:0]        call_depth_q;
+        logic [2:0]        call_win_q;
+        logic [CALL_W-1:0] pop_idx_c;
+        logic [68:0]       pop_entry_c;
+        logic              do_call_push_c;
+        logic              do_call_pop_c;
 
-    assign pop_idx_c         = (call_depth_q > 6'd0) ? CALL_W'(call_depth_q - 6'd1) : {CALL_W{1'b0}};
-    assign pop_entry_c       = cframe_mem_q[pop_idx_c];
-    assign call_ret_pc_o     = pop_entry_c[63:0];
-    assign call_caller_sp_o  = pop_entry_c[68:64];
-    assign call_win_id_o     = call_win_q;
-    assign call_depth_o      = call_depth_q;
-    // Honest overflow/underflow spill/fill signaling (mutually exclusive & gated on en_i!)
-    logic do_call_push_c;
-    logic do_call_pop_c;
-    assign do_call_push_c    = en_i && !inv_all_i && call_push_i && !call_pop_i;
-    assign do_call_pop_c     = en_i && !inv_all_i && call_pop_i  && !call_push_i;
-    assign frame_spill_req_o = do_call_push_c && (call_depth_q >= 6'(FRAME_WIN));
-    assign frame_fill_req_o  = do_call_pop_c  && (call_depth_q >  6'(FRAME_WIN));
+        assign pop_idx_c         = (call_depth_q > 6'd0) ? CALL_W'(call_depth_q - 6'd1) : {CALL_W{1'b0}};
+        assign pop_entry_c       = cframe_mem_q[pop_idx_c];
+        assign call_ret_pc_o     = pop_entry_c[63:0];
+        assign call_caller_sp_o  = pop_entry_c[68:64];
+        assign call_win_id_o     = call_win_q;
+        assign call_depth_o      = call_depth_q;
+        assign do_call_push_c    = en_i && !inv_all_i && call_push_i && !call_pop_i;
+        assign do_call_pop_c     = en_i && !inv_all_i && call_pop_i  && !call_push_i;
+        assign frame_spill_req_o = do_call_push_c && (call_depth_q >= 6'(FRAME_WIN));
+        assign frame_fill_req_o  = do_call_pop_c  && (call_depth_q >  6'(FRAME_WIN));
 
-    // -------------------------------------------------------------------------
-    // Reset-Free `$mem_v2` Call-Frame SRAM Write
-    // -------------------------------------------------------------------------
-    always_ff @(posedge clk_i) begin : ff_uop_cframe_sram
-        if (do_call_push_c && (call_depth_q < 6'(CALL_DEPTH))) begin
-            cframe_mem_q[CALL_W'(call_depth_q)] <= {call_caller_sp_i, call_ret_pc_i};
+        always_ff @(posedge clk_i) begin : ff_uop_cframe_sram
+            if (do_call_push_c && (call_depth_q < 6'(CALL_DEPTH))) begin
+                cframe_mem_q[CALL_W'(call_depth_q)] <= {call_caller_sp_i, call_ret_pc_i};
+            end
         end
+
+        always_ff @(posedge clk_i) begin : ff_call_stack_ctrl
+            if (!rst_n_i) begin
+                call_depth_q <= 6'd0;
+                call_win_q   <= 3'd0;
+            end else if (inv_all_i || (do_rf_we_c && !ctx_match_rf_c)) begin
+                call_depth_q <= 6'd0;
+                call_win_q   <= 3'd0;
+            end else if (do_call_push_c && (call_depth_q < 6'(CALL_DEPTH))) begin
+                call_depth_q <= call_depth_q + 6'd1;
+                call_win_q   <= (call_win_q == 3'(FRAME_WIN - 1)) ? 3'd0 : (call_win_q + 3'd1);
+            end else if (do_call_pop_c && (call_depth_q > 6'd0)) begin
+                call_depth_q <= call_depth_q - 6'd1;
+                call_win_q   <= (call_win_q == 3'd0) ? 3'(FRAME_WIN - 1) : (call_win_q - 3'd1);
+            end
+        end
+    end else begin : g_call_stack_off
+        /* verilator lint_off UNUSEDSIGNAL */
+        logic unused_call_ports_c;
+        assign unused_call_ports_c = call_push_i ^ call_pop_i ^ (^call_ret_pc_i) ^ (^call_caller_sp_i);
+        /* verilator lint_on UNUSEDSIGNAL */
+        assign call_ret_pc_o     = 64'd0;
+        assign call_caller_sp_o  = 5'd0;
+        assign call_win_id_o     = 3'd0;
+        assign call_depth_o      = 6'd0;
+        assign frame_spill_req_o = 1'b0;
+        assign frame_fill_req_o  = 1'b0;
     end
 
     // -------------------------------------------------------------------------
@@ -1157,8 +1199,6 @@ module mosaic_chimera_uop_cache #(
             valid_q            <= {(EFF_WAYS*SETS){1'b0}};
             line_bank_q        <= {(EFF_WAYS*SETS){1'b0}};
             rr_way_q           <= {(SETS*WAY_W){1'b0}};
-            call_depth_q       <= 6'd0;
-            call_win_q         <= 3'd0;
             hit_ctr_q          <= 32'd0;
             miss_ctr_q         <= 32'd0;
             fill_ctr_q         <= 32'd0;
@@ -1222,17 +1262,6 @@ module mosaic_chimera_uop_cache #(
                     if (clean_hit_c) hit_ctr_q  <= hit_ctr_q + 32'd1;
                     else             miss_ctr_q <= miss_ctr_q + 32'd1;
                 end
-            end
-
-            if (inv_all_i || (do_rf_we_c && !ctx_match_rf_c)) begin
-                call_depth_q <= 6'd0;
-                call_win_q   <= 3'd0;
-            end else if (do_call_push_c && (call_depth_q < 6'(CALL_DEPTH))) begin
-                call_depth_q <= call_depth_q + 6'd1;
-                call_win_q   <= (call_win_q == 3'(FRAME_WIN - 1)) ? 3'd0 : (call_win_q + 3'd1);
-            end else if (do_call_pop_c && (call_depth_q > 6'd0)) begin
-                call_depth_q <= call_depth_q - 6'd1;
-                call_win_q   <= (call_win_q == 3'd0) ? 3'(FRAME_WIN - 1) : (call_win_q - 3'd1);
             end
         end
     end

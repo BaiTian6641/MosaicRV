@@ -588,61 +588,67 @@ module mosaic_chimera_parsevm #(
     logic                    prog_sram_re_c;
     assign lut_sram_addr_c = cfg_lut_we_i ? cfg_lut_idx_i[LUT_ADDR_W-1:0] : lut_idx_c[LUT_ADDR_W-1:0];
 
-    if (USE_ICS55_HARD_SRAM && (EFF_LUT_ENTRIES == 256) && (PROG_ENTRIES == 256) && LUT_XOR_COMPACT) begin : g_ics55_pvm_sram
-        logic [63:0]         b_prog_rdata_w  [0:NBANKS-1];
-        logic [22:0]         b_lut_meta_w    [0:NBANKS-1];
-        logic [63:0]         b_lut_desc_w    [0:NBANKS-1];
-        logic [35:0]         b_lut_imm_cmp_w [0:NBANKS-1];
+    if (USE_ICS55_HARD_SRAM && (EFF_LUT_ENTRIES == 256) &&
+        ((PROG_ENTRIES == 256) || (PROG_ENTRIES == 1024)) && LUT_XOR_COMPACT) begin : g_ics55_pvm_sram
+        logic [63:0]         b_prog_rdata_w   [0:NBANKS-1];
+        logic [22:0]         b_lut_meta_w     [0:NBANKS-1];
+        logic [3:0]          b_lut_meta_ext_w [0:NBANKS-1];
+        logic [63:0]         b_lut_desc_w     [0:NBANKS-1];
+        logic [35:0]         b_lut_imm_cmp_w  [0:NBANKS-1];
         logic [NBANKS-1:0]   b_m2_wbq_busy_w;
         logic [35:0]         lut_imm_cmp_w;
         logic [31:0]         lut_imm_hi_c;
 
         for (genvar gb = 0; gb < NBANKS; gb = gb + 1) begin : g_pvm_bank
-            logic       gb_is_act_c, gb_is_cfg_c;
-            logic       gb_prog_we_c, gb_prog_re_c;
-            logic [7:0] gb_prog_addr_c;
-            logic       gb_lut_we_any_c, gb_lut_re_c;
-            logic [7:0] gb_lut_addr_c;
-            logic       gb_clear_c;
+            logic                   gb_is_act_c, gb_is_cfg_c;
+            logic                   gb_prog_we_c, gb_prog_re_c;
+            logic [PROG_ADDR_W-1:0] gb_prog_addr_c;
+            logic                   gb_lut_we_any_c, gb_lut_re_c;
+            logic [7:0]             gb_lut_addr_c;
+            logic                   gb_clear_c;
 
             assign gb_is_act_c     = (BANK_IDX_W'(gb) == act_b_c);
             assign gb_is_cfg_c     = (BANK_IDX_W'(gb) == cfg_b_c);
             assign gb_prog_we_c    = gb_is_cfg_c && cfg_prog_we_i;
             assign gb_prog_re_c    = gb_is_act_c && prog_sram_re_c && !gb_prog_we_c;
-            assign gb_prog_addr_c  = gb_prog_we_c ? cfg_prog_idx_i[7:0] : prog_rd_addr_c[7:0];
+            assign gb_prog_addr_c  = gb_prog_we_c ? cfg_prog_idx_i[PROG_ADDR_W-1:0] : prog_rd_addr_c;
             assign gb_lut_we_any_c = gb_is_cfg_c && cfg_lut_we_i;
             assign gb_lut_re_c     = gb_is_act_c && lut_sram_re_c && !gb_lut_we_any_c;
             assign gb_lut_addr_c   = gb_lut_we_any_c ? cfg_lut_idx_i[7:0] : lut_idx_c[7:0];
             assign gb_clear_c      = cfg_clear_all_i || (cfg_stage_scrub_i && gb_is_cfg_c);
 
-            w4_chimera_pvm_sram_ics55 u_pvm_sram_ics55 (
-                .clk_i            (clk_i),
-                .rst_ni           (rst_n_i),
-                .clear_all_i      (cold_en_i && gb_clear_c),
-                .prog_re_i        (cold_en_i && gb_prog_re_c),
-                .prog_we_i        (cold_en_i && gb_prog_we_c),
-                .prog_addr_i      (gb_prog_addr_c),
-                .prog_wdata_i     (cfg_prog_wdata_i),
-                .prog_rdata_o     (b_prog_rdata_w[gb]),
-                .lut_re_i         (cold_en_i && gb_lut_re_c),
-                .lut_addr_i       (gb_lut_addr_c),
-                .lut_meta_we_i    (cold_en_i && gb_lut_we_any_c && (cfg_lut_subword_i == 2'd0)),
-                .lut_meta_wdata_i (cfg_lut_wdata_i[23:1]),
-                .lut_meta_rdata_o (b_lut_meta_w[gb]),
-                .lut_desc_we_i    (cold_en_i && gb_lut_we_any_c && (cfg_lut_subword_i == 2'd1)),
-                .lut_desc_wdata_i (cfg_lut_wdata_i),
-                .lut_desc_rdata_o (b_lut_desc_w[gb]),
-                .lut_imm_we_i     (cold_en_i && gb_lut_we_any_c && (cfg_lut_subword_i == 2'd2)),
-                .lut_imm_wdata_i  ({cfg_lut_hi_idx_c, cfg_lut_wdata_i[31:0]}),
-                .lut_imm_rdata_o  (b_lut_imm_cmp_w[gb]),
-                .m2_wbq_busy_o    (b_m2_wbq_busy_w[gb])
+            w4_chimera_pvm_sram_ics55 #(
+                .PROG_ENTRIES (PROG_ENTRIES)
+            ) u_pvm_sram_ics55 (
+                .clk_i                (clk_i),
+                .rst_ni               (rst_n_i),
+                .clear_all_i          (cold_en_i && gb_clear_c),
+                .prog_re_i            (cold_en_i && gb_prog_re_c),
+                .prog_we_i            (cold_en_i && gb_prog_we_c),
+                .prog_addr_i          (gb_prog_addr_c),
+                .prog_wdata_i         (cfg_prog_wdata_i),
+                .prog_rdata_o         (b_prog_rdata_w[gb]),
+                .lut_re_i             (cold_en_i && gb_lut_re_c),
+                .lut_addr_i           (gb_lut_addr_c),
+                .lut_meta_we_i        (cold_en_i && gb_lut_we_any_c && (cfg_lut_subword_i == 2'd0)),
+                .lut_meta_wdata_i     (cfg_lut_wdata_i[23:1]),
+                .lut_meta_rdata_o     (b_lut_meta_w[gb]),
+                .lut_meta_ext_wdata_i (cfg_lut_wdata_i[27:24]),
+                .lut_meta_ext_rdata_o (b_lut_meta_ext_w[gb]),
+                .lut_desc_we_i        (cold_en_i && gb_lut_we_any_c && (cfg_lut_subword_i == 2'd1)),
+                .lut_desc_wdata_i     (cfg_lut_wdata_i),
+                .lut_desc_rdata_o     (b_lut_desc_w[gb]),
+                .lut_imm_we_i         (cold_en_i && gb_lut_we_any_c && (cfg_lut_subword_i == 2'd2)),
+                .lut_imm_wdata_i      ({cfg_lut_hi_idx_c, cfg_lut_wdata_i[31:0]}),
+                .lut_imm_rdata_o      (b_lut_imm_cmp_w[gb]),
+                .m2_wbq_busy_o        (b_m2_wbq_busy_w[gb])
             );
         end
 
         assign m2_wbq_busy_o = |b_m2_wbq_busy_w;
         assign prog_rdata_q  = b_prog_rdata_w[act_b_c];
         assign lut_meta_q    = b_lut_meta_w[act_b_c];
-        assign lut_meta_ext_q= 4'd0;
+        assign lut_meta_ext_q= b_lut_meta_ext_w[act_b_c];
         assign lut_desc_q    = b_lut_desc_w[act_b_c];
         assign lut_imm_cmp_w = b_lut_imm_cmp_w[act_b_c];
         assign lut_imm_hi_c  = (lut_imm_cmp_w[35:32] == 4'd0)
