@@ -257,7 +257,7 @@ module mosaic_chimera_uop_cache #(
     localparam int unsigned SLOT_W     = (ENTRIES <= 1) ? 1 : $clog2(ENTRIES);
     localparam int unsigned CALL_W     = (CALL_DEPTH <= 1) ? 1 : $clog2(CALL_DEPTH);
     localparam bit          HARD_SRAM_ACTIVE = USE_ICS55_HARD_SRAM && SYNC_UOC_RD &&
-                                               (EFF_WAYS * SETS == 512) && (EMIT_W == 4);
+                                               ((EFF_WAYS * SETS == 512) || (EFF_WAYS * SETS == 1024)) && (EMIT_W == 4);
 
 `ifdef MOSAIC_UOC_MUTANT_SKIP_MODE_KEY
     localparam bit MUT_SKIP_MODE_KEY = 1'b1;
@@ -664,10 +664,10 @@ module mosaic_chimera_uop_cache #(
             logic                 s1_hit_eff_c;
             logic                 data_sram_re_c;
 
-            // Match 2-bank 1RW `w4_chimera_uoc_sram_ics55` exact bank conflict & same-addr bypass
-            // when ENTRIES==512 && EMIT_W==4 for 100% cycle-for-cycle Sim == ASIC parity!
-            if ((ENTRIES == 512) && (EMIT_W == 4)) begin : g_uoc_1rw_parity
-                assign same_bank_diff_slot_c = do_rf_we_c && (rf_slot_c[8] == hit_slot_c[8]) &&
+            // Match 2/4-bank 1RW `w4_chimera_uoc_sram_ics55` exact bank conflict & same-addr bypass
+            // when ENTRIES==512 or 1024 && EMIT_W==4 for 100% cycle-for-cycle Sim == ASIC parity!
+            if (((ENTRIES == 512) || (ENTRIES == 1024)) && (EMIT_W == 4)) begin : g_uoc_1rw_parity
+                assign same_bank_diff_slot_c = do_rf_we_c && (rf_slot_c[SLOT_W-1:8] == hit_slot_c[SLOT_W-1:8]) &&
                                                (rf_slot_c != hit_slot_c);
                 assign same_addr_rw_c        = do_rf_we_c && (rf_slot_c == hit_slot_c);
             end else begin : g_uoc_1r1w_legacy
@@ -743,7 +743,7 @@ module mosaic_chimera_uop_cache #(
             end
         end
     end else begin : g_ics55_uoc_sram
-        // Official 8x `ics55_ecos_sram_256x128_m4` (2-bank x 4-slice 512-entry) hard SRAM binding
+        // Official 8x (512-entry) / 16x (1024-entry) `ics55_ecos_sram_256x128_m4` hard SRAM binding
         localparam int unsigned HARD_DATA_W = HDR_EXT_W + 4 * UOP_W;
         logic                   s2_hit_q;
         logic                   s2_lk_v_q;
@@ -755,21 +755,21 @@ module mosaic_chimera_uop_cache #(
         logic                   s1_hit_eff_c;
         logic [HARD_DATA_W-1:0] sram_rdata_w;
 
-        assign same_bank_diff_slot_c = do_rf_we_c && (rf_slot_c[8] == hit_slot_c[8]) &&
+        assign same_bank_diff_slot_c = do_rf_we_c && (rf_slot_c[SLOT_W-1:8] == hit_slot_c[SLOT_W-1:8]) &&
                                        (rf_slot_c != hit_slot_c);
         assign s1_hit_eff_c          = any_hit_c && !same_bank_diff_slot_c;
 
         w4_chimera_uoc_sram_ics55 #(
-            .ENTRIES (512),
+            .ENTRIES (EFF_WAYS * SETS),
             .DATA_W  (HARD_DATA_W)
         ) u_uoc_sram (
             .clk_i   (clk_i),
             .rst_ni  (rst_n_i),
             .re_i    (s1_hit_eff_c && !lk_hold_i),
-            .raddr_i (hit_slot_c[8:0]),
+            .raddr_i (hit_slot_c),
             .rdata_o (sram_rdata_w),
             .we_i    (do_rf_we_c),
-            .waddr_i (rf_slot_c[8:0]),
+            .waddr_i (rf_slot_c),
             .wdata_i ({rf_hdr_c, rf_lane_w_c[3], rf_lane_w_c[2], rf_lane_w_c[1], rf_lane_w_c[0]})
         );
 

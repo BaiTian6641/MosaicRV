@@ -230,10 +230,10 @@ module mosaic_iq #(
   input  logic [CNT_W-1:0]         smt_max_occ_i     = '0,
   input  logic                     smt_occ_pack_en_i = 1'b0,
   input  logic                     ins_aux6_use_i    = 1'b0,
-  input  logic [4:0]               ins_aux6_tag_i    = 5'd0,
+  input  logic [5:0]               ins_aux6_tag_i    = 6'd0,
   input  logic                     ins1_aux6_use_i   = 1'b0,
-  input  logic [4:0]               ins1_aux6_tag_i   = 5'd0,
-  input  logic [31:0]              aux6_rdy_mask_i   = 32'hFFFF_FFFF
+  input  logic [5:0]               ins1_aux6_tag_i   = 6'd0,
+  input  logic [63:0]              aux6_rdy_mask_i   = 64'hFFFF_FFFF_FFFF_FFFF
   /* verilator lint_on UNUSEDSIGNAL */
 );
 
@@ -616,7 +616,7 @@ module mosaic_iq #(
   logic [DEPTH-1:0]     ent_s2_rdy;
   logic [DEPTH-1:0]     ent_s3_rdy;
   logic [DEPTH-1:0]     ent_aux6_use;
-  logic [4:0]           ent_aux6_tag [0:DEPTH-1];
+  logic [5:0]           ent_aux6_tag [0:DEPTH-1];
   logic [GRANTS-1:0]    pend_valid_q;
 
   // Per-slot SMT thread ID & anti-starvation counters (zero FFs when NUM_THREADS==1).
@@ -1801,7 +1801,7 @@ module mosaic_iq #(
       ent_s3_rdy    <= {DEPTH{1'b0}};
       ent_aux6_use  <= {DEPTH{1'b0}};
       for (int unsigned k = 0; k < DEPTH; k++) begin
-        ent_aux6_tag[k] <= 5'd0;
+        ent_aux6_tag[k] <= 6'd0;
       end
       pend_valid_q  <= '0;
       occ_cnt       <= {CNT_W{1'b0}};

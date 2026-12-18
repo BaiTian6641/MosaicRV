@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // ============================================================================
-// w4_chimera_sram_ics55.sv -- Official 24-Macro ICsprout55 55nm Hard-SRAM
-// Wrapper Suite for Chimera-Omni R16 Dual-Bank Frontend (`84.0 KiB` Raw)
+// w4_chimera_sram_ics55.sv -- Official ICsprout55 55nm Hard-SRAM Wrapper
+// Suite for Chimera-Omni R16 Dual-Bank Frontend (24 macros @ UOC-512 / 84.0 KiB,
+// 32 macros @ UOC-1024 / 116.0 KiB Raw)
 //
 // Macro inventory (`USE_ICS55_HARD_SRAM = 1'b1`, `COLD_SHADOW_BANK_EN = 1'b1`,
 // unified `PROG_ENTRIES = 1024`, `TPL_DEPTH = 512`, `CF-Cache = 1024x64`):
-//   1. `w4_chimera_uoc_sram_ics55`  : 8x `ics55_ecos_sram_256x128_m4`     (32.0 KiB)
-//      - 512-entry x up to 512b synchronous 1RW superblock cache data array
-//        organized as 2 banks (`addr[8]`) x 4 bit-write 128b slices (shared A/B).
+//   1. `w4_chimera_uoc_sram_ics55`  : 8x (`ENTRIES=512`, 32.0 KiB) or
+//                                     16x (`ENTRIES=1024`, 64.0 KiB) `ics55_ecos_sram_256x128_m4`
+//      - 512/1024-entry x up to 512b synchronous 1RW superblock cache data array
+//        organized as 2/4 banks (`addr[8]` / `addr[9:8]`) x 4 bit-write 128b slices.
 //   2. `w4_chimera_pvm_sram_ics55`  : 2x `ics55_ecos_sram_512x64_m4` +
 //                                     2x `ics55_ecos_sram_256x64_m4_ww`/b (24.0 KiB, A+B=8)
 //      - Macro 0: 1024x64b ParseVM microprogram store (`2x 512x64_m4` / `1x 256x64` @ 256)
@@ -39,24 +41,24 @@
 /* verilator lint_off DECLFILENAME */
 
 // ----------------------------------------------------------------------------
-// 1. Chimera-DuC-512 Data Array: 8x `ics55_ecos_sram_256x128_m4` (2 banks x 4)
+// 1. Chimera-UOC Data Array: 2/4 banks x 4x `ics55_ecos_sram_256x128_m4` (512/1024)
 // ----------------------------------------------------------------------------
 module w4_chimera_uoc_sram_ics55 #(
     parameter int unsigned ENTRIES = 512,
-    parameter int unsigned DATA_W  = 472
+    parameter int unsigned DATA_W  = 472,
+    localparam int unsigned ADDR_W = (ENTRIES <= 1) ? 1 : $clog2(ENTRIES)
 ) (
     input  logic              clk_i,
     input  logic              rst_ni,
     input  logic              re_i,
-    input  logic [8:0]        raddr_i,
+    input  logic [ADDR_W-1:0] raddr_i,
     output logic [DATA_W-1:0] rdata_o,
     input  logic              we_i,
-    input  logic [8:0]        waddr_i,
+    input  logic [ADDR_W-1:0] waddr_i,
     input  logic [DATA_W-1:0] wdata_i
 );
-    /* verilator lint_off UNUSEDPARAM */
-    localparam int unsigned UNUSED_ENTRIES = ENTRIES;
-    /* verilator lint_on UNUSEDPARAM */
+    localparam int unsigned NBANKS = (ENTRIES <= 256) ? 1 : (ENTRIES / 256);
+    localparam int unsigned BANK_W = (NBANKS <= 1) ? 1 : $clog2(NBANKS);
 
     logic [511:0] wdata_pad_c;
     always_comb begin : comb_wdata_pad
@@ -64,14 +66,24 @@ module w4_chimera_uoc_sram_ics55 #(
         wdata_pad_c[DATA_W-1:0] = wdata_i;
     end
 
-    logic [1:0][511:0] bank_q_w;
-    logic              same_bank_rw_c;
-    logic              same_addr_rw_c;
+    logic [NBANKS-1:0][511:0] bank_q_w;
+    logic [BANK_W-1:0]        r_bank_c;
+    logic [BANK_W-1:0]        w_bank_c;
+    logic                     same_bank_rw_c;
+    logic                     same_addr_rw_c;
 
-    assign same_bank_rw_c = re_i && we_i && (raddr_i[8] == waddr_i[8]);
+    if (NBANKS > 1) begin : g_multi_bank_sel
+        assign r_bank_c = raddr_i[ADDR_W-1:8];
+        assign w_bank_c = waddr_i[ADDR_W-1:8];
+    end else begin : g_single_bank_sel
+        assign r_bank_c = 1'b0;
+        assign w_bank_c = 1'b0;
+    end
+
+    assign same_bank_rw_c = re_i && we_i && (r_bank_c == w_bank_c);
     assign same_addr_rw_c = re_i && we_i && (raddr_i == waddr_i);
 
-    for (genvar gb = 0; gb < 2; gb = gb + 1) begin : g_bank
+    for (genvar gb = 0; gb < NBANKS; gb = gb + 1) begin : g_bank
         logic         b_we_c;
         logic         b_re_c;
         logic         b_ce_c;
@@ -80,8 +92,8 @@ module w4_chimera_uoc_sram_ics55 #(
         logic         b_gweb_c;
         logic [127:0] b_web_c;
 
-        assign b_we_c   = we_i && (waddr_i[8] == (gb == 1));
-        assign b_re_c   = re_i && (raddr_i[8] == (gb == 1)) && !b_we_c;
+        assign b_we_c   = we_i && (w_bank_c == BANK_W'(gb));
+        assign b_re_c   = re_i && (r_bank_c == BANK_W'(gb)) && !b_we_c;
         assign b_ce_c   = b_we_c || b_re_c;
         assign b_addr_c = b_we_c ? waddr_i[7:0] : raddr_i[7:0];
         assign b_ceb_c  = ~b_ce_c;
@@ -116,7 +128,7 @@ module w4_chimera_uoc_sram_ics55 #(
     end
 
     logic              rd_valid_d1_q;
-    logic              rd_bank_q;
+    logic [BANK_W-1:0] rd_bank_q;
     logic              rd_byp_v_q;
     logic [DATA_W-1:0] rd_byp_data_q;
     logic [DATA_W-1:0] hold_data_q;
@@ -129,7 +141,7 @@ module w4_chimera_uoc_sram_ics55 #(
     always_ff @(posedge clk_i) begin : ff_uoc_rd_hold
         if (!rst_ni) begin
             rd_valid_d1_q <= 1'b0;
-            rd_bank_q     <= 1'b0;
+            rd_bank_q     <= {BANK_W{1'b0}};
             rd_byp_v_q    <= 1'b0;
             rd_byp_data_q <= '0;
             hold_data_q   <= '0;
@@ -139,11 +151,11 @@ module w4_chimera_uoc_sram_ics55 #(
             end
             if (re_i && !same_bank_rw_c) begin
                 rd_valid_d1_q <= 1'b1;
-                rd_bank_q     <= raddr_i[8];
+                rd_bank_q     <= r_bank_c;
                 rd_byp_v_q    <= 1'b0;
             end else if (same_addr_rw_c) begin
                 rd_valid_d1_q <= 1'b1;
-                rd_bank_q     <= raddr_i[8];
+                rd_bank_q     <= r_bank_c;
                 rd_byp_v_q    <= 1'b1;
                 rd_byp_data_q <= wdata_i;
             end else begin

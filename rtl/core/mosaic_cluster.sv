@@ -283,10 +283,10 @@ module mosaic_cluster #(
     input  logic [CL_ALU_PER_CLUSTER*6-1:0]        aux6_rd_val_i   = '0,
     input  logic                                   cvm_mode_i      = 1'b0,
     input  logic                                   ins_aux6_use_i  = 1'b0,
-    input  logic [4:0]                             ins_aux6_tag_i  = 5'd0,
+    input  logic [5:0]                             ins_aux6_tag_i  = 6'd0,
     input  logic                                   ins1_aux6_use_i = 1'b0,
-    input  logic [4:0]                             ins1_aux6_tag_i = 5'd0,
-    input  logic [31:0]                            aux6_rdy_mask_i = 32'hFFFF_FFFF
+    input  logic [5:0]                             ins1_aux6_tag_i = 6'd0,
+    input  logic [63:0]                            aux6_rdy_mask_i = 64'hFFFF_FFFF_FFFF_FFFF
 );
 
   // -------------------------------------------------------------------- IQ

@@ -4411,7 +4411,7 @@ int main(int argc, char** argv) {
               "Iso-work N=128 executed after N=4 pre-warm on same live DUT (0 fills, 100% warm steady-state)");
     }
 
-    // Group D: Forced 4-way set conflict (5 jump-chained canonical A64 blocks sharing identical pc[19:0] == 0x40000!)
+    // Group D: Forced 4-way set conflict (5 jump-chained canonical A64 blocks sharing identical pc[21:0] == 0x040000!)
     {
       auto EncodeA64B = [](uint64_t src_pc, uint64_t dst_pc) -> uint32_t {
         const int64_t off = (static_cast<int64_t>(dst_pc) - static_cast<int64_t>(src_pc)) >> 2;
@@ -4419,23 +4419,23 @@ int main(int argc, char** argv) {
       };
       SparseRam ram;
       SeedDotArrays(&ram, kGuestDataPa, kDotN, false);
-      const uint64_t blk_va[5] = {0x040000ULL, 0x140000ULL, 0x240000ULL, 0x340000ULL, 0x440000ULL};
+      const uint64_t blk_va[5] = {0x040000ULL, 0x440000ULL, 0x840000ULL, 0xC40000ULL, 0x1040000ULL};
       const uint64_t blk_pa[5] = {kGuestCodePa, 0x80060000ULL, 0x80061000ULL, 0x80062000ULL, 0x80063000ULL};
-      // Block 0 @ 0x040000: ldr w1,[x5]; ldr w2,[x6]; b 0x140000
+      // Block 0 @ 0x040000: ldr w1,[x5]; ldr w2,[x6]; b 0x440000
       ram.Write32(blk_pa[0] + 0, 0xB94000A1u);
       ram.Write32(blk_pa[0] + 4, 0xB94000C2u);
       ram.Write32(blk_pa[0] + 8, EncodeA64B(blk_va[0] + 8, blk_va[1]));
-      // Block 1 @ 0x140000: mul w3,w1,w2; add w0,w0,w3; b 0x240000
+      // Block 1 @ 0x440000: mul w3,w1,w2; add w0,w0,w3; b 0x840000
       ram.Write32(blk_pa[1] + 0, 0x1B027C23u);
       ram.Write32(blk_pa[1] + 4, 0x0B030000u);
       ram.Write32(blk_pa[1] + 8, EncodeA64B(blk_va[1] + 8, blk_va[2]));
-      // Block 2 @ 0x240000: add x5,x5,#4; b 0x340000
+      // Block 2 @ 0x840000: add x5,x5,#4; b 0xC40000
       ram.Write32(blk_pa[2] + 0, 0x910010A5u);
       ram.Write32(blk_pa[2] + 4, EncodeA64B(blk_va[2] + 4, blk_va[3]));
-      // Block 3 @ 0x340000: add x6,x6,#4; b 0x440000
+      // Block 3 @ 0xC40000: add x6,x6,#4; b 0x1040000
       ram.Write32(blk_pa[3] + 0, 0x910010C6u);
       ram.Write32(blk_pa[3] + 4, EncodeA64B(blk_va[3] + 4, blk_va[4]));
-      // Block 4 @ 0x440000: subs x7,x7,#1; b.eq +8 (->svc); b 0x040000; svc #0
+      // Block 4 @ 0x1040000: subs x7,x7,#1; b.eq +8 (->svc); b 0x040000; svc #0
       ram.Write32(blk_pa[4] + 0, 0xF10004E7u);
       ram.Write32(blk_pa[4] + 4, 0x54000040u);  // b.eq +8
       ram.Write32(blk_pa[4] + 8, EncodeA64B(blk_va[4] + 8, blk_va[0]));
@@ -4454,8 +4454,8 @@ int main(int argc, char** argv) {
       const bool okD = rD.halted && static_cast<uint32_t>(rD.x[28]) == kDotGolden128 &&
                        rD.uc_ctr_fills >= 100u;
       Check(okD, "DuC Ablation Group D (forced 4-way set conflict >=100 conflict fills, golden=129856)");
-      PushAbl("D_4way_set_conflict", "Forced 4-way set conflict (5 blocks, identical pc[19:0])", rD, okD,
-              "5 canonical A64 blocks at 1 MiB stride (0x040000..0x440000) force 5>4 way evictions in skewed-XOR set");
+      PushAbl("D_4way_set_conflict", "Forced 4-way set conflict (5 blocks, identical pc[21:0])", rD, okD,
+              "5 canonical A64 blocks at 4 MiB stride (0x040000..0x1040000) force 5>4 way evictions in skewed-XOR set");
     }
 
     // Group E1: Pack A <-> Pack B switch via Track A Dual-Slot `XCMD_SWITCH_BANK` (0 refills!)

@@ -2637,6 +2637,8 @@ module mosaic_chimera_v2_fe #(
     logic [EMIT_INT_W-1:0] ei_emit_is_guard_unused_w;
     logic [EMIT_INT_W-1:0] ei_emit_is_fold_csum_unused_w;
     logic                  ei_loop_busy_unused_w;
+    logic                  ei_loop_v26_more_w;
+    logic                  ei_loop_v26_cont_w;
     /* verilator lint_on UNUSEDSIGNAL */
 
     always_comb begin : comb_ei_omni_pad
@@ -2790,6 +2792,8 @@ module mosaic_chimera_v2_fe #(
         .emit_is_guard_o    (ei_emit_is_guard_unused_w),
         .emit_is_fold_csum_o(ei_emit_is_fold_csum_unused_w),
         .loop_busy_o        (ei_loop_busy_unused_w),
+        .loop_v26_more_o    (ei_loop_v26_more_w),
+        .loop_v26_cont_o    (ei_loop_v26_cont_w),
         .emit_guest_len_o   (ei_emit_guest_len_w),
         .emit_step_valid_o  (ei_emit_step_valid_w),
         .emit_end_pc_o      (ei_emit_end_pc_w)
@@ -2912,7 +2916,7 @@ module mosaic_chimera_v2_fe #(
             assign pod_hi_emit_rs2_o         = {(EMIT_W*6){1'b0}};
             assign pod_hi_emit_rs3_o         = {(EMIT_W*6){1'b0}};
             assign pod_hi_emit_imm_o         = EXT_STREAM_STATUS_EN
-                                               ? {{((EMIT_W-1)*64){1'b0}}, 3'd0, s1_chain_cont_q, s1_chain_more_q, (s1_no_cache_q || cstack_auto_nocache_w || ei_loop_busy_unused_w), emit_stack_rat_canon_w, parse_defer_slot_w,
+                                               ? {{((EMIT_W-1)*64){1'b0}}, 1'b0, ei_loop_v26_cont_w, ei_loop_v26_more_w, s1_chain_cont_q, s1_chain_more_q, (s1_no_cache_q || cstack_auto_nocache_w || ei_loop_busy_unused_w), emit_stack_rat_canon_w, parse_defer_slot_w,
                                                   eff_omni_cfg_c, s1_ustate_ext_q, s1_ustate_ent_q, parse_ustate_w}
                                                : {(EMIT_W*64){1'b0}};
             assign pod_hi_emit_pc_o          = EXT_STREAM_STATUS_EN
@@ -3167,7 +3171,7 @@ module mosaic_chimera_v2_fe #(
                 assign pod_hi_emit_rs2_o         = {(EMIT_W*6){1'b0}};
                 assign pod_hi_emit_rs3_o         = {(EMIT_W*6){1'b0}};
                 assign pod_hi_emit_imm_o         = EXT_STREAM_STATUS_EN
-                                               ? {{((EMIT_W-1)*64){1'b0}}, 3'd0, s1_chain_cont_q, s1_chain_more_q, (s1_no_cache_q || cstack_auto_nocache_w || ei_loop_busy_unused_w), emit_stack_rat_canon_w, parse_defer_slot_w,
+                                               ? {{((EMIT_W-1)*64){1'b0}}, 1'b0, ei_loop_v26_cont_w, ei_loop_v26_more_w, s1_chain_cont_q, s1_chain_more_q, (s1_no_cache_q || cstack_auto_nocache_w || ei_loop_busy_unused_w), emit_stack_rat_canon_w, parse_defer_slot_w,
                                                   eff_omni_cfg_c, s1_ustate_ext_q, s1_ustate_ent_q, parse_ustate_w}
                                                : {(EMIT_W*64){1'b0}};
                 assign pod_hi_emit_pc_o          = {(EMIT_W*64){1'b0}};

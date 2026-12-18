@@ -152,6 +152,7 @@ module w27_273b_uoc_equiv (
 
     // ------------------------------------------------------------------------
     // Proof 2 & 3: `skewed_set_hash` Bijectivity & Way-4 Stride Separation
+    // Covers BOTH 512-entry (SET_W=7) AND 1024-entry (SET_W=8) 4-way UOC!
     // ------------------------------------------------------------------------
     localparam int unsigned SET_W     = 7;
     localparam int unsigned TAG_PC_LO = 7;
@@ -176,16 +177,47 @@ module w27_273b_uoc_equiv (
         skewed_hash = base_v ^ skew_v;
     endfunction
 
-    logic [SET_W-1:0] ha_xor0_c, hb_xor0_c, ha_xor1_c, hb_xor1_c;
-    assign ha_xor0_c = skewed_hash(pc_a_i, way_i, 1'b0);
-    assign hb_xor0_c = skewed_hash(pc_b_i, way_i, 1'b0);
-    assign ha_xor1_c = skewed_hash(pc_a_i, way_i, 1'b1);
-    assign hb_xor1_c = skewed_hash(pc_b_i, way_i, 1'b1);
+    localparam int unsigned SET_W8     = 8;
+    localparam int unsigned TAG_PC_LO8 = 8;
+    localparam int unsigned WAY4_HI_LO8 = 20;
+
+    function automatic logic [SET_W8-1:0] skewed_hash_1024(
+        input logic [31:0] pc32_i,
+        input logic [1:0]  w_i,
+        input logic        way4_hi_xor_en_i
+    );
+        logic [SET_W8-1:0] base_v;
+        logic [SET_W8-1:0] skew_v;
+        base_v = pc32_i[SET_W8-1:0] ^ pc32_i[SET_W8+1:2];
+        case (w_i)
+            2'd1:    skew_v = pc32_i[(TAG_PC_LO8 + 2) +: SET_W8];
+            2'd2:    skew_v = pc32_i[(TAG_PC_LO8 + 4) +: SET_W8];
+            2'd3:    skew_v = way4_hi_xor_en_i
+                            ? (pc32_i[(TAG_PC_LO8 + 6) +: SET_W8] ^ pc32_i[WAY4_HI_LO8 +: SET_W8])
+                            :  pc32_i[(TAG_PC_LO8 + 6) +: SET_W8];
+            default: skew_v = {SET_W8{1'b0}};
+        endcase
+        skewed_hash_1024 = base_v ^ skew_v;
+    endfunction
+
+    logic [SET_W-1:0]  ha_xor0_c, hb_xor0_c, ha_xor1_c, hb_xor1_c;
+    logic [SET_W8-1:0] h8a_xor0_c, h8b_xor0_c, h8a_xor1_c, h8b_xor1_c;
+    assign ha_xor0_c  = skewed_hash(pc_a_i, way_i, 1'b0);
+    assign hb_xor0_c  = skewed_hash(pc_b_i, way_i, 1'b0);
+    assign ha_xor1_c  = skewed_hash(pc_a_i, way_i, 1'b1);
+    assign hb_xor1_c  = skewed_hash(pc_b_i, way_i, 1'b1);
+    assign h8a_xor0_c = skewed_hash_1024(pc_a_i, way_i, 1'b0);
+    assign h8b_xor0_c = skewed_hash_1024(pc_b_i, way_i, 1'b0);
+    assign h8a_xor1_c = skewed_hash_1024(pc_a_i, way_i, 1'b1);
+    assign h8b_xor1_c = skewed_hash_1024(pc_b_i, way_i, 1'b1);
 
     // Way-3 high-stride separation signals
-    logic [SET_W-1:0] w3a_xor1_c, w3b_xor1_c;
-    assign w3a_xor1_c = skewed_hash(pc_a_i, 2'd3, 1'b1);
-    assign w3b_xor1_c = skewed_hash(pc_b_i, 2'd3, 1'b1);
+    logic [SET_W-1:0]  w3a_xor1_c, w3b_xor1_c;
+    logic [SET_W8-1:0] w3a8_xor1_c, w3b8_xor1_c;
+    assign w3a_xor1_c  = skewed_hash(pc_a_i, 2'd3, 1'b1);
+    assign w3b_xor1_c  = skewed_hash(pc_b_i, 2'd3, 1'b1);
+    assign w3a8_xor1_c = skewed_hash_1024(pc_a_i, 2'd3, 1'b1);
+    assign w3b8_xor1_c = skewed_hash_1024(pc_b_i, 2'd3, 1'b1);
 
 `ifdef FORMAL
     always @(posedge clk_i) begin
@@ -193,25 +225,34 @@ module w27_273b_uoc_equiv (
         assert(oob_par26_6_c == oob_arch66_c);
         assert(oob_par26_6_c == oob_legacy33_c);
 
-        // Theorem 2a: Bijectivity for stock (UOC_WAY4_HI_XOR_EN=0)
+        // Theorem 2a: Bijectivity for stock (UOC_WAY4_HI_XOR_EN=0, 512 & 1024)
         if ((pc_a_i[31:TAG_PC_LO] == pc_b_i[31:TAG_PC_LO]) && (ha_xor0_c == hb_xor0_c)) begin
             assert(pc_a_i == pc_b_i);
         end
+        if ((pc_a_i[31:TAG_PC_LO8] == pc_b_i[31:TAG_PC_LO8]) && (h8a_xor0_c == h8b_xor0_c)) begin
+            assert(pc_a_i == pc_b_i);
+        end
 
-        // Theorem 2b: Bijectivity for Way-4 XOR (UOC_WAY4_HI_XOR_EN=1)
+        // Theorem 2b: Bijectivity for Way-4 XOR (UOC_WAY4_HI_XOR_EN=1, 512 & 1024)
         if ((pc_a_i[31:TAG_PC_LO] == pc_b_i[31:TAG_PC_LO]) && (ha_xor1_c == hb_xor1_c)) begin
+            assert(pc_a_i == pc_b_i);
+        end
+        if ((pc_a_i[31:TAG_PC_LO8] == pc_b_i[31:TAG_PC_LO8]) && (h8a_xor1_c == h8b_xor1_c)) begin
             assert(pc_a_i == pc_b_i);
         end
 
         // Theorem 2c: Ways 0..2 are 100% unchanged when toggling UOC_WAY4_HI_XOR_EN
         if (way_i != 2'd3) begin
             assert(ha_xor0_c == ha_xor1_c);
+            assert(h8a_xor0_c == h8a_xor1_c);
         end
 
-        // Theorem 3: Any 1 MiB..64 MiB stride alias (same pc[19:0], distinct pc[26:20])
-        // maps to strictly distinct Way-3 sets when UOC_WAY4_HI_XOR_EN=1!
+        // Theorem 3: High-stride aliases map to strictly distinct Way-3 sets!
         if ((pc_a_i[19:0] == pc_b_i[19:0]) && (pc_a_i[26:20] != pc_b_i[26:20])) begin
             assert(w3a_xor1_c != w3b_xor1_c);
+        end
+        if ((pc_a_i[19:0] == pc_b_i[19:0]) && (pc_a_i[27:20] != pc_b_i[27:20])) begin
+            assert(w3a8_xor1_c != w3b8_xor1_c);
         end
     end
 `endif

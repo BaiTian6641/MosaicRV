@@ -139,7 +139,10 @@ module mosaic_load_queue #(
     input  logic                   l0_hit1_i      = 1'b0,
     input  logic [XLEN-1:0]        l0_data1_i     = '0,
     // Wave 12E-1: Zero-bubble registered-response bypass
-    input  logic                   rsp_bypass_en_i = 1'b0
+    input  logic                   rsp_bypass_en_i = 1'b0,
+    // Wave 27 Phase 2: Micro-DTLB verified Sv48 same-VA STLF fast-forward enable
+    input  logic                   sv_fast_fwd0_ok_i = 1'b0,
+    input  logic                   sv_fast_fwd1_ok_i = 1'b0
 );
   generate
     if (ENTRIES < 2 || SQ_ENTRIES < 2) begin : g_bad_entries
@@ -960,7 +963,8 @@ module mosaic_load_queue #(
                                             : prev_sq_unk_q[j];
       prev_ah_j           = sq_head_moved_c ? (((j + 1) < SQ_ENTRIES) ? prev_sq_ahash_q[j + 1] : 12'd0)
                                             : prev_sq_ahash_q[j];
-      sq_newly_res_m_c[j] = sq_valid_c[j] && sq_av_c[j] && was_v_j &&
+      sq_newly_res_m_c[j] = (va_synonym_guard_c ? sq_res_raw_c[j] : sq_valid_c[j]) &&
+                            sq_av_c[j] && was_v_j &&
                             (was_unk_j || (sq_ahash_c[j] != prev_ah_j));
       sq_addr_mut_m[j]    = sq_valid_c[j] && sq_av_c[j] && was_v_j && !was_unk_j &&
                             (sq_ahash_c[j] != prev_ah_j);
@@ -1014,7 +1018,7 @@ module mosaic_load_queue #(
                                         lq_dist_c[head1_phys_c], alloc_desc_q[head1_phys_c].id.rob_gen,
                                         alloc_desc_q[head1_phys_c].id.uop_index);
 `endif
-      q_blk_j     = sq_valid_c[j] && !sq_av_c[j];
+      q_blk_j     = (va_synonym_guard_c ? sq_res_raw_c[j] : sq_valid_c[j]) && !sq_av_c[j];
       unk_h0_m[j] = q_blk_j && is_older_head;
       unk_h1_m[j] = q_blk_j && is_older_head1;
     end
@@ -1119,7 +1123,7 @@ module mosaic_load_queue #(
       logic [HALF_DW_W-1:0] sq_ev_j, sq_od_j;
       logic                 eq0_ev_v, eq0_od_v, eq1_ev_v, eq1_od_v;
       logic [BYTES-1:0]     ov0_ev_v, ov0_od_v, ov1_ev_v, ov1_od_v;
-      logic                 sq_safe8_j, ld0_safe8_v, ld1_safe8_v;
+      logic                 sq_safe8_j, ld0_safe8_v, ld1_safe8_v, spec_ok0_v, spec_ok1_v;
 `ifdef MOSAIC_LQ_MUTANT_YOUNGER_FORWARDS
       is_older  = 1'b1;
       is_older2 = 1'b1;
@@ -1132,21 +1136,31 @@ module mosaic_load_queue #(
                                    alloc_desc_q[l0_iss1_pidx_c].id.uop_index);
 `endif
       q_blk_m[j]     = sq_valid_c[j] && !sq_av_c[j];
-      unk0_m[j]      = q_blk_m[j] && is_older;
-      unk1_m[j]      = q_blk_m[j] && is_older2;
+      unk0_m[j]      = (va_synonym_guard_c ? (sq_res_raw_c[j] && !sq_av_c[j]) : q_blk_m[j]) && is_older;
+      unk1_m[j]      = (va_synonym_guard_c ? (sq_res_raw_c[j] && !sq_av_c[j]) : q_blk_m[j]) && is_older2;
       // Sv39/Sv48/Sv57/G-stage invariant: PA[11:0] === VA[11:0] for every page size.
-      // When both store and load are contained in single 8B doublewords (cannot cross a 4 KiB page)
-      // and have distinct 9-bit page-offset doubleword indices [11:3], physical overlap is impossible
-      // even under arbitrary VA1 != VA2 synonyms; same-[11:3] synonyms remain strictly blocked!
+      // When both store and load are contained in single 8B doublewords (cannot cross a 4 KiB page):
+      //   - Distinct [11:3] indices can NEVER physically alias even under arbitrary VA1 != VA2 synonyms.
+      //   - Exact same 64-bit VA (sq_dw == ea[XLEN-1:3]) maps to the exact same PA and is 100% covered
+      //     by the normal VA-based STLF byte CAM (zero hidden synonym risk).
+      //   - Unresolved older stores (!sq_av_c[j]) may be speculatively bypassed when spec_en_i &&
+      //     !replayed && ld_safe8_v (tracked via spec_bypassed=1 and snooped in p_late_alias_snoop
+      //     for both same-VA byte overlap AND distinct-VA same-[11:3] VA synonyms / unsafe stores!).
       sq_safe8_j     = sq_av_c[j] && !sq_is_dev_c[j] && !sq_size_c[j][2] && !(|sq_raw_mask_c[j][15:8]);
       ld0_safe8_v    = alloc_desc_q[l0_iss0_pidx_c].aligned && !alloc_desc_q[l0_iss0_pidx_c].size[2];
       ld1_safe8_v    = alloc_desc_q[l0_iss1_pidx_c].aligned && !alloc_desc_q[l0_iss1_pidx_c].size[2];
+      spec_ok0_v     = spec_en_i && !ctrl_q[l0_iss0_pidx_c].replayed && ld0_safe8_v;
+      spec_ok1_v     = spec_en_i && !ctrl_q[l0_iss1_pidx_c].replayed && ld1_safe8_v;
       older_sq0_m[j] = sq_res_raw_c[j] && is_older &&
-                       (!sq_safe8_j || !ld0_safe8_v ||
-                        (sq_dw_c[j][8:0] == alloc_desc_q[l0_iss0_pidx_c].ea[11:3]));
+                       ((!sq_av_c[j] && !spec_ok0_v) ||
+                        (sq_av_c[j] && (!sq_safe8_j || !ld0_safe8_v ||
+                         ((sq_dw_c[j][8:0] == alloc_desc_q[l0_iss0_pidx_c].ea[11:3]) &&
+                          (sq_dw_c[j] != alloc_desc_q[l0_iss0_pidx_c].ea[XLEN-1:3])))));
       older_sq1_m[j] = sq_res_raw_c[j] && is_older2 &&
-                       (!sq_safe8_j || !ld1_safe8_v ||
-                        (sq_dw_c[j][8:0] == alloc_desc_q[l0_iss1_pidx_c].ea[11:3]));
+                       ((!sq_av_c[j] && !spec_ok1_v) ||
+                        (sq_av_c[j] && (!sq_safe8_j || !ld1_safe8_v ||
+                         ((sq_dw_c[j][8:0] == alloc_desc_q[l0_iss1_pidx_c].ea[11:3]) &&
+                          (sq_dw_c[j] != alloc_desc_q[l0_iss1_pidx_c].ea[XLEN-1:3])))));
 
       q_match_m[j] = sq_valid_c[j] && sq_av_c[j] && sq_dv_c[j] && !sq_size_c[j][2] &&
                      (sq_dw_c[j] == q_dw_v) &&
@@ -1330,12 +1344,21 @@ module mosaic_load_queue #(
       for (int unsigned k = 0; k < 2; k++) begin
         logic             is_older_st_v, sq_ok_v;
         logic             eq_ev_v, eq_od_v;
+        logic             snp_safe8_v, p_safe8_v;
         logic [BYTES-1:0] ov_ev_v, ov_od_v, ov_lo_v, ov_hi_v, ov_load_m_v;
 
         is_older_st_v = sq_is_older_dist(SQ_CNT_W'(snp_j[k]), snp_dist[k], snp_gen[k], snp_uop[k],
                                          lq_dist_c[p], alloc_desc_q[p].id.rob_gen,
                                          alloc_desc_q[p].id.uop_index);
-        sq_ok_v = can_viol_v && snp_v[k] && is_older_st_v;
+        sq_ok_v     = can_viol_v && snp_v[k] && is_older_st_v;
+        snp_safe8_v = !sq_is_dev_c[snp_j[k]] && !sq_size_c[snp_j[k]][2] && !(|sq_raw_mask_c[snp_j[k]][15:8]);
+        p_safe8_v   = alloc_desc_q[p].aligned && !alloc_desc_q[p].size[2];
+        if (va_synonym_guard_c && sq_ok_v &&
+            (!snp_safe8_v || !p_safe8_v ||
+             ((sq_dw_c[snp_j[k]][8:0] == alloc_desc_q[p].ea[11:3]) &&
+              (sq_dw_c[snp_j[k]] != alloc_desc_q[p].ea[XLEN-1:3])))) begin
+          slot_viol_v = 1'b1;
+        end
         eq_ev_v = (l_ev_tag_v == snp_ev_tag[k]);
         eq_od_v = (l_od_tag_v == snp_od_tag[k]);
 
@@ -1563,21 +1586,22 @@ module mosaic_load_queue #(
   // Unified fast-SQ-fwd for both head0 and OOO slots: writes `ctrl_d.done=1` on
   // cycle T and hands off cleanly on cycle T+1 (zero-bubble via `res0_bypass_v`
   // when `ooo_wb_en_i && rsp_bypass_en_i`), severing STLF from OOO-WB/pop/fault!
-  assign fast_sq_fwd0_c = fast_sq_fwd_ok_i && issue_found_c &&
+  assign fast_sq_fwd0_c = (fast_sq_fwd_ok_i ? alloc_desc_q[issue_phys_idx_c].is_cacheable : sv_fast_fwd0_ok_i) &&
+                          issue_found_c &&
                           !ctrl_q[issue_phys_idx_c].done && !ctrl_q[issue_phys_idx_c].issued &&
                           !issue_atomic_c && !issue_device_c &&
                           !blocked_c && !older_addr_unknown_c && !offer_q &&
                           !flush_valid_i && !pflush_valid_i &&
-                          all_bytes_fwd_c && issue_aligned_c &&
-                          alloc_desc_q[issue_phys_idx_c].is_cacheable;
+                          all_bytes_fwd_c && issue_aligned_c;
 
-  assign fast_sq_fwd2_ooo_c = dual_lq_en_i && fast_sq_fwd_ok_i && issue2_found_c &&
+  assign fast_sq_fwd2_ooo_c = dual_lq_en_i &&
+                              (fast_sq_fwd_ok_i ? alloc_desc_q[issue2_phys_idx_c].is_cacheable : sv_fast_fwd1_ok_i) &&
+                              issue2_found_c &&
                               !ctrl_q[issue2_phys_idx_c].done && !ctrl_q[issue2_phys_idx_c].issued &&
                               !issue2_atomic_c && !issue2_device_c &&
                               !blocked2_c && !older2_addr_unknown_c &&
                               !flush_valid_i && !pflush_valid_i &&
-                              all_bytes_fwd2_c && issue2_aligned_c &&
-                              alloc_desc_q[issue2_phys_idx_c].is_cacheable;
+                              all_bytes_fwd2_c && issue2_aligned_c;
 
   // ----------------------------------------- draining-store overlap check
   logic sqi_exact_ov0_c, sqi_exact_ov1_c;

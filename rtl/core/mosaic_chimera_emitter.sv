@@ -210,6 +210,8 @@ module mosaic_chimera_emitter #(
     output logic [EMIT_W-1:0]               emit_is_guard_o,
     output logic [EMIT_W-1:0]               emit_is_fold_csum_o,
     output logic                            loop_busy_o,
+    output logic                            loop_v26_more_o,
+    output logic                            loop_v26_cont_o,
     output logic [EMIT_W*4-1:0]             emit_guest_len_o,
     output logic                            emit_step_valid_o,
     output logic [63:0]                     emit_end_pc_o
@@ -960,10 +962,15 @@ module mosaic_chimera_emitter #(
                 3'd3:    b_v26_imm_c = (b_imm32_c[17] ? ((lane_pc_q + 64'd4) & ~64'd3)
                                                       : (lane_pc_q + (b_imm32_c[18] ? 64'd4 : 64'd0))) + lane_f1_q;
                 3'd4:    b_v26_imm_c = lane_pc_q + {60'd0, lane_len_q} +
-                                       (b_imm32_c[17] ? {63'd0, b_imm32_c[18]} : lane_f1_q);
+                                       (b_imm32_c[17] ? {63'd0, b_imm32_c[18]}
+                                                      : (b_imm32_c[18] ? {{32{lane_f1_q[31]}}, lane_f1_q[31:0]} : lane_f1_q));
                 3'd5:    b_v26_imm_c = {lane_pc_q[63:12], 12'd0} + lane_f1_q;
-                3'd6:    b_v26_imm_c = b_imm32_c[17] ? {{48{lane_f1_q[31]}}, lane_f1_q[31:16]} : {48'd0, lane_f1_q[31:16]};
-                default: b_v26_imm_c = b_imm32_c[17] ? {{48{lane_f1_q[15]}}, lane_f1_q[15:0]}  : {48'd0, lane_f1_q[15:0]};
+                3'd6:    b_v26_imm_c = b_imm32_c[18]
+                                       ? (b_imm32_c[17] ? {{32{lane_f1_q[63]}}, lane_f1_q[63:32]} : {32'd0, lane_f1_q[63:32]})
+                                       : (b_imm32_c[17] ? {{48{lane_f1_q[31]}}, lane_f1_q[31:16]} : {48'd0, lane_f1_q[31:16]});
+                default: b_v26_imm_c = b_imm32_c[18]
+                                       ? (b_imm32_c[17] ? {{32{lane_f1_q[31]}}, lane_f1_q[31:0]}  : {32'd0, lane_f1_q[31:0]})
+                                       : (b_imm32_c[17] ? {{48{lane_f1_q[15]}}, lane_f1_q[15:0]}  : {48'd0, lane_f1_q[15:0]});
             endcase
         end
 
@@ -2986,7 +2993,7 @@ module mosaic_chimera_emitter #(
                                 l_use_imm_c[i]      = 1'b0;
                                 l_is_amo_c[i]       = 1'b0;
                                 l_amo_aq_c[i]       = (kind_v == TPL_LINMEM_LOAD) &&
-                                                      (stack_rat_en_i ? p_op_flag0_c[i] : p_op_flag1_c[i]);
+                                                      (stack_rat_en_i ? (p_op_flag0_c[i] && p_ztso_force_c[i]) : p_op_flag1_c[i]);
                                 l_amo_rl_c[i]       = (kind_v == TPL_LINMEM_STORE) && p_op_flag1_c[i];
                                 l_ztso_c[i]         = p_is_linmem_w[i] && (ztso_en_i || p_ztso_force_c[i]);
                                 l_is_mmio_c[i]      = 1'b0;
@@ -3039,7 +3046,7 @@ module mosaic_chimera_emitter #(
                                 l_is_amo_c[i]       = (kind_v == TPL_LINMEM_AMO);
                                 l_amo_aq_c[i]       = ((kind_v == TPL_LINMEM_AMO) && p_op_flag0_c[i]) ||
                                                       ((kind_v == TPL_LINMEM_LOAD) &&
-                                                       (stack_rat_en_i ? p_op_flag0_c[i] : p_op_flag1_c[i]));
+                                                       (stack_rat_en_i ? (p_op_flag0_c[i] && p_ztso_force_c[i]) : p_op_flag1_c[i]));
                                 l_amo_rl_c[i]       = (kind_v == TPL_LINMEM_AMO || kind_v == TPL_LINMEM_STORE) && p_op_flag1_c[i];
                                 l_ztso_c[i]         = p_is_linmem_w[i] && (ztso_en_i || p_ztso_force_c[i]);
                                 l_is_mmio_c[i]      = p_is_mmio_c[i];
@@ -3150,6 +3157,8 @@ module mosaic_chimera_emitter #(
                               : (loop_wb_pend_q ? !loop_ret_pend_q : 1'b1);
 
     // v2.6 Multi-Function Call-Frame & Table Jump Micro-Sequencer Uop Generator (`cf_table_en_i`)
+    // v2.7: Dual-issue (2 uops/beat when EMIT_W >= 2) for save/restore/arg-move/zero/epilogue loops.
+    localparam bit WCF_DUAL_EN = (EMIT_W >= 2);
     logic [2:0]  wcf_uop_cls_c;
     logic [5:0]  wcf_uop_rd_c;
     logic [5:0]  wcf_uop_rs1_c;
@@ -3162,13 +3171,26 @@ module mosaic_chimera_emitter #(
     logic        wcf_uop_linmem_c;
     logic        wcf_uop_f0_c;
     logic        wcf_uop_sa_c;
+    logic        wcf_uop1_valid_c;
+    logic [2:0]  wcf_uop1_cls_c;
+    logic [5:0]  wcf_uop1_rd_c;
+    logic [5:0]  wcf_uop1_rs1_c;
+    logic [5:0]  wcf_uop1_rs2_c;
+    logic [5:0]  wcf_uop1_op_c;
+    logic [2:0]  wcf_uop1_msz_c;
+    logic [2:0]  wcf_uop1_aux_c;
+    logic [63:0] wcf_uop1_imm_c;
+    logic        wcf_uop1_uimm_c;
+    logic        wcf_uop1_sa_c;
     logic        wcf_done_c;
     logic        wcf_set_wait_c;
     logic [4:0]  wcall_top_idx_c;
     logic [41:0] wcall_top_entry_c;
+    logic [5:0]  wcf_idx_p1_c;
 
     assign wcall_top_idx_c   = (wcall_sp_q != 6'd0) ? 5'(wcall_sp_q - 6'd1) : 5'd0;
     assign wcall_top_entry_c = wcall_stk_q[wcall_top_idx_c];
+    assign wcf_idx_p1_c      = wcf_idx_q + 6'd1;
 
     always_comb begin : comb_wcf_seq
         logic [3:0] ret_top_idx_v;
@@ -3184,6 +3206,17 @@ module mosaic_chimera_emitter #(
         wcf_uop_linmem_c = 1'b0;
         wcf_uop_f0_c     = 1'b0;
         wcf_uop_sa_c     = 1'b0;
+        wcf_uop1_valid_c = 1'b0;
+        wcf_uop1_cls_c   = UOP_ALU;
+        wcf_uop1_rd_c    = 6'd0;
+        wcf_uop1_rs1_c   = 6'd0;
+        wcf_uop1_rs2_c   = 6'd0;
+        wcf_uop1_op_c    = mosaic_pkg::ALU_ADD;
+        wcf_uop1_msz_c   = MSZ_8B;
+        wcf_uop1_aux_c   = 3'd0;
+        wcf_uop1_imm_c   = 64'd0;
+        wcf_uop1_uimm_c  = 1'b1;
+        wcf_uop1_sa_c    = 1'b0;
         wcf_done_c       = 1'b0;
         wcf_set_wait_c   = 1'b0;
         ret_top_idx_v    = wcall_top_entry_c[40:37];
@@ -3270,6 +3303,15 @@ module mosaic_chimera_emitter #(
                                 wcf_uop_rs1_c  = wcf_ret_src_q;
                                 wcf_uop_uimm_c = 1'b1;
                                 wcf_uop_imm_c  = 64'd0;
+                                if (WCF_DUAL_EN) begin
+                                    wcf_uop1_valid_c = 1'b1;
+                                    wcf_uop1_cls_c   = UOP_ALU;
+                                    wcf_uop1_op_c    = mosaic_pkg::ALU_ADD;
+                                    wcf_uop1_rd_c    = 6'd3;
+                                    wcf_uop1_rs1_c   = 6'd3;
+                                    wcf_uop1_uimm_c  = 1'b1;
+                                    wcf_uop1_imm_c   = -64'd512;
+                                end
                             end
                             3'd1: begin
                                 wcf_uop_cls_c  = UOP_ALU;
@@ -3286,6 +3328,15 @@ module mosaic_chimera_emitter #(
                                 wcf_uop_rs1_c  = 6'd3;
                                 wcf_uop_uimm_c = 1'b1;
                                 wcf_uop_imm_c  = {55'd0, wcf_idx_q, 3'b000};
+                                if (WCF_DUAL_EN && (wcf_idx_p1_c < {1'b0, wcall_top_entry_c[36:32]})) begin
+                                    wcf_uop1_valid_c = 1'b1;
+                                    wcf_uop1_cls_c   = UOP_LOAD;
+                                    wcf_uop1_msz_c   = MSZ_8B;
+                                    wcf_uop1_rd_c    = LOCAL_REG_BASE + wcf_idx_p1_c;
+                                    wcf_uop1_rs1_c   = 6'd3;
+                                    wcf_uop1_uimm_c  = 1'b1;
+                                    wcf_uop1_imm_c   = {55'd0, wcf_idx_p1_c, 3'b000};
+                                end
                             end
                             3'd3: begin
                                 wcf_uop_cls_c  = UOP_LOAD;
@@ -3294,6 +3345,15 @@ module mosaic_chimera_emitter #(
                                 wcf_uop_rs1_c  = 6'd3;
                                 wcf_uop_uimm_c = 1'b1;
                                 wcf_uop_imm_c  = 64'd256 + {55'd0, wcf_idx_q, 3'b000};
+                                if (WCF_DUAL_EN && (wcf_idx_p1_c < {2'b00, wcall_top_entry_c[40:37]})) begin
+                                    wcf_uop1_valid_c = 1'b1;
+                                    wcf_uop1_cls_c   = UOP_LOAD;
+                                    wcf_uop1_msz_c   = MSZ_8B;
+                                    wcf_uop1_rd_c    = temp_reg_id(wcf_idx_p1_c[3:0]);
+                                    wcf_uop1_rs1_c   = 6'd3;
+                                    wcf_uop1_uimm_c  = 1'b1;
+                                    wcf_uop1_imm_c   = 64'd256 + {55'd0, wcf_idx_p1_c, 3'b000};
+                                end
                             end
                             3'd4: begin
                                 wcf_uop_cls_c  = UOP_ALU;
@@ -3302,6 +3362,16 @@ module mosaic_chimera_emitter #(
                                 wcf_uop_rs1_c  = 6'd7;
                                 wcf_uop_uimm_c = 1'b1;
                                 wcf_uop_imm_c  = 64'd0;
+                                if (WCF_DUAL_EN) begin
+                                    wcf_uop1_valid_c = 1'b1;
+                                    wcf_uop1_cls_c   = UOP_BRANCH;
+                                    wcf_uop1_op_c    = 6'd4;
+                                    wcf_uop1_rd_c    = 6'd0;
+                                    wcf_uop1_uimm_c  = 1'b1;
+                                    wcf_uop1_imm_c   = cf_code_base_i + {32'd0, wcall_top_entry_c[31:0]};
+                                    wcf_done_c       = 1'b1;
+                                    wcf_set_wait_c   = 1'b1;
+                                end
                             end
                             default: begin
                                 wcf_uop_cls_c  = UOP_BRANCH;
@@ -3360,6 +3430,16 @@ module mosaic_chimera_emitter #(
                             wcf_uop_uimm_c = 1'b1;
                             wcf_uop_imm_c  = {55'd0, wcf_idx_q, 3'b000};
                             wcf_uop_sa_c   = 1'b1;
+                            if (WCF_DUAL_EN && (wcf_idx_p1_c < {1'b0, wcf_save_regs_q})) begin
+                                wcf_uop1_valid_c = 1'b1;
+                                wcf_uop1_cls_c   = UOP_STORE;
+                                wcf_uop1_msz_c   = MSZ_8B;
+                                wcf_uop1_rs1_c   = 6'd3;
+                                wcf_uop1_rs2_c   = LOCAL_REG_BASE + wcf_idx_p1_c;
+                                wcf_uop1_uimm_c  = 1'b1;
+                                wcf_uop1_imm_c   = {55'd0, wcf_idx_p1_c, 3'b000};
+                                wcf_uop1_sa_c    = 1'b1;
+                            end
                         end
                         3'd2: begin
                             // Save caller live eval stack x24..x24+rem_sp-1
@@ -3370,6 +3450,16 @@ module mosaic_chimera_emitter #(
                             wcf_uop_uimm_c = 1'b1;
                             wcf_uop_imm_c  = 64'd256 + {55'd0, wcf_idx_q, 3'b000};
                             wcf_uop_sa_c   = 1'b1;
+                            if (WCF_DUAL_EN && (wcf_idx_p1_c < {2'b00, wcf_rem_sp_q})) begin
+                                wcf_uop1_valid_c = 1'b1;
+                                wcf_uop1_cls_c   = UOP_STORE;
+                                wcf_uop1_msz_c   = MSZ_8B;
+                                wcf_uop1_rs1_c   = 6'd3;
+                                wcf_uop1_rs2_c   = temp_reg_id(wcf_idx_p1_c[3:0]);
+                                wcf_uop1_uimm_c  = 1'b1;
+                                wcf_uop1_imm_c   = 64'd256 + {55'd0, wcf_idx_p1_c, 3'b000};
+                                wcf_uop1_sa_c    = 1'b1;
+                            end
                         end
                         3'd3: begin
                             // Move arguments from caller eval stack into callee L[0..n_params-1]
@@ -3379,6 +3469,16 @@ module mosaic_chimera_emitter #(
                             wcf_uop_rs1_c  = temp_reg_id(wcf_rem_sp_q + wcf_idx_q[3:0]);
                             wcf_uop_uimm_c = 1'b1;
                             wcf_uop_imm_c  = 64'd0;
+                            if (WCF_DUAL_EN && (wcf_idx_p1_c < {2'b00, wcf_n_params_q}) &&
+                                ((LOCAL_REG_BASE + wcf_idx_q) != temp_reg_id(wcf_rem_sp_q + wcf_idx_p1_c[3:0]))) begin
+                                wcf_uop1_valid_c = 1'b1;
+                                wcf_uop1_cls_c   = UOP_ALU;
+                                wcf_uop1_op_c    = mosaic_pkg::ALU_ADD;
+                                wcf_uop1_rd_c    = LOCAL_REG_BASE + wcf_idx_p1_c;
+                                wcf_uop1_rs1_c   = temp_reg_id(wcf_rem_sp_q + wcf_idx_p1_c[3:0]);
+                                wcf_uop1_uimm_c  = 1'b1;
+                                wcf_uop1_imm_c   = 64'd0;
+                            end
                         end
                         3'd4: begin
                             // Advance frame pointer x3 += 512 for callee frame
@@ -3388,6 +3488,23 @@ module mosaic_chimera_emitter #(
                             wcf_uop_rs1_c  = 6'd3;
                             wcf_uop_uimm_c = 1'b1;
                             wcf_uop_imm_c  = 64'd512;
+                            if (WCF_DUAL_EN && ({2'b00, wcf_n_params_q} >= wcf_n_locals_q)) begin
+                                wcf_uop1_valid_c = 1'b1;
+                                wcf_uop1_cls_c   = UOP_BRANCH;
+                                wcf_uop1_rd_c    = 6'd0;
+                                wcf_uop1_uimm_c  = 1'b1;
+                                wcf_done_c       = 1'b1;
+                                wcf_set_wait_c   = 1'b1;
+                                if (wcf_kind_q == 3'd6) begin
+                                    wcf_uop1_op_c  = 6'd4;
+                                    wcf_uop1_imm_c = wcf_tgt_pc_q;
+                                end else begin
+                                    wcf_uop1_op_c  = 6'd5;
+                                    wcf_uop1_aux_c = 3'b001;
+                                    wcf_uop1_rs1_c = 6'd7;
+                                    wcf_uop1_imm_c = 64'd0;
+                                end
+                            end
                         end
                         3'd5: begin
                             // Zero-initialize non-param locals L[n_params .. n_locals-1]
@@ -3406,6 +3523,25 @@ module mosaic_chimera_emitter #(
                                 wcf_uop_uimm_c = 1'b1;
                                 wcf_uop_imm_c  = {55'd0, wcf_idx_q, 3'b000};
                                 wcf_uop_sa_c   = 1'b1;
+                            end
+                            if (WCF_DUAL_EN && (wcf_idx_p1_c < wcf_n_locals_q)) begin
+                                wcf_uop1_valid_c = 1'b1;
+                                if (wcf_idx_p1_c < 6'd16) begin
+                                    wcf_uop1_cls_c  = UOP_ALU;
+                                    wcf_uop1_op_c   = mosaic_pkg::ALU_ADD;
+                                    wcf_uop1_rd_c   = LOCAL_REG_BASE + wcf_idx_p1_c;
+                                    wcf_uop1_rs1_c  = 6'd0;
+                                    wcf_uop1_uimm_c = 1'b1;
+                                    wcf_uop1_imm_c  = 64'd0;
+                                end else begin
+                                    wcf_uop1_cls_c  = UOP_STORE;
+                                    wcf_uop1_msz_c  = MSZ_8B;
+                                    wcf_uop1_rs1_c  = 6'd3;
+                                    wcf_uop1_rs2_c  = 6'd0;
+                                    wcf_uop1_uimm_c = 1'b1;
+                                    wcf_uop1_imm_c  = {55'd0, wcf_idx_p1_c, 3'b000};
+                                    wcf_uop1_sa_c   = 1'b1;
+                                end
                             end
                         end
                         default: begin
@@ -3445,6 +3581,12 @@ module mosaic_chimera_emitter #(
         if (eff_wcf_active_c && !native_bypass_c && !flush_i && !rollback_valid_i && !cfg_clear_all_i) begin
             slot_valid_c[0] = 1'b1;
             slot_sub_c[1:0] = 2'd0;
+            if (WCF_DUAL_EN && wcf_uop1_valid_c) begin
+                /* verilator lint_off SELRANGE */
+                slot_valid_c[1] = 1'b1;
+                slot_sub_c[3:2] = 2'd1;
+                /* verilator lint_on SELRANGE */
+            end
         end else if (canon_flush_req_c && !native_bypass_c && !flush_i && !rollback_valid_i && !cfg_clear_all_i) begin
             slot_valid_c[0] = 1'b1;
             slot_sub_c[1:0] = 2'd0;
@@ -3633,22 +3775,40 @@ module mosaic_chimera_emitter #(
             if (eff_wcf_active_c) begin
                 pc_c   = wcf_pc_q;
                 glen_c = wcf_glen_q;
-                cls_c  = wcf_uop_cls_c;
                 dom_c  = DOM_INT;
-                rd_c   = wcf_uop_rd_c;
-                rs1_c  = wcf_uop_rs1_c;
-                rs2_c  = wcf_uop_rs2_c;
-                op_c   = wcf_uop_op_c;
-                msz_c  = wcf_uop_msz_c;
-                aux_c  = wcf_uop_aux_c;
-                imm_c  = wcf_uop_imm_c;
-                uimm_c = wcf_uop_uimm_c;
-                linm_c = wcf_uop_linmem_c;
-                bok_c  = wcf_uop_linmem_c;
-                f0_c   = wcf_uop_f0_c;
-                mf_c   = (wcf_kind_q == 3'd4) ? ((wcf_phase_q == 3'd0) ? !macro_open_q : 1'b0) : 1'b1;
-                ml_c   = (wcf_kind_q == 3'd4) ? wcf_done_c : 1'b1;
-                sa_c   = wcf_uop_sa_c;
+                if (WCF_DUAL_EN && (k == 1)) begin
+                    cls_c  = wcf_uop1_cls_c;
+                    rd_c   = wcf_uop1_rd_c;
+                    rs1_c  = wcf_uop1_rs1_c;
+                    rs2_c  = wcf_uop1_rs2_c;
+                    op_c   = wcf_uop1_op_c;
+                    msz_c  = wcf_uop1_msz_c;
+                    aux_c  = wcf_uop1_aux_c;
+                    imm_c  = wcf_uop1_imm_c;
+                    uimm_c = wcf_uop1_uimm_c;
+                    linm_c = 1'b0;
+                    bok_c  = 1'b0;
+                    f0_c   = 1'b0;
+                    mf_c   = 1'b1;
+                    ml_c   = 1'b1;
+                    sa_c   = wcf_uop1_sa_c;
+                end else begin
+                    cls_c  = wcf_uop_cls_c;
+                    rd_c   = wcf_uop_rd_c;
+                    rs1_c  = wcf_uop_rs1_c;
+                    rs2_c  = wcf_uop_rs2_c;
+                    op_c   = wcf_uop_op_c;
+                    msz_c  = wcf_uop_msz_c;
+                    aux_c  = wcf_uop_aux_c;
+                    imm_c  = wcf_uop_imm_c;
+                    uimm_c = wcf_uop_uimm_c;
+                    linm_c = wcf_uop_linmem_c;
+                    bok_c  = wcf_uop_linmem_c;
+                    f0_c   = wcf_uop_f0_c;
+                    mf_c   = (wcf_kind_q == 3'd4) ? ((wcf_phase_q == 3'd0) ? !macro_open_q : 1'b0) : 1'b1;
+                    ml_c   = (wcf_kind_q == 3'd4) ? wcf_done_c : 1'b1;
+                    sa_c   = wcf_uop_sa_c;
+                end
             end else if (canon_flush_req_c) begin
                 pc_c   = s1_pc_w[0 +: 64];
                 glen_c = s1_len_w[0 +: 4];
@@ -4289,7 +4449,9 @@ module mosaic_chimera_emitter #(
                 wcf_wait_redir_q <= 1'b0;
             end else if (eff_wcf_active_c) begin
                 if (out_ready_i) begin
-                    emit_uop_ctr_q <= emit_uop_ctr_q + 32'd1;
+                    logic [5:0] wcf_step_v;
+                    wcf_step_v = (WCF_DUAL_EN && wcf_uop1_valid_c) ? 6'd2 : 6'd1;
+                    emit_uop_ctr_q <= emit_uop_ctr_q + {26'd0, wcf_step_v};
                     if (wcf_done_c) begin
                         wcf_active_q     <= 1'b0;
                         wcf_wait_redir_q <= wcf_set_wait_c;
@@ -4334,7 +4496,22 @@ module mosaic_chimera_emitter #(
                                     wcf_phase_q <= wcf_phase_q + 3'd1;
                                 end else begin
                                     case (wcf_phase_q)
-                                        3'd0: wcf_phase_q <= 3'd1;
+                                        3'd0: begin
+                                            if (WCF_DUAL_EN) begin
+                                                wcf_idx_q <= 6'd0;
+                                                if (wcall_top_entry_c[36:32] != 5'd0) begin
+                                                    wcf_phase_q <= 3'd2;
+                                                end else if (wcall_top_entry_c[40:37] != 4'd0) begin
+                                                    wcf_phase_q <= 3'd3;
+                                                end else if (wcall_top_entry_c[41]) begin
+                                                    wcf_phase_q <= 3'd4;
+                                                end else begin
+                                                    wcf_phase_q <= 3'd5;
+                                                end
+                                            end else begin
+                                                wcf_phase_q <= 3'd1;
+                                            end
+                                        end
                                         3'd1: begin
                                             wcf_idx_q <= 6'd0;
                                             if (wcall_top_entry_c[36:32] != 5'd0) begin
@@ -4348,8 +4525,8 @@ module mosaic_chimera_emitter #(
                                             end
                                         end
                                         3'd2: begin
-                                            if ((wcf_idx_q + 6'd1) < {1'b0, wcall_top_entry_c[36:32]}) begin
-                                                wcf_idx_q <= wcf_idx_q + 6'd1;
+                                            if ((wcf_idx_q + wcf_step_v) < {1'b0, wcall_top_entry_c[36:32]}) begin
+                                                wcf_idx_q <= wcf_idx_q + wcf_step_v;
                                             end else begin
                                                 wcf_idx_q <= 6'd0;
                                                 if (wcall_top_entry_c[40:37] != 4'd0) begin
@@ -4362,8 +4539,8 @@ module mosaic_chimera_emitter #(
                                             end
                                         end
                                         3'd3: begin
-                                            if ((wcf_idx_q + 6'd1) < {2'b00, wcall_top_entry_c[40:37]}) begin
-                                                wcf_idx_q <= wcf_idx_q + 6'd1;
+                                            if ((wcf_idx_q + wcf_step_v) < {2'b00, wcall_top_entry_c[40:37]}) begin
+                                                wcf_idx_q <= wcf_idx_q + wcf_step_v;
                                             end else if (wcall_top_entry_c[41]) begin
                                                 wcf_phase_q <= 3'd4;
                                             end else begin
@@ -4393,8 +4570,8 @@ module mosaic_chimera_emitter #(
                                         end
                                     end
                                     3'd1: begin
-                                        if ((wcf_idx_q + 6'd1) < {1'b0, wcf_save_regs_q}) begin
-                                            wcf_idx_q <= wcf_idx_q + 6'd1;
+                                        if ((wcf_idx_q + wcf_step_v) < {1'b0, wcf_save_regs_q}) begin
+                                            wcf_idx_q <= wcf_idx_q + wcf_step_v;
                                         end else begin
                                             wcf_idx_q <= 6'd0;
                                             if (wcf_rem_sp_q != 4'd0) begin
@@ -4407,8 +4584,8 @@ module mosaic_chimera_emitter #(
                                         end
                                     end
                                     3'd2: begin
-                                        if ((wcf_idx_q + 6'd1) < {2'b00, wcf_rem_sp_q}) begin
-                                            wcf_idx_q <= wcf_idx_q + 6'd1;
+                                        if ((wcf_idx_q + wcf_step_v) < {2'b00, wcf_rem_sp_q}) begin
+                                            wcf_idx_q <= wcf_idx_q + wcf_step_v;
                                         end else begin
                                             wcf_idx_q <= 6'd0;
                                             if (wcf_n_params_q != 4'd0) begin
@@ -4419,8 +4596,8 @@ module mosaic_chimera_emitter #(
                                         end
                                     end
                                     3'd3: begin
-                                        if ((wcf_idx_q + 6'd1) < {2'b00, wcf_n_params_q}) begin
-                                            wcf_idx_q <= wcf_idx_q + 6'd1;
+                                        if ((wcf_idx_q + wcf_step_v) < {2'b00, wcf_n_params_q}) begin
+                                            wcf_idx_q <= wcf_idx_q + wcf_step_v;
                                         end else begin
                                             wcf_phase_q <= 3'd4;
                                         end
@@ -4434,8 +4611,8 @@ module mosaic_chimera_emitter #(
                                         end
                                     end
                                     default: begin
-                                        if ((wcf_idx_q + 6'd1) < wcf_n_locals_q) begin
-                                            wcf_idx_q <= wcf_idx_q + 6'd1;
+                                        if ((wcf_idx_q + wcf_step_v) < wcf_n_locals_q) begin
+                                            wcf_idx_q <= wcf_idx_q + wcf_step_v;
                                         end else begin
                                             wcf_phase_q <= 3'd6;
                                         end
@@ -4680,9 +4857,13 @@ module mosaic_chimera_emitter #(
     assign native_bypass_o  = native_bypass_c;
     assign macro_inflight_o = !native_bypass_c && (s1_any_valid_c || eff_macro_open_c || eff_loop_active_c || eff_wcf_hold_c);
     assign macro_open_o     = eff_macro_open_c;
-    assign loop_busy_o      = eff_loop_active_c || loop_start_c ||
+    assign loop_busy_o      = (eff_loop_active_c && !loop_v26_q) ||
+                              (loop_start_c && !loop_start_v26_c) ||
                               (cf_table_en_i && (wcf_active_q || wcf_wait_redir_q) && (wcf_kind_q >= 3'd5)) ||
                               (wcf_start_c && (p_cf_kind_c[0] >= 3'd5));
+    assign loop_v26_more_o  = (loop_start_c && loop_start_v26_c && loop_more_after_start_c) ||
+                              (eff_loop_active_c && loop_v26_q && !loop_last_iter_c);
+    assign loop_v26_cont_o  = eff_loop_active_c && loop_v26_q;
     assign trap_valid_o     = !native_bypass_c && !flush_i && !rollback_valid_i && !cfg_clear_all_i && trap_any_c;
     assign trap_code_o      = trap_valid_o ? trap_code_c : FAULT_NONE;
     assign trap_pc_o        = trap_valid_o ? trap_pc_c   : 64'd0;
