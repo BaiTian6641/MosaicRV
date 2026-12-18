@@ -10,13 +10,16 @@
 //
 // Unrestricted Environment:
 //   * CPU side issues arbitrary cacheable / NC reads, write-through stores
-//     (same-set alias & other-set), and synchronous flushes.
+//     (including same-line stores to `f_line_t` racing DMA snoops on both the
+//     tracked word and sibling words, with unconstrained 64b wdata & 8b wstrb,
+//     plus same-set alias & other-set stores), and synchronous flushes.
 //   * Downstream returns single-beat reads (with or without 256b fill, testing
 //     both 1-cycle fill256 and 4-beat gather refill + bus errors) and B
-//     responses.
-//   * Symbolic tracked 8B word `f_trk` (latched during reset) with 8-bit
-//     monotonic memory version `f_mem`. Each `dma_commit` increments `f_mem`;
-//     downstream read data for `f_trk` is PESSIMISTIC (version at AR issue).
+//     responses (arbitrarily delayed across DMA commits and snoops).
+//   * Symbolic tracked byte `{f_trk_pa[63:3], f_trk_byte}` (latched during
+//     reset) with 8-bit memory value `f_mem`. Committed CPU downstream writes
+//     to the tracked byte update `f_mem`; each `dma_commit` increments `f_mem`;
+//     downstream read data for the tracked byte is PESSIMISTIC (value at AR).
 //   * Snoop requester holds `snoop_inv_valid_i` + 32B PA until `snoop_inv_ready_o`
 //     (matching `tang_axi4_smart_hub` M3). A snoop of `f_trk` starting strictly
 //     after the last `dma_commit` retires `f_dma_pend -> 0`.
@@ -52,7 +55,7 @@ module v56_l1d_snoop #(
     input  logic         s_ar_cacheable,
     input  logic         s_rready,
     input  logic         s_awvalid,
-    input  logic         s_aw_sel,      // 0: same-set alias line, 1: other-set line
+    input  logic [1:0]   s_aw_sel,      // 0/1: tracked line, 2: same-set alias, 3: other set
     input  logic [4:3]   s_aw_word,
     input  logic         s_wvalid,
     input  logic [63:0]  s_wdata,
@@ -81,12 +84,14 @@ module v56_l1d_snoop #(
   localparam logic [63:0] WIN_BASE = 64'h0000_0000_4000_0000;
   localparam int unsigned SET_W    = (L1D_SETS <= 1) ? 1 : $clog2(L1D_SETS);
 
-  // ---------------------------------------------------------------- tracked word
+  // ---------------------------------------------------------------- tracked byte (lane 0 of symbolic tracked word)
   logic [19:3] f_trk_off;
-  always @(posedge clk) if (rst) f_trk_off <= trk_off_i;
+  always @(posedge clk) begin
+    if (rst) f_trk_off <= trk_off_i;
+  end
   wire [63:0] f_trk_pa = WIN_BASE | {44'd0, f_trk_off, 3'b000};
 
-  logic [7:0] f_mem;
+  logic [1:0] f_mem;
   logic       f_dma_pend;
 
   // ---------------------------------------------------------------- DUT wiring
@@ -134,21 +139,23 @@ module v56_l1d_snoop #(
   endfunction
 
   wire [63:0] s_araddr = {sel_line(s_ar_sel, f_line_t, f_line_a, f_line_o), s_ar_word, 3'b000};
-  wire [63:0] s_awaddr = {(s_aw_sel ? f_line_o : f_line_a), s_aw_word, 3'b000};
+  wire [63:0] s_awaddr = {sel_line(s_aw_sel, f_line_t, f_line_a, f_line_o), s_aw_word, 3'b000};
 
-  // Downstream data model for the tracked word (pessimistic: version at AR issue)
+  // Downstream data model for 2-bit tracked value in byte lane 0 (by Wolper's
+  // data-independence theorem, 2-bit symbolic data = 4 distinct values is
+  // complete for data-oblivious L1D SRAM storage while avoiding 8-bit adder SAT blowup)
   logic        f_mar_out_q;
   logic [63:0] f_mar_addr_q;
-  logic [7:0]  f_mar_ver_q;
-  wire  [63:0] f_enc_c = {56'd0, f_mar_ver_q};
+  logic [1:0]  f_mar_ver_q;
 
   wire          f_mar_word_c = (f_mar_addr_q[63:3] == f_trk_pa[63:3]);
   wire          f_mar_line_c = (f_mar_addr_q[63:5] == f_trk_pa[63:5]);
-  wire  [63:0]  m_rdata      = f_mar_word_c ? f_enc_c : m_rdata_free;
+  wire  [63:0]  m_rdata      = f_mar_word_c ? {m_rdata_free[63:2], f_mar_ver_q} : m_rdata_free;
   wire  [255:0] m_fill;
   for (genvar gw = 0; gw < 4; gw++) begin : g_fill_w
-    assign m_fill[gw*64 +: 64] = (f_mar_line_c && (f_trk_pa[4:3] == 2'(gw))) ? f_enc_c
-                                                                             : m_fill_free[gw*64 +: 64];
+    assign m_fill[gw*64 +: 64] = (f_mar_line_c && (f_trk_pa[4:3] == 2'(gw)))
+                                     ? {m_fill_free[gw*64 + 2 +: 62], f_mar_ver_q}
+                                     : m_fill_free[gw*64 +: 64];
   end
 
 `ifdef FORMAL_V56_MUT_HARNESS_NO_SNOOP
@@ -228,33 +235,58 @@ module v56_l1d_snoop #(
   wire s_ar_hs_c = s_arvalid && s_arready;
   wire s_r_hs_c  = s_rvalid && s_rready;
   wire m_ar_hs_c = m_arvalid && m_arready;
+  wire m_aw_hs_c = m_awvalid && m_awready;
+  wire m_w_hs_c  = m_wvalid  && m_wready;
+  wire m_b_hs_c  = m_bvalid  && m_bready;
 
-  logic f_maw_q, f_mw_q;
+  logic       f_maw_q, f_mw_q;
+  logic       f_maw_trk_word_q, f_maw_trk_line_q;
+  logic [1:0] f_mw_byte_q;
+  logic       f_mw_ben_q;
+  logic       f_mwr_trk_line_q;
+
+  wire        m_aw_trk_word_eff_c = f_maw_q ? f_maw_trk_word_q : (m_awaddr[63:3] == f_trk_pa[63:3]);
+  wire        m_aw_trk_line_eff_c = f_maw_q ? f_maw_trk_line_q : (m_awaddr[63:5] == f_trk_pa[63:5]);
+  wire [1:0]  m_w_byte_eff_c      = f_mw_q  ? f_mw_byte_q      : m_wdata[1:0];
+  wire        m_w_ben_eff_c       = f_mw_q  ? f_mw_ben_q       : m_wstrb[0];
+  wire        m_wr_commit_c       = (f_maw_q || m_aw_hs_c) && (f_mw_q || m_w_hs_c) && !(f_maw_q && f_mw_q);
+  wire        m_wr_trk_line_c     = m_wr_commit_c && m_aw_trk_line_eff_c;
+  wire        m_wr_trk_word_c     = m_wr_commit_c && m_aw_trk_word_eff_c;
+  wire        m_wr_trk_byte_c     = m_wr_trk_word_c && m_w_ben_eff_c;
+
   logic       f_rd_out_q, f_chk_q;
-  logic [7:0] f_chk_ver_q;
-  logic       f_chk_word_q, f_rd_line_trk_q;
+  logic [1:0] f_chk_ver_q;
+  logic       f_chk_word_q, f_rd_line_trk_q, f_rd_wr_overlap_q;
 
   always @(posedge clk) begin
     if (rst) begin
-      f_mem           <= 8'd0;
-      f_dma_pend      <= 1'b0;
-      snp_vld_q       <= 1'b0;
-      snp_pa_q        <= WIN_BASE;
-      snp_fresh_q     <= 1'b0;
-      f_mar_out_q     <= 1'b0;
-      f_mar_addr_q    <= 64'd0;
-      f_mar_ver_q     <= 8'd0;
-      f_maw_q         <= 1'b0;
-      f_mw_q          <= 1'b0;
-      f_rd_out_q      <= 1'b0;
-      f_chk_q         <= 1'b0;
-      f_chk_ver_q     <= 8'd0;
-      f_chk_word_q    <= 1'b0;
-      f_rd_line_trk_q <= 1'b0;
+      f_mem             <= 2'd0;
+      f_dma_pend        <= 1'b0;
+      snp_vld_q         <= 1'b0;
+      snp_pa_q          <= WIN_BASE;
+      snp_fresh_q       <= 1'b0;
+      f_mar_out_q       <= 1'b0;
+      f_mar_addr_q      <= 64'd0;
+      f_mar_ver_q       <= 2'd0;
+      f_maw_q           <= 1'b0;
+      f_mw_q            <= 1'b0;
+      f_maw_trk_word_q  <= 1'b0;
+      f_maw_trk_line_q  <= 1'b0;
+      f_mw_byte_q       <= 2'd0;
+      f_mw_ben_q        <= 1'b0;
+      f_mwr_trk_line_q  <= 1'b0;
+      f_rd_out_q        <= 1'b0;
+      f_chk_q           <= 1'b0;
+      f_chk_ver_q       <= 2'd0;
+      f_chk_word_q      <= 1'b0;
+      f_rd_line_trk_q   <= 1'b0;
+      f_rd_wr_overlap_q <= 1'b0;
     end else begin
       if (dma_commit) begin
-        f_mem      <= f_mem + 8'd1;
+        f_mem      <= f_mem + 2'd1;
         f_dma_pend <= 1'b1;
+      end else if (m_wr_trk_byte_c) begin
+        f_mem      <= m_w_byte_eff_c;
       end
 
       if (snp_vld_q) begin
@@ -283,25 +315,48 @@ module v56_l1d_snoop #(
         f_mar_out_q  <= 1'b0;
       end
 
-      if (m_bvalid && m_bready) begin
-        f_maw_q <= 1'b0;
-        f_mw_q  <= 1'b0;
+      if (m_b_hs_c) begin
+        f_maw_q          <= 1'b0;
+        f_mw_q           <= 1'b0;
+        f_mwr_trk_line_q <= 1'b0;
       end else begin
-        if (m_awvalid && m_awready) f_maw_q <= 1'b1;
-        if (m_wvalid  && m_wready)  f_mw_q  <= 1'b1;
+        if (m_aw_hs_c) begin
+          f_maw_q          <= 1'b1;
+          f_maw_trk_word_q <= (m_awaddr[63:3] == f_trk_pa[63:3]);
+          f_maw_trk_line_q <= (m_awaddr[63:5] == f_trk_pa[63:5]);
+        end
+        if (m_w_hs_c) begin
+          f_mw_q      <= 1'b1;
+          f_mw_byte_q <= m_wdata[1:0];
+          f_mw_ben_q  <= m_wstrb[0];
+        end
+        if (m_wr_trk_line_c) begin
+          f_mwr_trk_line_q <= 1'b1;
+        end
       end
 
       if (s_ar_hs_c) begin
-        f_rd_out_q      <= 1'b1;
-        f_chk_q         <= !f_dma_pend && !dma_commit;
-        f_chk_ver_q     <= f_mem;
-        f_chk_word_q    <= (s_araddr[63:3] == f_trk_pa[63:3]);
-        f_rd_line_trk_q <= (s_araddr[63:5] == f_trk_pa[63:5]);
+        f_rd_out_q        <= 1'b1;
+        f_chk_q           <= !f_dma_pend && !dma_commit && !m_wr_trk_word_c;
+        f_chk_ver_q       <= f_mem;
+        f_chk_word_q      <= (s_araddr[63:3] == f_trk_pa[63:3]);
+        f_rd_line_trk_q   <= (s_araddr[63:5] == f_trk_pa[63:5]);
+        f_rd_wr_overlap_q <= m_wr_trk_word_c;
       end else begin
-        if (dma_commit) f_chk_q <= 1'b0;
+        if (m_wr_trk_word_c) begin
+          f_chk_q           <= 1'b0;
+          f_rd_wr_overlap_q <= 1'b1;
+        end
+        if (dma_commit) begin
+          f_chk_q           <= 1'b0;
+          // DMA supersedes any earlier CPU store overlap: post-DMA snoop MUST
+          // squash any in-flight fill of `f_line_t` unconditionally!
+          f_rd_wr_overlap_q <= 1'b0;
+        end
         if (s_r_hs_c) begin
-          f_rd_out_q <= 1'b0;
-          f_chk_q    <= 1'b0;
+          f_rd_out_q        <= 1'b0;
+          f_chk_q           <= 1'b0;
+          f_rd_wr_overlap_q <= 1'b0;
         end
       end
     end
@@ -313,12 +368,17 @@ module v56_l1d_snoop #(
     if (!f_mar_out_q) assume (!m_rvalid);
     if (!m_rvalid)    assume (!m_fill256_valid);
     if (!(f_maw_q && f_mw_q)) assume (!m_bvalid);
+    // Single-port SLV0 (`WIN_BASE = 0x4000_0000`) serializes M1 read, M1 write,
+    // and M3 DMA write commits, and returns OKAY (2'b00) on valid SLV0 writes.
+    if (m_wr_trk_line_c) assume (!dma_commit && !m_ar_hs_c);
+    if (f_mwr_trk_line_q) assume (m_bresp == 2'b00);
     if (snp_vld_q) assume (!dma_commit);
     if (f_rd_out_q) assume (!s_arvalid);
 `ifdef FORMAL_V56_PULSE_SNOOP
     // Cacheable reads only; 1-cycle snoop pulse arrives strictly while a miss
     // refill of the tracked line is in flight downstream (`f_mar_out_q`).
     assume (s_ar_cacheable);
+    if (s_awvalid) assume (s_aw_sel >= 2'd2);
     if (snp_start) assume (f_mar_out_q && f_mar_line_c && (snp_sel < 2'd2));
     if (dma_commit) assume (f_mar_out_q && f_mar_line_c);
 `endif
@@ -329,12 +389,13 @@ module v56_l1d_snoop #(
     if (f_past && !rst) begin
 `ifndef FORMAL_V56_TAG_ONLY
       // P1: no stale read after the DMA was retired by an accepted snoop
-      if (s_r_hs_c && f_chk_q && !dma_commit && f_chk_word_q && (s_rresp == 2'b00)) begin
-        p1_no_stale_rd: assert (s_rdata == {56'd0, f_chk_ver_q});
+      if (s_r_hs_c && f_chk_q && !dma_commit && !m_wr_trk_word_c && f_chk_word_q && (s_rresp == 2'b00)) begin
+        p1_no_stale_rd: assert (s_rdata[1:0] == f_chk_ver_q);
       end
       // P2: no stale 256b Tile-L0 fill forward once DMA is retired (kills fill-vs-snoop race!)
-      if (s_fill256_valid && f_rd_out_q && f_rd_line_trk_q && !f_dma_pend && !dma_commit) begin
-        p2_no_stale_fill: assert (pick_word64(s_fill256_data, f_trk_pa[4:3]) == {56'd0, f_mem});
+      if (s_fill256_valid && f_rd_out_q && f_rd_line_trk_q && !f_dma_pend && !dma_commit &&
+          !f_rd_wr_overlap_q && !m_wr_trk_word_c) begin
+        p2_no_stale_fill: assert (pick_word64(s_fill256_data, f_trk_pa[4:3])[1:0] == f_mem);
       end
 `endif
       // P3: ready never asserted without a presented snoop
@@ -345,8 +406,12 @@ module v56_l1d_snoop #(
 `ifdef FORMAL_COVER
   always @(*) begin
     if (f_past && !rst) begin
-      c_snoop_trk_retire: cover (snp_hs_c && snp_trk_c && snp_fresh_q && (f_rd_out_q == 1'b0));
-      c_chk_after_dma:    cover (s_r_hs_c && f_chk_q && f_chk_word_q && (f_mem == 8'd2));
+      c_snoop_trk_retire:    cover (snp_hs_c && snp_trk_c && snp_fresh_q && (f_rd_out_q == 1'b0));
+      c_chk_after_dma:       cover (s_r_hs_c && f_chk_q && f_chk_word_q && (f_mem == 2'd2));
+      c_wr_upd_snoop_race:   cover (dut.g_l1d_active.wr_upd_pend_q && dut_snp_valid && snp_trk_c &&
+                                    (dut.g_l1d_active.wr_upd_addr_q[32:2] == f_trk_pa[35:5]));
+      c_wr_bwait_snoop_race: cover (dut.g_l1d_active.wr_b_wait_q && snp_hs_c && snp_trk_c &&
+                                    (dut.g_l1d_active.wr_addr_q[35:5] == f_trk_pa[35:5]));
     end
   end
 `endif

@@ -1674,6 +1674,7 @@ module mcu_chimera_fe #(
   wire        s2_msz_c        = p3_c0_v_c && (p3_f3_c == 3'd2) && (p3_sub_c[2:0] == 3'd6);
   wire        s2_push_any_c   = s2_lget_c || s2_gget_c || s2_const_c || s2_msz_c;
   wire        s2_lset_c       = p3_c0_v_c && (p3_f3_c == 3'd2) && (p3_sub_c[2:0] == 3'd1) && !p3_loc_vec_c;
+  wire        s2_ltee_c       = p3_c0_v_c && (p3_f3_c == 3'd2) && (p3_sub_c[2:0] == 3'd2) && !p3_loc_vec_c;
   wire        s2_gset_c       = p3_c0_v_c && (p3_f3_c == 3'd2) && (p3_sub_c[2:0] == 3'd5);
   wire        s2_set_any_c    = s2_lset_c || s2_gset_c;
 
@@ -1839,6 +1840,7 @@ module mcu_chimera_fe #(
     logic        cmp_swap_v;
     logic [31:0] alu_r_insn_v;
     logic        pair_prod_tos_v;
+    logic        w1a_ok_v, w1d_ok_v;
     logic        s0_prod_set_v, s0_prod_tee_v, s0_w4_ok_v, w4_raw_v;
     logic [2:0]  w4_p1_slot_v;
     logic        w4_rat_ok_v;
@@ -1901,6 +1903,8 @@ module mcu_chimera_fe #(
     iss_next_pc_c       = p2_next_pc_c;
     iss_is_redir_c      = 1'b0;
     pair_prod_tos_v     = 1'b0;
+    w1a_ok_v            = 1'b0;
+    w1d_ok_v            = 1'b0;
     iss_is_spec_br_c    = 1'b0;
     iss_is_f1_br_if_c   = 1'b0;
     iss_is_f1_if_c      = 1'b0;
@@ -2477,6 +2481,7 @@ module mcu_chimera_fe #(
         if ((p2_f3_c == 3'd0) && (p2_sub_c == 5'd0) && (eff_rat_cnt_c >= 4'd1)) begin // W1a: Push + Binary ALU
           iss_valid_c              = 1'b1;
           pair_prod_tos_v          = 1'b1;
+          w1a_ok_v                 = 1'b1;
           iss_p0_sb_c              = '0;
           iss_p0_sb_c.r1_bank      = BANK_WORK;
           iss_p0_sb_c.r2_bank      = s0_const_c ? BANK_WORK : s0_src_bank_c;
@@ -2540,6 +2545,7 @@ module mcu_chimera_fe #(
         end else if ((p2_f3_c == 3'd0) && (p2_sub_c == 5'd2) && (p2_f7_c[3:0] != 4'd0) && (eff_rat_cnt_c >= 4'd1)) begin // W1d: Push + Binary Compare
           iss_valid_c              = 1'b1;
           pair_prod_tos_v          = 1'b1;
+          w1d_ok_v                 = 1'b1;
           iss_p0_sb_c              = '0;
           iss_p0_sb_c.rd_bank      = BANK_WORK;
           iss_p0_sb_c.cmp_to_rd    = 1'b1;
@@ -2916,8 +2922,10 @@ module mcu_chimera_fe #(
         end
       end
 
-      // ---- Single-Layer Lean 3-Guest-Op Extension (`3B-Set`, `3C-Push`, active when Opt 2 OP_SUPER is disabled!) ----
-      if (!OPT2_FILLOPT_EN && op2_v_c && !s_sup_v_c && iss_valid_c && (iss_cnt_c == 2'd2) && (p1_sel_v == 4'd0) &&
+      // ---- v5.6 Single-Layer Lean 3-Guest-Op Extension (`3B-Set`, `3B-Tee`, `3A-CmpBr`, `3C-Push`) ----
+      if (op2_v_c && !s_sup_v_c && p2_c0_v_c && !op0_trace_p2_c &&
+          iss_valid_c && (iss_cnt_c == 2'd2) && (p1_sel_v == 4'd0) &&
+          !iss_p0_sb_c.p0_is_younger_swap &&
           !iss_is_spec_br_c && !iss_is_redir_c && (iss_gc_drop_c == 8'd0) && !iss_gc_push_c &&
           !iss_p0_sb_c.g_br_chk && p3_c0_v_c && !p3_loc_vec_c) begin
         p3_push_raw_v    = (s2_lget_c && (iss_p0_sb_c.rd_bank == frame_bank_c) && (iss_p0_insn_c[11:7] == op2_c.ir[24:20])) ||
@@ -2931,7 +2939,29 @@ module mcu_chimera_fe #(
           iss_p0_sb_c.guest_commit3 = 1'b1;
           iss_stack_delta_c         = iss_stack_delta_c - 3'sd1;
           iss_next_pc_c             = p3_next_pc_c;
-        end else if (s2_push_any_c && !p3_push_raw_v && (rat_after_pair_v <= 5'sd7)) begin // 3C-Push
+        end else if (w1a_ok_v && s2_ltee_c) begin // 3B-Tee ([push, alu, ltee] -> P0: local, P1: TOS!)
+          iss_cnt_c                 = 2'd3;
+          iss_p0_insn_c[11:7]       = op2_c.ir[24:20];
+          iss_p0_sb_c.rd_bank       = frame_bank_c;
+          p1_sel_v                  = 4'd9;
+          iss_next_pc_c             = p3_next_pc_c;
+        end else if (w1d_ok_v && spec_can_br_c && (p3_f3_c == 3'd5) && (p3_sub_c == 5'd6)) begin // 3A-CmpBr ([push, cmp, br_if] -> 1-uop EX branch!)
+          iss_cnt_c                    = 2'd3;
+          iss_p0_insn_c[11:7]          = 5'd0;
+          iss_p0_sb_c.cmp_to_rd        = 1'b0;
+          iss_p0_sb_c.guest_commit3    = 1'b1;
+          iss_p0_sb_c.g_br_chk         = 1'b1;
+          iss_p0_sb_c.g_br_kind        = GBR_CMP;
+          iss_p0_sb_c.g_br_use_fe_tgt  = 1'b1;
+          iss_p0_sb_c.g_br_pred_tkn    = f1_pred_tkn_v;
+          iss_stack_delta_c            = -3'sd1;
+          iss_is_spec_br_c             = 1'b1;
+          iss_is_f1_br_if_c            = 1'b1;
+          iss_spec_pred_tkn_c          = f1_pred_tkn_v;
+          iss_f1_pop_c                 = 4'd1;
+          iss_is_redir_c               = f1_pred_tkn_v;
+          iss_next_pc_c                = f1_pred_tkn_v ? bpu_pred_i.target[31:0] : p3_next_pc_c;
+        end else if (s2_push_any_c && !p3_push_raw_v && !iss_p0_sb_c.is_linmem && (rat_after_pair_v <= 5'sd7)) begin // 3C-Push
           iss_cnt_c                 = 2'd3;
           p1_sel_v                  = 4'd5;
           p1_slot_v                 = eff_tos_ptr_c + iss_stack_delta_c[2:0] + 3'd1;
@@ -3001,6 +3031,18 @@ module mcu_chimera_fe #(
           iss_p1_insn_c            = rv_enc_i(12'd0, eff_tos_r_c, 3'b000, op0_c.ir[24:20], mosaic_pkg::OP_IMM);
           iss_p1_sb_c.r1_bank      = BANK_WORK;
           iss_p1_sb_c.rd_bank      = frame_bank_c;
+          iss_p1_sb_c.guest_commit = 1'b1;
+        end
+        4'd9: begin // v5.6 3B-Tee: mirror W1a (Push + Binary ALU) onto Pipe-1 -> eff_tos_r_c!
+          iss_p1_valid_c           = 1'b1;
+          iss_p1_insn_c            = alu_r_insn_v;
+          iss_p1_sb_c.r1_bank      = BANK_WORK;
+          iss_p1_sb_c.r2_bank      = s0_const_c ? BANK_WORK : s0_src_bank_c;
+          iss_p1_sb_c.rd_bank      = BANK_WORK;
+          iss_p1_sb_c.imm_override = s0_const_c;
+          iss_p1_sb_c.imm_sext64   = op0_c.sext64;
+          iss_p1_sb_c.imm_val      = op0_c.aux32;
+          iss_p1_sb_c.zext32       = !p2_f7_c[6];
           iss_p1_sb_c.guest_commit = 1'b1;
         end
         default: ;

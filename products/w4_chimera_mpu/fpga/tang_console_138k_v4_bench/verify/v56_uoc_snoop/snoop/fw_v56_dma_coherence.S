@@ -10,6 +10,9 @@
 .global _start
 .global v56_mprv_check
 .global v56_mprv_touch
+.global v56_launch_guest
+.global v56_ic_evict
+.global v56_amoswap_w
 .extern main_v56_dma
 
 _start:
@@ -41,7 +44,20 @@ _start:
 .section .text
 .align 2
 v56_trap:
-    /* Any trap is fatal for this test: clear MPRV, report via a0=mcause loop */
+    /* Expected guest exit trap when g_v56_guest_resume_pc != 0; else fatal */
+    csrw mscratch, t0
+    la   t0, g_v56_guest_resume_pc
+    ld   t1, 0(t0)
+    beqz t1, .Lv56_fatal_trap
+    sd   zero, 0(t0)
+    csrr a0, mcause
+    csrr a1, mtval
+    la   t0, g_v56_guest_mtval
+    sd   a1, 0(t0)
+    la   t0, g_v56_guest_saved_sp
+    ld   sp, 0(t0)
+    jr   t1
+.Lv56_fatal_trap:
     li   t0, (1 << 17)
     csrc mstatus, t0
     csrr a0, mcause
@@ -53,6 +69,63 @@ v56_trap:
     sd   a2, 16(t1)
 6:  wfi
     j    6b
+
+/* uint64_t v56_launch_guest(uint64_t guest_pc, uint64_t mode_val, uint64_t wdt_quota) */
+.align 2
+v56_launch_guest:
+    addi sp, sp, -112
+    sd   ra,   0(sp)
+    sd   s0,   8(sp)
+    sd   s1,  16(sp)
+    sd   s2,  24(sp)
+    sd   s3,  32(sp)
+    sd   s4,  40(sp)
+    sd   s5,  48(sp)
+    sd   s6,  56(sp)
+    sd   s7,  64(sp)
+    sd   s8,  72(sp)
+    sd   s9,  80(sp)
+    sd   s10, 88(sp)
+    sd   s11, 96(sp)
+    csrrci zero, mstatus, 8
+    la   t0, .Lv56_guest_done
+    la   t1, g_v56_guest_resume_pc
+    sd   t0, 0(t1)
+    la   t1, g_v56_guest_saved_sp
+    sd   sp, 0(t1)
+    csrw 0x7C6, a2
+    csrw 0x7C0, a1
+    csrw mepc,  a0
+    li   t0, 0x1800
+    csrw mstatus, t0
+    mret
+.Lv56_guest_done:
+    ld   ra,   0(sp)
+    ld   s0,   8(sp)
+    ld   s1,  16(sp)
+    ld   s2,  24(sp)
+    ld   s3,  32(sp)
+    ld   s4,  40(sp)
+    ld   s5,  48(sp)
+    ld   s6,  56(sp)
+    ld   s7,  64(sp)
+    ld   s8,  72(sp)
+    ld   s9,  80(sp)
+    ld   s10, 88(sp)
+    ld   s11, 96(sp)
+    addi sp, sp, 112
+    ret
+
+/* void v56_ic_evict(uint64_t stub_pa): call native `ret` stub to evict 1 I$ line WITHOUT fence.i */
+.align 2
+v56_ic_evict:
+    jr   a0
+
+/* uint32_t v56_amoswap_w(uint64_t pa, uint32_t new_val): non-posted 1.0-LSU AMO store -> tap1 */
+.align 2
+v56_amoswap_w:
+    amoswap.w.aqrl a0, a1, (a0)
+    ret
 
 .align 2
 v56_mprv_check:
@@ -93,4 +166,10 @@ v56_mprv_touch:
 .section .bss
 .align 3
 .global g_v56_trap_cause
-g_v56_trap_cause: .quad 0, 0, 0
+.global g_v56_guest_resume_pc
+.global g_v56_guest_saved_sp
+.global g_v56_guest_mtval
+g_v56_trap_cause:      .quad 0, 0, 0
+g_v56_guest_resume_pc: .quad 0
+g_v56_guest_saved_sp:  .quad 0
+g_v56_guest_mtval:     .quad 0

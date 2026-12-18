@@ -4,7 +4,7 @@
   "branch": "feat/w15-v5.6-uoc-snoop",
   "base_commit": "be3cfa84",
   "before_uoc_1k_baseline_commit": "3c8a630a66c90223f7013e1c95ccf4ed75762d7b",
-  "measured_on_commit_pre_json": "9f603b11a5de0c445db2a4e6afa7461d1dd77fdc",
+  "measured_on_commit_pre_json": "64c76230de1b8d18a11e88d232d798c21b89357f",
   "hardware_invariants": {
     "bsram_uoc_entries": 1024,
     "bsram_uoc_size_kib": 24,
@@ -26,28 +26,32 @@
     },
     "gate2_symbiyosys_formal": {
       "formal_v55_mmu": "PASS (12/12 BMC/prove/cover + 6/6 mutants KILLED)",
-      "formal_v56_snoop": "PASS (10/10 tasks: L1D + Tile-L0 exact snoop clear, fill-race squash, cover + 5/5 mutants KILLED)"
+      "formal_v56_snoop": "PASS (11/11 tasks: L1D + Tile-L0 exact snoop clear, fill/store-race squash, cover + 6/6 mutants KILLED)"
     },
     "gate3_verilator_external_write_dma_coherence": {
       "status": "PASS",
+      "crf_live_bytecode_overwrite_relaunch": [
+        "[V56_CRF] keep_r=17(dm=0) tap0_r=34(dm=2) tap1_r=51(dm=2) tap2_r=68(dm=2) crf_err=0",
+        "[V56_CRF] keep_r=17(dm=0) tap0_r=34(dm=2) tap1_r=51(dm=2) tap2_r=68(dm=2) crf_err=0"
+      ],
       "runs": [
         {
           "tag": "V56_DMA_L1D1",
-          "cycles": 745823,
+          "cycles": 836471,
           "rounds": 300,
           "data_bursts": 1767,
-          "total_bursts": 2113,
+          "total_bursts": 2115,
           "illegal_bursts": 45,
-          "beats": 14752,
-          "snoops": 4989,
-          "expected_snoops": 4989,
-          "core_snoop_pmu": 4989,
+          "beats": 14757,
+          "snoops": 4991,
+          "expected_snoops": 4991,
+          "core_snoop_pmu": 4991,
           "l0_resident_at_snoop": 1272,
-          "l1d_resident_at_snoop": 3889,
+          "l1d_resident_at_snoop": 3888,
           "both_resident_at_snoop": 1272,
-          "l1d_only_resident_at_snoop": 2617,
+          "l1d_only_resident_at_snoop": 2616,
           "cpu_fill_in_flight_at_snoop": 769,
-          "same_line_fill_race": 4,
+          "same_line_fill_race": 2,
           "max_snoop_accept_wait_cyc": 10,
           "mode_bursts": [
             634,
@@ -56,25 +60,25 @@
           ],
           "stale_reads": 0,
           "b_order_violations": 0,
-          "pass": 12,
+          "pass": 13,
           "fail": 0
         },
         {
           "tag": "V56_DMA_L1D0",
-          "cycles": 799384,
+          "cycles": 890074,
           "rounds": 300,
           "data_bursts": 1767,
-          "total_bursts": 2113,
+          "total_bursts": 2115,
           "illegal_bursts": 45,
-          "beats": 14752,
-          "snoops": 4989,
-          "expected_snoops": 4989,
-          "core_snoop_pmu": 4989,
-          "l0_resident_at_snoop": 1235,
+          "beats": 14757,
+          "snoops": 4991,
+          "expected_snoops": 4991,
+          "core_snoop_pmu": 4991,
+          "l0_resident_at_snoop": 1218,
           "l1d_resident_at_snoop": 0,
           "both_resident_at_snoop": 0,
           "l1d_only_resident_at_snoop": 0,
-          "cpu_fill_in_flight_at_snoop": 881,
+          "cpu_fill_in_flight_at_snoop": 890,
           "same_line_fill_race": 0,
           "max_snoop_accept_wait_cyc": 1,
           "mode_bursts": [
@@ -84,7 +88,7 @@
           ],
           "stale_reads": 0,
           "b_order_violations": 0,
-          "pass": 11,
+          "pass": 12,
           "fail": 0
         }
       ]

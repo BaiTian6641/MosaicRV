@@ -105,10 +105,12 @@ struct UartRx {
 };
 
 // ---------------------------------------------------------------- test constants
-static const uint64_t MBOX_PA = 0x40004000ULL;
-static const uint64_t ACK_PA  = 0x40004040ULL;
-static const uint64_t BUF_PA  = 0x40008000ULL;
-static const uint64_t BUF_BYTES = 4096ULL;
+static const uint64_t MBOX_PA     = 0x40004000ULL;
+static const uint64_t ACK_PA      = 0x40004040ULL;
+static const uint64_t CRF_STAT_PA = 0x40004080ULL;
+static const uint64_t CRF_CODE_PA = 0x40005000ULL;
+static const uint64_t BUF_PA      = 0x40008000ULL;
+static const uint64_t BUF_BYTES   = 4096ULL;
 static inline uint64_t pattern(uint64_t n, uint64_t pa) { return (n << 32) | (pa & 0xFFFFFFFFULL); }
 
 static uint64_t g_rng = 0x9E3779B97F4A7C15ULL;
@@ -233,6 +235,7 @@ int main(int argc, char** argv) {
   std::deque<Burst> bq;
   Burst cur; size_t beat = 0; uint32_t gap_left = 0;
   uint64_t round = 0;             // current round being serviced (0 = waiting for READY=1)
+  bool crf_dma_queued = false;
   bool round_posted = false, finish_posted = false, finish_done = false;
   uint64_t bursts_data = 0, bursts_total = 0, bursts_illegal = 0, beats_total = 0;
   uint64_t exp_snoops = 0, b_order_viol = 0, bresp_viol = 0;
@@ -391,10 +394,20 @@ int main(int argc, char** argv) {
       dst = D_IDLE;
     }
 
-    // ---------------- round sequencing
+    // ---------------- round sequencing (plus Phase-0 CRF M3 bytecode-overwrite DMA!)
     if (!finish_posted) {
       if (round == 0) {
-        if (cpu_ready == 1) { round = 1; queue_round(1); round_posted = true; }
+        if (!crf_dma_queued && cpu_ready == 0xC0DE0001ULL) {
+          Burst cb; cb.addr = CRF_CODE_PA; cb.data_burst = false;
+          cb.data = {0x0000000047702044ULL}; // Thumb-2: movs r0, #0x44; bx lr
+          bq.push_back(cb);
+          Burst mb; mb.addr = MBOX_PA; mb.data_burst = false;
+          mb.data = {0ULL, 0ULL, 0ULL, 0xC0DE0044ULL};
+          bq.push_back(mb);
+          crf_dma_queued = true;
+        } else if (cpu_ready == 1 && bq.empty() && dst == D_IDLE) {
+          round = 1; queue_round(1); round_posted = true;
+        }
       } else if (round_posted && cpu_ack == round && bq.empty() && dst == D_IDLE) {
         if (bursts_data >= min_bursts && round >= min_rounds) {
           Burst fin; fin.addr = MBOX_PA + 24; fin.data_burst = false; fin.data = {0xFFFFFFFFULL};
@@ -439,7 +452,22 @@ int main(int argc, char** argv) {
               (unsigned long long)illegal_snoop_viol);
   std::printf("==========================================================================\n");
 
+  const uint64_t crf_rets   = sram_read64(r, uint32_t(CRF_STAT_PA - 0x40000000ULL + 0x00));
+  const uint64_t crf_dmiss  = sram_read64(r, uint32_t(CRF_STAT_PA - 0x40000000ULL + 0x08));
+  const uint64_t crf_causes = sram_read64(r, uint32_t(CRF_STAT_PA - 0x40000000ULL + 0x10));
+  const uint64_t crf_err    = sram_read64(r, uint32_t(CRF_STAT_PA - 0x40000000ULL + 0x18));
+  const uint64_t crf_dm_keep = (crf_dmiss >>  0) & 0xFFFFULL;
+  const uint64_t crf_dm_tap0 = (crf_dmiss >> 16) & 0xFFFFULL;
+  const uint64_t crf_dm_tap1 = (crf_dmiss >> 32) & 0xFFFFULL;
+  const uint64_t crf_dm_tap2 = (crf_dmiss >> 48) & 0xFFFFULL;
+
   CHECK(done, "Firmware reached [V56_DMA_DONE] cleanly over UART");
+  CHECK(crf_dma_queued && crf_err == 0ULL && crf_rets == 0x0044003300220011ULL &&
+        crf_causes == 0x001B001B001B001BULL &&
+        crf_dm_keep == 0ULL && crf_dm_tap0 > 0ULL && crf_dm_tap1 > 0ULL && crf_dm_tap2 > 0ULL,
+        "Live Bare Chimera CRF relaunch (bit25=1, no fence.i): keep=0x11(dm=%llu) tap0=0x22(dm=%llu) tap1=0x33(dm=%llu) tap2_M3_DMA=0x44(dm=%llu)",
+        (unsigned long long)crf_dm_keep, (unsigned long long)crf_dm_tap0,
+        (unsigned long long)crf_dm_tap1, (unsigned long long)crf_dm_tap2);
   CHECK(bursts_data >= min_bursts, "randomized M3 data bursts >= %llu (got %llu)", (unsigned long long)min_bursts, (unsigned long long)bursts_data);
   CHECK(cpu_rounds == round && round >= min_rounds, "CPU verified every round (%llu/%llu, >= %llu)", (unsigned long long)cpu_rounds, (unsigned long long)round, (unsigned long long)min_rounds);
   CHECK(cpu_err == 0ULL, "0 stale CPU reads across all rounds/modes (cpu_stale_words=%llu)", (unsigned long long)cpu_err);

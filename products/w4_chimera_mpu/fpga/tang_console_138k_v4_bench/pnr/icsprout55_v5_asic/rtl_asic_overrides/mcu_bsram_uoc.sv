@@ -474,7 +474,7 @@ module mcu_bsram_uoc #(
       if (rd_en_i) begin
         rd_idx_q       <= rd_idx_c;
         rd_tag_q       <= rd_tag_c;
-        rd_valid_q     <= !scrub_busy_q && !flush_i && !rd_same_in_full_c && !rd_same_wb_full_c;
+        rd_valid_q     <= !sram_sleep_en_i && !scrub_busy_q && !flush_i && !rd_same_in_full_c && !rd_same_wb_full_c;
         rd_p2_clash_q  <= rd_same_in_p2_c || rd_same_wb_p2_c;
         way_rd_clash_q <= w_any_wr_clash_c;
       end else if (flush_i || scrub_busy_q) begin

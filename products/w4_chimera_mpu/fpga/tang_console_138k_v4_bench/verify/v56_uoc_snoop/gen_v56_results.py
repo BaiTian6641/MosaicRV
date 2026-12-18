@@ -225,15 +225,20 @@ def parse_wcet_bench(log_path: pathlib.Path) -> tuple[list[dict], list[dict]]:
     return out_runs, wdt_rows
 
 
-def parse_dma_log(log_path: pathlib.Path) -> list[dict]:
+def parse_dma_log(log_path: pathlib.Path) -> tuple[list[dict], list[str]]:
     rows = []
+    crf_lines = []
     for ln in log_path.read_text(encoding="utf-8", errors="replace").splitlines():
-        if ln.startswith("V56_DMA_JSON "):
+        if ln.startswith("[V56_CRF] "):
+            assert "crf_err=0" in ln, f"CRF live test FAIL: {ln}"
+            crf_lines.append(ln.strip())
+        elif ln.startswith("V56_DMA_JSON "):
             obj = json.loads(ln[len("V56_DMA_JSON "):])
             assert obj["fail"] == 0 and obj["stale_reads"] == 0 and obj["b_order_violations"] == 0
             rows.append(obj)
     assert len(rows) == 2, f"Expected 2 V56_DMA_JSON rows (L1D1 & L1D0), got {len(rows)}"
-    return rows
+    assert len(crf_lines) == 2, f"Expected 2 [V56_CRF] lines (L1D1 & L1D0), got {len(crf_lines)}"
+    return rows, crf_lines
 
 
 def main() -> int:
@@ -244,7 +249,7 @@ def main() -> int:
     core_after = parse_core_bench(HERE / "gate5_core_bench.log")
     jspy_sec, jspy_after = parse_jspy_bench(HERE / "gate5_jspy_bench.log")
     wcet_after, wdt_after = parse_wcet_bench(HERE / "gate5_wcet_200tick.log")
-    dma_runs = parse_dma_log(HERE / "gate3_dma_coherence.log")
+    dma_runs, crf_lines = parse_dma_log(HERE / "gate3_dma_coherence.log")
 
     b_core_1k = {(r["mode"], r["bench"], r["engine"]): r for r in base_1k["uoc_1024_vs_4096_bare_and_sv39"]["rows_1024_uoc"]}
     b_core_4k = {(r["mode"], r["bench"], r["engine"]): r for r in base_1k["uoc_1024_vs_4096_bare_and_sv39"]["delta_vs_4096_uoc"]}
@@ -375,10 +380,11 @@ def main() -> int:
             },
             "gate2_symbiyosys_formal": {
                 "formal_v55_mmu": "PASS (12/12 BMC/prove/cover + 6/6 mutants KILLED)",
-                "formal_v56_snoop": "PASS (10/10 tasks: L1D + Tile-L0 exact snoop clear, fill-race squash, cover + 5/5 mutants KILLED)",
+                "formal_v56_snoop": "PASS (11/11 tasks: L1D + Tile-L0 exact snoop clear, fill/store-race squash, cover + 6/6 mutants KILLED)",
             },
             "gate3_verilator_external_write_dma_coherence": {
                 "status": "PASS",
+                "crf_live_bytecode_overwrite_relaunch": crf_lines,
                 "runs": dma_runs,
             },
             "gate4_full_w15_regressions": {

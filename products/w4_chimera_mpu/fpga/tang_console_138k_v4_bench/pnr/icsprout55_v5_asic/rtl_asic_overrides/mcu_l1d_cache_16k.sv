@@ -206,9 +206,21 @@ module mcu_l1d_cache_16k #(
       wire wr_b_fire_c   = wr_b_wait_q && m_bvalid_i  && s_bready_i && wr_b_ok_c;
       wire [7:0] wr_set_c = wr_addr_q[12:5];
       wire wr_set_any_v_c = valid_w0_q[wr_set_c] || valid_w1_q[wr_set_c];
+      // v5.6 External Write-DMA Snoop-Invalidate (valid/ready handshake)
+      logic [30:0]  snp_line_q;
+      wire          snp_cache_c      = is_l1d_pa_cacheable(snoop_inv_pa_i);
+      wire          snp_req_c        = snoop_inv_valid_i && snp_cache_c;
+      wire          snp_rd_match_c   = snoop_inv_valid_i && (snoop_inv_pa_i[35:5] == rd_addr_q[35:5]);
+      wire          snp_fill_haz_c   = snp_rd_match_c;
+      wire          snp_chk_match_c  = snoop_inv_valid_i && (snoop_inv_pa_i[35:5] == snp_line_q);
+      wire          snp_wr_upd_hit_c = snoop_inv_valid_i && (snoop_inv_pa_i[35:5] == wr_upd_addr_q[32:2]);
+      wire          snp_wr_b_hit_c   = snoop_inv_valid_i && (snoop_inv_pa_i[35:5] == wr_addr_q[35:5]);
+      wire [7:0]    snp_set_c        = snp_line_q[7:0];
+      wire [22:0]   snp_tag_c        = snp_line_q[30:8];
+
       wire wr_b_new_upd_c = wr_b_fire_c && (m_bresp_i == 2'b00) &&
                             is_l1d_pa_cacheable(wr_addr_q) && !flush_i &&
-                            wr_set_any_v_c;
+                            wr_set_any_v_c && !snp_wr_b_hit_c;
       wire fill_wr_haz_c  = wr_b_fire_c && (m_bresp_i == 2'b00) &&
                             (rd_addr_q[35:5] == wr_addr_q[35:5]);
 
@@ -225,16 +237,6 @@ module mcu_l1d_cache_16k #(
       assign s_bvalid_o  = wr_b_wait_q && m_bvalid_i && wr_b_ok_c;
       assign m_bready_o  = wr_b_wait_q && s_bready_i && wr_b_ok_c;
       assign s_bresp_o   = m_bresp_i;
-
-      // v5.6 External Write-DMA Snoop-Invalidate (valid/ready handshake)
-      logic [30:0]  snp_line_q;
-      wire          snp_cache_c     = is_l1d_pa_cacheable(snoop_inv_pa_i);
-      wire          snp_req_c       = snoop_inv_valid_i && snp_cache_c;
-      wire          snp_rd_match_c  = snoop_inv_valid_i && (snoop_inv_pa_i[35:5] == rd_addr_q[35:5]);
-      wire          snp_fill_haz_c  = snp_rd_match_c;
-      wire          snp_chk_match_c = snoop_inv_valid_i && (snoop_inv_pa_i[35:5] == snp_line_q);
-      wire [7:0]    snp_set_c       = snp_line_q[7:0];
-      wire [22:0]   snp_tag_c       = snp_line_q[30:8];
 
       assign snoop_inv_ready_o = ((st_q == ST_SNP_CHK) && snp_chk_match_c) ||
                                  (snoop_inv_valid_i && !snp_cache_c);
@@ -527,13 +529,13 @@ module mcu_l1d_cache_16k #(
           end
           if (wr_b_fire_c) begin
             wr_b_wait_q <= 1'b0;
+            if (wr_b_new_upd_c) begin
+              wr_upd_pend_q <= 1'b1;
+              wr_upd_addr_q <= wr_addr_q[35:3];
+              wr_upd_data_q <= wr_data_q;
+              wr_upd_strb_q <= wr_strb_q;
+            end
             if ((m_bresp_i == 2'b00) && is_l1d_pa_cacheable(wr_addr_q) && !flush_i) begin
-              if (wr_set_any_v_c) begin
-                wr_upd_pend_q <= 1'b1;
-                wr_upd_addr_q <= wr_addr_q[35:3];
-                wr_upd_data_q <= wr_data_q;
-                wr_upd_strb_q <= wr_strb_q;
-              end
               if ((st_q != ST_IDLE) && (rd_addr_q[35:5] == wr_addr_q[35:5])) begin
                 rd_flushed_q <= 1'b1;
               end
@@ -543,7 +545,7 @@ module mcu_l1d_cache_16k #(
           if (snp_rd_match_c && (st_q != ST_IDLE) && (st_q != ST_SNP_CHK) && (st_q != ST_WR_UPD)) begin
             rd_flushed_q <= 1'b1;
           end
-          if (snoop_inv_valid_i && wr_upd_pend_q && (snoop_inv_pa_i[35:5] == wr_upd_addr_q[32:2])) begin
+          if (!wr_b_new_upd_c && wr_upd_pend_q && snp_wr_upd_hit_c) begin
             wr_upd_pend_q <= 1'b0;
           end
 

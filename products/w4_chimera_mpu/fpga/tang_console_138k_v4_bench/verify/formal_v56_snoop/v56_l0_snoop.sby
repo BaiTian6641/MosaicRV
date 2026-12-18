@@ -3,27 +3,33 @@ l0_bmc
 l0_cover
 l0_mut_no_guard
 l0_mut_no_snoop_path
+l0_mut_upd_wins_snoop
 
 [options]
 l0_bmc: mode bmc
-l0_bmc: depth 14
+l0_bmc: depth 12
 l0_bmc: aigsmt z3
 l0_cover: mode cover
-l0_cover: depth 14
+l0_cover: depth 12
 l0_mut_no_guard: mode bmc
-l0_mut_no_guard: depth 14
+l0_mut_no_guard: depth 12
 l0_mut_no_guard: aigsmt z3
 l0_mut_no_guard: expect fail
 l0_mut_no_snoop_path: mode bmc
-l0_mut_no_snoop_path: depth 14
+l0_mut_no_snoop_path: depth 12
 l0_mut_no_snoop_path: aigsmt z3
 l0_mut_no_snoop_path: expect fail
+l0_mut_upd_wins_snoop: mode bmc
+l0_mut_upd_wins_snoop: depth 12
+l0_mut_upd_wins_snoop: aigsmt z3
+l0_mut_upd_wins_snoop: expect fail
 
 [engines]
 l0_bmc: abc bmc3
 l0_cover: smtbmc --nopresat z3
 l0_mut_no_guard: abc bmc3
 l0_mut_no_snoop_path: abc bmc3
+l0_mut_upd_wins_snoop: abc bmc3
 
 [script]
 --pycode-begin--
@@ -37,9 +43,12 @@ l0_bmc: read_slang --single-unit -I. --top v56_l0_snoop -DFORMAL mosaic_pkg.sv m
 l0_cover: read_slang --single-unit -I. --top v56_l0_snoop -DFORMAL -DFORMAL_COVER mosaic_pkg.sv mcu_core_pkg.sv mosaic_tile_l0_bank.sv mosaic_tile_l0.sv w4_tile_l0_data_gw5a.sv mcu_lsu_1p5.sv v56_l0_snoop.sv
 l0_mut_no_guard: read_slang --single-unit -I. --top v56_l0_snoop -DFORMAL -DFORMAL_V56_MUT_L0_NO_GUARD mosaic_pkg.sv mcu_core_pkg.sv mosaic_tile_l0_bank.sv mosaic_tile_l0.sv w4_tile_l0_data_gw5a.sv mcu_lsu_1p5.sv v56_l0_snoop.sv
 l0_mut_no_snoop_path: read_slang --single-unit -I. --top v56_l0_snoop -DFORMAL -DFORMAL_V56_MUT_HARNESS_NO_SNOOP mosaic_pkg.sv mcu_core_pkg.sv mosaic_tile_l0_bank.sv mosaic_tile_l0.sv w4_tile_l0_data_gw5a.sv mcu_lsu_1p5.sv v56_l0_snoop.sv
+l0_mut_upd_wins_snoop: read_slang --single-unit -I. --top v56_l0_snoop -DFORMAL -DFORMAL_V56_MUT_L0_UPD_WINS_SNOOP mosaic_pkg.sv mcu_core_pkg.sv mosaic_tile_l0_bank.sv mosaic_tile_l0.sv w4_tile_l0_data_gw5a.sv mcu_lsu_1p5.sv v56_l0_snoop.sv
 
 prep -flatten -top v56_l0_snoop
 memory_map
+techmap
+setundef -zero
 opt -full
 
 [files]

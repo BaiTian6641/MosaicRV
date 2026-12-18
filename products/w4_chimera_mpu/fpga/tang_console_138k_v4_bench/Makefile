@@ -625,11 +625,11 @@ formal-v56-snoop:
 	@mkdir -p $(FORMAL_V56_SNOOP_DIR)
 	@SBY_PY_BIN="$$(ls -d /opt/homebrew/Cellar/sby/*/libexec/bin 2>/dev/null | head -n 1)"; \
 	if [ -n "$$SBY_PY_BIN" ]; then export PATH="$$SBY_PY_BIN:$$PATH"; fi; \
-	echo "=== [FORMAL v5.6 SNOOP 1/2] Running v56_l1d_snoop (L1D exact snoop + fill race + cover + 3/3 mutants) ==="; \
+	echo "=== [FORMAL v5.6 SNOOP 1/2] Running v56_l1d_snoop (L1D exact snoop + fill/store race + cover + 3/3 mutants) ==="; \
 	$(SBY) -f --prefix $(FORMAL_V56_SNOOP_DIR)/l1d verify/formal_v56_snoop/v56_l1d_snoop.sby || exit 1; \
-	echo "=== [FORMAL v5.6 SNOOP 2/2] Running v56_l0_snoop (Tile-L0 + fill-buffer guard + cover + 2/2 mutants) ==="; \
+	echo "=== [FORMAL v5.6 SNOOP 2/2] Running v56_l0_snoop (Tile-L0 + fill guard + store-upd race + cover + 3/3 mutants) ==="; \
 	$(SBY) -f --prefix $(FORMAL_V56_SNOOP_DIR)/l0 verify/formal_v56_snoop/v56_l0_snoop.sby || exit 1
-	@echo "PASS: W1.5 v5.6 Snoop Formal Suite PASSED (2/2 proofs + 2/2 covers + 5/5 mutants KILLED)!"
+	@echo "PASS: W1.5 v5.6 Snoop Formal Suite PASSED (2/2 proofs + 2/2 covers + 6/6 mutants KILLED)!"
 
 sim-v56-dma-coherence:
 	@mkdir -p $(V56_DMA_DIR) $(V56_DMA_FW_DIR)
