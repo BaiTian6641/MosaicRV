@@ -1,0 +1,121 @@
+{
+  "alpine_branch": "v3.23",
+  "alpine_version": "3.23.8",
+  "minirootfs_file": "alpine-minirootfs-3.23.8-riscv64.tar.gz",
+  "minirootfs_sha256": "8d811b1aff11a6e40433c219142e06496a4f92dd06d86eefca58f62602ce3f24",
+  "kernel_pkg": "linux-lts-6.18.68-r0",
+  "vmlinuz_bytes": 7189758,
+  "vmlinuz_sha256": "d8d8341e01e5013e973fcf3b9f15ca167b66ab08cd32ab7f9c726944d01d0668",
+  "image_bytes": 22381568,
+  "image_sha256": "cdaa20841da5493e5ef2dff15c72457adbd18d07ec9c526fea434577a80a816a",
+  "initramfs_bytes": 9363877,
+  "initramfs_sha256": "cd13abe3362d08a68784265503073819ad887e012e1192addf4894c3a3b3b7db",
+  "dtc_compiled": true,
+  "dtb_bytes": 3027,
+  "installed_apks": [
+    {
+      "name": "qemu-arm",
+      "version": "10.1.5-r0",
+      "repo": "community",
+      "apk_bytes": 1768769,
+      "deps": [],
+      "files": [
+        "usr/bin/qemu-arm"
+      ]
+    },
+    {
+      "name": "qemu-aarch64",
+      "version": "10.1.5-r0",
+      "repo": "community",
+      "apk_bytes": 2341428,
+      "deps": [],
+      "files": [
+        "usr/bin/qemu-aarch64"
+      ]
+    },
+    {
+      "name": "qemu-x86_64",
+      "version": "10.1.5-r0",
+      "repo": "community",
+      "apk_bytes": 1532346,
+      "deps": [],
+      "files": [
+        "usr/bin/qemu-x86_64"
+      ]
+    }
+  ],
+  "benchmarks": {
+    "coremark_linux_riscv64.elf": {
+      "isa": "riscv64",
+      "kind": "coremark",
+      "bytes": 46272,
+      "sha256": "f1ea6f711718650f352e6b6925d06ff31b06182d61975dcb52cb982f65ab5022"
+    },
+    "dhrystone_linux_riscv64.elf": {
+      "isa": "riscv64",
+      "kind": "dhrystone",
+      "bytes": 39880,
+      "sha256": "0712396820f539e9158acaf664da311de7d2367292c29c334fbb475b10a29734"
+    },
+    "nested_jit_linux_riscv64.elf": {
+      "isa": "riscv64",
+      "kind": "nested_jit",
+      "bytes": 34064,
+      "sha256": "e6712798e197085dea03338e1626deb6e09807d68a02bb406461ce540b67d7d6"
+    },
+    "coremark_linux_arm.elf": {
+      "isa": "arm",
+      "kind": "coremark",
+      "bytes": 39552,
+      "sha256": "a3a7eae8a73487f4b454842bccc2983eab4f80f441054fb10e1f1b00c8d8b104"
+    },
+    "dhrystone_linux_arm.elf": {
+      "isa": "arm",
+      "kind": "dhrystone",
+      "bytes": 32408,
+      "sha256": "ea33dc5588958b2df47b5d8a33a4e61d426ed904c49789ea86dbe89b7fe8ebed"
+    },
+    "nested_jit_linux_arm.elf": {
+      "isa": "arm",
+      "kind": "nested_jit",
+      "bytes": 23808,
+      "sha256": "67ada792881cc31e50cad26aeb7f757c00c7c094b860bd26dbc530ea2e71ba28"
+    },
+    "coremark_linux_aarch64.elf": {
+      "isa": "aarch64",
+      "kind": "coremark",
+      "bytes": 47432,
+      "sha256": "4fe060e75bcf03533b69e73266b5bb76feaa7c5e78b569bdf0b558f70708af2c"
+    },
+    "dhrystone_linux_aarch64.elf": {
+      "isa": "aarch64",
+      "kind": "dhrystone",
+      "bytes": 38936,
+      "sha256": "160c1f24601a815036065d29baf8a7cc8dad6030b738102948c2404e8257898e"
+    },
+    "nested_jit_linux_aarch64.elf": {
+      "isa": "aarch64",
+      "kind": "nested_jit",
+      "bytes": 32112,
+      "sha256": "dfd31ea556579b202409ccc65beefbedf243f669ebd75ecbfabcaacc523d5458"
+    },
+    "coremark_linux_x86_64.elf": {
+      "isa": "x86_64",
+      "kind": "coremark",
+      "bytes": 44560,
+      "sha256": "e2d4350edb1240165efc29a9e7fc11a3d407e84d176be701fdf6d23e8051b851"
+    },
+    "dhrystone_linux_x86_64.elf": {
+      "isa": "x86_64",
+      "kind": "dhrystone",
+      "bytes": 32432,
+      "sha256": "e7a4e7027c3c00fbdee147810cc756c416d7521a62977530a44264ab2a44d2f2"
+    },
+    "nested_jit_linux_x86_64.elf": {
+      "isa": "x86_64",
+      "kind": "nested_jit",
+      "bytes": 24736,
+      "sha256": "1401a2cd90dd710f7035e7ed8a60b542ecda8c5abfdde1cec49ef236e0d2bbe5"
+    }
+  }
+}

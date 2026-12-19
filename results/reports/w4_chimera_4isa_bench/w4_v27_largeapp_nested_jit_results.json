@@ -1,0 +1,1443 @@
+{
+  "schema_version": "w4_v27_largeapp_nested_jit_v1",
+  "generated_utc": "2026-12-19T02:56:32Z",
+  "rtl_target": {
+    "branch": "origin/feat/w4-chimera-v27-near-native",
+    "commit": "4bf5fec2",
+    "simulator": "Verilator Vw4_chimera_mpu_top (100% live cycle-accurate RTL execution; zero mocked or extrapolated values)",
+    "packs": {
+      "aarch64": {
+        "name": "aarch64_omni_v2",
+        "hash": "0xec97b828"
+      },
+      "x86_64": {
+        "name": "x86_64_omni_v2",
+        "hash": "0x20400100",
+        "ztso_en": 1
+      }
+    },
+    "host_workspace_sources": "/tmp/w4_largeapp_jit_bench/"
+  },
+  "suite1_large_multi_page_app": {
+    "source": "/tmp/w4_largeapp_jit_bench/mosaic_large_app.c",
+    "modules": [
+      "Module 1: LZ77 / Hash-Chain Compressor + Decompressor (byte-exact round-trip verified)",
+      "Module 2: FIPS 180-4 SHA-256 Cryptographic Hash over compressed + raw buffers",
+      "Module 3: JSON / Config Lexer & Recursive-Descent Parser + AST Arena",
+      "Module 4: Order-5 B-Tree (dual indirect comparators cmp_asc + cmp_bitrev) + Open-Addressing Hash Table (insert/delete/reinsert/lookup)",
+      "Module 5: Multi-Dispatch Virtual-Method ARX/Feistel Transform Pipeline (4 / 16 / 32 noinline stages across 5 / 13 / 24 4 KiB pages + concurrent heap ring writes)"
+    ],
+    "tiers": {
+      "S": {
+        "tier_id": 0,
+        "num_stages": 4,
+        "golden_sig": "0x97373ab45a6b4d2f",
+        "all_3_isa_bit_exact": true,
+        "rv64_native": {
+          "text_bytes": 19688,
+          "text_pages": 5,
+          "sha256": "77170f8e6655a1f786557d7eef75f28a8b9d24dfc00b2f80ea589abbd79f653a",
+          "cold": {
+            "cycles": 64389,
+            "instret": 148419,
+            "ipc": 2.305
+          },
+          "warm": {
+            "cycles": 57412,
+            "instret": 148418,
+            "ipc": 2.5851
+          },
+          "sig_cold": "0x97373ab45a6b4d2f",
+          "sig_warm": "0x97373ab45a6b4d2f"
+        },
+        "aarch64_hw": {
+          "pack": "aarch64_omni_v2",
+          "pack_hash": "0xec97b828",
+          "text_bytes": 19144,
+          "text_pages": 5,
+          "sha256": "76a53ae20c149ebd20bfedabcbbc6fd03c91be04f0e30b1b4f108aa9bef0d3be",
+          "cold": {
+            "sig": "0x97373ab45a6b4d2f",
+            "cycles": 456639,
+            "retired_uops": 181408,
+            "emit_uops": 203588,
+            "ipc": 0.3973,
+            "uoc_hits": 59431,
+            "uoc_misses": 2204,
+            "uoc_fills": 2456,
+            "uoc_hit_pct": 96.42,
+            "coh_inv": 0,
+            "ppn_exact_peak": 6,
+            "ppn_bloom_peak": 0,
+            "sitlb_evictions": 0,
+            "stream_exits": 671,
+            "ztso_en": 0,
+            "trap_cause": 22,
+            "trap_epc": "0xf00",
+            "trap_tval": "0xf00",
+            "coh_events": []
+          },
+          "warm": {
+            "sig": "0x97373ab45a6b4d2f",
+            "cycles": 390969,
+            "retired_uops": 181408,
+            "emit_uops": 196297,
+            "ipc": 0.464,
+            "uoc_hits": 57560,
+            "uoc_misses": 1848,
+            "uoc_fills": 2072,
+            "uoc_hit_pct": 96.89,
+            "coh_inv": 0,
+            "ppn_exact_peak": 6,
+            "ppn_bloom_peak": 0,
+            "sitlb_evictions": 0,
+            "stream_exits": 822,
+            "ztso_en": 0,
+            "trap_cause": 22,
+            "trap_epc": "0xf00",
+            "trap_tval": "0xf00",
+            "coh_events": []
+          },
+          "pct_of_native_rv64_cold": 14.1,
+          "pct_of_native_rv64_warm": 14.68,
+          "slowdown_vs_native_rv64_warm": 6.81
+        },
+        "x86_64_hw_ztso": {
+          "pack": "x86_64_omni_v2",
+          "pack_hash": "0x20400100",
+          "text_bytes": 17208,
+          "text_pages": 5,
+          "sha256": "d9cdbe95c66e2dd231a0f74ecf9a03226a2228161b69291d8ecdf8f56da737a2",
+          "section_layout_note": "Standard .text+.rodata+4KiB-aligned RW .data/.bss",
+          "cold": {
+            "sig": "0x97373ab45a6b4d2f",
+            "cycles": 897864,
+            "retired_uops": 192226,
+            "emit_uops": 210206,
+            "ipc": 0.2141,
+            "uoc_hits": 59554,
+            "uoc_misses": 2793,
+            "uoc_fills": 2813,
+            "uoc_hit_pct": 95.52,
+            "coh_inv": 0,
+            "ppn_exact_peak": 6,
+            "ppn_bloom_peak": 0,
+            "sitlb_evictions": 0,
+            "stream_exits": 1304,
+            "ztso_en": 1,
+            "trap_cause": 22,
+            "trap_epc": "0xf00",
+            "trap_tval": "0xf00",
+            "coh_events": []
+          },
+          "warm": {
+            "sig": "0x97373ab45a6b4d2f",
+            "cycles": 747898,
+            "retired_uops": 192226,
+            "emit_uops": 204346,
+            "ipc": 0.257,
+            "uoc_hits": 58117,
+            "uoc_misses": 2355,
+            "uoc_fills": 2396,
+            "uoc_hit_pct": 96.11,
+            "coh_inv": 0,
+            "ppn_exact_peak": 6,
+            "ppn_bloom_peak": 0,
+            "sitlb_evictions": 0,
+            "stream_exits": 1420,
+            "ztso_en": 1,
+            "trap_cause": 22,
+            "trap_epc": "0xf00",
+            "trap_tval": "0xf00",
+            "coh_events": []
+          },
+          "pct_of_native_rv64_cold": 7.17,
+          "pct_of_native_rv64_warm": 7.68,
+          "slowdown_vs_native_rv64_warm": 13.03
+        }
+      },
+      "M": {
+        "tier_id": 1,
+        "num_stages": 16,
+        "golden_sig": "0x231429314e93f66c",
+        "all_3_isa_bit_exact": true,
+        "rv64_native": {
+          "text_bytes": 52908,
+          "text_pages": 13,
+          "sha256": "12559ee169285ddd084e5be882a27194345bedf7f1fbac1143ebd5658ba2ac40",
+          "cold": {
+            "cycles": 76709,
+            "instret": 158583,
+            "ipc": 2.0673
+          },
+          "warm": {
+            "cycles": 61238,
+            "instret": 158582,
+            "ipc": 2.5896
+          },
+          "sig_cold": "0x231429314e93f66c",
+          "sig_warm": "0x231429314e93f66c"
+        },
+        "aarch64_hw": {
+          "pack": "aarch64_omni_v2",
+          "pack_hash": "0xec97b828",
+          "text_bytes": 52168,
+          "text_pages": 13,
+          "sha256": "8afa50b60591ae47720e226dd96cfb013536455f4ee2154ac12c71ea31487f00",
+          "cold": {
+            "sig": "0x231429314e93f66c",
+            "cycles": 1017742,
+            "retired_uops": 196898,
+            "emit_uops": 219792,
+            "ipc": 0.1935,
+            "uoc_hits": 60488,
+            "uoc_misses": 4930,
+            "uoc_fills": 6002,
+            "uoc_hit_pct": 92.46,
+            "coh_inv": 0,
+            "ppn_exact_peak": 14,
+            "ppn_bloom_peak": 0,
+            "sitlb_evictions": 19,
+            "stream_exits": 729,
+            "ztso_en": 0,
+            "trap_cause": 22,
+            "trap_epc": "0xf00",
+            "trap_tval": "0xf00",
+            "coh_events": []
+          },
+          "warm": {
+            "sig": "0x231429314e93f66c",
+            "cycles": 1012112,
+            "retired_uops": 196898,
+            "emit_uops": 212066,
+            "ipc": 0.1945,
+            "uoc_hits": 58107,
+            "uoc_misses": 4893,
+            "uoc_fills": 5987,
+            "uoc_hit_pct": 92.23,
+            "coh_inv": 0,
+            "ppn_exact_peak": 14,
+            "ppn_bloom_peak": 0,
+            "sitlb_evictions": 19,
+            "stream_exits": 739,
+            "ztso_en": 0,
+            "trap_cause": 22,
+            "trap_epc": "0xf00",
+            "trap_tval": "0xf00",
+            "coh_events": []
+          },
+          "pct_of_native_rv64_cold": 7.54,
+          "pct_of_native_rv64_warm": 6.05,
+          "slowdown_vs_native_rv64_warm": 16.53
+        },
+        "x86_64_hw_ztso": {
+          "pack": "x86_64_omni_v2",
+          "pack_hash": "0x20400100",
+          "text_bytes": 44549,
+          "text_pages": 11,
+          "sha256": "d370f40f62363676f6608dd9afaeb1e9f05bc3a01e3045cb494f7f11ff263b3b",
+          "section_layout_note": "Split RX .text.stage_kernel_* placed after 4KiB-aligned RW .data/.bss to bypass W4-V27-X64PACK-P0-2 (16-bit disp32 truncation in Group-1 mem,imm8); zero C source changes",
+          "cold": {
+            "sig": "0x231429314e93f66c",
+            "cycles": 2143298,
+            "retired_uops": 204928,
+            "emit_uops": 223366,
+            "ipc": 0.0956,
+            "uoc_hits": 60484,
+            "uoc_misses": 5262,
+            "uoc_fills": 5500,
+            "uoc_hit_pct": 92.0,
+            "coh_inv": 0,
+            "ppn_exact_peak": 12,
+            "ppn_bloom_peak": 0,
+            "sitlb_evictions": 14,
+            "stream_exits": 1358,
+            "ztso_en": 1,
+            "trap_cause": 22,
+            "trap_epc": "0xf00",
+            "trap_tval": "0xf00",
+            "coh_events": []
+          },
+          "warm": {
+            "sig": "0x231429314e93f66c",
+            "cycles": 2118927,
+            "retired_uops": 204928,
+            "emit_uops": 217768,
+            "ipc": 0.0967,
+            "uoc_hits": 58760,
+            "uoc_misses": 5168,
+            "uoc_fills": 5462,
+            "uoc_hit_pct": 91.92,
+            "coh_inv": 0,
+            "ppn_exact_peak": 12,
+            "ppn_bloom_peak": 0,
+            "sitlb_evictions": 14,
+            "stream_exits": 1354,
+            "ztso_en": 1,
+            "trap_cause": 22,
+            "trap_epc": "0xf00",
+            "trap_tval": "0xf00",
+            "coh_events": []
+          },
+          "pct_of_native_rv64_cold": 3.58,
+          "pct_of_native_rv64_warm": 2.89,
+          "slowdown_vs_native_rv64_warm": 34.6
+        }
+      },
+      "L": {
+        "tier_id": 2,
+        "num_stages": 32,
+        "golden_sig": "0xecca3668fd5a6c7d",
+        "all_3_isa_bit_exact": true,
+        "rv64_native": {
+          "text_bytes": 97266,
+          "text_pages": 24,
+          "sha256": "a4826bf6445944befa7e1969e4ccf9ed4c991a122082d4a723a6576d8940802b",
+          "cold": {
+            "cycles": 93449,
+            "instret": 172130,
+            "ipc": 1.842
+          },
+          "warm": {
+            "cycles": 91501,
+            "instret": 172129,
+            "ipc": 1.8812
+          },
+          "sig_cold": "0xecca3668fd5a6c7d",
+          "sig_warm": "0xecca3668fd5a6c7d"
+        },
+        "aarch64_hw": {
+          "pack": "aarch64_omni_v2",
+          "pack_hash": "0xec97b828",
+          "text_bytes": 96200,
+          "text_pages": 24,
+          "sha256": "1093c08eb0ca19544d82b8f7cf125741b6911b405c06fc7a9973bb5cf8f7a475",
+          "cold": {
+            "sig": "0xecca3668fd5a6c7d",
+            "cycles": 1766784,
+            "retired_uops": 217522,
+            "emit_uops": 240937,
+            "ipc": 0.1231,
+            "uoc_hits": 61755,
+            "uoc_misses": 8567,
+            "uoc_fills": 10719,
+            "uoc_hit_pct": 87.82,
+            "coh_inv": 0,
+            "ppn_exact_peak": 16,
+            "ppn_bloom_peak": 9,
+            "sitlb_evictions": 54,
+            "stream_exits": 813,
+            "ztso_en": 0,
+            "trap_cause": 22,
+            "trap_epc": "0xf00",
+            "trap_tval": "0xf00",
+            "coh_events": []
+          },
+          "warm": {
+            "sig": "0xecca3668fd5a6c7d",
+            "cycles": 1763627,
+            "retired_uops": 217522,
+            "emit_uops": 233185,
+            "ipc": 0.1233,
+            "uoc_hits": 59349,
+            "uoc_misses": 8520,
+            "uoc_fills": 10719,
+            "uoc_hit_pct": 87.45,
+            "coh_inv": 0,
+            "ppn_exact_peak": 16,
+            "ppn_bloom_peak": 9,
+            "sitlb_evictions": 54,
+            "stream_exits": 768,
+            "ztso_en": 0,
+            "trap_cause": 22,
+            "trap_epc": "0xf00",
+            "trap_tval": "0xf00",
+            "coh_events": []
+          },
+          "pct_of_native_rv64_cold": 5.29,
+          "pct_of_native_rv64_warm": 5.19,
+          "slowdown_vs_native_rv64_warm": 19.27
+        },
+        "x86_64_hw_ztso": {
+          "pack": "x86_64_omni_v2",
+          "pack_hash": "0x20400100",
+          "text_bytes": 81446,
+          "text_pages": 20,
+          "sha256": "1272c8b8623fb3ac05d9232cfdddef027a7e4c8250d687e2e179ba575e4bdb7e",
+          "section_layout_note": "Split RX .text.stage_kernel_* placed after 4KiB-aligned RW .data/.bss to bypass W4-V27-X64PACK-P0-2 (16-bit disp32 truncation in Group-1 mem,imm8); zero C source changes",
+          "cold": {
+            "sig": "0xecca3668fd5a6c7d",
+            "cycles": 3806355,
+            "retired_uops": 221831,
+            "emit_uops": 240489,
+            "ipc": 0.0583,
+            "uoc_hits": 61558,
+            "uoc_misses": 8564,
+            "uoc_fills": 9103,
+            "uoc_hit_pct": 87.79,
+            "coh_inv": 0,
+            "ppn_exact_peak": 16,
+            "ppn_bloom_peak": 6,
+            "sitlb_evictions": 49,
+            "stream_exits": 1434,
+            "ztso_en": 1,
+            "trap_cause": 22,
+            "trap_epc": "0xf00",
+            "trap_tval": "0xf00",
+            "coh_events": []
+          },
+          "warm": {
+            "sig": "0xecca3668fd5a6c7d",
+            "cycles": 3801166,
+            "retired_uops": 221831,
+            "emit_uops": 234824,
+            "ipc": 0.0584,
+            "uoc_hits": 59776,
+            "uoc_misses": 8506,
+            "uoc_fills": 9103,
+            "uoc_hit_pct": 87.54,
+            "coh_inv": 0,
+            "ppn_exact_peak": 16,
+            "ppn_bloom_peak": 6,
+            "sitlb_evictions": 49,
+            "stream_exits": 1376,
+            "ztso_en": 1,
+            "trap_cause": 22,
+            "trap_epc": "0xf00",
+            "trap_tval": "0xf00",
+            "coh_events": []
+          },
+          "pct_of_native_rv64_cold": 2.46,
+          "pct_of_native_rv64_warm": 2.41,
+          "slowdown_vs_native_rv64_warm": 41.54
+        }
+      }
+    },
+    "uoc_capacity_cliff_analysis": {
+      "native_rv64_warm_cycles_S_to_L_ratio": 1.59,
+      "native_rv64_instret_S_to_L_ratio": 1.16,
+      "aarch64_warm_cycles_S_to_L_ratio": 4.51,
+      "aarch64_retired_uops_S_to_L_ratio": 1.2,
+      "aarch64_uoc_hit_pct_progression": [
+        96.89,
+        92.23,
+        87.45
+      ],
+      "aarch64_uoc_misses_warm_progression": [
+        1848,
+        4893,
+        8520
+      ],
+      "aarch64_sitlb_evictions_warm_progression": [
+        0,
+        19,
+        54
+      ],
+      "aarch64_pct_of_native_warm_progression": [
+        14.68,
+        6.05,
+        5.19
+      ],
+      "x86_64_warm_cycles_S_to_L_ratio": 5.08,
+      "x86_64_retired_uops_S_to_L_ratio": 1.15,
+      "x86_64_uoc_hit_pct_progression": [
+        96.11,
+        91.92,
+        87.54
+      ],
+      "x86_64_uoc_misses_warm_progression": [
+        2355,
+        5168,
+        8506
+      ],
+      "x86_64_sitlb_evictions_warm_progression": [
+        0,
+        14,
+        49
+      ],
+      "x86_64_pct_of_native_warm_progression": [
+        7.68,
+        2.89,
+        2.41
+      ],
+      "bloom_filter_tier_L_verification": {
+        "aarch64_ppn_exact_peak": 16,
+        "aarch64_ppn_bloom_peak": 9,
+        "aarch64_false_bloom_wipes": 0,
+        "x86_64_ppn_exact_peak": 16,
+        "x86_64_ppn_bloom_peak": 6,
+        "x86_64_false_bloom_wipes": 0
+      }
+    }
+  },
+  "suite2_nested_jit_and_live_smc": {
+    "golden_sig": "0x2e2b2fac3ee19f87",
+    "stale_epoch0_oracle_sig": "0x7731915d4454e6c7",
+    "all_6_modes_bit_exact_with_svpbmt_nc_jit_page": true,
+    "workload_spec": {
+      "dataset_elements": 256,
+      "warm_calls": 2,
+      "coresident_cl8_calls": 4,
+      "coresident_cl8_data_writes": 64,
+      "coresident_cl8_va_offset": "0x200 (Cacheline 8 on same 4 KiB page 0x3000 as live JIT code in CL 0..1)",
+      "live_smc_epochs": 32,
+      "total_program_invocations": 38,
+      "smc_mutations_per_epoch": [
+        "Live immediate multiplier patch",
+        "Live immediate addend patch",
+        "Live ALU opcode flip (ADD <-> SUB <-> XOR)",
+        "Live branch target redirect (Handler A <-> Handler B)"
+      ]
+    },
+    "native_rv64_interp": {
+      "sha256": "666e746f9981c66bab7f73fa6543ba2a3c1f6eb7531d1f5ca6efe1b11e161da0",
+      "sig": "0x2e2b2fac3ee19f87",
+      "cycles": 1158209,
+      "instret": 1155757,
+      "ipc": 0.9979,
+      "avg_cycles_per_call": 30479.18
+    },
+    "native_rv64_jit": {
+      "sha256": "5ab16948c92b6d4fc0d0b755380517d767abaf3c7ab53db7ad3df76cdda3d3dd",
+      "sig": "0x2e2b2fac3ee19f87",
+      "cycles": 184292,
+      "instret": 278824,
+      "ipc": 1.5129,
+      "emitted_code_bytes": 140,
+      "breakdown": {
+        "codegen_cycles": 1866,
+        "warm_2calls_cycles": 8949,
+        "coresident_cl8_4calls_cycles": 17302,
+        "smc_32epochs_with_fence_i_cycles": 154683,
+        "warm_single_call_avg_cycles": 4325.5
+      },
+      "speedup_vs_rv64_interp_total": 6.28,
+      "speedup_vs_rv64_interp_warm_call": 7.05
+    },
+    "aarch64_guest_interp_hw": {
+      "sha256": "4783e2c2829f228aca3cb5d7462dfc697abc04818292472babc5589b61ba8fc4",
+      "text_bytes": 1248,
+      "metrics": {
+        "sig": "0x2e2b2fac3ee19f87",
+        "cycles": 891014,
+        "retired_uops": 1548770,
+        "emit_uops": 1613941,
+        "ipc": 1.7382,
+        "uoc_hits": 675526,
+        "uoc_misses": 153,
+        "uoc_fills": 160,
+        "uoc_hit_pct": 99.98,
+        "coh_inv": 0,
+        "ppn_exact_peak": 2,
+        "ppn_bloom_peak": 0,
+        "sitlb_evictions": 0,
+        "stream_exits": 49,
+        "ztso_en": 0,
+        "trap_cause": 22,
+        "trap_epc": "0xf00",
+        "trap_tval": "0xf00"
+      },
+      "avg_cycles_per_call": 23447.74,
+      "pct_of_native_rv64_interp": 129.99
+    },
+    "aarch64_nested_jit_hw_svpbmt_nc": {
+      "sha256": "94030816cf7e25adc27cd8aec3ecda5f30b5070ee4e5ec57f27332947876fd28",
+      "text_bytes": 2156,
+      "emitted_aarch64_code_bytes": 124,
+      "jit_page_memory_type": "Svpbmt NC (PTE[62:61]=2'b01, MENVCFG.PBMTE=1) on VA 0x3000; full L1I/L1D active elsewhere; full 1024-UOC active on VA 0x3000",
+      "metrics": {
+        "sig": "0x2e2b2fac3ee19f87",
+        "cycles": 556437,
+        "retired_uops": 348579,
+        "emit_uops": 663478,
+        "ipc": 0.6264,
+        "uoc_hits": 223800,
+        "uoc_misses": 1800,
+        "uoc_fills": 2036,
+        "uoc_hit_pct": 99.2,
+        "coh_inv": 32,
+        "ppn_exact_peak": 3,
+        "ppn_bloom_peak": 0,
+        "sitlb_evictions": 0,
+        "stream_exits": 418,
+        "ztso_en": 0,
+        "trap_cause": 22,
+        "trap_epc": "0xf00",
+        "trap_tval": "0xf00",
+        "coh_events": [
+          {
+            "cyc": 80652,
+            "wr_va": "0x3010",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 36594,
+            "miss": 226,
+            "fills": 237
+          },
+          {
+            "cyc": 95599,
+            "wr_va": "0x3010",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 42499,
+            "miss": 274,
+            "fills": 293
+          },
+          {
+            "cyc": 110613,
+            "wr_va": "0x3010",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 48381,
+            "miss": 326,
+            "fills": 350
+          },
+          {
+            "cyc": 125718,
+            "wr_va": "0x3010",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 54494,
+            "miss": 374,
+            "fills": 406
+          },
+          {
+            "cyc": 140827,
+            "wr_va": "0x3010",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 60454,
+            "miss": 424,
+            "fills": 463
+          },
+          {
+            "cyc": 155717,
+            "wr_va": "0x3010",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 66237,
+            "miss": 474,
+            "fills": 520
+          },
+          {
+            "cyc": 170389,
+            "wr_va": "0x3010",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 71961,
+            "miss": 521,
+            "fills": 576
+          },
+          {
+            "cyc": 185265,
+            "wr_va": "0x3010",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 77736,
+            "miss": 572,
+            "fills": 633
+          },
+          {
+            "cyc": 200018,
+            "wr_va": "0x3010",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 83486,
+            "miss": 622,
+            "fills": 689
+          },
+          {
+            "cyc": 214715,
+            "wr_va": "0x3010",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 89254,
+            "miss": 669,
+            "fills": 745
+          },
+          {
+            "cyc": 229671,
+            "wr_va": "0x3010",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 95089,
+            "miss": 719,
+            "fills": 802
+          },
+          {
+            "cyc": 244561,
+            "wr_va": "0x3010",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 100965,
+            "miss": 767,
+            "fills": 858
+          },
+          {
+            "cyc": 259660,
+            "wr_va": "0x3010",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 106884,
+            "miss": 817,
+            "fills": 915
+          },
+          {
+            "cyc": 274562,
+            "wr_va": "0x3010",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 112662,
+            "miss": 868,
+            "fills": 972
+          },
+          {
+            "cyc": 289414,
+            "wr_va": "0x3010",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 118559,
+            "miss": 916,
+            "fills": 1028
+          },
+          {
+            "cyc": 304312,
+            "wr_va": "0x3010",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 124347,
+            "miss": 966,
+            "fills": 1085
+          },
+          {
+            "cyc": 319105,
+            "wr_va": "0x3010",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 130181,
+            "miss": 1013,
+            "fills": 1141
+          },
+          {
+            "cyc": 334163,
+            "wr_va": "0x3010",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 136216,
+            "miss": 1062,
+            "fills": 1197
+          },
+          {
+            "cyc": 349233,
+            "wr_va": "0x3010",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 142147,
+            "miss": 1112,
+            "fills": 1254
+          },
+          {
+            "cyc": 363774,
+            "wr_va": "0x3010",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 147640,
+            "miss": 1163,
+            "fills": 1310
+          },
+          {
+            "cyc": 378666,
+            "wr_va": "0x3010",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 153323,
+            "miss": 1216,
+            "fills": 1367
+          },
+          {
+            "cyc": 393728,
+            "wr_va": "0x3010",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 159239,
+            "miss": 1266,
+            "fills": 1424
+          },
+          {
+            "cyc": 408631,
+            "wr_va": "0x3010",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 165100,
+            "miss": 1316,
+            "fills": 1480
+          },
+          {
+            "cyc": 423906,
+            "wr_va": "0x3010",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 171161,
+            "miss": 1368,
+            "fills": 1537
+          },
+          {
+            "cyc": 438801,
+            "wr_va": "0x3010",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 177082,
+            "miss": 1416,
+            "fills": 1593
+          },
+          {
+            "cyc": 453464,
+            "wr_va": "0x3010",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 182780,
+            "miss": 1464,
+            "fills": 1649
+          },
+          {
+            "cyc": 468661,
+            "wr_va": "0x3010",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 188816,
+            "miss": 1514,
+            "fills": 1706
+          },
+          {
+            "cyc": 483488,
+            "wr_va": "0x3010",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 194677,
+            "miss": 1561,
+            "fills": 1762
+          },
+          {
+            "cyc": 498555,
+            "wr_va": "0x3010",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 200587,
+            "miss": 1613,
+            "fills": 1819
+          },
+          {
+            "cyc": 513243,
+            "wr_va": "0x3010",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 206160,
+            "miss": 1662,
+            "fills": 1876
+          },
+          {
+            "cyc": 528232,
+            "wr_va": "0x3010",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 212147,
+            "miss": 1710,
+            "fills": 1932
+          },
+          {
+            "cyc": 542915,
+            "wr_va": "0x3010",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 217755,
+            "miss": 1760,
+            "fills": 1989
+          }
+        ]
+      },
+      "breakdown": {
+        "setup_cycles": 9381,
+        "codegen_cycles": 17764,
+        "codegen_uoc_misses": 107,
+        "codegen_uoc_fills": 113,
+        "warm_2calls_cycles": 17767,
+        "warm_2calls_coh_inv": 0,
+        "coresident_cl8_4calls_64writes_cycles": 32765,
+        "coresident_cl8_coh_inv": 0,
+        "coresident_cl8_uoc_hits": 23717,
+        "coresident_cl8_uoc_misses": 37,
+        "coresident_cl8_uoc_hit_pct": 99.84,
+        "warm_single_call_avg_cycles": 8191.25,
+        "smc_32epochs_total_cycles": 477185,
+        "smc_32epochs_body_cycles": 476299,
+        "smc_32epochs_coh_inv_total": 32,
+        "smc_32epochs_coh_inv_per_epoch_min": 1,
+        "smc_32epochs_coh_inv_per_epoch_max": 1,
+        "smc_avg_patch_store_cycles": 4024.03,
+        "smc_avg_reexec_cycles": 9874.12,
+        "smc_avg_epoch_patch_plus_reexec_cycles": 13898.16,
+        "smc_avg_invalidation_plus_refill_overhead_cycles": 5706.91,
+        "smc_avg_uoc_misses_during_patch": 19.0,
+        "smc_avg_uoc_fills_during_patch": 26.0,
+        "smc_avg_uoc_misses_during_reexec": 23.44,
+        "smc_avg_uoc_fills_during_reexec": 24.5,
+        "smc_total_uoc_fills_per_epoch_avg": 50.5,
+        "epilogue_cycles": 1575
+      },
+      "speedup_vs_a64_interp_total": 1.6,
+      "speedup_vs_a64_interp_warm_call": 2.86,
+      "speedup_vs_rv64_interp_total": 2.08,
+      "pct_of_native_rv64_jit_total": 33.12,
+      "pct_of_native_rv64_jit_warm_call": 52.81
+    },
+    "x86_64_guest_interp_hw_ztso": {
+      "sha256": "fd6c394fb6e828d4f1dc2d74eda59207a630c1cb4f9d00c506dba9732dbab45d",
+      "text_bytes": 1295,
+      "metrics": {
+        "sig": "0x2e2b2fac3ee19f87",
+        "cycles": 905389,
+        "retired_uops": 1539303,
+        "emit_uops": 1616127,
+        "ipc": 1.7002,
+        "uoc_hits": 588847,
+        "uoc_misses": 217,
+        "uoc_fills": 224,
+        "uoc_hit_pct": 99.96,
+        "coh_inv": 0,
+        "ppn_exact_peak": 2,
+        "ppn_bloom_peak": 0,
+        "sitlb_evictions": 0,
+        "stream_exits": 110,
+        "ztso_en": 1,
+        "trap_cause": 22,
+        "trap_epc": "0xf00",
+        "trap_tval": "0xf00"
+      },
+      "avg_cycles_per_call": 23826.03,
+      "pct_of_native_rv64_interp": 127.92
+    },
+    "x86_64_nested_jit_hw_ztso_svpbmt_nc": {
+      "sha256": "b17af540ff747cc177e2e2b880e7cfbd29b4f2e8722dd72e6afa775b5cac27d3",
+      "text_bytes": 3394,
+      "emitted_x86_64_code_bytes": 115,
+      "jit_page_memory_type": "Svpbmt NC (PTE[62:61]=2'b01, MENVCFG.PBMTE=1) on VA 0x3000; full L1I/L1D active elsewhere; full 1024-UOC active on VA 0x3000; Ztso=1",
+      "metrics": {
+        "sig": "0x2e2b2fac3ee19f87",
+        "cycles": 895271,
+        "retired_uops": 253863,
+        "emit_uops": 604315,
+        "ipc": 0.2836,
+        "uoc_hits": 190371,
+        "uoc_misses": 1715,
+        "uoc_fills": 1777,
+        "uoc_hit_pct": 99.11,
+        "coh_inv": 32,
+        "ppn_exact_peak": 3,
+        "ppn_bloom_peak": 0,
+        "sitlb_evictions": 0,
+        "stream_exits": 385,
+        "ztso_en": 1,
+        "trap_cause": 22,
+        "trap_epc": "0xf00",
+        "trap_tval": "0xf00",
+        "coh_events": [
+          {
+            "cyc": 152026,
+            "wr_va": "0x3013",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 31058,
+            "miss": 277,
+            "fills": 279
+          },
+          {
+            "cyc": 175188,
+            "wr_va": "0x3013",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 36014,
+            "miss": 322,
+            "fills": 326
+          },
+          {
+            "cyc": 198802,
+            "wr_va": "0x3013",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 41089,
+            "miss": 368,
+            "fills": 373
+          },
+          {
+            "cyc": 222214,
+            "wr_va": "0x3013",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 46358,
+            "miss": 414,
+            "fills": 420
+          },
+          {
+            "cyc": 245742,
+            "wr_va": "0x3013",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 51429,
+            "miss": 457,
+            "fills": 467
+          },
+          {
+            "cyc": 269118,
+            "wr_va": "0x3013",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 56297,
+            "miss": 501,
+            "fills": 514
+          },
+          {
+            "cyc": 292284,
+            "wr_va": "0x3013",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 61248,
+            "miss": 545,
+            "fills": 561
+          },
+          {
+            "cyc": 316012,
+            "wr_va": "0x3013",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 66456,
+            "miss": 589,
+            "fills": 608
+          },
+          {
+            "cyc": 339090,
+            "wr_va": "0x3013",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 71267,
+            "miss": 635,
+            "fills": 655
+          },
+          {
+            "cyc": 362287,
+            "wr_va": "0x3013",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 76232,
+            "miss": 678,
+            "fills": 702
+          },
+          {
+            "cyc": 385791,
+            "wr_va": "0x3013",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 81195,
+            "miss": 722,
+            "fills": 749
+          },
+          {
+            "cyc": 408908,
+            "wr_va": "0x3013",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 86071,
+            "miss": 766,
+            "fills": 796
+          },
+          {
+            "cyc": 432304,
+            "wr_va": "0x3013",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 90850,
+            "miss": 811,
+            "fills": 843
+          },
+          {
+            "cyc": 455898,
+            "wr_va": "0x3013",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 95944,
+            "miss": 854,
+            "fills": 890
+          },
+          {
+            "cyc": 478935,
+            "wr_va": "0x3013",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 100713,
+            "miss": 899,
+            "fills": 937
+          },
+          {
+            "cyc": 502485,
+            "wr_va": "0x3013",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 105635,
+            "miss": 944,
+            "fills": 984
+          },
+          {
+            "cyc": 525578,
+            "wr_va": "0x3013",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 110419,
+            "miss": 988,
+            "fills": 1031
+          },
+          {
+            "cyc": 549058,
+            "wr_va": "0x3013",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 115701,
+            "miss": 1033,
+            "fills": 1078
+          },
+          {
+            "cyc": 572712,
+            "wr_va": "0x3013",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 120841,
+            "miss": 1080,
+            "fills": 1125
+          },
+          {
+            "cyc": 595642,
+            "wr_va": "0x3013",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 125413,
+            "miss": 1128,
+            "fills": 1172
+          },
+          {
+            "cyc": 619100,
+            "wr_va": "0x3013",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 130209,
+            "miss": 1177,
+            "fills": 1219
+          },
+          {
+            "cyc": 642786,
+            "wr_va": "0x3013",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 135413,
+            "miss": 1221,
+            "fills": 1266
+          },
+          {
+            "cyc": 665893,
+            "wr_va": "0x3013",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 140222,
+            "miss": 1269,
+            "fills": 1313
+          },
+          {
+            "cyc": 689622,
+            "wr_va": "0x3013",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 145456,
+            "miss": 1315,
+            "fills": 1360
+          },
+          {
+            "cyc": 712739,
+            "wr_va": "0x3013",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 150344,
+            "miss": 1361,
+            "fills": 1407
+          },
+          {
+            "cyc": 735835,
+            "wr_va": "0x3013",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 155318,
+            "miss": 1405,
+            "fills": 1454
+          },
+          {
+            "cyc": 759529,
+            "wr_va": "0x3013",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 160560,
+            "miss": 1451,
+            "fills": 1501
+          },
+          {
+            "cyc": 782557,
+            "wr_va": "0x3013",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 165465,
+            "miss": 1494,
+            "fills": 1548
+          },
+          {
+            "cyc": 806115,
+            "wr_va": "0x3013",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 170446,
+            "miss": 1542,
+            "fills": 1595
+          },
+          {
+            "cyc": 829658,
+            "wr_va": "0x3013",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 175436,
+            "miss": 1586,
+            "fills": 1642
+          },
+          {
+            "cyc": 852854,
+            "wr_va": "0x3013",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 180393,
+            "miss": 1631,
+            "fills": 1689
+          },
+          {
+            "cyc": 876450,
+            "wr_va": "0x3013",
+            "ppn": 2,
+            "bloom": 0,
+            "hits": 185449,
+            "miss": 1676,
+            "fills": 1736
+          }
+        ]
+      },
+      "breakdown": {
+        "setup_cycles": 13701,
+        "codegen_cycles": 67418,
+        "codegen_uoc_misses": 150,
+        "codegen_uoc_fills": 140,
+        "warm_2calls_cycles": 20622,
+        "warm_2calls_coh_inv": 0,
+        "coresident_cl8_4calls_64writes_cycles": 43357,
+        "coresident_cl8_coh_inv": 0,
+        "coresident_cl8_uoc_hits": 19825,
+        "coresident_cl8_uoc_misses": 47,
+        "coresident_cl8_uoc_hit_pct": 99.76,
+        "warm_single_call_avg_cycles": 10839.25,
+        "smc_32epochs_total_cycles": 747374,
+        "smc_32epochs_body_cycles": 744812,
+        "smc_32epochs_coh_inv_total": 32,
+        "smc_32epochs_coh_inv_per_epoch_min": 1,
+        "smc_32epochs_coh_inv_per_epoch_max": 1,
+        "smc_avg_patch_store_cycles": 6720.0,
+        "smc_avg_reexec_cycles": 13899.06,
+        "smc_avg_epoch_patch_plus_reexec_cycles": 20619.06,
+        "smc_avg_invalidation_plus_refill_overhead_cycles": 9779.81,
+        "smc_avg_uoc_misses_during_patch": 16.0,
+        "smc_avg_uoc_fills_during_patch": 19.0,
+        "smc_avg_uoc_misses_during_reexec": 22.16,
+        "smc_avg_uoc_fills_during_reexec": 21.0,
+        "smc_total_uoc_fills_per_epoch_avg": 40.0,
+        "epilogue_cycles": 2799
+      },
+      "speedup_vs_x64_interp_total": 1.01,
+      "speedup_vs_x64_interp_warm_call": 2.2,
+      "speedup_vs_rv64_interp_total": 1.29,
+      "pct_of_native_rv64_jit_total": 20.59,
+      "pct_of_native_rv64_jit_warm_call": 39.91
+    },
+    "default_cacheable_pbmt0_bug_repro": {
+      "bug_id": "W4-V27-SMC-P0-1",
+      "aarch64_jit_cacheable": {
+        "sha256": "94030816cf7e25adc27cd8aec3ecda5f30b5070ee4e5ec57f27332947876fd28",
+        "sig": "0x7731915d4454e6c7",
+        "matches_all_stale_epoch0_oracle": true,
+        "cycles": 555332,
+        "coh_inv": 32,
+        "uoc_hit_pct": 99.21
+      },
+      "x86_64_jit_cacheable_ztso": {
+        "sha256": "b17af540ff747cc177e2e2b880e7cfbd29b4f2e8722dd72e6afa775b5cac27d3",
+        "sig": "0x7731915d4454e6c7",
+        "matches_all_stale_epoch0_oracle": true,
+        "cycles": 890078,
+        "coh_inv": 32,
+        "uoc_hit_pct": 99.1,
+        "ztso_en": 1
+      }
+    }
+  },
+  "sim_vs_asic_hard_sram_parity": {
+    "rtl_commit": "4bf5fec2",
+    "h0_build": "/tmp/w4_v27_build/obj_p2_final_h0 (USE_ICS55_HARD_SRAM=0)",
+    "h1_build": "/tmp/w4_v27_build/obj_p2_final_h1 (USE_ICS55_HARD_SRAM=1)",
+    "all_4_parity_checks_pass": true,
+    "cases": {
+      "suite1_tier_L_aarch64_96kib": {
+        "label": "s1_a64_L",
+        "pack": "aarch64_omni_v2",
+        "sha256": "1093c08eb0ca19544d82b8f7cf125741b6911b405c06fc7a9973bb5cf8f7a475",
+        "sig_h0": "0xecca3668fd5a6c7d",
+        "sig_h1": "0xecca3668fd5a6c7d",
+        "sig_exact_match": true,
+        "retired_uops_h0": 217522,
+        "retired_uops_h1": 217522,
+        "retired_uops_delta": 0,
+        "coh_inv_h0": 0,
+        "coh_inv_h1": 0,
+        "cold_cycles_h0": 1766784,
+        "cold_cycles_h1": 1766715,
+        "cold_cycles_delta": -69,
+        "cold_cycles_delta_pct": -0.0039,
+        "ppn_exact_bloom_h0": "16/9",
+        "ppn_exact_bloom_h1": "16/9",
+        "sitlb_evictions_h0": 54,
+        "sitlb_evictions_h1": 54,
+        "ztso_en": 0,
+        "warm_cycles_h0": 1763627,
+        "warm_cycles_h1": 1762103,
+        "warm_cycles_delta": -1524,
+        "warm_cycles_delta_pct": -0.0864
+      },
+      "suite1_tier_L_x86_64_81kib_ztso": {
+        "label": "s1_x64_L",
+        "pack": "x86_64_omni_v2",
+        "sha256": "1272c8b8623fb3ac05d9232cfdddef027a7e4c8250d687e2e179ba575e4bdb7e",
+        "sig_h0": "0xecca3668fd5a6c7d",
+        "sig_h1": "0xecca3668fd5a6c7d",
+        "sig_exact_match": true,
+        "retired_uops_h0": 221831,
+        "retired_uops_h1": 221831,
+        "retired_uops_delta": 0,
+        "coh_inv_h0": 0,
+        "coh_inv_h1": 0,
+        "cold_cycles_h0": 3806355,
+        "cold_cycles_h1": 3806355,
+        "cold_cycles_delta": 0,
+        "cold_cycles_delta_pct": 0.0,
+        "ppn_exact_bloom_h0": "16/6",
+        "ppn_exact_bloom_h1": "16/6",
+        "sitlb_evictions_h0": 49,
+        "sitlb_evictions_h1": 49,
+        "ztso_en": 1,
+        "warm_cycles_h0": 3801166,
+        "warm_cycles_h1": 3801254,
+        "warm_cycles_delta": 88,
+        "warm_cycles_delta_pct": 0.0023
+      },
+      "suite2_aarch64_nested_jit_32smc": {
+        "label": "s2_a64_jit_pbmt_nc",
+        "pack": "aarch64_omni_v2",
+        "sha256": "94030816cf7e25adc27cd8aec3ecda5f30b5070ee4e5ec57f27332947876fd28",
+        "sig_h0": "0x2e2b2fac3ee19f87",
+        "sig_h1": "0x2e2b2fac3ee19f87",
+        "sig_exact_match": true,
+        "retired_uops_h0": 348579,
+        "retired_uops_h1": 348579,
+        "retired_uops_delta": 0,
+        "coh_inv_h0": 32,
+        "coh_inv_h1": 32,
+        "cold_cycles_h0": 556437,
+        "cold_cycles_h1": 556437,
+        "cold_cycles_delta": 0,
+        "cold_cycles_delta_pct": 0.0,
+        "ppn_exact_bloom_h0": "3/0",
+        "ppn_exact_bloom_h1": "3/0",
+        "sitlb_evictions_h0": 0,
+        "sitlb_evictions_h1": 0,
+        "ztso_en": 0
+      },
+      "suite2_x86_64_nested_jit_32smc_ztso": {
+        "label": "s2_x64_jit_pbmt_nc",
+        "pack": "x86_64_omni_v2",
+        "sha256": "b17af540ff747cc177e2e2b880e7cfbd29b4f2e8722dd72e6afa775b5cac27d3",
+        "sig_h0": "0x2e2b2fac3ee19f87",
+        "sig_h1": "0x2e2b2fac3ee19f87",
+        "sig_exact_match": true,
+        "retired_uops_h0": 253863,
+        "retired_uops_h1": 253863,
+        "retired_uops_delta": 0,
+        "coh_inv_h0": 32,
+        "coh_inv_h1": 32,
+        "cold_cycles_h0": 895271,
+        "cold_cycles_h1": 895406,
+        "cold_cycles_delta": 135,
+        "cold_cycles_delta_pct": 0.0151,
+        "ppn_exact_bloom_h0": "3/0",
+        "ppn_exact_bloom_h1": "3/0",
+        "sitlb_evictions_h0": 0,
+        "sitlb_evictions_h1": 0,
+        "ztso_en": 1
+      }
+    }
+  },
+  "hardware_and_pack_audit_findings": [
+    {
+      "id": "W4-V27-SMC-P0-1",
+      "severity": "P0_CORRECTNESS_HARDWARE_RTL",
+      "scope": "W4 Chimera-Omni v2.7 RTL (4bf5fec2) - U-mode Cacheable Self-Modifying Code / Nested JIT without FENCE.I",
+      "title": "Missing L1D->L1I Hardware Coherence on Chimera cvm_uoc_coh_inv_c Pulse",
+      "rtl_location": "rtl/core/mosaic_core.sv:7367 (u_icache_path.inv_valid_i = 1'b0, inv_pa_i = 64'd0) and rtl/core/mosaic_core.sv:20338 (non-coherent write-back u_dcache_path)",
+      "mechanism": "W4 v2.7's 16-PPN x 64-CL exact SMC filter + 512-bit folded PPN Bloom filter accurately detects every store to UOC-cached JIT code (32/32 epochs triggered cvm_uoc_coh_inv_c; 0/64 false triggers on co-resident CL 8 data writes in the same 4 KiB page) and invalidates the UOC. However, cvm_uoc_coh_inv_c does NOT clean the dirty L1D line or invalidate the stale L1I line (u_icache_path.inv_valid_i is tied to 1'b0; only RISC-V FENCE.I invokes the cf_state CF_D->CF_I flush FSM). Consequently, UOC refill immediately fetches stale Epoch-0 guest machine bytes from L1I and re-installs stale uops into the UOC.",
+      "live_reproduction_evidence": {
+        "expected_all_live_sig": "0x2e2b2fac3ee19f87",
+        "stale_epoch0_oracle_sig": "0x7731915d4454e6c7",
+        "a64_jit_pbmt0_sig": "0x7731915d4454e6c7",
+        "x64_jit_pbmt0_sig": "0x7731915d4454e6c7",
+        "coh_inv_pulses_fired": 32,
+        "why_prior_tests_missed_it": "sim/tb/tb_w27_273b_uoc_stress.cpp S4 Live SMC explicitly executed M-mode FENCE.I after patching."
+      },
+      "os_software_workaround_verified_live": "Mapping ONLY the RWX JIT code heap page (VA 0x3000) with RISC-V Svpbmt NC (MENVCFG.PBMTE=1, PTE[62:61]=2'b01) bypasses L1D/L1I for that page while retaining full 1024-UOC caching (99.20% AArch64 / 99.11% x86-64 UOC hit rate). Both AArch64 Nested-JIT and x86-64 Nested-JIT (Ztso=1) pass 100% bit-exact (0x2e2b2fac3ee19f87) on both HARD_SRAM=0 and HARD_SRAM=1.",
+      "v3_rtl_fix": "Wire cvm_uoc_coh_inv_c to trigger either (a) targeted L1D writeback-clean + u_icache_path.inv_valid_i=1 line invalidation on coh_wr_addr_q, or (b) the existing cf_state CF_D->CF_I hardware flush FSM (zero overhead on non-SMC workloads since cvm_uoc_coh_inv_c==0). Additionally, replace full-UOC wipe with targeted 64B-cacheline / set invalidation in v3.0 to eliminate the measured 4,024c (A64) / 6,720c (x86-64 Ztso) per-patch patcher-code refill penalty."
+    },
+    {
+      "id": "W4-V27-X64PACK-P0-2",
+      "severity": "P0_PACK_LARGE_BINARY",
+      "scope": "Certified pack x86_64_omni_v2 (hash=0x20400100) on >32 KiB x86-64 binaries",
+      "title": "16-Bit Signed Truncation of RIP-Relative disp32 in Group-1 mem,imm8 (80/83) and Shift mem,imm8 (C0/C1)",
+      "pack_location": "tools/chimera/packs/x86_64_omni_v2.json parsevm_program[838..840] (_g1_mem_76) and [870..872]",
+      "mechanism": "Because ParseVM passes a single 32-bit imm field to the Emit Template, x86-64 instructions combining both a 32-bit displacement (disp32, e.g. RIP-relative) and an immediate (imm8) pack disp[15:0] in bits [15:0] and imm8 in bits [31:16]. Any RIP-relative offset outside [-32,768, +32,767] is silently truncated to signed 16-bit, either faulting into negative canonical space or wrapping mod 64 KiB into the wrong address.",
+      "live_reproduction_evidence": {
+        "tier_M_pre_split_trap_cause": 13,
+        "tier_M_pre_split_epc": "0x2674",
+        "tier_M_pre_split_insn": "83 3d d5 bc 00 00 00 (cmpl $0, 0xbcd5(%rip) -> expected 0x267b+0xbcd5=0xe350)",
+        "tier_M_pre_split_fault_va": "0xffffffffffffe350 (0x267b + int16_t(0xbcd5) = 0x267b - 0x432b)",
+        "tier_L_pre_split_symptom": "disp32=0x14cd5 wrapped to int16_t(+0x4cd5), silently reading .text bytes at 0x7350 as g_app_errors -> returned sig=0x0",
+        "why_prior_tests_missed_it": "All prior x86-64 tests (CoreMark, Dhrystone, W25 T07) had .text < 16 KiB so |disp32| < 32,768."
+      },
+      "v3_pack_fix": "Expand ParseVM-to-Emit immediate sideband (or add a dedicated 32-bit disp + 32-bit imm dual-field Emit Template path) so RIP-relative disp32 never shares bits with imm8/imm32 on binaries > 32 KiB."
+    },
+    {
+      "id": "W4-V27-X64PACK-P1-1",
+      "severity": "P1_PACK_CORRECTNESS",
+      "scope": "Certified pack x86_64_omni_v2 (hash=0x20400100)",
+      "title": "Legacy 8-Bit High-Byte Register (%ah/%ch/%dh/%bh) Mis-Decoded as %spl/%bpl/%sil/%dil Without REX Prefix",
+      "mechanism": "In x86-64 encoding, 8-bit register encodings reg=4..7 without a REX prefix address legacy high-byte registers %ah/%ch/%dh/%bh (bits [15:8] of RAX/RCX/RDX/RBX), whereas with a REX prefix they address %spl/%bpl/%sil/%dil. x86_64_omni_v2 unconditionally maps reg=4..7 to %spl/%bpl/%sil/%dil.",
+      "live_reproduction_evidence": {
+        "suite1_sha256_hit": "88 6b 5e (movb %ch, 0x5e(%rbx)) in sha256_final_hash64 corrupted SHA-256 bit-length byte [15:8], changing Tier S digest from 0x97373ab45a6b4d2f to 0x8e370eb9ed311a62 until explicit shift barrier removed %ch",
+        "suite2_jit_patch_hit": "88 a3 ... (movb %ah, disp(%rbx)) in x86-64 jit_patch_epoch corrupted multiplier imm byte [15:8], changing digest until explicit shift barrier removed %ah"
+      },
+      "v3_pack_fix": "Gate reg=4..7 on REX_present in x86_64_omni_v3 8-bit ALU/MOV templates; when REX_present==0, shift (R[reg-4] >> 8) & 0xFF for reads and RMW bits [15:8] for writes."
+    }
+  ]
+}

@@ -1,0 +1,165 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * MosaicRV W4-Chimera-MPU (certified v2.7, commit 4bf5fec2) VCU1525 + DDR4
+ * Linux 6.x / OpenSBI v1.5+/v2.0 Device Tree Source (`w4_vcu1525_ddr4.dts`).
+ *
+ * Matches `products/w4_chimera_mpu/cluster/w4_cluster_top.sv` exact MMIO map:
+ *   - 0x0200_0000 (64 KiB)  : ACLINT v1.0 (MSWI + MTIMER; SSWI unwired in v2.7, omitted)
+ *   - 0x0C00_0000 (64 MiB)  : PLIC v1.0 (64 IRQ sources, 2*N M+S contexts)
+ *   - 0x1000_0000 (4 KiB)   : NS16550A UART (4-byte stride reg-shift=2, PLIC IRQ 1)
+ *   - 0x1000_1000 (4 KiB)   : VirtIO v2 MMIO split-VQ transport (PLIC IRQ 2, disabled by default
+ *                             until 8/16-bit config-space access + PCIe host backend are enabled)
+ *   - 0x1002_0000 (4 KiB)   : MosaicRV W4 Cluster RAS/Debug/Telemetry CSR block (PLIC IRQ 3)
+ *   - 0x8000_0000 (4 GiB)   : VCU1525 DDR4 MIG main memory window (resize reg for 16 GiB / 64 GiB DIMMs;
+ *                             requires regenerating mosaic_cfg_pkg.svh mosaic_pa_cacheable() to cover DDR4)
+ *
+ * Notes from W4 v2.7 OS Readiness Audit:
+ *   1. Smaia/Ssaia and /soc/aplic + /soc/imsics are intentionally omitted here because
+ *      mosaic_csr.sv at 4bf5fec2 does not yet wire CPU indirect CSRs (siselect/sireg/stopei).
+ *      OpenSBI + Alpine Linux 6.x boot cleanly on ACLINT + PLIC + Sstc.
+ *   2. Standard 4 KiB Sv48/Sv39 paging is active at reset (mcfg_mmu 0x7C2 = 0).
+ */
+
+/dts-v1/;
+
+/ {
+	#address-cells = <2>;
+	#size-cells = <2>;
+	compatible = "mosaic,w4-vcu1525-ddr4", "mosaic,w4-cluster";
+	model = "MosaicRV W4-Chimera-MPU v2.7 on Xilinx VCU1525 (DDR4)";
+
+	chosen {
+		stdout-path = "/soc/serial@10000000:115200n8";
+		bootargs = "console=ttyS0,115200 earlycon=sbi rdinit=/init";
+	};
+
+	memory@80000000 {
+		device_type = "memory";
+		/* 4 GiB default DDR4 window at 0x8000_0000; expand to 0x4_0000_0000 for 16 GiB DIMM */
+		reg = <0x0 0x80000000 0x1 0x00000000>;
+	};
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		timebase-frequency = <10000000>;
+
+		cpu0: cpu@0 {
+			device_type = "cpu";
+			reg = <0>;
+			status = "okay";
+			compatible = "mosaic,w4-chimera-mpu", "riscv";
+			/* W4 boots in RVWMO (mcfg_ztso=0); omit ztso here so Linux preserves RVWMO fences */
+			riscv,isa = "rv64imafdcv_zicbom_zicboz_zicntr_zicsr_zifencei_zihpm_zba_zbb_zbs_zacas_zabha_zalasr_svpbmt_svadu_sstc_sscofpmf";
+			riscv,cbom-block-size = <64>;
+			riscv,cboz-block-size = <64>;
+			mmu-type = "riscv,sv48";
+			clock-frequency = <100000000>;
+			i-cache-block-size = <64>;
+			d-cache-block-size = <64>;
+			i-cache-sets = <256>;
+			d-cache-sets = <256>;
+			i-cache-size = <65536>;
+			d-cache-size = <65536>;
+			next-level-cache = <&l2_cache>;
+
+			cpu0_intc: interrupt-controller {
+				#interrupt-cells = <1>;
+				interrupt-controller;
+				compatible = "riscv,cpu-intc";
+			};
+		};
+
+		cpu1: cpu@1 {
+			device_type = "cpu";
+			reg = <1>;
+			status = "okay";
+			compatible = "mosaic,w4-chimera-mpu", "riscv";
+			/* W4 boots in RVWMO (mcfg_ztso=0); omit ztso here so Linux preserves RVWMO fences */
+			riscv,isa = "rv64imafdcv_zicbom_zicboz_zicntr_zicsr_zifencei_zihpm_zba_zbb_zbs_zacas_zabha_zalasr_svpbmt_svadu_sstc_sscofpmf";
+			riscv,cbom-block-size = <64>;
+			riscv,cboz-block-size = <64>;
+			mmu-type = "riscv,sv48";
+			clock-frequency = <100000000>;
+			i-cache-block-size = <64>;
+			d-cache-block-size = <64>;
+			i-cache-sets = <256>;
+			d-cache-sets = <256>;
+			i-cache-size = <65536>;
+			d-cache-size = <65536>;
+			next-level-cache = <&l2_cache>;
+
+			cpu1_intc: interrupt-controller {
+				#interrupt-cells = <1>;
+				interrupt-controller;
+				compatible = "riscv,cpu-intc";
+			};
+		};
+
+		l2_cache: l2-cache {
+			compatible = "mosaic,moxor-l2-cache", "cache";
+			cache-level = <2>;
+			cache-unified;
+			cache-line-size = <64>;
+			cache-block-size = <64>;
+			cache-sets = <64>;
+			cache-size = <16384>;
+		};
+	};
+
+	soc {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		compatible = "simple-bus";
+		ranges;
+
+		clint@2000000 {
+			compatible = "riscv,clint0";
+			reg = <0x0 0x02000000 0x0 0x00010000>;
+			interrupts-extended = <
+				&cpu0_intc 3 &cpu0_intc 7
+				&cpu1_intc 3 &cpu1_intc 7
+			>;
+		};
+
+		plic0: plic@c000000 {
+			#interrupt-cells = <1>;
+			#address-cells = <0>;
+			compatible = "mosaic,plic-1.0", "riscv,plic0";
+			interrupt-controller;
+			reg = <0x0 0x0C000000 0x0 0x04000000>;
+			riscv,ndev = <64>;
+			interrupts-extended = <
+				&cpu0_intc 11 &cpu0_intc 9
+				&cpu1_intc 11 &cpu1_intc 9
+			>;
+		};
+
+		serial@10000000 {
+			compatible = "ns16550a";
+			reg = <0x0 0x10000000 0x0 0x00001000>;
+			reg-shift = <2>;
+			reg-io-width = <4>;
+			clock-frequency = <100000000>;
+			interrupt-parent = <&plic0>;
+			interrupts = <1>;
+		};
+
+		virtio_mmio@10001000 {
+			compatible = "virtio,mmio";
+			reg = <0x0 0x10001000 0x0 0x00001000>;
+			interrupt-parent = <&plic0>;
+			interrupts = <2>;
+			dma-coherent;
+			/* Enable ("okay") after fixing 8/16-bit config-space MMIO & wiring PCIe VirtIO backend */
+			status = "disabled";
+		};
+
+		cluster-csr@10020000 {
+			compatible = "mosaic,w4-cluster-csr";
+			reg = <0x0 0x10020000 0x0 0x00001000>;
+			interrupt-parent = <&plic0>;
+			interrupts = <3>;
+		};
+	};
+};

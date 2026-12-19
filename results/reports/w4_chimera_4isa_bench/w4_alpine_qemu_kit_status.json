@@ -1,0 +1,187 @@
+{
+  "schema_version": 1,
+  "generated_utc": "2026-12-19T01:16:00Z",
+  "audited_commit": "4bf5fec20932631a0d130cf276e143b037cc3816",
+  "audited_commit_short": "4bf5fec2",
+  "workspace_untouched": true,
+  "unicode_middle_dot_count": 0,
+  "deliverable_1_os_boot_readiness_audit": {
+    "verdict": "CONDITIONAL_READY_WITH_2_P0_CONFIG_DTS_ITEMS_AND_1_P1_VIRTIO_ITEM",
+    "summary": "Certified W4 v2.7 (4bf5fec2) already implements full RVA23U64+RVA23S64 M/S/H/U privileges, Sv39/Sv48 4 KiB and 16 KiB paging, Svpbmt, Svadu (with Wave 26 2-beat atomic CAS lock + snoop guard), Svinval, Svnapot, Zicbom/Zicboz, Sstc (stimecmp), Sscofpmf, Zacas/Zabha/Zalasr, RVV 1.0, ACLINT, PLIC v1.0, NS16550A UART, and VirtIO-MMIO v2, proven in Verilator E2E C preflight (sim/os_bringup/linux_preflight_kernel.c stages 0-7). To boot stock Alpine Linux riscv64 6.x on VCU1525 + DDR4 cleanly, two P0 config/DTS items must be applied (expand mosaic_pa_cacheable() past 2 MiB to full DDR4 and omit unwired Smaia/Ssaia + ACLINT SSWI from DTS), plus one P1 VirtIO-MMIO fix if VirtIO-blk/net is used beyond initramfs.",
+    "verified_capabilities_at_4bf5fec2": {
+      "isa_string_linux_safe": "rv64imafdcv_zicbom_zicboz_zicntr_zicsr_zifencei_zihpm_zba_zbb_zbs_zacas_zabha_zalasr_svpbmt_svadu_sstc_sscofpmf",
+      "misa_advertisement": "RV64IMAFDCVB + H(bit7) + S(bit18) + U(bit20) in rtl/core/mosaic_csr.sv:206-212 when ENABLE_W22_CSRS=1 and MOSAIC_CSR_HAS_H=1",
+      "mmu_modes": [
+        "Bare (satp.MODE=0)",
+        "Sv39 (satp.MODE=8)",
+        "Sv48 (satp.MODE=9, ENABLE_SV48=1 when MOSAIC_RENAME_WIDTH>=4)",
+        "Optional PG16K via custom CSR mcfg_mmu (0x7C2, resets to 0 = standard 4 KiB Linux granule)"
+      ],
+      "mmu_extensions": [
+        "Svade (fault on A=0 or store D=0 when menvcfg.ADUE=0)",
+        "Svadu (menvcfg.ADUE bit 61 writable when ENABLE_W22_CSRS=1; 2-beat atomic CAS lock + snoop guard in mosaic_core.sv:22554)",
+        "Svpbmt (menvcfg.PBMTE bit 62; PMA/NC/IO propagated via dmem_req_pbmt_o)",
+        "Svnapot (64 KiB NAPOT PTE encoding)",
+        "Svinval & sfence.vma (with cross-hart SBI_EXT_RFENCE verified in linux_preflight_kernel.c Stage 3)"
+      ],
+      "cmo_extensions": "Zicbom (cbo.inval/clean/flush) and Zicboz (cbo.zero) gated by menvcfg/senvcfg CBIE/CBCFE/CBZE, coherent L2 forwarding via coh_cmo_* in w4_cluster_top.sv",
+      "timers_and_interrupts": [
+        "ACLINT v1.0 at 0x0200_0000 (64 KiB): MSWI +0x0000, MTIMECMP +0x4000, MTIME +0xBFF8, optional ASYNC_RTC=1 Gray-code CDC",
+        "Hardware Sstc stimecmp (CSR 0x14D) gated by menvcfg.STCE (bit 63) and mcounteren.TM (bit 1)",
+        "PLIC v1.0 at 0x0C00_0000 (64 MiB): 64 IRQ sources, 2*NUM_CORES M/S contexts, atomic claim/complete",
+        "NS16550A UART at 0x1000_0000 (4 KiB): 16B TX/RX FIFOs, REG_SHIFT=2 (4B stride), reg-io-width=4, PLIC IRQ 1",
+        "VirtIO-MMIO v2 at 0x1000_1000 (4 KiB): split-virtqueue DMA engine with automatic L1D/L2 coherence in w4_cluster_top.sv:2252-2300, PLIC IRQ 2",
+        "Cluster CSR/RAS/Mailbox at 0x1002_0000 (4 KiB): PLIC IRQ 3"
+      ],
+      "existing_os_preflight_evidence": "sim/os_bringup/linux_preflight_kernel.c + OS_BRINGUP.md verify 8 stages (FDT v17, 7 OpenSBI v2.0 extensions, Sv48 4 KiB & 16 KiB, SMP HSM/IPI/LR-SC/Zacas/RFENCE, SBI_TIME + Sstc, VirtIO-MMIO v2 C DMA, U-mode CoW scause=15 + Sstc preemptive scheduling + ecall scause=8, SBI_SRST) on w4_cluster_top (31 PASS, 0 FAIL)."
+    },
+    "gaps_and_required_fixes": [
+      {
+        "id": "W4-OS-GAP-01",
+        "severity": "P0_CRITICAL_FOR_DDR4",
+        "component": "config/memory/p3.json + tools/gen_manifest.py + rtl/core/mosaic_core.sv (udtlb_cache_q)",
+        "finding": "config/memory/p3.json defines ram size as 2 MiB (0x8000_0000..0x801F_FFFF), so generated mosaic_cfg_pkg::mosaic_pa_cacheable(pa) returns 0 for all DDR4 PA >= 0x8020_0000 (even though w4_cluster_top.sv:514 pa_is_ram() is open-ended pa >= 0x8000_0000). This forces L1I/L1D/Tile-L0 bypass and clears udtlb_cache_q (mosaic_core.sv:24189) for the entire Linux kernel, initramfs, and page allocator.",
+        "fix": "Generate the VCU1525 DDR4 build's mosaic_cfg_pkg.svh with ram.size matching the installed DDR4 window (e.g., 4 GiB 0x1_0000_0000 or 16 GiB 0x4_0000_0000 at 0x8000_0000) AND compile with -DMOSAIC_CLUSTER_SOC_MMIO so mosaic_uop_pkg::is_device_addr() covers ACLINT/PLIC/UART/VirtIO/APLIC/CSR/IMSIC."
+      },
+      {
+        "id": "W4-OS-GAP-02",
+        "severity": "P0_CRITICAL_FOR_LINUX_DTS",
+        "component": "rtl/core/mosaic_csr.sv + products/w4_chimera_mpu/cluster/w4_cluster_top.sv + sim/os_bringup/fdt_gen.py",
+        "finding": "fdt_gen.py advertises smaia_ssaia, /soc/aplic@10010000, /soc/imsics@24000000, /soc/imsics@25000000, and ACLINT SSWI (0x0200_C000). However, mosaic_csr.sv at 4bf5fec2 does not wire AIA indirect CPU CSRs (miselect/mireg/mtopei 0x350/0x351/0x35C or siselect/sireg/stopei 0x150/0x151/0x15C; IMSIC CSR access exists only via CLUSTER_CSR MMIO at 0x1002_0030..0x1002_0040), and w4_cluster_top.sv:4308 leaves aclint_ssip_w/aclint_ssip_set_w unconnected. Advertising smaia/ssaia or ACLINT SSWI causes upstream OpenSBI / Linux 6.x irq-riscv-imsic-early to trap on illegal CSR instructions.",
+        "fix": "Use w4_vcu1525_ddr4.dts (provided in this kit): omit smaia/ssaia, /soc/aplic, /soc/imsics, and aclint-sswi so OpenSBI + Alpine Linux 6.x boot cleanly on verified ACLINT MSWI/MTIMER + PLIC v1.0 + Sstc. Also omit ztso from Linux riscv,isa because mcfg_ztso (0x7C1) resets to 0 (RVWMO)."
+      },
+      {
+        "id": "W4-OS-GAP-03",
+        "severity": "P1_VIRTIO_ONLY_NONBLOCKING_FOR_INITRAMFS",
+        "component": "rtl/soc/mosaic_virtio_mmio.sv + products/w4_chimera_mpu/cluster/w4_cluster_top.sv",
+        "finding": "Three gaps affect upstream Linux drivers/virtio/virtio_mmio.c: (a) mosaic_virtio_mmio.sv:199 raises err_c on non-4-byte-aligned addresses, rejecting 8-bit/16-bit readb/readw config-space probes in 0x100..0x13F; (b) w4_cluster_top.sv:4169-4173 ties dev_features_ext_i=0 and cfg_wr_en_i=0 (capacity=0) instead of exposing config preload to the PCIe host; (c) DMA FSM fetches only the head descriptor (host PCIe backend must walk VRING_DESC_F_NEXT chains in shared DDR4).",
+        "fix": "Day-1 Alpine boot uses RAM-resident initramfs_alpine_qemu_rv64.cpio.gz + NS16550A (zero VirtIO dependency; virtio_mmio@10001000 is status=\"disabled\" in w4_vcu1525_ddr4.dts). Enable persistent virtio-blk/net after adding byte/halfword lane decode for 0x100..0x13F and bridging cfg_wr_* + desc/used to PCIe XDMA."
+      },
+      {
+        "id": "W4-OS-GAP-04",
+        "severity": "P2_PERFORMANCE_NOTE_UNDER_SV39_SV48",
+        "component": "rtl/core/mosaic_core.sv (line 26818, 26859) + rtl/core/mosaic_load_queue.sv (line 301, 1584, 1647)",
+        "finding": "Under Sv39/Sv48 (xlate_active_c=1), mosaic_core.sv:26859 sets fast_sq_fwd_ok_i=0 -> va_synonym_guard_c=1 in mosaic_load_queue.sv:301. Consequently, non-Tile-L0 loads (!l0_fast0_c) block behind any older store in SQ (blocked_c = ... || (va_synonym_guard_c && l1_iss0_q.older_sq)) and check page-offset DW overlap [11:3] against sq_inflight_pa_i (safe for VA synonyms in 4 KiB pages, and sq_inflight_blk_all_i is 0 when fe_fast_fetch_en_i=1 and CORE_L1D_NB_EN=1 unless CMO/line-cross). Likewise, fe_lbuf fast-path prefetch is gated by !xlate_active_c/!fetch_xlate_active_c. Architecturally 100% sound, with modest IPC overhead under VM; fixing Gap-01 is essential so udtlb_cache_q stays 1 and sv_fast_fwd0_ok_c/sv_fast_fwd1_ok_c remain active.",
+        "fix": "No correctness blocker for Linux boot. Fix Gap-01 first; optionally track VA-tagged or PA-tagged SQ entries later to lift va_synonym_guard_c serialization under Linux."
+      },
+      {
+        "id": "W4-OS-GAP-05",
+        "severity": "P2_OPTIONAL_PLATFORM_CONVENIENCE",
+        "component": "VCU1525 FPGA wrapper / OpenSBI SRST",
+        "finding": "w4_cluster_top.sv has no sifive,test0 reset/poweroff MMIO node at 0x0010_0000 (OpenSBI generic falls back to WFI halt or custom CLUSTER_CSR mailbox write).",
+        "fix": "Optionally map a 1-word sifive,test0 finisher at 0x0010_0000 in the VCU1525 FPGA wrapper so Linux `poweroff`/`reboot` cleanly signals the host bench."
+      }
+    ]
+  },
+  "deliverable_2_alpine_qemu_kit": {
+    "work_dir": "/tmp/w4_alpine_qemu_kit",
+    "repo_stage_dir": "/tmp/w4_alpine_qemu_kit/repo_stage",
+    "repo_stage_total_bytes": 503975,
+    "remote_vcu1525_sync": {
+      "synced": true,
+      "host": "baitian6641@192.168.8.235",
+      "remote_dir": "/home/baitian6641/vcu1525_alpine_kit",
+      "files_synced": 8,
+      "total_bytes": 38968299
+    },
+    "alpine_selection_note": "Initial test with Alpine v3.21 (linux-lts 6.12.120-r0 + qemu-*-9.1.2-r1) booted Linux 6.12 and passed all 3 native riscv64 benchmarks, but Alpine v3.21's qemu-arm/aarch64/x86_64 9.1.2-r1 static-PIE binaries segfaulted at epc=0x0 during startup thread init. Switching to Alpine v3.23 (3.23.8, linux-lts 6.18.68-0-lts + qemu-*-10.1.5-r0) resolved the crash completely with 12/12 PASS and 0 failures; v3.23 is now the builder default.",
+    "alpine_branch": "v3.23",
+    "alpine_version": "3.23.8",
+    "kernel_package": "linux-lts-6.18.68-r0",
+    "qemu_user_packages": [
+      {"name": "qemu-arm", "version": "10.1.5-r0", "deps": [], "apk_bytes": 1768769},
+      {"name": "qemu-aarch64", "version": "10.1.5-r0", "deps": [], "apk_bytes": 2341428},
+      {"name": "qemu-x86_64", "version": "10.1.5-r0", "deps": [], "apk_bytes": 1532346}
+    ],
+    "artifacts": {
+      "vmlinuz_lts": {
+        "path": "/tmp/w4_alpine_qemu_kit/out/vmlinuz-lts",
+        "bytes": 7189758,
+        "sha256": "d8d8341e01e5013e973fcf3b9f15ca167b66ab08cd32ab7f9c726944d01d0668"
+      },
+      "image_uncompressed": {
+        "path": "/tmp/w4_alpine_qemu_kit/out/Image",
+        "bytes": 22381568,
+        "sha256": "cdaa20841da5493e5ef2dff15c72457adbd18d07ec9c526fea434577a80a816a"
+      },
+      "initramfs_cpio_gz": {
+        "path": "/tmp/w4_alpine_qemu_kit/out/initramfs_alpine_qemu_rv64.cpio.gz",
+        "bytes": 9363877,
+        "sha256": "cd13abe3362d08a68784265503073819ad887e012e1192addf4894c3a3b3b7db"
+      },
+      "w4_vcu1525_ddr4_dts": {
+        "path": "/tmp/w4_alpine_qemu_kit/w4_vcu1525_ddr4.dts",
+        "bytes": 5141
+      },
+      "w4_vcu1525_ddr4_dtb": {
+        "path": "/tmp/w4_alpine_qemu_kit/out/w4_vcu1525_ddr4.dtb",
+        "bytes": 3027,
+        "sha256": "7872e88e0605f52b33c864cfa88975d4f77403be529116bce25b3a89edb18ec6",
+        "dtc_warnings": 0
+      },
+      "live_boot_log": {
+        "path": "/tmp/w4_alpine_qemu_kit/out/qemu_live_boot_verify.log",
+        "bytes": 18656
+      }
+    },
+    "compiled_static_elfs": {
+      "coremark_linux_riscv64.elf": {"bytes": 46272, "sha256": "f1ea6f711718650f352e6b6925d06ff31b06182d61975dcb52cb982f65ab5022"},
+      "coremark_linux_arm.elf": {"bytes": 39552, "sha256": "a3a7eae8a73487f4b454842bccc2983eab4f80f441054fb10e1f1b00c8d8b104"},
+      "coremark_linux_aarch64.elf": {"bytes": 47432, "sha256": "4fe060e75bcf03533b69e73266b5bb76feaa7c5e78b569bdf0b558f70708af2c"},
+      "coremark_linux_x86_64.elf": {"bytes": 44560, "sha256": "e2d4350edb1240165efc29a9e7fc11a3d407e84d176be701fdf6d23e8051b851"},
+      "dhrystone_linux_riscv64.elf": {"bytes": 39880, "sha256": "0712396820f539e9158acaf664da311de7d2367292c29c334fbb475b10a29734"},
+      "dhrystone_linux_arm.elf": {"bytes": 32408, "sha256": "ea33dc5588958b2df47b5d8a33a4e61d426ed904c49789ea86dbe89b7fe8ebed"},
+      "dhrystone_linux_aarch64.elf": {"bytes": 38936, "sha256": "160c1f24601a815036065d29baf8a7cc8dad6030b738102948c2404e8257898e"},
+      "dhrystone_linux_x86_64.elf": {"bytes": 32432, "sha256": "e7a4e7027c3c00fbdee147810cc756c416d7521a62977530a44264ab2a44d2f2"},
+      "nested_jit_linux_riscv64.elf": {"bytes": 34064, "sha256": "e6712798e197085dea03338e1626deb6e09807d68a02bb406461ce540b67d7d6"},
+      "nested_jit_linux_arm.elf": {"bytes": 23808, "sha256": "67ada792881cc31e50cad26aeb7f757c00c7c094b860bd26dbc530ea2e71ba28"},
+      "nested_jit_linux_aarch64.elf": {"bytes": 32112, "sha256": "dfd31ea556579b202409ccc65beefbedf243f669ebd75ecbfabcaacc523d5458"},
+      "nested_jit_linux_x86_64.elf": {"bytes": 24736, "sha256": "1401a2cd90dd710f7035e7ed8a60b542ecda8c5abfdde1cec49ef236e0d2bbe5"}
+    }
+  },
+  "live_qemu_verification": {
+    "host_emulator": "/opt/homebrew/bin/qemu-system-riscv64 (QEMU 11.1.2 on macOS arm64)",
+    "command": "/opt/homebrew/bin/qemu-system-riscv64 -machine virt -cpu rv64 -m 1G -smp 2 -nographic -no-reboot -bios default -kernel /tmp/w4_alpine_qemu_kit/out/Image -initrd /tmp/w4_alpine_qemu_kit/out/initramfs_alpine_qemu_rv64.cpio.gz -append \"console=ttyS0 earlycon=sbi rdinit=/init autorun_bench=1 autopoweroff=1\"",
+    "opensbi_version": "OpenSBI v1.8.1 (SBI v3.0)",
+    "guest_kernel": "Linux w4-alpine-rv64 6.18.68-0-lts #1-Alpine SMP PREEMPT_DYNAMIC 2026-12-15 08:23:07 riscv64 Linux",
+    "guest_distro": "Alpine Release: 3.23.8",
+    "guest_qemu_versions": {
+      "qemu-arm": "qemu-arm version 10.1.5",
+      "qemu-aarch64": "qemu-aarch64 version 10.1.5",
+      "qemu-x86_64": "qemu-x86_64 version 10.1.5"
+    },
+    "pass_count": 12,
+    "fail_count": 0,
+    "total_count": 12,
+    "autorun_exit_code": 0,
+    "boot_to_poweroff_guest_sec": 4.427920,
+    "results": {
+      "coremark_1_0": {
+        "golden_sig": "0xE9F5E7141FD78E3A",
+        "riscv64_native": {"pass": true, "sig": "0xE9F5E7141FD78E3A", "wall_ms": 20, "elapsed_us": 1914, "inner_maxrss_kb": 384, "outer_maxrss_kb": 848},
+        "arm_qemu": {"pass": true, "sig": "0xE9F5E7141FD78E3A", "wall_ms": 350, "elapsed_us": 78332, "inner_maxrss_kb": 4652, "outer_maxrss_kb": 4840},
+        "aarch64_qemu": {"pass": true, "sig": "0xE9F5E7141FD78E3A", "wall_ms": 379, "elapsed_us": 82733, "inner_maxrss_kb": 7132, "outer_maxrss_kb": 5364},
+        "x86_64_qemu": {"pass": true, "sig": "0xE9F5E7141FD78E3A", "wall_ms": 349, "elapsed_us": 87448, "inner_maxrss_kb": 4428, "outer_maxrss_kb": 4432}
+      },
+      "dhrystone_2_2": {
+        "golden_sig": "0x6B705F33111484FF",
+        "runs": 200,
+        "checks": 23,
+        "riscv64_native": {"pass": true, "sig": "0x6B705F33111484FF", "wall_ms": 20, "elapsed_us": 2477, "inner_maxrss_kb": 384},
+        "arm_qemu": {"pass": true, "sig": "0x6B705F33111484FF", "wall_ms": 200, "elapsed_us": 74809, "inner_maxrss_kb": 4564},
+        "aarch64_qemu": {"pass": true, "sig": "0x6B705F33111484FF", "wall_ms": 189, "elapsed_us": 67718, "inner_maxrss_kb": 7308},
+        "x86_64_qemu": {"pass": true, "sig": "0x6B705F33111484FF", "wall_ms": 189, "elapsed_us": 68611, "inner_maxrss_kb": 4340}
+      },
+      "nested_jit_rwx_smc": {
+        "smc_rounds": 64,
+        "calls_per_round": 1024,
+        "total_calls": 65536,
+        "cross_isa_golden_sig": "0x80F860859C140D86",
+        "riscv64_native": {"pass": true, "sig": "0x80F860859C140D86", "elapsed_us": 6611, "inner_maxrss_kb": 512},
+        "arm_qemu": {"pass": true, "sig": "0x80F860859C140D86", "wall_ms": 209, "elapsed_us": 61519, "inner_maxrss_kb": 4124},
+        "aarch64_qemu": {"pass": true, "sig": "0x80F860859C140D86", "wall_ms": 239, "elapsed_us": 77156, "inner_maxrss_kb": 4964},
+        "x86_64_qemu": {"pass": true, "sig": "0x80F860859C140D86", "wall_ms": 220, "elapsed_us": 67238, "inner_maxrss_kb": 4016}
+      }
+    }
+  }
+}
