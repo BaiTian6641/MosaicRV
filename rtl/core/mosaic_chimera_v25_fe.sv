@@ -165,6 +165,7 @@ module mosaic_chimera_v25_fe #(
     input  logic                            cstack_br_fence_en_i        = 1'b0,
     input  logic                            cstack_br_pend_i            = 1'b0,
     input  logic                            wcf_br_pend_i               = 1'b0,
+    input  logic                            ztso_force_i                = 1'b0,
 
     // Chimera v2.5 Post-Fold Uop-Cache (Peek-8 -> Emit-4) Direct Fast-Path & Refill
     input  logic                            uoc_en_i,
@@ -197,6 +198,7 @@ module mosaic_chimera_v25_fe #(
     input  logic [EMIT_W-1:0]               uoc_rf_uop_flag0_i,
     input  logic [EMIT_W-1:0]               uoc_rf_uop_flag1_i,
     input  logic [EMIT_W-1:0]               uoc_rf_uop_ztso_i,
+    input  logic [EMIT_W*6-1:0]             uoc_rf_uop_pcoff_i           = '0,
     input  logic [EMIT_W-1:0]               uoc_rf_uop_wr_aux6_i,
     input  logic [EMIT_W-1:0]               uoc_rf_uop_rd_aux6_i,
     input  logic [EMIT_W-1:0]               uoc_rf_uop_ext_alu_i,
@@ -1151,7 +1153,12 @@ module mosaic_chimera_v25_fe #(
     // plus compact 16-entry warm UOC per-lane guest_len sideband table
     logic [15:0][EMIT_W*4-1:0] uoc_glen_tab_q;
     logic [EMIT_W*4-1:0]       af_uop_glen_q;
+    logic [EMIT_W*6-1:0]       af_uop_pcoff_q;
     logic [EMIT_W*4-1:0]       uc_uop_glen_c;
+    // Use live core Ztso enable (`ztso_force_i`) rather than static manifest cap bit `ztso_en_o`
+    // (which is set on Wasm/JVM/CPython packs even when core `ztso_en_c == 0`).
+    logic                      ztso_af_eff_c;
+    assign ztso_af_eff_c = ztso_force_i;
 
     // Chimera v2.5 Post-Fold Native Superblock Cache + 4-Window Call-Frame Stack
     logic [EMIT_W-1:0]     uc_uop_valid_w;
@@ -1181,6 +1188,7 @@ module mosaic_chimera_v25_fe #(
     logic [EMIT_W-1:0]     uc_uop_ml_w;
     logic [EMIT_W-1:0]     uc_uop_sa_w;
     logic [EMIT_W-1:0]     uc_uop_no_irq_w;
+    logic [EMIT_W*6-1:0]   uc_uop_pcoff_w;
     logic [EMIT_W*64-1:0]  uc_uop_imm_w;
     /* verilator lint_off UNUSEDSIGNAL */
     logic [31:0]           uc_inv_ctr_unused_w;
@@ -1671,6 +1679,7 @@ module mosaic_chimera_v25_fe #(
     (* keep = "true" *) logic [EMIT_W-1:0]     af_c_nxt_uop_mprev_w;
     (* keep = "true" *) logic [EMIT_W-1:0]     af_c_nxt_uop_mnext_w;
     (* keep = "true" *) logic [EMIT_W*4-1:0]   af_c_nxt_uop_glen_w;
+    (* keep = "true" *) logic [EMIT_W*6-1:0]   af_c_nxt_uop_pcoff_w;
     (* keep = "true" *) logic [EMIT_W*32-1:0]  af_c_nxt_uop_imm32_w;
     (* keep = "true" *) logic [EMIT_W*17-1:0]  af_c_nxt_uop_imm_hi17_w;
     (* keep = "true" *) logic                  af_c_nxt_imm_ok_w;
@@ -1710,6 +1719,9 @@ module mosaic_chimera_v25_fe #(
         logic [63:0] span64_v;
         logic [4:0]  eff_sp_ent_v;
         logic [4:0]  eff_sp_ext_v;
+        logic [7:0]  eff_ustate_ent_v;
+        logic [63:0] lane_pcoff64_v;
+        logic        ztso_ld_blk_v;
         logic        sp0_wait_v;
         logic        nc_more_v;
 
@@ -1741,6 +1753,9 @@ module mosaic_chimera_v25_fe #(
         span64_v                   = 64'd0;
         eff_sp_ent_v               = 5'd0;
         eff_sp_ext_v               = 5'd0;
+        eff_ustate_ent_v           = 8'd0;
+        lane_pcoff64_v             = 64'd0;
+        ztso_ld_blk_v              = 1'b0;
         sp0_wait_v                 = 1'b0;
         nc_more_v                  = 1'b0;
 
@@ -1793,6 +1808,7 @@ module mosaic_chimera_v25_fe #(
         af_c_nxt_uop_mprev_w       = af_uop_mprev_q;
         af_c_nxt_uop_mnext_w       = af_uop_mnext_q;
         af_c_nxt_uop_glen_w        = af_uop_glen_q;
+        af_c_nxt_uop_pcoff_w       = af_uop_pcoff_q;
         af_c_nxt_uop_imm32_w       = af_uop_imm32_q;
         af_c_nxt_uop_imm_hi17_w    = af_uop_imm_hi17_q;
         af_c_nxt_imm_ok_w          = af_imm_ok_q;
@@ -1912,6 +1928,8 @@ module mosaic_chimera_v25_fe #(
                              !(!stack_rat_en_o && (af_uop_cnt_q == '0) && (af_gbytes_q == 7'd0) && (af_gops_q == 4'd0) && iso_emit_valid_w[0] && !use_seq_pc_v))
                             ? af_sp_entry_q : {{(5-SP_W){1'b0}}, iso_sp_depth_w};
             eff_sp_ext_v  = {{(5-SP_W){1'b0}}, base_sp_depth_w};
+            eff_ustate_ent_v = (af_active_q && ((af_uop_cnt_q != '0) || (af_gbytes_q != 7'd0)))
+                               ? af_ustate_ent_q : iso_ustate_ent_w;
 
             if (!af_active_q) begin
                 af_c_nxt_pc_w          = start_pc_v;
@@ -1921,6 +1939,7 @@ module mosaic_chimera_v25_fe #(
                 af_c_nxt_tail_kind_w   = 3'd0;
                 af_c_nxt_br_tgt_w      = 64'd0;
                 af_c_nxt_uop_valid_w   = '0;
+                af_c_nxt_uop_pcoff_w   = '0;
                 af_c_nxt_exec_ok_w     = 1'b1;
                 af_c_nxt_ckpt_valid_w  = 1'b0;
                 af_c_nxt_linmem_base_w = fe_linmem_base_w;
@@ -1947,13 +1966,22 @@ module mosaic_chimera_v25_fe #(
 
             for (int unsigned l = 0; l < EMIT_W; l = l + 1) begin
                 if (iso_emit_valid_w[l]) begin
+                    // P0-R2-1: Under Ztso, never pack UOP_LOAD past slot 0 (or after a 0-uop sp/ustate prefix)
+                    // when Stack-RAT or ustate changes, ensuring ztso_replay_redir_c has exact (pc, sp, ustate).
+                    ztso_ld_blk_v = ztso_af_eff_c && (iso_emit_class_w[l*3 +: 3] == 3'd3) &&
+                                    ((stack_rat_en_o &&
+                                      ((cnt_v != '0) ||
+                                       (iso_emit_pc_w[l*64 +: 64] != eff_base_pc_v) ||
+                                       ({{(5-SP_W){1'b0}}, iso_sp_depth_w} != eff_sp_ent_v))) ||
+                                     (iso_ustate_ent_w != eff_ustate_ent_v) ||
+                                     ((cnt_v != '0) && (iso_ustate_ent_w != iso_ustate_ext_w)));
                     if (has_br_v) begin
                         // Stop superblock strictly at the branch lane; never pack younger fallthrough lanes!
                         br_cut_v = 1'b1;
                         if (stack_rat_en_o) begin
                             has_sys_v = 1'b1;
                         end
-                    end else if (cnt_v < AF_CNT_W'(EMIT_W)) begin
+                    end else if (!ztso_ld_blk_v && (cnt_v < AF_CNT_W'(EMIT_W))) begin
                         raw_imm_v    = iso_emit_imm_w[l*64 +: 64];
                         lo_diff_v    = {1'b0, raw_imm_v[31:0]} - {1'b0, fe_linmem_base_w[31:0]};
                         hi_eq0_v     = (raw_imm_v[63:32] == fe_linmem_base_w[63:32]);
@@ -1977,7 +2005,11 @@ module mosaic_chimera_v25_fe #(
                         if (iso_emit_class_w[l*3 +: 3] == 3'd5) begin
                             has_sys_v = 1'b1;
                         end
-                        last_pc_v   = iso_emit_pc_w[l*64 +: 64];
+                        last_pc_v      = iso_emit_pc_w[l*64 +: 64];
+                        lane_pcoff64_v = last_pc_v - eff_base_pc_v;
+                        if ((last_pc_v < eff_base_pc_v) || (lane_pcoff64_v >= 64'd64)) begin
+                            has_sys_v = 1'b1;
+                        end
                         last_glen_v = (iso_emit_glen_w[l*4 +: 4] != 4'd0)
                                       ? iso_emit_glen_w[l*4 +: 4] : 4'd4;
                         open_macro_v = !iso_emit_ml_w[l] || iso_chain_more_w;
@@ -2008,6 +2040,7 @@ module mosaic_chimera_v25_fe #(
                         af_c_nxt_uop_mprev_w[slot_v]                      = !iso_emit_mf_w[l];
                         af_c_nxt_uop_mnext_w[slot_v]                      = !iso_emit_ml_w[l];
                         af_c_nxt_uop_glen_w[int'(slot_v)*4 +: 4]          = last_glen_v;
+                        af_c_nxt_uop_pcoff_w[int'(slot_v)*6 +: 6]         = lane_pcoff64_v[5:0];
                         af_c_nxt_uop_imm32_w[int'(slot_v)*32 +: 32]       = iso_emit_linmem_w[l] ? lo_diff_v[31:0] : raw_imm_v[31:0];
                         af_c_nxt_uop_imm_hi17_w[int'(slot_v)*17 +: 17]    = raw_imm_v[48:32];
                         if (iso_emit_class_w[l*3 +: 3] == 3'd1) begin
@@ -2022,7 +2055,8 @@ module mosaic_chimera_v25_fe #(
                         end
                         cnt_v = cnt_v + AF_CNT_W'(1);
                     end else if (!cut4_v && !ovf_v && !open_macro_v && iso_emit_mf_w[l] && !iso_chain_cont_w &&
-                                 !stack_rat_en_o && (iso_ustate_ent_w == iso_ustate_ext_w)) begin
+                                 !stack_rat_en_o && (iso_ustate_ent_w == iso_ustate_ext_w) &&
+                                 (iso_ustate_ent_w == eff_ustate_ent_v)) begin
                         cut4_v        = 1'b1;
                         cut4_end_pc_v = iso_emit_pc_w[l*64 +: 64];
                     end else begin
@@ -2269,6 +2303,7 @@ module mosaic_chimera_v25_fe #(
             af_uop_mprev_q       <= '0;
             af_uop_mnext_q       <= '0;
             af_uop_glen_q        <= '0;
+            af_uop_pcoff_q       <= '0;
             af_uop_imm32_q       <= '0;
             af_uop_imm_hi17_q    <= '0;
             af_imm_ok_q          <= 1'b1;
@@ -2339,6 +2374,7 @@ module mosaic_chimera_v25_fe #(
                     af_uop_mprev_q    <= '0;
                     af_uop_mnext_q    <= '0;
                     af_uop_glen_q     <= {EMIT_W{4'd4}};
+                    af_uop_pcoff_q    <= '0;
                     af_uop_imm_hi17_q <= '0;
                     for (int unsigned nl = 0; nl < EMIT_W; nl = nl + 1) begin
                         nat_imm_v = nat_af_uop_imm_i[nl*64 +: 64];
@@ -2427,6 +2463,7 @@ module mosaic_chimera_v25_fe #(
                 af_uop_mprev_q       <= af_c_nxt_uop_mprev_w;
                 af_uop_mnext_q       <= af_c_nxt_uop_mnext_w;
                 af_uop_glen_q        <= af_c_nxt_uop_glen_w;
+                af_uop_pcoff_q       <= af_c_nxt_uop_pcoff_w;
                 af_uop_imm32_q       <= af_c_nxt_uop_imm32_w;
                 af_uop_imm_hi17_q    <= af_c_nxt_uop_imm_hi17_w;
                 af_imm_ok_q          <= af_c_nxt_imm_ok_w;
@@ -2694,6 +2731,7 @@ module mosaic_chimera_v25_fe #(
         .lk_uop_macro_last_o (uc_uop_ml_w),
         .lk_uop_store_auth_o (uc_uop_sa_w),
         .lk_uop_no_irq_o     (uc_uop_no_irq_w),
+        .lk_uop_pcoff_o      (uc_uop_pcoff_w),
         .lk_uop_imm_o        (uc_uop_imm_w),
         .lk_guest_bytes_o    (uoc_guest_bytes_o),
         .lk_guest_ops_o      (uoc_guest_ops_o),
@@ -2751,6 +2789,7 @@ module mosaic_chimera_v25_fe #(
         .rf_uop_macro_cont_prev_i (use_af_data_c ? af_uop_mprev_q : uoc_rf_uop_macro_cont_prev_i),
         .rf_uop_macro_cont_next_i (use_af_data_c ? af_uop_mnext_q : uoc_rf_uop_macro_cont_next_i),
         .rf_uop_no_irq_i          (use_af_data_c ? af_uop_no_irq_c : '0),
+        .rf_uop_pcoff_i           (use_af_data_c ? af_uop_pcoff_q  : uoc_rf_uop_pcoff_i),
         .rf_uop_imm_i        (use_af_data_c ? af_rf_imm64_c   : uoc_rf_uop_imm_i),
         .rf_imm_prechecked_i (use_af_data_c),
         .rf_imm_pre_ok_i     (af_imm_ok_q && (native_uoc_mode_c || (fe_linmem_base_w == af_linmem_base_q))),
@@ -2803,7 +2842,16 @@ module mosaic_chimera_v25_fe #(
     assign pre_emit_valid_c  = use_uc_c ? uc_uop_valid_w : (uc_eff_any_oob_c ? '0 : iso_emit_valid_w);
     assign pre_emit_class_c  = use_uc_c ? uc_uop_cls_w   : iso_emit_class_w;
     assign pre_emit_op_c     = use_uc_c ? uc_uop_op_w    : iso_emit_op_w;
-    assign pre_emit_pc_c     = use_uc_c ? {EMIT_W{uoc_hit_pc_c}} : iso_emit_pc_w;
+    // P0-R2-1: Reconstruct exact per-lane guest PC (`uoc_hit_pc_c + lane_pcoff[5:0]`) on warm UOC hits
+    always_comb begin : comb_pre_emit_pc
+        if (use_uc_c) begin
+            for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
+                pre_emit_pc_c[k*64 +: 64] = uoc_hit_pc_c + {58'd0, uc_uop_pcoff_w[k*6 +: 6]};
+            end
+        end else begin
+            pre_emit_pc_c = iso_emit_pc_w;
+        end
+    end
 
     always_comb begin : comb_sys_intercept_filter
         logic       seen_hit_v;

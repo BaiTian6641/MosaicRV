@@ -2770,6 +2770,7 @@ module mosaic_core #(
   logic                              csr_ztso_en;
   logic                              ztso_en_c;
   logic                              ztso_ep_ld_blk_c;
+  logic                              ztso_mid_macro_ld0_c, ztso_mid_macro_ld1_c;
   logic [CORE_MEM_ID_W-1:0]   rob_head_id;
   logic                       rob_boundary_ok;
   logic [31:0]                dev_txn_ctr_q, ram_txn_ctr_q, dev_wait_ctr_q, dev_hold_ctr_q;
@@ -4274,6 +4275,7 @@ module mosaic_core #(
   logic                       cvm_exit_pulse_w;
   logic                       cvm_fus_no_mem_w;
   logic                       rob_head0_cvm_no_irq_w;
+  logic [CORE_ROB_N-1:0]      rob_cvm_mid_macro_w;
   logic                       cvm_pred_q_valid_w;
   logic [CORE_XLEN-1:0]       cvm_pred_q_pc_w;
   logic                       cvm_pred_q_is_jmp_w;
@@ -19419,7 +19421,10 @@ module mosaic_core #(
   // with 0% overhead; OR-ed with Chimera guest-profile chimera_ztso_en_i & scfg_chimera.ztso_en).
   assign ztso_en_c        = csr_ztso_en || chimera_ztso_en_i || csr_scfg_chimera[2];
   // P0-2: Pure registered-state guard preventing concurrent registered-pipe cz_ep_ld_fire_c + nb_ld/Tile-L0 collision on u_core_ztso_snoop Port 0
-  assign ztso_ep_ld_blk_c = ztso_en_c && lsu_pool_load_busy;
+  assign ztso_ep_ld_blk_c     = ztso_en_c && lsu_pool_load_busy;
+  // P0-R2-1: Mid-macro (!mfirst) Chimera loads serialize at ROB head under Ztso=1 (never spec-replay uop 0)
+  assign ztso_mid_macro_ld0_c = ztso_en_c && rob_cvm_mid_macro_w[lq_tx_req.id.rob_index];
+  assign ztso_mid_macro_ld1_c = ztso_en_c && rob_cvm_mid_macro_w[lq_req2.id.rob_index];
 /* verilator lint_off PINCONNECTEMPTY */
   mosaic_h_exec u_h_exec (
       .priv_i(csr_priv), .v_i(csr_v), .hstatus_i(csr_hstatus),
@@ -22876,7 +22881,7 @@ module mosaic_core #(
       // Wave 27 Phase 1B (Fix 4): Enable 100% TSO-sound non-blocking speculative loads under Ztso
       // when CORE_ZTSO_SNOOP_EN=1 (live dual-port snoop + L1D eviction replay engine).
       assign nb_ld0_elig_c = cache_en_i && (!ztso_en_c || CORE_ZTSO_SNOOP_EN) &&
-                             !(ztso_en_c && ztso_track_full_eff_c) && !ztso_ep_ld_blk_c && !lq_st_aq_block_c &&
+                             !(ztso_en_c && ztso_track_full_eff_c) && !ztso_ep_ld_blk_c && !ztso_mid_macro_ld0_c && !lq_st_aq_block_c &&
                              lq_tx_valid && !uc_l0_fast_fire_c &&
                              !wcb_fwd0_fire_c && !wcb_ld0_block_c && !wcb_st_strict_wait_c &&
                              !lq_flush && !lq_hold_pflush_c &&
@@ -22903,7 +22908,7 @@ module mosaic_core #(
 
       assign nb_ld1_elig_c = CORE_DUAL_MEM && CORE_L1D_DUAL_BANK && cache_en_i &&
                              (!ztso_en_c || CORE_ZTSO_SNOOP_EN) &&
-                             !(ztso_en_c && ztso_track_almost_full_eff_c) && !ztso_ep_ld_blk_c && !lq2_st_aq_block_c &&
+                             !(ztso_en_c && ztso_track_almost_full_eff_c) && !ztso_ep_ld_blk_c && !ztso_mid_macro_ld1_c && !lq2_st_aq_block_c &&
                              lq_req2_valid && !uc_l0_fast2_fire_c &&
                              !wcb_fwd1_fire_c && !wcb_ld1_block_c && !wcb_st_strict_wait_c && !lq_flush &&
                              !csr_v && !csr_v_xl &&
@@ -24540,7 +24545,7 @@ module mosaic_core #(
       // serialized at ROB head; aligned ordinary Ztso loads track in mosaic_ztso_snoop!
       ep_req.aq         = (amo_active_c && amo_hit_aq) ||
                           (!CORE_ZTSO_SNOOP_EN && ztso_en_c) ||
-                          (CORE_ZTSO_SNOOP_EN && ztso_en_c && !uc_l0_nat_aligned_c);
+                          (CORE_ZTSO_SNOOP_EN && ztso_en_c && (!uc_l0_nat_aligned_c || ztso_mid_macro_ld0_c));
       ep_req.rl         = amo_active_c && amo_hit_rl;
       ep_req.is_lr      = atomic_lr_c;
       ep_req.is_sc      = atomic_sc_c;
@@ -28600,9 +28605,10 @@ module mosaic_core #(
       logic [CORE_IDX_W-1:0]  cz_pflush_rob_c;
       logic [CZ_LQ_IDX_W-1:0] cz_replay_lq_w;
 
+      // P1-R2-1: Exclude ROB-head serialized MMIO/device/uncacheable/.aq/.rl/mid-macro loads (`ser_dev_out_q`) from speculative snoop replay (I-038!)
       assign cz_ep_ld_fire_c = lsu_pool_mem_req_valid && lsu_pool_mem_req_ready &&
                                !lsu_pool_mem_req.we && !lsu_pool_mem_req.amo &&
-                               !lsu_pool_mem_req.size[2] && !lq_flush;
+                               !lsu_pool_mem_req.size[2] && !lq_flush && !ser_dev_out_q;
       assign cz_ld0_raw_v_c  = nb_ld0_accept_c || uc_l0_fast_fire_c || cz_ep_ld_fire_c;
       assign cz_ld0_pa_c     = cz_ep_ld_fire_c ? lsu_pool_mem_req.addr : uc_l0_pa_c;
       assign cz_ld0_rob_c    = cz_ep_ld_fire_c ? ep_mem_rob_index      : lq_tx_req.id.rob_index;
@@ -30410,7 +30416,7 @@ module mosaic_core #(
 
   logic uc_l0_fast2_cand_c;
   assign uc_l0_fast2_cand_c = CORE_DUAL_MEM && uc_b2_en_c && (!ztso_en_c || CORE_ZTSO_SNOOP_EN) &&
-                              !(ztso_en_c && ztso_track_almost_full_eff_c) && !ztso_ep_ld_blk_c && !lq2_st_aq_block_c &&
+                              !(ztso_en_c && ztso_track_almost_full_eff_c) && !ztso_ep_ld_blk_c && !ztso_mid_macro_ld1_c && !lq2_st_aq_block_c &&
                               (!uc_l0_rsp2_valid_q || uc_l0_rsp2_consumed_c) &&
                               lq_req2_valid &&
                               !wcb_ld1_block_c && !wcb_st_strict_wait_c &&
@@ -30442,7 +30448,7 @@ module mosaic_core #(
                               !mosaic_uop_pkg::is_device_addr(uc_l0_pa2_c);
 
   assign uc_l0_fast_cand_c = uc_b2_en_c && (!ztso_en_c || CORE_ZTSO_SNOOP_EN) &&
-                             !(ztso_en_c && ztso_track_full_eff_c) && !ztso_ep_ld_blk_c && !lq_st_aq_block_c &&
+                             !(ztso_en_c && ztso_track_full_eff_c) && !ztso_ep_ld_blk_c && !ztso_mid_macro_ld0_c && !lq_st_aq_block_c &&
                              (!uc_l0_rsp_valid_q || uc_l0_rsp_consumed_c) &&
                              lq_tx_valid &&
                              !wcb_ld0_block_c && !wcb_st_strict_wait_c &&
@@ -33280,7 +33286,7 @@ module mosaic_core #(
 
         logic l0_fast_cand_c, l0_fast2_cand_c;
         assign l0_fast2_cand_c = CORE_DUAL_MEM && l0_en_c && (!ztso_en_c || CORE_ZTSO_SNOOP_EN) &&
-                                 !(ztso_en_c && ztso_track_almost_full_eff_c) && !ztso_ep_ld_blk_c && !lq2_st_aq_block_c &&
+                                 !(ztso_en_c && ztso_track_almost_full_eff_c) && !ztso_ep_ld_blk_c && !ztso_mid_macro_ld1_c && !lq2_st_aq_block_c &&
                                  (!uc_l0_rsp2_valid_q || uc_l0_rsp2_consumed_c) &&
                                  lq_req2_valid && !dcache_flush &&
                                  !wcb_ld1_block_c && !wcb_st_strict_wait_c &&
@@ -33315,7 +33321,7 @@ module mosaic_core #(
                                  !mosaic_uop_pkg::is_device_addr(uc_l0_pa2_c);
 
         assign l0_fast_cand_c = l0_en_c && (!ztso_en_c || CORE_ZTSO_SNOOP_EN) &&
-                                !(ztso_en_c && ztso_track_full_eff_c) && !ztso_ep_ld_blk_c && !lq_st_aq_block_c &&
+                                !(ztso_en_c && ztso_track_full_eff_c) && !ztso_ep_ld_blk_c && !ztso_mid_macro_ld0_c && !lq_st_aq_block_c &&
                                 (!uc_l0_rsp_valid_q || uc_l0_rsp_consumed_c) &&
                                 lq_tx_valid && !dcache_flush &&
                                 !wcb_ld0_block_c && !wcb_st_strict_wait_c &&
@@ -36724,6 +36730,7 @@ module mosaic_core #(
           .cstack_br_fence_en_i     (cvm_active_omni_cfg_q[9]),
           .cstack_br_pend_i         (cvm_cold_br_pend_q || cvm_cold_br_set_c),
           .wcf_br_pend_i            (cvm_wcf_br_pend_c),
+          .ztso_force_i             (ztso_en_c),
           .uoc_en_i                 (!csr_scfg_chimera[11]),
           .uoc_lk_valid_i           (cvm_uoc_lk_valid_c),
           .uoc_lk_pc_i              (cvm_uoc_lk_pc_c),
@@ -37004,23 +37011,30 @@ module mosaic_core #(
         end
       end
 
-      // P1-3: Per-ROB `no_irq` sideband (defers async IRQ <=3 cycles across dead-flag-elided ALU lanes until exact saux6 retires)
+      // P1-3 & P0-R2-1: Per-ROB `no_irq` & `mid_macro` (`!mfirst` / Stack-RAT / non-zero ustate) sidebands
+      logic [12:0]           cvm_dbuf_ent_meta_c[0:CORE_ALLOC_N-1];
       logic [CORE_ROB_N-1:0] rob_cvm_no_irq_q;
+      logic [CORE_ROB_N-1:0] rob_cvm_mid_macro_q;
       always_ff @(posedge clk) begin : ff_cvm_rob_no_irq
         if (rst || rob_flush_pulse) begin
-          rob_cvm_no_irq_q <= {CORE_ROB_N{1'b0}};
+          rob_cvm_no_irq_q    <= {CORE_ROB_N{1'b0}};
+          rob_cvm_mid_macro_q <= {CORE_ROB_N{1'b0}};
         end else begin
           logic [CORE_ROB_N-1:0] nxt_no_irq_v;
+          logic [CORE_ROB_N-1:0] nxt_mm_v;
           nxt_no_irq_v = rob_cvm_no_irq_q;
+          nxt_mm_v     = rob_cvm_mid_macro_q;
           for (int unsigned l = 0; l < CORE_RET_N; l++) begin
             if (rob_retire_ack[l]) begin
               nxt_no_irq_v[rob_head_index[l]] = 1'b0;
+              nxt_mm_v[rob_head_index[l]]     = 1'b0;
             end
           end
           if (br_rec_fire_c) begin
             for (int unsigned ri = 0; ri < CORE_ROB_N; ri++) begin
               if (br_rec_younger_mask_c[ri]) begin
                 nxt_no_irq_v[ri] = 1'b0;
+                nxt_mm_v[ri]     = 1'b0;
               end
             end
           end else begin
@@ -37029,13 +37043,19 @@ module mosaic_core #(
                 nxt_no_irq_v[desc_wr_index[a]] = cvm_active_c &&
                                                  (dbuf_bits[a][31:16] == 16'h4348) &&
                                                  dbuf_bits[a][12];
+                nxt_mm_v[desc_wr_index[a]]     = cvm_active_c &&
+                                                 (((dbuf_bits[a][31:16] == 16'h4348) && !dbuf_bits[a][8]) ||
+                                                  cvm_fe_stack_rat_en_w ||
+                                                  (cvm_dbuf_ent_meta_c[a][12:5] != 8'd0));
               end
             end
           end
-          rob_cvm_no_irq_q <= nxt_no_irq_v;
+          rob_cvm_no_irq_q    <= nxt_no_irq_v;
+          rob_cvm_mid_macro_q <= nxt_mm_v;
         end
       end
       assign rob_head0_cvm_no_irq_w = cvm_active_c && rob_head_valid[0] && rob_cvm_no_irq_q[rob_head_index[0]];
+      assign rob_cvm_mid_macro_w    = rob_cvm_mid_macro_q;
 
       // P0-7B: Exact per-ROB entry (ustate, sp) shadow ring mirroring u_iqueue -> r1 -> ROB for rob_head_replay_c
       localparam int unsigned CVM_IQ_IDX_W = (CORE_DBUF_DEPTH <= 1) ? 1 : $clog2(CORE_DBUF_DEPTH);
@@ -37050,7 +37070,6 @@ module mosaic_core #(
       logic [12:0]                cvm_iq_meta_mem_q  [0:CORE_DBUF_DEPTH-1];
       logic [12:0]                cvm_iq_out_meta_c  [0:CORE_ALLOC_N-1];
       logic [12:0]                cvm_r1_meta_q      [0:CORE_ALLOC_N-1];
-      logic [12:0]                cvm_dbuf_ent_meta_c[0:CORE_ALLOC_N-1];
 
       always_comb begin : comb_cvm_iq_meta_rd
         for (int unsigned a = 0; a < CORE_ALLOC_N; a++) begin
@@ -37426,6 +37445,7 @@ module mosaic_core #(
       assign cvm_exit_pulse_w          = 1'b0;
       assign cvm_fus_no_mem_w          = 1'b0;
       assign rob_head0_cvm_no_irq_w    = 1'b0;
+      assign rob_cvm_mid_macro_w       = {CORE_ROB_N{1'b0}};
       assign cvm_pred_q_valid_w        = 1'b0;
       assign cvm_pred_q_pc_w           = {CORE_XLEN{1'b0}};
       assign cvm_pred_q_is_jmp_w       = 1'b0;

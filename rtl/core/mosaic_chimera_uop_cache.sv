@@ -124,6 +124,7 @@ module mosaic_chimera_uop_cache #(
     output logic [EMIT_W-1:0]               lk_uop_macro_last_o,
     output logic [EMIT_W-1:0]               lk_uop_store_auth_o,
     output logic [EMIT_W-1:0]               lk_uop_no_irq_o,
+    output logic [EMIT_W*6-1:0]             lk_uop_pcoff_o,
     output logic [EMIT_W*64-1:0]            lk_uop_imm_o,
 
     // Superblock & 2-Branch Trace Metadata + Shared BPU/TAGE/SRAS Target Interface
@@ -186,6 +187,7 @@ module mosaic_chimera_uop_cache #(
     input  logic [EMIT_W-1:0]               rf_uop_macro_cont_prev_i = '0,
     input  logic [EMIT_W-1:0]               rf_uop_macro_cont_next_i = '0,
     input  logic [EMIT_W-1:0]               rf_uop_no_irq_i          = '0,
+    input  logic [EMIT_W*6-1:0]             rf_uop_pcoff_i           = '0,
     input  logic [EMIT_W*64-1:0]            rf_uop_imm_i,
     // Wave 19A Warm-1c Closure: optional pre-checked/pre-relativized autofill immediate bypass
     // (defaults to 0 -> 100% unchanged standalone/manual refill validation & formal proofs!)
@@ -251,11 +253,11 @@ module mosaic_chimera_uop_cache #(
     localparam int unsigned HDR_BASE_W = EMIT_W + 7 + 4 + 5 + 3 + 32;
     localparam int unsigned HDR_W      = HDR_BASE_W + 42;
     localparam int unsigned HDR_EXT_W  = HDR_W + (USTATE_TAG_EN ? 8 : 0);
-    // Compact symbolic native uop per lane (88 bits; signed 32-bit immediate; strictly I09-clean)
-    // {no_irq, mcont_next, mcont_prev, store_auth, amo_rl, amo_aq, is_amo, rs3[5:0],
+    // Compact symbolic native uop per lane (94 bits; signed 32-bit immediate + 6b guest PC offset; strictly I09-clean)
+    // {pcoff[5:0], no_irq, mcont_next, mcont_prev, store_auth, amo_rl, amo_aq, is_amo, rs3[5:0],
     //  cls[2:0], dom[1:0], rd[5:0], rs1[5:0], rs2[5:0], op[5:0], msz[2:0], aux[2:0],
     //  use_imm, is_linmem, flag0, flag1, ztso, wr_aux6, rd_aux6, ext_alu, imm[31:0]}
-    localparam int unsigned UOP_W      = 1 + 6 + 6 + 3 + 2 + 6 + 6 + 6 + 6 + 3 + 3 + 8 + 32;
+    localparam int unsigned UOP_W      = 6 + 1 + 6 + 6 + 3 + 2 + 6 + 6 + 6 + 6 + 3 + 3 + 8 + 32;
     localparam int unsigned SLOT_W     = (ENTRIES <= 1) ? 1 : $clog2(ENTRIES);
     localparam int unsigned CALL_W     = (CALL_DEPTH <= 1) ? 1 : $clog2(CALL_DEPTH);
     localparam bit          HARD_SRAM_ACTIVE = USE_ICS55_HARD_SRAM && SYNC_UOC_RD &&
@@ -929,6 +931,7 @@ module mosaic_chimera_uop_cache #(
         lk_uop_macro_last_o   = '0;
         lk_uop_store_auth_o   = '0;
         lk_uop_no_irq_o       = '0;
+        lk_uop_pcoff_o        = '0;
         lk_uop_imm_o          = '0;
         lk_uop_is_guard_o     = '0;
         lk_uop_is_fold_csum_o = '0;
@@ -1034,6 +1037,7 @@ module mosaic_chimera_uop_cache #(
             lk_uop_store_auth_o[k]     = lk_uop_valid_o[k] && !u_v[86] &&
                                          (u_v[84] || (u_v[72 +: 3] == 3'd4));
             lk_uop_no_irq_o[k]         = lk_uop_valid_o[k] && u_v[87];
+            lk_uop_pcoff_o[k*6 +: 6]   = lk_uop_valid_o[k] ? u_v[88 +: 6] : 6'd0;
             lk_uop_is_guard_o[k]       = lk_uop_valid_o[k] && is_guard_v;
             lk_uop_is_fold_csum_o[k]   = lk_uop_valid_o[k] && is_fold_csum_v;
         end
@@ -1063,6 +1067,7 @@ module mosaic_chimera_uop_cache #(
                     pk_rs2_v = rf_uop_rs2_i[k*6 +: 6];
                 end
                 rf_lane_w_c[k] = {
+                    rf_uop_pcoff_i[k*6 +: 6],
                     rf_uop_no_irq_i[k],
                     rf_uop_macro_cont_next_i[k],
                     rf_uop_macro_cont_prev_i[k],
