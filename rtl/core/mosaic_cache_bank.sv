@@ -69,6 +69,8 @@ module mosaic_cache_bank #(
   input  logic [CPU_BYTES-1:0]        req_wmask_i,
   input  logic [ID_WIDTH-1:0]         req_id_i,
   input  logic [EPOCH_WIDTH-1:0]      req_epoch_i,
+  // Wave 3.0 Lever L8: optional hit-only full-line probe (0 = normal, 1 = L1D-hit-only full line, 0 MSHR/L2 side effect)
+  input  logic                        req_hit_only_i = 1'b0,
   output logic                        req_ready_o,
 
   output logic                        resp_valid_o,
@@ -257,6 +259,7 @@ module mosaic_cache_bank #(
   logic                          s1_valid_q;
   logic                          s1_we_q;
   logic                          s1_full_line_q;
+  logic                          s1_hit_only_q;
   logic [BANK_IDX_BITS-1:0]      s1_set_q;
   logic [TAG_WIDTH-1:0]          s1_tag_q;
   logic [WORD_IDX_BITS-1:0]      s1_word_q;
@@ -341,7 +344,7 @@ module mosaic_cache_bank #(
   logic s1_ld_hit_c, s1_st_hit_wr_c, s1_miss_c;
   assign s1_ld_hit_c    = s1_valid_q && s1_hit_c && !s1_we_q;
   assign s1_st_hit_wr_c = s1_valid_q && s1_hit_c && s1_we_q;
-  assign s1_miss_c      = s1_valid_q && !s1_hit_c;
+  assign s1_miss_c      = s1_valid_q && !s1_hit_c && !s1_hit_only_q;
 
   // --------------------------------------------------------- MSHR lookups (S1 & S0)
   logic                          s1_dup_found_c, s1_free_found_c;
@@ -469,8 +472,8 @@ module mosaic_cache_bank #(
       end
     end
   end
-  // S1 hit wins the response port; drained waiter waits 1 cycle cleanly.
-  assign drain_valid_c = drain_cand_c && !(s1_valid_q && s1_hit_c);
+  // S1 hit (or hit-only miss) wins the response port; drained waiter waits 1 cycle cleanly.
+  assign drain_valid_c = drain_cand_c && !(s1_valid_q && (s1_hit_c || s1_hit_only_q));
   assign drain_fault_c = e_fault[drain_idx_c];
   assign drain_slot_c  = whead[drain_idx_c];
   assign drain_free_c  = drain_valid_c && (wcnt[drain_idx_c] == WCNT_BITS'(1));
@@ -740,22 +743,24 @@ module mosaic_cache_bank #(
   logic [LINE_BITS-1:0]      s1_comb_resp_line_c;
   logic [ADDR_WIDTH-1:0]     s1_comb_resp_line_pa_c;
 
-  assign s1_comb_resp_valid_c      = (s1_valid_q && s1_hit_c) || drain_valid_c;
-  assign s1_comb_resp_fault_c      = (s1_valid_q && s1_hit_c) ? 1'b0 : drain_fault_c;
-  assign s1_comb_resp_rdata_c      = (s1_valid_q && s1_hit_c) ? s1_hit_word_c : drain_word_c;
-  assign s1_comb_resp_id_c         = (s1_valid_q && s1_hit_c) ? s1_id_q : wid[drain_idx_c][drain_slot_c];
-  assign s1_comb_resp_epoch_c      = (s1_valid_q && s1_hit_c) ? s1_epoch_q : wepoch[drain_idx_c][drain_slot_c];
+  logic                      s1_resp_now_c;
+  assign s1_resp_now_c             = s1_valid_q && (s1_hit_c || s1_hit_only_q);
+  assign s1_comb_resp_valid_c      = s1_resp_now_c || drain_valid_c;
+  assign s1_comb_resp_fault_c      = s1_resp_now_c ? 1'b0 : drain_fault_c;
+  assign s1_comb_resp_rdata_c      = s1_resp_now_c ? (s1_hit_c ? s1_hit_word_c : {CPU_DATA_WIDTH{1'b0}}) : drain_word_c;
+  assign s1_comb_resp_id_c         = s1_resp_now_c ? s1_id_q : wid[drain_idx_c][drain_slot_c];
+  assign s1_comb_resp_epoch_c      = s1_resp_now_c ? s1_epoch_q : wepoch[drain_idx_c][drain_slot_c];
   // Only advertise a valid full 512-bit line on S1 load hits when all word
   // subbanks were actually read (`s1_full_line_q == 1`); 1-word subbank
   // power-gated hits leave the other 7 word subbank outputs stale/zero and
   // must NEVER poison Tile-L0 line fills. Full-line MSHR refill drains always
   // deliver all 512 bits cleanly from `e_data[drain_idx_c]`.
-  assign s1_comb_resp_line_valid_c = (s1_valid_q && s1_hit_c)
+  assign s1_comb_resp_line_valid_c = s1_resp_now_c
                                    ? (s1_ld_hit_c && s1_full_line_q)
                                    : (drain_valid_c && !drain_fault_c && !wwe[drain_idx_c][drain_slot_c] &&
                                       !e_snooped[drain_idx_c]);
-  assign s1_comb_resp_line_c       = (s1_valid_q && s1_hit_c) ? s1_hit_line_c : e_data[drain_idx_c];
-  assign s1_comb_resp_line_pa_c    = (s1_valid_q && s1_hit_c) ? s1_line_q : e_line[drain_idx_c];
+  assign s1_comb_resp_line_c       = s1_resp_now_c ? s1_hit_line_c : e_data[drain_idx_c];
+  assign s1_comb_resp_line_pa_c    = s1_resp_now_c ? s1_line_q : e_line[drain_idx_c];
 
   assign resp_valid_o      = L1_REG_DOUT_EN ? resp_valid_q      : s1_comb_resp_valid_c;
   assign resp_fault_o      = L1_REG_DOUT_EN ? resp_fault_q      : s1_comb_resp_fault_c;
@@ -869,7 +874,9 @@ module mosaic_cache_bank #(
       // Full-word stores skip data SRAM reads completely; loads and partial-word
       // stores enable ONLY the addressed 64-bit word subbank (-87.5% switching).
       sram_tag_re_c = 1'b1;
-      if (!req_we_i || ((|req_wmask_i) && !(&req_wmask_i))) begin
+      if (!req_we_i && req_hit_only_i) begin
+        word_re_c = {WORDS_PER_LINE{1'b1}};
+      end else if (!req_we_i || ((|req_wmask_i) && !(&req_wmask_i))) begin
         word_re_c = ({{(WORDS_PER_LINE-1){1'b0}}, 1'b1} << s0_word_c);
       end
       sram_set_c = s0_set_c;
@@ -1266,6 +1273,7 @@ module mosaic_cache_bank #(
       s1_valid_q     <= 1'b0;
       s1_we_q        <= 1'b0;
       s1_full_line_q <= 1'b0;
+      s1_hit_only_q  <= 1'b0;
       s1_set_q       <= '0;
       s1_tag_q       <= '0;
       s1_word_q      <= '0;
@@ -1299,6 +1307,7 @@ module mosaic_cache_bank #(
         s1_valid_q     <= 1'b1;
         s1_we_q        <= req_we_i;
         s1_full_line_q <= (&word_re_c);
+        s1_hit_only_q  <= req_hit_only_i && !req_we_i;
         s1_set_q       <= s0_set_c;
         s1_tag_q       <= s0_tag_c;
         s1_word_q      <= s0_word_c;
@@ -1308,6 +1317,7 @@ module mosaic_cache_bank #(
         s1_epoch_q     <= req_epoch_i;
       end else begin
         s1_valid_q     <= 1'b0;
+        s1_hit_only_q  <= 1'b0;
       end
 
       // Optional S1 -> S2 registered response control (L1_REG_DOUT_EN == 1)
@@ -1345,7 +1355,7 @@ module mosaic_cache_bank #(
       end
       if (meta_rr_we_c) rr[meta_set_c] <= meta_rr_d_c;
 
-      if (s1_valid_q && s1_hit_c) begin
+      if (s1_valid_q && s1_hit_c && !s1_hit_only_q) begin
         ev_hit_o <= 1'b1;
         if (s1_we_q) begin
           o_st_wr_valid <= 1'b1;

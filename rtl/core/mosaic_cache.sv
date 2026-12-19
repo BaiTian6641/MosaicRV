@@ -300,6 +300,7 @@ module mosaic_cache #(
   /* verilator lint_on UNUSEDSIGNAL */
   input  logic [ID_WIDTH-1:0]         cpu_req2_id_i = {ID_WIDTH{1'b0}},
   input  logic [EPOCH_WIDTH-1:0]      cpu_req2_epoch_i = {EPOCH_WIDTH{1'b0}},
+  input  logic                        cpu_req2_hit_only_i = 1'b0,
   output logic                        cpu_req2_ready,
   output logic                        cpu_resp2_valid,
   output logic [CPU_DATA_WIDTH-1:0]   cpu_resp2_rdata,
@@ -357,7 +358,7 @@ module mosaic_cache #(
       assign bank_conflict_c = cpu_req_valid && cpu_req2_valid && (p0_bank_c == p1_bank_c);
 `endif
 
-      logic [1:0]                  b_req_valid, b_req_we, b_req_ready;
+      logic [1:0]                  b_req_valid, b_req_we, b_req_hit_only, b_req_ready;
       logic [ADDR_WIDTH-1:0]       b_req_addr    [2];
       logic [CPU_DATA_WIDTH-1:0]   b_req_wdata   [2];
       logic [CPU_BYTES-1:0]        b_req_wmask   [2];
@@ -396,19 +397,21 @@ module mosaic_cache #(
           p1_to_b_v = cpu_req2_valid && (p1_bank_c == b[0]) && !bank_conflict_c;
           b_req_valid[b] = p0_to_b_v || p1_to_b_v;
           if (p0_to_b_v) begin
-            b_req_we[b]    = cpu_req_we;
-            b_req_addr[b]  = cpu_req_addr;
-            b_req_wdata[b] = cpu_req_wdata;
-            b_req_wmask[b] = cpu_req_wmask;
-            b_req_id[b]    = cpu_req_id_i;
-            b_req_epoch[b] = cpu_req_epoch_i;
+            b_req_we[b]       = cpu_req_we;
+            b_req_hit_only[b] = 1'b0;
+            b_req_addr[b]     = cpu_req_addr;
+            b_req_wdata[b]    = cpu_req_wdata;
+            b_req_wmask[b]    = cpu_req_wmask;
+            b_req_id[b]       = cpu_req_id_i;
+            b_req_epoch[b]    = cpu_req_epoch_i;
           end else begin
-            b_req_we[b]    = 1'b0;
-            b_req_addr[b]  = cpu_req2_addr;
-            b_req_wdata[b] = {CPU_DATA_WIDTH{1'b0}};
-            b_req_wmask[b] = {CPU_BYTES{1'b0}};
-            b_req_id[b]    = cpu_req2_id_i;
-            b_req_epoch[b] = cpu_req2_epoch_i;
+            b_req_we[b]       = 1'b0;
+            b_req_hit_only[b] = cpu_req2_hit_only_i;
+            b_req_addr[b]     = cpu_req2_addr;
+            b_req_wdata[b]    = {CPU_DATA_WIDTH{1'b0}};
+            b_req_wmask[b]    = {CPU_BYTES{1'b0}};
+            b_req_id[b]       = cpu_req2_id_i;
+            b_req_epoch[b]    = cpu_req2_epoch_i;
           end
         end
       end
@@ -511,6 +514,7 @@ module mosaic_cache #(
           .req_wmask_i      (b_req_wmask[b]),
           .req_id_i         (b_req_id[b]),
           .req_epoch_i      (b_req_epoch[b]),
+          .req_hit_only_i   (b_req_hit_only[b]),
           .req_ready_o      (b_req_ready[b]),
           .resp_valid_o     (b_resp_valid[b]),
           .resp_rdata_o     (b_resp_rdata[b]),
@@ -720,6 +724,7 @@ module mosaic_cache #(
       /* verilator lint_off UNUSEDSIGNAL */
       logic unused_nb_ports;
       assign unused_nb_ports = nb_pipe_en_i ^ cpu_req2_valid ^ (^cpu_req2_addr) ^
+                               cpu_req2_hit_only_i ^
                                (^cpu_req2_id_i) ^ (^cpu_req2_epoch_i) ^ NB_MSHR_EN ^
                                (READ_ONLY ? (snoop_valid_i ^ (^snoop_addr_i) ^ snoop_all_i) : 1'b0);
       /* verilator lint_on UNUSEDSIGNAL */

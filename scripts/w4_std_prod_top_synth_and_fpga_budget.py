@@ -172,6 +172,7 @@ CORE_RTL = [
     R("rtl/core/mosaic_macro_desc.sv"),
     R("rtl/core/mosaic_md_unit.sv"),
     R("rtl/core/mosaic_mpp_gate.sv"),
+    R("rtl/core/mosaic_postdec_mpp.sv"),
     R("rtl/core/mosaic_mshr.sv"),
     R("rtl/core/mosaic_muldiv.sv"),
     R("rtl/core/mosaic_owner_fsm.sv"),

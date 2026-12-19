@@ -247,6 +247,7 @@ module mosaic_l1_cache_path #(
   input  logic [ID_W-1:0]               cpu_req2_id_i = {ID_W{1'b0}},
   input  logic [EPOCH_W-1:0]            cpu_req2_epoch_i = {EPOCH_W{1'b0}},
   input  logic [1:0]                    cpu_req2_pbmt_i = 2'd0,
+  input  logic                          cpu_req2_hit_only_i = 1'b0,
   output logic                          cpu_rsp2_valid_o,
   input  logic                          cpu_rsp2_ready_i = 1'b1,
   output mosaic_uop_pkg::mem_rsp_t      cpu_rsp2_o,
@@ -673,6 +674,7 @@ module mosaic_l1_cache_path #(
         .cpu_req2_addr  (cpu_req2_i.addr),
         .cpu_req2_id_i  (cpu_req2_id_i),
         .cpu_req2_epoch_i(cpu_req2_epoch_i),
+        .cpu_req2_hit_only_i(cpu_req2_hit_only_i),
         .cpu_req2_ready (cache2_cpu_req_ready),
         .cpu_resp2_valid(cache2_cpu_resp_valid),
         .cpu_resp2_rdata(cache2_cpu_resp_rdata),
@@ -1370,6 +1372,7 @@ module mosaic_l1_cache_path #(
                                (^cpu_req2_i.wstrb) ^ (^cpu_req2_i.wdata) ^
                                (^cpu_req2_i.amo) ^ (^cpu_req2_i.amo_op) ^
                                (^cpu_req2_i.aq) ^ (^cpu_req2_i.rl) ^
+                               cpu_req2_hit_only_i ^
                                cpu_rsp2_ready_i ^ cache2_cpu_req_valid;
   /* verilator lint_on UNUSEDSIGNAL */
 

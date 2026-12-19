@@ -142,7 +142,16 @@ module mosaic_load_queue #(
     input  logic                   rsp_bypass_en_i = 1'b0,
     // Wave 27 Phase 2: Micro-DTLB verified Sv48 same-VA STLF fast-forward enable
     input  logic                   sv_fast_fwd0_ok_i = 1'b0,
-    input  logic                   sv_fast_fwd1_ok_i = 1'b0
+    input  logic                   sv_fast_fwd1_ok_i = 1'b0,
+    // Wave 3.0 Lever L6A: per-ROB Store-Set wait mask (0 = free to speculate, 1 = wait)
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  logic [ROB_ENTRIES-1:0] mdp_rob_wait_i    = '0,
+    // Wave 3.0 Lever L6B: resolved physical addresses for Stage L1 issue0/issue1 under Sv39/Sv48
+    input  logic                   issue0_pa_valid_i = 1'b0,
+    input  logic [XLEN-1:0]        issue0_pa_i       = {XLEN{1'b0}},
+    input  logic                   issue1_pa_valid_i = 1'b0,
+    input  logic [XLEN-1:0]        issue1_pa_i       = {XLEN{1'b0}}
+    /* verilator lint_on UNUSEDSIGNAL */
 );
   generate
     if (ENTRIES < 2 || SQ_ENTRIES < 2) begin : g_bad_entries
@@ -957,6 +966,21 @@ module mosaic_load_queue #(
     end
   end
 
+  // --------------------------------------------------- precomputed LQ view
+  // All STLF address tags & masks are pre-computed at alloc time in `alloc_desc_q`.
+  logic [ROB_OCC_W-1:0] lq_dist_c       [0:ENTRIES-1];
+  logic [ENTRIES-1:0]   lq_atomic_c, lq_serial_eff_c, lq_mdp_wait_c;
+  logic                 spec_en0_c, spec_en1_c, l1_spec_en0_c, l1_spec_en1_c;
+
+  always_comb begin : p_lq_view
+    for (int unsigned p = 0; p < ENTRIES; p++) begin
+      lq_dist_c[p]       = lq_rob_dist(alloc_desc_q[p].id.rob_index);
+      lq_atomic_c[p]     = atomic_valid_i && mosaic_uop_pkg::uop_id_eq(alloc_desc_q[p].id, atomic_id_i);
+      lq_serial_eff_c[p] = ctrl_q[p].serial || alloc_desc_q[p].is_dev || lq_atomic_c[p];
+      lq_mdp_wait_c[p]   = mdp_rob_wait_i[alloc_desc_q[p].id.rob_index];
+    end
+  end
+
   always_comb begin : p_sq_change
     logic [SQ_ENTRIES-1:0] sq_addr_mut_m;
     logic [ENTRIES-1:0]    spec_byp_m;
@@ -990,24 +1014,13 @@ module mosaic_load_queue #(
                         (spec_en_i != prev_spec_en_q) ||
                         (va_synonym_guard_c != prev_va_guard_q);
     l1_0_stale_c      = l1_iss0_v_q && (l1_global_stale_c ||
+                                        (lq_mdp_wait_c[l1_iss0_q.pidx] && !lq_serial_eff_c[l1_iss0_q.pidx]) ||
                                         (l1_iss0_q.older_unk && (|sq_newly_res_m_c)) ||
                                         ((|l1_iss0_q.lane_fwd) && sq_head_moved_c));
     l1_1_stale_c      = l1_iss1_v_q && (l1_global_stale_c ||
+                                        (lq_mdp_wait_c[l1_iss1_q.pidx] && !lq_serial_eff_c[l1_iss1_q.pidx]) ||
                                         (l1_iss1_q.older_unk && (|sq_newly_res_m_c)) ||
                                         ((|l1_iss1_q.lane_fwd) && sq_head_moved_c));
-  end
-
-  // --------------------------------------------------- precomputed LQ view
-  // All STLF address tags & masks are pre-computed at alloc time in `alloc_desc_q`.
-  logic [ROB_OCC_W-1:0] lq_dist_c       [0:ENTRIES-1];
-  logic [ENTRIES-1:0]   lq_atomic_c, lq_serial_eff_c;
-
-  always_comb begin : p_lq_view
-    for (int unsigned p = 0; p < ENTRIES; p++) begin
-      lq_dist_c[p]       = lq_rob_dist(alloc_desc_q[p].id.rob_index);
-      lq_atomic_c[p]     = atomic_valid_i && mosaic_uop_pkg::uop_id_eq(alloc_desc_q[p].id, atomic_id_i);
-      lq_serial_eff_c[p] = ctrl_q[p].serial || alloc_desc_q[p].is_dev || lq_atomic_c[p];
-    end
   end
 
   // Lightweight head0/head1 older-unknown-store check (decoupled from 60b STLF CAM).
@@ -1039,7 +1052,7 @@ module mosaic_load_queue #(
   // Excludes slots already staged in `l1_iss0_q`/`l1_iss1_q` for zero-bubble 2/cyc streaming.
   always_comb begin : p_issue_rsp_select
     logic [ENTRIES-1:0] phys_inflight_m, phys_uniss_raw_m, phys_ser_m, phys_rsp_m, phys_rsp2_m;
-    logic [ENTRIES-1:0] phys_older_ser_m, phys_uniss_m;
+    logic [ENTRIES-1:0] phys_older_ser_m, phys_mdp_hold_m, phys_uniss_m;
     logic               iss0_v, iss1_raw_v, rsp0_v, rsp1_v;
     logic [IDX_W-1:0]   iss0_phys_idx, iss1_phys_cand, rsp0_phys_idx, rsp1_phys_idx;
 
@@ -1057,8 +1070,11 @@ module mosaic_load_queue #(
     end
     o_inflight_count = lq_popcount(phys_inflight_m);
 
+    // Lever L6A: hold ONLY the specific load slot(s) predicted to alias an unresolved older store;
+    // independent younger loads bypass cleanly into l0_iss0 / l0_iss1 without HOL blocking.
+    phys_mdp_hold_m  = slot_valid_q & lq_mdp_wait_c & ~lq_serial_eff_c;
     phys_older_ser_m = lq_older_any_circ(phys_ser_m, ge_head_q);
-    phys_uniss_m     = phys_uniss_raw_m & ~phys_older_ser_m;
+    phys_uniss_m     = phys_uniss_raw_m & ~phys_older_ser_m & ~phys_mdp_hold_m;
 
     lq_pick_first2_circ(phys_uniss_m, ge_head_q, iss0_v, iss0_phys_idx, iss1_raw_v, iss1_phys_cand);
     l0_iss0_v_c    = iss0_v;
@@ -1082,6 +1098,10 @@ module mosaic_load_queue #(
   assign l0_iss0_device_c = alloc_desc_q[l0_iss0_pidx_c].is_dev;
   assign l0_iss1_atomic_c = lq_atomic_c[l0_iss1_pidx_c];
   assign l0_iss1_device_c = alloc_desc_q[l0_iss1_pidx_c].is_dev;
+  assign spec_en0_c       = spec_en_i && !lq_mdp_wait_c[l0_iss0_pidx_c];
+  assign spec_en1_c       = spec_en_i && !lq_mdp_wait_c[l0_iss1_pidx_c];
+  assign l1_spec_en0_c    = spec_en_i && !lq_mdp_wait_c[l1_iss0_q.pidx];
+  assign l1_spec_en1_c    = spec_en_i && !lq_mdp_wait_c[l1_iss1_q.pidx];
   // OI-4: Clamp query outputs to 0 when no L0 unissued load exists to suppress spurious SQ CAM toggles.
   assign sq_query_addr_o  = l0_iss0_v_c ? l0_iss0_addr_c : {XLEN{1'b0}};
   assign sq_query_size_o  = l0_iss0_v_c ? alloc_desc_q[l0_iss0_pidx_c].size : 3'd0;
@@ -1157,8 +1177,8 @@ module mosaic_load_queue #(
       sq_safe8_j     = sq_av_c[j] && !sq_is_dev_c[j] && !sq_size_c[j][2] && !(|sq_raw_mask_c[j][15:8]);
       ld0_safe8_v    = alloc_desc_q[l0_iss0_pidx_c].aligned && !alloc_desc_q[l0_iss0_pidx_c].size[2];
       ld1_safe8_v    = alloc_desc_q[l0_iss1_pidx_c].aligned && !alloc_desc_q[l0_iss1_pidx_c].size[2];
-      spec_ok0_v     = spec_en_i && !ctrl_q[l0_iss0_pidx_c].replayed && ld0_safe8_v;
-      spec_ok1_v     = spec_en_i && !ctrl_q[l0_iss1_pidx_c].replayed && ld1_safe8_v;
+      spec_ok0_v     = spec_en0_c && !ctrl_q[l0_iss0_pidx_c].replayed && ld0_safe8_v;
+      spec_ok1_v     = spec_en1_c && !ctrl_q[l0_iss1_pidx_c].replayed && ld1_safe8_v;
       older_sq0_m[j] = sq_res_raw_c[j] && is_older &&
                        ((!sq_av_c[j] && !spec_ok0_v) ||
                         (sq_av_c[j] && (!sq_safe8_j || !ld0_safe8_v ||
@@ -1261,10 +1281,10 @@ module mosaic_load_queue #(
   assign l0_blocked0_c = (|l0_lane_miss0_c) || l0_va_blk0_c;
   assign l0_blocked1_c = (|l0_lane_miss1_c) || l0_va_blk1_c;
 `else
-  assign l0_blocked0_c = l0_va_blk0_c || ((spec_en_i && !ctrl_q[l0_iss0_pidx_c].replayed)
+  assign l0_blocked0_c = l0_va_blk0_c || ((spec_en0_c && !ctrl_q[l0_iss0_pidx_c].replayed)
       ? (|l0_lane_miss0_c)
-      : ((spec_en_i ? l0_older_unk0_c : sq_query_blocked_i) || (|l0_lane_miss0_c)));
-  assign l0_blocked1_c = l0_va_blk1_c || ((spec_en_i && !ctrl_q[l0_iss1_pidx_c].replayed)
+      : ((spec_en0_c ? l0_older_unk0_c : sq_query_blocked_i) || (|l0_lane_miss0_c)));
+  assign l0_blocked1_c = l0_va_blk1_c || ((spec_en1_c && !ctrl_q[l0_iss1_pidx_c].replayed)
       ? (|l0_lane_miss1_c)
       : (l0_older_unk1_c || (|l0_lane_miss1_c)));
 `endif
@@ -1582,11 +1602,11 @@ module mosaic_load_queue #(
   assign blocked2_c = !l0_fast1_c && ((|missing2_c) || (va_synonym_guard_c && l1_iss1_q.older_sq));
 `else
   assign blocked_c = !l0_fast0_c && ((va_synonym_guard_c && l1_iss0_q.older_sq) ||
-      ((spec_en_i && !ctrl_q[l1_iss0_q.pidx].replayed)
+      ((l1_spec_en0_c && !ctrl_q[l1_iss0_q.pidx].replayed)
       ? (|missing_c)
-      : ((spec_en_i ? older_addr_unknown_c : (l1_iss0_q.sq_q_blk || sq_query_blocked_i)) || (|missing_c))));
+      : ((l1_spec_en0_c ? older_addr_unknown_c : (l1_iss0_q.sq_q_blk || sq_query_blocked_i)) || (|missing_c))));
   assign blocked2_c = !l0_fast1_c && ((va_synonym_guard_c && l1_iss1_q.older_sq) ||
-      ((spec_en_i && !ctrl_q[l1_iss1_q.pidx].replayed)
+      ((l1_spec_en1_c && !ctrl_q[l1_iss1_q.pidx].replayed)
       ? (|missing2_c)
       : (older2_addr_unknown_c || (|missing2_c))));
 `endif
@@ -1650,7 +1670,9 @@ module mosaic_load_queue #(
                                ? (!alloc_desc_q[issue_phys_idx_c].aligned ||
                                   alloc_desc_q[issue_phys_idx_c].size[2] ||
                                   sq_inflight_size_i[2] || !sqi_aligned_c ||
-                                  (issue_addr_c[11:3] == sq_inflight_pa_i[11:3]))
+                                  (issue0_pa_valid_i
+                                   ? (issue0_pa_i[55:6] == sq_inflight_pa_i[55:6])
+                                   : (issue_addr_c[11:3] == sq_inflight_pa_i[11:3])))
                                : (sq_inflight_exact_en_i
                                   ? sqi_exact_ov0_c
                                   : ((issue_addr_c[XLEN-1:6] == sq_inflight_pa_i[XLEN-1:6]) ||
@@ -1662,7 +1684,9 @@ module mosaic_load_queue #(
                                 ? (!alloc_desc_q[issue2_phys_idx_c].aligned ||
                                    alloc_desc_q[issue2_phys_idx_c].size[2] ||
                                    sq_inflight_size_i[2] || !sqi_aligned_c ||
-                                   (issue2_addr_c[11:3] == sq_inflight_pa_i[11:3]))
+                                   (issue1_pa_valid_i
+                                    ? (issue1_pa_i[55:6] == sq_inflight_pa_i[55:6])
+                                    : (issue2_addr_c[11:3] == sq_inflight_pa_i[11:3])))
                                 : (sq_inflight_exact_en_i
                                    ? sqi_exact_ov1_c
                                    : ((issue2_addr_c[XLEN-1:6] == sq_inflight_pa_i[XLEN-1:6]) ||
@@ -1833,7 +1857,7 @@ module mosaic_load_queue #(
         ctrl_pre_d[p].issued        = 1'b1;
         dyn_pre_d[p].fwd_mask       = fwd_mask_c;
         dyn_pre_d[p].data           = l0_direct0_c ? l0_ext0_c : fwd_data_c;
-        ctrl_pre_d[p].spec_bypassed = spec_en_i && older_addr_unknown_c;
+        ctrl_pre_d[p].spec_bypassed = (l0_fast0_c ? spec_en0_c : l1_spec_en0_c) && older_addr_unknown_c;
         ctrl_pre_d[p].serial        = issue_atomic_c || issue_device_c;
         if (l0_direct0_c) begin
           ctrl_pre_d[p].done       = 1'b1;
@@ -1852,7 +1876,7 @@ module mosaic_load_queue #(
         ctrl_pre_d[p].issued        = 1'b1;
         dyn_pre_d[p].fwd_mask       = fwd2_mask_c;
         dyn_pre_d[p].data           = l0_direct1_c ? l0_ext1_c : fwd2_data_c;
-        ctrl_pre_d[p].spec_bypassed = spec_en_i && older2_addr_unknown_c;
+        ctrl_pre_d[p].spec_bypassed = (l0_fast1_c ? spec_en1_c : l1_spec_en1_c) && older2_addr_unknown_c;
         ctrl_pre_d[p].serial        = 1'b0;
         if (l0_direct1_c) begin
           ctrl_pre_d[p].done       = 1'b1;
