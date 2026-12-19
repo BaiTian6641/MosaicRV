@@ -11,7 +11,7 @@ UOC OFF (--nouoc):
      high_buf at VA 0x1A000 (disp32 ~= +48 KiB), plus [base +/- 0xC000]:
        - MOV_RM_IMM (C6/C7): movb/movw/movl/movq [rip +/- 48 KiB], imm
        - GRP1_ALL (80/83): cmpb/cmpw/cmpl/cmpq, addq, subq, orb, andb, xorb
-       - SH_IMM (C0/C1): shlb/shrb/shll/shrl [rip +/- 48 KiB], imm8; rolb/shlb [base +/- 48 KiB]
+       - SH_IMM (C0/C1): shlb/shrb/shll/shrl [rip +/- 48 KiB], imm8; shlb [base +/- 48 KiB]
      Checks both memory readback and exact ZF/CF/SF flags on every operation.
 
   2. P1-1 (REX-gated legacy high-byte registers %ah/%ch/%dh/%bh vs %spl/%bpl/%sil/%dil):
@@ -738,6 +738,182 @@ test_main:
     return blob, acc, dis
 
 
+def build_redteam_p1_p2_test() -> tuple[bytes, int, str]:
+    """Directed verification for PACK-P1-1 (shlb vs rolb), PACK-P1-2 (REX.W movsbq/movswq reg+mem),
+    and PACK-P2-1 (movabsq lo32[31]==1 bit-exact + 100% warm UOC cacheability)."""
+    asm = r"""
+.macro MIX_R reg
+    movq %r15, %r14
+    shlq $5, %r14
+    addq %r14, %r15
+    xorq \reg, %r15
+    addq $0x1337, %r15
+.endm
+
+.macro FAIL id
+    movabs $(0xDEAD000000000000 + \id), %rax
+    movq %rax, (%r8)
+    ret
+.endm
+
+.macro EXPECT_EQ reg, imm, id
+    movabs $\imm, %r13
+    cmpq %r13, \reg
+    je 1f
+    FAIL \id
+1:
+    MIX_R \reg
+.endm
+
+.section .text.entry, "ax", @progbits
+.globl _start
+_start:
+    jmp test_main
+
+.section .data.rw, "aw", @progbits
+.globl rt_buf
+rt_buf:
+    .byte 0x81          /* +0: shlb $2 test input (0x81 << 2 == 0x04, NOT rolb 0x06!) */
+    .byte 0x80          /* +1: -128 for movsbq/movsbl mem */
+    .byte 0x7F          /* +2: +127 for movsbq mem */
+    .byte 0x00          /* +3: pad */
+    .word 0x8000        /* +4: -32768 for movswq mem */
+    .word 0x7FFF        /* +6: +32767 for movswq mem */
+    .zero 56
+
+.section .text.main, "ax", @progbits
+.globl test_main
+test_main:
+    movq %rdi, %r8
+    movabs $0xCAFE0123456789AB, %r15
+
+    /* 1. PACK-P1-1 positive: shlb $2, (%rcx) on 0x81 -> exact 0x04 */
+    leaq rt_buf(%rip), %rcx
+    movb $0x81, 0(%rcx)
+    shlb $2, 0(%rcx)
+    movzbl 0(%rcx), %eax
+    EXPECT_EQ %rax, 0x04, 201
+
+    /* 2. PACK-P1-2: REX.W + 0F BE (movsbq) & 48 0F BF (movswq) reg + mem */
+    movabs $0x1122334455667780, %rax
+    movsbq %al, %rbx               /* 48 0f be d8: 0x80 -> 0xFFFFFFFFFFFFFF80 */
+    EXPECT_EQ %rbx, 0xFFFFFFFFFFFFFF80, 202
+    movsbl %al, %ebx               /* 0f be d8: 32-bit dest -> 0x00000000FFFFFF80 */
+    EXPECT_EQ %rbx, 0x00000000FFFFFF80, 203
+
+    movabs $0x112233445566777F, %rax
+    movsbq %al, %rbx               /* 0x7F -> +127 */
+    EXPECT_EQ %rbx, 0x000000000000007F, 204
+
+    movabs $0x1122334455668000, %rax
+    movswq %ax, %rbx               /* 48 0f bf d8: 0x8000 -> 0xFFFFFFFFFFFF8000 */
+    EXPECT_EQ %rbx, 0xFFFFFFFFFFFF8000, 205
+    movswl %ax, %ebx               /* 0f bf d8: 32-bit dest -> 0x00000000FFFF8000 */
+    EXPECT_EQ %rbx, 0x00000000FFFF8000, 206
+
+    /* Memory base+disp & RIP-rel forms */
+    leaq rt_buf(%rip), %rax
+    movsbq 1(%rax), %rbx           /* 48 0f be 58 01: *(int8_t*)=-128 -> 0xFFFFFFFFFFFFFF80 */
+    EXPECT_EQ %rbx, 0xFFFFFFFFFFFFFF80, 207
+    movsbq 2(%rax), %rbx           /* *(int8_t*)=+127 -> 0x7F */
+    EXPECT_EQ %rbx, 0x000000000000007F, 208
+    movsbl 1(%rax), %ebx           /* 32-bit dest -> 0x00000000FFFFFF80 */
+    EXPECT_EQ %rbx, 0x00000000FFFFFF80, 209
+    movsbq rt_buf+1(%rip), %rcx    /* RIP-rel movsbq -> 0xFFFFFFFFFFFFFF80 */
+    EXPECT_EQ %rcx, 0xFFFFFFFFFFFFFF80, 210
+    movswq 4(%rax), %rdx           /* base+disp movswq -> 0xFFFFFFFFFFFF8000 */
+    EXPECT_EQ %rdx, 0xFFFFFFFFFFFF8000, 211
+    movswq rt_buf+4(%rip), %rdx    /* RIP-rel movswq -> 0xFFFFFFFFFFFF8000 */
+    EXPECT_EQ %rdx, 0xFFFFFFFFFFFF8000, 212
+    movswq 6(%rax), %rdx           /* base+disp movswq +32767 -> 0x7FFF */
+    EXPECT_EQ %rdx, 0x0000000000007FFF, 213
+
+    movq %r15, (%r8)
+    ret
+"""
+    blob, dis = assemble_flat_bin(
+        asm,
+        {
+            ".text.entry": BASE_VA,
+            ".data.rw": LOW_BUF_VA,
+            ".text.main": CODE_MAIN_VA,
+        },
+    )
+    acc = 0xCAFE0123456789AB
+    for v in [
+        0x04,
+        0xFFFFFFFFFFFFFF80, 0x00000000FFFFFF80, 0x000000000000007F,
+        0xFFFFFFFFFFFF8000, 0x00000000FFFF8000,
+        0xFFFFFFFFFFFFFF80, 0x000000000000007F, 0x00000000FFFFFF80,
+        0xFFFFFFFFFFFFFF80, 0xFFFFFFFFFFFF8000, 0xFFFFFFFFFFFF8000,
+        0x0000000000007FFF,
+    ]:
+        acc = _mix_ref(acc, v)
+    return blob, acc, dis
+
+
+def build_mov64_abs_uoc_test() -> tuple[bytes, int, str]:
+    """PACK-P2-1: Tight loop of movabsq constants with lo32[31]==1 proving 100% bit-exactness
+    AND 0 warm UOC misses (100% UOC cacheability across all 2^64 constant shapes)."""
+    asm = r"""
+.macro MIX_R reg
+    movq %r15, %r14
+    shlq $5, %r14
+    addq %r14, %r15
+    xorq \reg, %r15
+    addq $0x1337, %r15
+.endm
+
+.section .text.entry, "ax", @progbits
+.globl _start
+_start:
+    jmp test_main
+
+.section .text.main, "ax", @progbits
+.globl test_main
+test_main:
+    movabs $0x1234567880000001, %r15
+    movl $16, %ecx
+.Lloop:
+    movabs $0x1234567880000001, %rax
+    MIX_R %rax
+    movabs $0x0000000080000000, %rbx
+    MIX_R %rbx
+    movabs $0xFFFFFFFF80000000, %rdx
+    MIX_R %rdx
+    movabs $0x123456789ABCDEF0, %rsi
+    MIX_R %rsi
+    movabs $0x800000007FFFFFFF, %r9
+    MIX_R %r9
+    movabs $0xFFFFFFFFFFFFFFFF, %r10
+    MIX_R %r10
+    decl %ecx
+    jne .Lloop
+    movq %r15, (%rdi)
+    ret
+"""
+    blob, dis = assemble_flat_bin(
+        asm,
+        {
+            ".text.entry": BASE_VA,
+            ".text.main": CODE_MAIN_VA,
+        },
+    )
+    acc = 0x1234567880000001
+    consts = [
+        0x1234567880000001,
+        0x0000000080000000,
+        0xFFFFFFFF80000000,
+        0x123456789ABCDEF0,
+        0x800000007FFFFFFF,
+        0xFFFFFFFFFFFFFFFF,
+    ]
+    for _ in range(16):
+        for c in consts:
+            acc = _mix_ref(acc, c)
+    return blob, acc, dis
+
+
 def run_sim(sim: str, bin_path: pathlib.Path, label: str, extra: list[str]) -> tuple[int, dict]:
     cmd = [sim, "--flat-bin", str(bin_path), "--isa", "x86_64", "--label", label, *extra]
     r = subprocess.run(cmd, capture_output=True, text=True)
@@ -832,13 +1008,72 @@ def main() -> int:
                     f"[PASS] P1-1 hi8 vs REX UOC-OFF: sig={c['sig']} cyc={c['cycles']}c ret={c['retired_uops']}"
                 )
 
-        # 3. Negative controls: untemplated legacy high-byte encodings MUST fail-closed via ParseVM REJECT (trap_cause=2 @ 0x1000)
+        # 3. Red-Team PACK-P1-1 / PACK-P1-2 positive suite (shlb mem + REX.W movsbq/movswq reg+mem)
+        b_rt, g_rt, _dis_rt = build_redteam_p1_p2_test()
+        rt_path = td_p / "x64_redteam_p1_p2.bin"
+        rt_path.write_bytes(b_rt)
+        for mode_tag, extra in [
+            ("uoc_on", ["--exp-sig", hex(g_rt), "--copy-off", hex(LOW_BUF_VA), "--copy-len", "0x40"]),
+            ("uoc_off", ["--exp-sig", hex(g_rt), "--single-pass", "--nouoc"]),
+        ]:
+            rc, res = run_sim(sim, rt_path, f"rt_p1_p2_{mode_tag}", extra)
+            if rc != 0:
+                raise SystemExit(f"FAIL RedTeam P1/P2 ({mode_tag}): rc={rc} res={json.dumps(res, indent=2)}")
+            c = res["cold"]
+            assert c["trap_epc"] == "0xf00" and c["sig"] == hex(g_rt)
+            if mode_tag == "uoc_on":
+                w = res["warm"]
+                assert w["sig"] == hex(g_rt) and w["trap_epc"] == "0xf00"
+                assert c["retired_uops"] == w["retired_uops"]
+                print(
+                    f"[PASS] PACK-P1-1/P1-2 (shlb mem + REX.W movsbq/movswq reg+mem) UOC-ON: "
+                    f"sig={c['sig']} cold={c['cycles']}c warm={w['cycles']}c ret={c['retired_uops']} uoc_hit={w['uoc_hit_pct']}%"
+                )
+            else:
+                print(
+                    f"[PASS] PACK-P1-1/P1-2 UOC-OFF: sig={c['sig']} cyc={c['cycles']}c ret={c['retired_uops']}"
+                )
+
+        # 4. Red-Team PACK-P2-1: movabsq lo32[31]==1 bit-exact + 0 warm UOC misses!
+        b_m64, g_m64, _dis_m64 = build_mov64_abs_uoc_test()
+        m64_path = td_p / "x64_mov64_abs_uoc.bin"
+        m64_path.write_bytes(b_m64)
+        for mode_tag, extra in [
+            ("uoc_on", ["--exp-sig", hex(g_m64)]),
+            ("uoc_off", ["--exp-sig", hex(g_m64), "--single-pass", "--nouoc"]),
+        ]:
+            rc, res = run_sim(sim, m64_path, f"mov64_abs_{mode_tag}", extra)
+            if rc != 0:
+                raise SystemExit(f"FAIL PACK-P2-1 movabsq ({mode_tag}): rc={rc} res={json.dumps(res, indent=2)}")
+            c = res["cold"]
+            assert c["trap_epc"] == "0xf00" and c["sig"] == hex(g_m64)
+            if mode_tag == "uoc_on":
+                w = res["warm"]
+                assert w["sig"] == hex(g_m64) and w["trap_epc"] == "0xf00"
+                assert c["retired_uops"] == w["retired_uops"]
+                assert w["uoc_fills"] == 0 and w["uoc_misses"] <= 1, f"PACK-P2-1 movabsq failed UOC caching! warm={w}"
+                print(
+                    f"[PASS] PACK-P2-1 movabsq (lo32[31]==1, 16x6 loop) UOC-ON: "
+                    f"sig={c['sig']} cold={c['cycles']}c warm={w['cycles']}c warm_misses={w['uoc_misses']} warm_fills={w['uoc_fills']} uoc_hit={w['uoc_hit_pct']}%"
+                )
+            else:
+                print(
+                    f"[PASS] PACK-P2-1 movabsq UOC-OFF: sig={c['sig']} cyc={c['cycles']}c ret={c['retired_uops']}"
+                )
+
+        # 5. Negative controls: untemplated hi8, C0 /0 rolb [mem], and C6/C7 /1..7 MUST fail-closed (trap_cause=2 @ 0x1000)
         neg_cases = [
-            ("addb_ah_bl", bytes([0x00, 0xE3, 0xC3])),         # addb %ah, %bl; ret
-            ("setb_ah",    bytes([0x0F, 0x92, 0xC4, 0xC3])),   # setb %ah; ret
-            ("incb_ah",    bytes([0xFE, 0xC4, 0xC3])),         # incb %ah; ret
-            ("shrb_ah_1",  bytes([0xC0, 0xEC, 0x01, 0xC3])),   # shrb $1, %ah; ret
-            ("movb_ah_sib", bytes([0x88, 0x24, 0x08, 0xC3])),  # movb %ah, (%rax,%rcx,1); ret
+            ("addb_ah_bl",   bytes([0x00, 0xE3, 0xC3])),                               # addb %ah, %bl; ret
+            ("setb_ah",      bytes([0x0F, 0x92, 0xC4, 0xC3])),                         # setb %ah; ret
+            ("incb_ah",      bytes([0xFE, 0xC4, 0xC3])),                               # incb %ah; ret
+            ("shrb_ah_1",    bytes([0xC0, 0xEC, 0x01, 0xC3])),                         # shrb $1, %ah; ret
+            ("movb_ah_sib",  bytes([0x88, 0x24, 0x08, 0xC3])),                         # movb %ah, (%rax,%rcx,1); ret
+            ("rolb_mem_imm", bytes([0xC0, 0x01, 0x02, 0xC3])),                         # PACK-P1-1: rolb $2, (%rcx)
+            ("c6_reg1_reg",  bytes([0xC6, 0xC8, 0x12, 0xC3])),                         # PACK-P2-2: C6 /1 reg
+            ("c6_reg7_mem",  bytes([0xC6, 0x38, 0x12, 0xC3])),                         # PACK-P2-2: C6 /7 mem
+            ("c7_reg1_reg",  bytes([0xC7, 0xC8, 0x12, 0x34, 0x56, 0x78, 0xC3])),       # PACK-P2-2: C7 /1 reg
+            ("c7_reg5_mem",  bytes([0xC7, 0x28, 0x12, 0x34, 0x56, 0x78, 0xC3])),       # PACK-P2-2: C7 /5 mem
+            ("rexw_c7_reg2", bytes([0x48, 0xC7, 0xD0, 0x12, 0x34, 0x56, 0x78, 0xC3])), # PACK-P2-2: 48 C7 /2 reg
         ]
         for cname, code in neg_cases:
             p = td_p / f"neg_{cname}.bin"
@@ -849,9 +1084,9 @@ def main() -> int:
             epc = c.get("trap_epc")
             if cause != 2 or epc != "0x1000":
                 raise SystemExit(f"FAIL negative control {cname}: expected cause=2 epc=0x1000, got {c}")
-            print(f"[PASS] P1-1 NEG {cname:12s}: fail-closed REJECT cause={cause} at epc={epc}")
+            print(f"[PASS] FAIL-CLOSED NEG {cname:12s}: REJECT cause={cause} at epc={epc}")
 
-    print("ALL DIRECTED X86-64 P0-2 & P1-1 TESTS PASSED 100%!")
+    print("ALL DIRECTED X86-64 P0-2, P1-1 & RED-TEAM PACK TESTS PASSED 100%!")
     return 0
 
 

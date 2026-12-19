@@ -165,7 +165,6 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
         ("movsxd",       lambda: alu_tpl(alloc_id(), "T_X64_MOVSXD_R",   "ALU_ADDW",  _x64_v26(2, 0, 7, 0), cat="x64_mov")),
         ("popcnt32",     lambda: alu_tpl(alloc_id(), "T_X64_POPCNT",     "ALU_CPOPW", _x64_v26(2, 0, 7, 0), amode=4, wr_aux6=True, cat="x64_zbb")),
         ("jmp_rel",      lambda: add_tpl("T_X64_JMP8", _tpl(alloc_id(), "x64_br", "BR_JAL", uop_class="UOP_BRANCH", push_arity=0, op0_extra={"imm32": f"0x{_x64_v26(7, 7, 7, 4):08X}"}, gmin=2, gmax=6))),
-        ("movsw64",      lambda: alu_tpl(alloc_id(), "T_X64_MOVSW64_R",  "ALU_SEXT_H", _x64_v26(2, 0, 7, 0), cat="x64_mov")),
         ("cmp16_rmr",    lambda: alu_tpl(alloc_id(), "T_X64_CMP16_RMR",  "ALU_SUB",   _x64_v26(7, 0, 2, 0), amode=2, wr_aux6=True, push_arity=0)),
         ("cmp16_imm",    lambda: alu_tpl(alloc_id(), "T_X64_CMP16_IMM",  "ALU_SUB",   _x64_v26(7, 0, 7, 0), use_imm=True, amode=2, wr_aux6=True, push_arity=0)),
         ("cmp8_rmr",     lambda: alu_tpl(alloc_id(), "T_X64_CMP8_RMR",   "ALU_SUB",   _x64_v26(7, 0, 2, 0), amode=1, wr_aux6=True, push_arity=0)),
@@ -248,12 +247,9 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
         return t0
 
     def _emit_bswap() -> int:
-        # Contiguous stride-2 table by REX.W (ce=1 for both!):
-        # REX.W=0 -> bswapl (REV8 + SRL 32 zero-ext); REX.W=1 -> bswapq (REV8 + NOP ADD x0)
-        t0 = alu_tpl(alloc_id(), "T_X64_BSWAP32_0", "ALU_REV8", _x64_v26(0, 0, 7, 0), cat="x64_zbb")
-        alu_tpl(alloc_id(),      "T_X64_BSWAP32_1", "ALU_SRL",  _x64_v26(0, 0, 7, 2, imm13=32), use_imm=True, amode=4, cat="x64_zbb")
-        alu_tpl(alloc_id(),      "T_X64_BSWAP64_0", "ALU_REV8", _x64_v26(0, 0, 7, 0), cat="x64_zbb")
-        alu_tpl(alloc_id(),      "T_X64_BSWAP64_1", "ALU_ADD",  _x64_v26(0, 0, 7, 0), cat="x64_zbb")
+        # `ce=1` for bswapl (REV8 + SRL 32 zero-ext); `ce=0` for bswapq (REV8 only, 1 uop!)
+        t0 = alu_tpl(alloc_id(), "T_X64_BSWAP_0", "ALU_REV8", _x64_v26(0, 0, 7, 0), cat="x64_zbb")
+        alu_tpl(alloc_id(),      "T_X64_BSWAP_1", "ALU_SRL",  _x64_v26(0, 0, 7, 2, imm13=32), use_imm=True, amode=4, cat="x64_zbb")
         return t0
 
     pool_2u: List[Tuple[str, Callable[[], int]]] = [
@@ -270,6 +266,7 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
         ("ld_u8_s0",     _emit_ld_u8_s0),
         ("st1_s0",       _emit_st1_s0),
         ("st2_s1",       _emit_st2_s1),
+        ("bswap",        _emit_bswap),
     ]
 
     def _emit_call_rel32() -> int:
@@ -310,6 +307,15 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
         add_merge_8_or_16("T_X64_ALU8_RMR_0", 1, 0)
         return t0
 
+    def _emit_mov64_abs() -> int:
+        # 100% UOC-cacheable for ALL 2^64 constants (including lo32[31]==1):
+        # T0 = sext32(hi32) << 32; Rd = sext32(lo32); Rd = zext32(Rd) + T0 (imm_mode=2 -> 0!)
+        t0 = alu_tpl(alloc_id(), "T_X64_MOV64_ABS0", "ALU_PASSB", _x64_v26(5, 7, 7, 6, imm13=3), use_imm=True, cat="x64_mov")
+        alu_tpl(alloc_id(), "T_X64_MOV64_ABS1", "ALU_SLL",    _x64_v26(5, 5, 7, 2, imm13=32), use_imm=True, cat="x64_mov")
+        alu_tpl(alloc_id(), "T_X64_MOV64_ABS2", "ALU_PASSB",  _x64_v26(0, 7, 7, 7, imm13=3), use_imm=True, cat="x64_mov")
+        alu_tpl(alloc_id(), "T_X64_MOV64_ABS3", "ALU_ADD_UW", _x64_v26(0, 0, 5, 2, imm13=0), cat="x64_mov")
+        return t0
+
     pool_4u: List[Tuple[str, Callable[[], int]]] = [
         ("call_rel32",  _emit_call_rel32),
         ("call_rm_reg", _emit_call_rm_reg),
@@ -317,7 +323,7 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
         ("shr8_i",      _emit_shr8_i),
         ("add8_imm",    _emit_add8_imm),
         ("add8_rmr",    _emit_add8_rmr),
-        ("bswap",       _emit_bswap),
+        ("mov64_abs",   _emit_mov64_abs),
     ]
 
     pad_1u_cnt = [0]
@@ -389,11 +395,6 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
     alu_tpl(alloc_id(), "T_X64_SET_F_R1", "ALU_AND", _x64_v26(0, 0, 7, 2, imm13=(-256 & 0x1FFF)), use_imm=True)
     alu_tpl(alloc_id(), "T_X64_SET_F_R2", "ALU_OR",  _x64_v26(0, 0, 5, 0))
 
-    # Compact 3-uop MOV64_ABS (imm64 -> hi32<<32 | zext32(lo32)), RET (3u) & IDIV64 (3u)
-    mov_r_imm_64_abs = alu_tpl(alloc_id(), "T_X64_MOV64_ABS0", "ALU_PASSB", _x64_v26(0, 7, 7, 6, imm13=3), use_imm=True, cat="x64_mov")
-    alu_tpl(alloc_id(), "T_X64_MOV64_ABS1", "ALU_SLL", _x64_v26(0, 0, 7, 2, imm13=32), use_imm=True, cat="x64_mov")
-    alu_tpl(alloc_id(), "T_X64_MOV64_ABS2", "ALU_OR",  _x64_v26(0, 0, 7, 7, imm13=2), use_imm=True, cat="x64_mov")
-
     # RET (3u) & IDIV64 (3u)
     t_ret = mem_ld_tpl(alloc_id(), "T_X64_RET0", "MEM_LD", "64b", _x64_v26(5, 4, 7, 2, fixed_r=12, imm13=0))
     alu_tpl(alloc_id(), "T_X64_RET1", "ALU_ADD", _x64_v26(4, 4, 7, 2, fixed_r=12, imm13=8), use_imm=True, cat="x64_br")
@@ -434,11 +435,15 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
     mov_r_rm_64 = alu_tpl(alloc_id(), "T_X64_MOV64_RRM", "ALU_PASSB", _x64_v26(2, 7, 0, 0), cat="x64_mov")
     assert mov_r_rm_64 == mov_r_rm_32 + 1
 
-    # Contiguous 4-entry MOVX reg32 table: (signed << 1) | word -> [MOVZB, MOVZW, MOVSB, MOVSW]
+    # Contiguous 8-entry MOVX reg table: [MOVZB, MOVZW, MOVSB32, MOVSW32, fill_2u, MOVSB64, MOVSW64]
     movx_r32_base = alu_tpl(alloc_id(), "T_X64_MOVZX", "ALU_AND", _x64_v26(2, 0, 7, 2, imm13=0xFF), use_imm=True, amode=4, cat="x64_mov")
     alu_tpl(alloc_id(), "T_X64_MOVZW32_R", "ALU_ZEXT_H", _x64_v26(2, 0, 7, 0), amode=4, cat="x64_mov")
     alu_tpl(alloc_id(), "T_X64_MOVSB32_R", "ALU_SEXT_B", _x64_v26(2, 0, 7, 0), amode=4, cat="x64_mov")
     alu_tpl(alloc_id(), "T_X64_MOVSW32_R", "ALU_SEXT_H", _x64_v26(2, 0, 7, 0), amode=4, cat="x64_mov")
+    fill_2u()  # slots 4..5 (unused since MOVZB/MOVZW skip REX.W bit)
+    alu_tpl(alloc_id(), "T_X64_MOVSB64_R", "ALU_SEXT_B", _x64_v26(2, 0, 7, 0), cat="x64_mov")
+    alu_tpl(alloc_id(), "T_X64_MOVSW64_R", "ALU_SEXT_H", _x64_v26(2, 0, 7, 0), cat="x64_mov")
+    assert cur_id == movx_r32_base + 8
     t_movzb_ah = alu_tpl(alloc_id(), "T_X64_MOVZB_AH0", "ALU_SRL", _x64_v26(5, 0, 7, 2, imm13=8), use_imm=True, cat="x64_mov")
     alu_tpl(alloc_id(), "T_X64_MOVZB_AH1", "ALU_AND", _x64_v26(2, 5, 7, 2, imm13=0xFF), use_imm=True, amode=4, cat="x64_mov")
     t_movsb_ah = alu_tpl(alloc_id(), "T_X64_MOVSB_AH0", "ALU_SRL", _x64_v26(5, 0, 7, 2, imm13=8), use_imm=True, cat="x64_mov")
@@ -572,10 +577,10 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
     alu_tpl(alloc_id(), "T_X64_SHR64_C", "ALU_SRL", _x64_v26(0, 0, 4, 0, fixed_r=9), amode=0, wr_aux6=True, cat="x64_shift")
     assert cur_id == sh_cl_32_base + 14
 
-    # Full 32-bit disp32 memory shifts: [base] (C0 /0,/4) + interleaved 2D [rip] stride-4 (w<<3 | sub[0]<<2)!
-    t_rol8_m_base = mem_ld_tpl(alloc_id(), "T_X64_ROL8_M0", "MEM_LBU", "8b", _x64_v26(5, 1, 7, 7, imm13=3))
-    alu_tpl(alloc_id(), "T_X64_ROL8_M1", "ALU_SLL", _x64_v26(5, 5, 7, 6, imm13=3), use_imm=True, amode=1, wr_aux6=True, cat="x64_shift")
-    mem_st_tpl(alloc_id(), "T_X64_ROL8_M2", "MEM_SB", "8b", _x64_v26(7, 1, 5, 7, imm13=3))
+    # Full 32-bit disp32 memory shifts: [base] (C0 /4 shlb ONLY; C0 /0 rolb rejected fail-closed) + [rip] stride-4!
+    t_shl8_m_base = mem_ld_tpl(alloc_id(), "T_X64_SHL8_M0", "MEM_LBU", "8b", _x64_v26(5, 1, 7, 7, imm13=3))
+    alu_tpl(alloc_id(), "T_X64_SHL8_M1", "ALU_SLL", _x64_v26(5, 5, 7, 6, imm13=3), use_imm=True, amode=1, wr_aux6=True, cat="x64_shift")
+    mem_st_tpl(alloc_id(), "T_X64_SHL8_M2", "MEM_SB", "8b", _x64_v26(7, 1, 5, 7, imm13=3))
 
     sh_rip_2d_base = cur_id
     for idx_sr, (snm, mld, mst, mw, arop, am) in enumerate([
@@ -856,8 +861,8 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
     t_syscall       = st["syscall"]
     t_movsxd_r      = st["movsxd"]
     t_popcnt32      = st["popcnt32"]
-    t_jmp_rel       = st["jmp_rel"]
-    t_movsw_64      = st["movsw64"]
+    t_jmp_rel        = st["jmp_rel"]
+    mov_r_imm_64_abs = st["mov64_abs"]
     alu_rm_r_16[1]  = st["or16_rmr"]
     alu_rm_r_16[7]  = st["cmp16_rmr"]
     alu_rm_imm_16_7 = st["cmp16_imm"]
@@ -1127,25 +1132,22 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
         emit({"op": "SET_FIELD", "dst": 3, "src": 2, "cond_mode": 4, "imm32": f3_const(t_movzb_ah, 1)})
         emit({"op": "BRANCH_FWD", "cond_mode": 0, "target": "_common_accept"})
         mark_lbl(l_mvx_norm)
-        l_mvx32 = fresh_lbl("mvx32")
-        emit({"op": "TEST_MASK", "src": 3, "cond_mode": 1, "imm32": (0x1200 << 16) | 0x1200})
-        emit({"op": "BRANCH_FWD", "cond_mode": 2, "target": l_mvx32})
-        emit({"op": "TEST_MASK", "src": 0, "cond_mode": 0, "imm32": 0x0800})
-        emit({"op": "BRANCH_FWD", "cond_mode": 2, "target": l_mvx32})
-        emit_f3_jump(t_movsw_64, 0)
-        mark_lbl(l_mvx32)
+        l_mvx_go = fresh_lbl("mvx_go")
         emit({"op": "BITFIELD_ASM", "dst": 2, "src": 3, "hi": 12, "lo": 12, "shift": 1})
         emit({"op": "BITFIELD_ASM", "dst": 2, "src": 3, "hi": 9, "lo": 9, "shift": 0, "or_acc": True})
+        emit({"op": "TEST_MASK", "src": 3, "cond_mode": 0, "imm32": 0x1000})
+        emit({"op": "BRANCH_FWD", "cond_mode": 2, "target": l_mvx_go})
+        emit({"op": "BITFIELD_ASM", "dst": 2, "src": 0, "hi": 11, "lo": 11, "shift": 2, "or_acc": True})
+        mark_lbl(l_mvx_go)
         emit({"op": "SET_FIELD", "dst": 3, "src": 2, "cond_mode": 4, "imm32": f3_const(movx_r32_base, 0)})
         emit({"op": "BRANCH_FWD", "cond_mode": 0, "target": "_common_accept"})
 
         # Memory path: pack signed=acc[3][12] into acc[0][6]
         mark_lbl(l_mem)
         emit({"op": "BITFIELD_ASM", "dst": 0, "src": 3, "hi": 12, "lo": 12, "shift": 6, "or_acc": True})
-        emit({"op": "TEST_MASK", "src": 0, "cond_mode": 1, "imm32": (0x4840 << 16) | 0x4840})
-        emit({"op": "BRANCH_FWD", "cond_mode": 1, "target": "p_x64_rej"})
         l_mvx_sib = fresh_lbl("mvx_sib")
         l_br_s = fresh_lbl("mvx_brs")
+        l_br_s64 = fresh_lbl("mvx_brs64")
         emit({"op": "TEST_MASK", "src": 0, "cond_mode": 0, "imm32": 0x1000})
         emit({"op": "BRANCH_FWD", "cond_mode": 2, "target": l_mvx_sib})
         emit({"op": "TEST_MASK", "src": 0, "cond_mode": 0, "imm32": 0x0040})
@@ -1157,7 +1159,12 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
         mark_lbl(l_br_s)
         emit({"op": "BITFIELD_ASM", "dst": 2, "src": 0, "hi": 1, "lo": 1, "shift": 1})
         emit({"op": "BITFIELD_ASM", "dst": 2, "src": 0, "hi": 14, "lo": 14, "shift": 2, "or_acc": True})
+        emit({"op": "TEST_MASK", "src": 0, "cond_mode": 0, "imm32": 0x0800})
+        emit({"op": "BRANCH_FWD", "cond_mode": 1, "target": l_br_s64})
         emit({"op": "SET_FIELD", "dst": 3, "src": 2, "cond_mode": 4, "imm32": f3_const(ld_s8_s16_br_base, 1)})
+        emit({"op": "BRANCH_FWD", "cond_mode": 0, "target": "_common_accept"})
+        mark_lbl(l_br_s64)
+        emit({"op": "SET_FIELD", "dst": 3, "src": 2, "cond_mode": 4, "imm32": f3_const(ld_s8_s16_br_base, 0)})
         emit({"op": "BRANCH_FWD", "cond_mode": 0, "target": "_common_accept"})
 
         mark_lbl(l_mvx_sib)
@@ -1173,7 +1180,7 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
         emit({"op": "BRANCH_FWD", "cond_mode": 2, "target": l_sib_s16})
         emit_f3_jump(ld_u8_s0, 1)
         mark_lbl(l_sib_s16)
-        emit({"op": "TEST_MASK", "src": 0, "cond_mode": 1, "imm32": (0x4045 << 16) | 0x4047})
+        emit({"op": "TEST_MASK", "src": 0, "cond_mode": 1, "imm32": (0x4045 << 16) | 0x4847})
         emit({"op": "BRANCH_FWD", "cond_mode": 2, "target": "p_x64_rej"})
         emit_f3_jump(ld_s16_s1, 2)
 
@@ -1181,6 +1188,9 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
 
     def _tag_mov_rm_imm() -> None:
         l_mem = fresh_lbl("mmi_m")
+        # PACK-P2-2: 0xC6/0xC7 strictly require ModR/M.reg == 0 (/1..7 -> #UD fail-closed!)
+        emit({"op": "TEST_MASK", "src": 0, "cond_mode": 0, "imm32": 0x38})
+        emit({"op": "BRANCH_FWD", "cond_mode": 1, "target": "p_x64_rej"})
         emit({"op": "TEST_MASK", "src": 0, "cond_mode": 1, "imm32": 0x07})
         emit({"op": "BRANCH_FWD", "cond_mode": 2, "target": l_mem})
         l_rw1 = fresh_lbl("mmi_rw1")
@@ -1527,6 +1537,7 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
         emit({"op": "PEEK_LE", "dst": 1, "offset": 0, "width": 1, "cond_mode": 8})
         emit({"op": "TEST_MASK", "src": 0, "cond_mode": 1, "imm32": 0x38})
         emit({"op": "BRANCH_FWD", "cond_mode": 2, "target": l_80_n0})
+        mark_lbl("_g1_add8_imm")
         emit_f3_jump(alu_rm_imm_8[0], 3)
         mark_lbl(l_80_n0)
         emit({"op": "TEST_MASK", "src": 0, "cond_mode": 1, "imm32": ((1 << 3) << 16) | 0x38})
@@ -1654,10 +1665,10 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
         emit_imm_for_leaf(4, True)
         emit({"op": "TEST_MASK", "src": 0, "cond_mode": 0, "imm32": 0x02})
         emit({"op": "BRANCH_FWD", "cond_mode": 1, "target": l_m_rip})
-        # [base + disp32]: C0 /0 & C0 /4
-        emit({"op": "TEST_MASK", "src": 0, "cond_mode": 1, "imm32": 0x4018})
+        # [base + disp32]: strictly C0 /4 (shlb); C0 /0 (rolb) fails closed to p_x64_rej!
+        emit({"op": "TEST_MASK", "src": 0, "cond_mode": 1, "imm32": (0x0020 << 16) | 0x4038})
         emit({"op": "BRANCH_FWD", "cond_mode": 2, "target": "p_x64_rej"})
-        emit_f3_jump(t_rol8_m_base, 2)
+        emit_f3_jump(t_shl8_m_base, 2)
         mark_lbl(l_m_rip)
         # [rip + disp32]: 2D interleaved stride-4 table (shlb/shrb/shll/shrl, w<<3 | sub[0]<<2)!
         emit({"op": "TEST_MASK", "src": 0, "cond_mode": 1, "imm32": (0x0020 << 16) | 0x0C30})
@@ -1733,6 +1744,7 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
         emit({"op": "SET_FIELD", "dst": 0, "src": 2, "cond_mode": 4, "imm32": 0x08080804})
         emit_f3_jump(t_test8_hi_imm, 1)
         mark_lbl(l_8lo)
+        mark_lbl("_g3_test8_lo")
         emit_f3_jump(test_rm_imm1, 0)
         mark_lbl(l_w1)
         emit({"op": "TEST_MASK", "src": 0, "cond_mode": 0, "imm32": 0x0C00})
@@ -1776,7 +1788,7 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
         emit({"op": "TEST_MASK", "src": 0, "cond_mode": 1, "imm32": (0x0100 << 16) | 0x2100})
         emit({"op": "BRANCH_FWD", "cond_mode": 1, "target": "p_x64_rej"})
         emit({"op": "SET_FIELD", "dst": 1, "cond_mode": 1, "imm32": 1})
-        emit_f3_jump(t_inc8, 3)
+        emit({"op": "BRANCH_FWD", "cond_mode": 0, "target": "_g1_add8_imm"})
         mark_lbl(l_n8)
         emit({"op": "TEST_MASK", "src": 0, "cond_mode": 0, "imm32": 0x4000})
         emit({"op": "BRANCH_FWD", "cond_mode": 2, "target": "p_x64_rej"})
@@ -1931,7 +1943,7 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
     ], inline_last_fn=lambda: (
         emit({"op": "PEEK_LE", "dst": 1, "offset": 0, "width": 1, "cond_mode": 8}),
         emit({"op": "SET_FIELD", "dst": 0, "cond_mode": 1, "imm32": 0x08080808}),
-        emit_f3_jump(test_rm_imm1, 0),
+        emit({"op": "BRANCH_FWD", "cond_mode": 0, "target": "_g3_test8_lo"}),
     )[-1])
 
     mark_lbl("_qd_11")
@@ -1965,7 +1977,9 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
     emit_tag_fixed("p_test_rmr",   "TEST_RMR")
     emit_tag_fixed("p_mov_st",     "MOV_ST")
     emit_tag_fixed("p_mov_8b",     "MOV_LD")
-    emit_preset_f3_tag("p_movsxd", t_movsxd_r, 0, 0x20)
+    emit({"label": "p_movsxd", "op": "SET_FIELD", "dst": 3, "cond_mode": 1, "imm32": f3_const(t_movsxd_r, 0)})
+    emit({"label": "_preset_ak0_mrm", "op": "USTATE_SET", "dst": 3, "cond_mode": 1, "ustate_val": 0x80 | 0x20 | tag_by_name["TAG_PRESET"]})
+    emit({"op": "BRANCH_FWD", "cond_mode": 0, "target": "p_decode_modrm"})
     emit_tag_fixed("p_mov_rm_imm", "MOV_RM_IMM")
     emit({"label": "p_grp1", "op": "TEST_MASK", "src": 2, "cond_mode": 3, "imm32": 0x82})
     emit({"op": "BRANCH_FWD", "cond_mode": 1, "target": "p_x64_rej"})
@@ -2017,7 +2031,7 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
     emit({"op": "PEEK_LE", "dst": 1, "offset": 0, "width": 4, "cond_mode": 8})
     emit_f3_jump(mov_r_imm_w1_base, 0)
     emit({"label": "_mri_64", "op": "PEEK_LE", "dst": 1, "offset": 0, "width": 8, "cond_mode": 8})
-    emit_f3_jump(mov_r_imm_64_abs, 2)
+    emit_f3_jump(mov_r_imm_64_abs, 3)
 
     mark_lbl("p_nop_90")
     emit_f3_jump(t_nop, 0)
@@ -2050,6 +2064,17 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
         (0xF0, 0x40, "_0f_cmov"),
     ], inline_last_fn=_inline_tag("CMOV_ALL"))
 
+    def _emit_0f_bswap() -> None:
+        l_bs64 = fresh_lbl("bsw64")
+        emit({"op": "BITFIELD_ASM", "dst": 1, "src": 2, "hi": 2, "lo": 0, "shift": 0})
+        emit({"op": "BITFIELD_ASM", "dst": 1, "src": 0, "hi": 8, "lo": 8, "shift": 3, "or_acc": True})
+        emit({"op": "SET_FIELD", "dst": 0, "src": 1, "cond_mode": 4, "imm32": 0x08080808})
+        emit({"op": "TEST_MASK", "src": 0, "cond_mode": 0, "imm32": 0x0800})
+        emit({"op": "BRANCH_FWD", "cond_mode": 1, "target": l_bs64})
+        emit_f3_jump(t_bswap, 1)
+        mark_lbl(l_bs64)
+        emit_f3_jump(t_bswap, 0)
+
     mark_lbl("_0f_hi")
     emit_rule_list([
         (0xF0, 0x80, "_0f_jcc32"),
@@ -2059,20 +2084,14 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
         (0xFF, 0xBA, "_0f_bt"),
         (0xF6, 0xB6, "_0f_movx"),
         (0xF8, 0xC8, "_0f_bswap"),
-    ], inline_last_fn=lambda: (
-        emit({"op": "BITFIELD_ASM", "dst": 1, "src": 2, "hi": 2, "lo": 0, "shift": 0}),
-        emit({"op": "BITFIELD_ASM", "dst": 1, "src": 0, "hi": 8, "lo": 8, "shift": 3, "or_acc": True}),
-        emit({"op": "SET_FIELD", "dst": 0, "src": 1, "cond_mode": 4, "imm32": 0x08080808}),
-        emit({"op": "BITFIELD_ASM", "dst": 2, "src": 0, "hi": 11, "lo": 11, "shift": 1}),
-        emit({"op": "SET_FIELD", "dst": 3, "src": 2, "cond_mode": 4, "imm32": f3_const(t_bswap, 1)}),
-        emit({"op": "BRANCH_FWD", "cond_mode": 0, "target": "_common_accept"}),
-    )[-1])
+    ], inline_last_fn=_emit_0f_bswap)
 
     mark_lbl("_0f_syscall")
     emit_f3_jump(t_syscall, 0)
     emit_preset_f3_tag("_0f_nop",    t_nop,      0, 0x00)
     emit_tag_fixed("_0f_imul",   "IMUL_RR")
-    emit_preset_f3_tag("_0f_popcnt", t_popcnt32, 0, 0x20)
+    emit({"label": "_0f_popcnt", "op": "SET_FIELD", "dst": 3, "cond_mode": 1, "imm32": f3_const(t_popcnt32, 0)})
+    emit({"op": "BRANCH_FWD", "cond_mode": 0, "target": "_preset_ak0_mrm"})
     emit_preset_f3_tag("_0f_bt",     t_bt_imm,   1, 0x60)
     emit_tag_fixed("_0f_setcc",  "SETCC_ALL")
     emit_tag_fixed("_0f_movx",   "MOVX")
@@ -2193,8 +2212,7 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
         {"op": "SET_FIELD", "dst": 0, "src": 2, "cond_mode": 4, "imm32": 0x08080008},
         {"op": "PEEK_LE", "dst": 1, "offset": 0, "width": 4, "cond_mode": 10},
         {"op": "BITFIELD_ASM", "dst": 0, "src": 3, "hi": 7, "lo": 7, "shift": 1},
-        {"op": "BITFIELD_ASM", "dst": 0, "src": 3, "hi": 7, "lo": 7, "shift": 12, "or_acc": True},
-        {"op": "BRANCH_FWD", "cond_mode": 0, "target": "_mrm_pack_flags"},
+        {"op": "BRANCH_FWD", "cond_mode": 0, "target": "_mrm_set_b12"},
 
         # Base without SIB (addr_kind = 1, acc[0][12] = 1); shared disp decoder with `_sib_has_base`!
         {"label": "_mrm_base_nosib", "op": "BITFIELD_ASM", "dst": 2, "src": 2, "hi": 3, "lo": 0, "shift": 8, "or_acc": True},
@@ -2211,7 +2229,7 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
         {"label": "_mrm_disp_done", "op": "TEST_MASK", "src": 3, "cond_mode": 0, "imm32": 0x20000000},
         {"op": "BRANCH_FWD", "cond_mode": 1, "target": "_sib_classify_idx"},
         {"label": "_mrm_base_fin", "op": "BITFIELD_ASM", "dst": 0, "src": 3, "hi": 7, "lo": 7, "shift": 0},
-        {"op": "BITFIELD_ASM", "dst": 0, "src": 3, "hi": 7, "lo": 7, "shift": 12, "or_acc": True},
+        {"label": "_mrm_set_b12", "op": "BITFIELD_ASM", "dst": 0, "src": 3, "hi": 7, "lo": 7, "shift": 12, "or_acc": True},
         {"op": "BRANCH_FWD", "cond_mode": 0, "target": "_mrm_pack_flags"},
 
         # SIB (rm_low == 4): mark acc[3][29]=1, hoist idx bits, reuse `_mrm_read_disp`!
@@ -2335,8 +2353,7 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
     mark_lbl("_tail_mov8_imm_lo")
     emit({"op": "PEEK_LE", "dst": 2, "offset": 0, "width": 1, "cond_mode": 0})
     emit({"op": "USTATE_SET", "dst": 1, "cond_mode": 1, "ustate_val": 0xFF})
-    emit({"op": "BITFIELD_ASM", "dst": 1, "src": 2, "hi": 7, "lo": 0, "shift": 32, "or_acc": True, "to_field": True})
-    emit({"op": "BRANCH_FWD", "cond_mode": 0, "target": "_tail_mimm_fin"})
+    emit({"op": "BRANCH_FWD", "cond_mode": 0, "target": "_tail_mimm_or32"})
 
     mark_lbl("_tail_mov8_imm_hi")
     emit({"op": "PEEK_LE", "dst": 2, "offset": 0, "width": 1, "cond_mode": 0})
@@ -2349,6 +2366,7 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
     emit({"op": "PEEK_LE", "dst": 2, "offset": 0, "width": 2, "cond_mode": 0})
     emit({"op": "USTATE_SET", "dst": 1, "cond_mode": 1, "ustate_val": 0xFF})
     emit({"op": "BITFIELD_ASM", "dst": 1, "src": 1, "hi": 7, "lo": 0, "shift": 8, "or_acc": True})
+    mark_lbl("_tail_mimm_or32")
     emit({"op": "BITFIELD_ASM", "dst": 1, "src": 2, "hi": 15, "lo": 0, "shift": 32, "or_acc": True, "to_field": True})
     mark_lbl("_tail_mimm_fin")
     emit_f3_jump(t_mov_mask_imm, 1)

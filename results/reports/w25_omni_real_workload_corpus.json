@@ -930,9 +930,9 @@
         }
       },
       "pack_decode": {
-        "pack_hash": "0xf159b08a",
-        "crc32": "0x9f4b77cc",
-        "sha256": "8ab059f1d1c4bf2218953d13b79f7d3d90967ef16845a4e1e0fa07ebc8cc7d65",
+        "pack_hash": "0x6e5836fa",
+        "crc32": "0xca1116b9",
+        "sha256": "fa36586e6e2e07b1473410565b47ce177de35d13d52fa67993915df93c8698fb",
         "mode_val": "0x1a",
         "omni_config": {
           "endian_be": false,
@@ -961,20 +961,20 @@
           },
           "cam_used": 0,
           "cam_capacity": 32,
-          "parsevm_used": 1024,
+          "parsevm_used": 1023,
           "parsevm_capacity": 1024,
           "parsevm_entry_points": 8,
           "parsevm_leb128_ops": 0,
           "parsevm_worst_steps": 125,
           "parsevm_step_budget": 128,
-          "templates_used": 511,
+          "templates_used": 512,
           "templates_capacity": 512,
-          "emitter_prog_used": 511,
+          "emitter_prog_used": 512,
           "emitter_prog_capacity": 1024,
           "emitter_worst_uops": 1,
           "short_expansion_max": 8,
           "total_mapped_opcodes": 130,
-          "binary_bytes": 19896
+          "binary_bytes": 19906
         },
         "signature_verified": true,
         "total_stream_bytes": 1249,

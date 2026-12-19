@@ -1667,7 +1667,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 4352
+      "imm32": 4353
     },
     {
       "op": "BRANCH_FWD",
@@ -1712,15 +1712,9 @@
       "imm32": 134744072
     },
     {
-      "op": "SET_FIELD",
-      "dst": 3,
-      "cond_mode": 1,
-      "imm32": 4475
-    },
-    {
       "op": "BRANCH_FWD",
       "cond_mode": 0,
-      "target": "_common_accept"
+      "target": "_g3_8lo_95"
     },
     {
       "op": "TEST_MASK",
@@ -1906,7 +1900,8 @@
       "op": "USTATE_SET",
       "dst": 3,
       "cond_mode": 1,
-      "ustate_val": 177
+      "ustate_val": 177,
+      "label": "_preset_ak0_mrm"
     },
     {
       "op": "BRANCH_FWD",
@@ -2210,7 +2205,7 @@
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 4193
+      "imm32": 4190
     },
     {
       "op": "BRANCH_FWD",
@@ -2229,7 +2224,7 @@
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 2101319
+      "imm32": 3150332
     },
     {
       "op": "BRANCH_FWD",
@@ -2252,7 +2247,7 @@
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 2101322,
+      "imm32": 2101319,
       "label": "p_ret_c3"
     },
     {
@@ -2272,7 +2267,7 @@
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 3150034
+      "imm32": 3150035
     },
     {
       "op": "BRANCH_FWD",
@@ -2315,7 +2310,7 @@
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 4260,
+      "imm32": 4261,
       "label": "_jmp_fin"
     },
     {
@@ -2504,19 +2499,33 @@
       "imm32": 134744072
     },
     {
-      "op": "BITFIELD_ASM",
-      "dst": 2,
+      "op": "TEST_MASK",
       "src": 0,
-      "hi": 11,
-      "lo": 11,
-      "shift": 1
+      "cond_mode": 0,
+      "imm32": 2048
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_bsw64_1"
     },
     {
       "op": "SET_FIELD",
       "dst": 3,
-      "src": 2,
-      "cond_mode": 4,
-      "imm32": 1053179
+      "cond_mode": 1,
+      "imm32": 1053170
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 0,
+      "target": "_common_accept"
+    },
+    {
+      "op": "SET_FIELD",
+      "dst": 3,
+      "cond_mode": 1,
+      "imm32": 4594,
+      "label": "_bsw64_1"
     },
     {
       "op": "BRANCH_FWD",
@@ -2573,15 +2582,9 @@
       "label": "_0f_popcnt"
     },
     {
-      "op": "USTATE_SET",
-      "dst": 3,
-      "cond_mode": 1,
-      "ustate_val": 177
-    },
-    {
       "op": "BRANCH_FWD",
       "cond_mode": 0,
-      "target": "p_decode_modrm"
+      "target": "_preset_ak0_mrm"
     },
     {
       "op": "SET_FIELD",
@@ -2688,7 +2691,7 @@
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 4518
+      "imm32": 4507
     },
     {
       "op": "BRANCH_FWD",
@@ -2791,7 +2794,7 @@
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 4522,
+      "imm32": 4519,
       "label": "_v3_43"
     },
     {
@@ -2803,7 +2806,7 @@
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 4563,
+      "imm32": 4523,
       "label": "_v3_44"
     },
     {
@@ -2836,7 +2839,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 4178
+      "imm32": 4175
     },
     {
       "op": "USTATE_SET",
@@ -2881,7 +2884,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 4176
+      "imm32": 4173
     },
     {
       "op": "BRANCH_FWD",
@@ -2904,7 +2907,7 @@
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 4506
+      "imm32": 4503
     },
     {
       "op": "BRANCH_FWD",
@@ -2959,7 +2962,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 4179
+      "imm32": 4176
     },
     {
       "op": "BRANCH_FWD",
@@ -3020,7 +3023,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 4183
+      "imm32": 4180
     },
     {
       "op": "BITFIELD_ASM",
@@ -3175,18 +3178,9 @@
       "shift": 1
     },
     {
-      "op": "BITFIELD_ASM",
-      "dst": 0,
-      "src": 3,
-      "hi": 7,
-      "lo": 7,
-      "shift": 12,
-      "or_acc": true
-    },
-    {
       "op": "BRANCH_FWD",
       "cond_mode": 0,
-      "target": "_mrm_pack_flags"
+      "target": "_mrm_set_b12"
     },
     {
       "op": "BITFIELD_ASM",
@@ -3290,7 +3284,8 @@
       "hi": 7,
       "lo": 7,
       "shift": 12,
-      "or_acc": true
+      "or_acc": true,
+      "label": "_mrm_set_b12"
     },
     {
       "op": "BRANCH_FWD",
@@ -3524,7 +3519,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_tt_1"
+      "target": "_tt_2"
     },
     {
       "op": "TEST_MASK",
@@ -3535,7 +3530,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_tt_2"
+      "target": "_tt_3"
     },
     {
       "op": "TEST_MASK",
@@ -3546,7 +3541,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_tt_3"
+      "target": "_tt_4"
     },
     {
       "op": "TEST_MASK",
@@ -3557,7 +3552,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_tt_4"
+      "target": "_tt_5"
     },
     {
       "op": "TEST_MASK",
@@ -3568,7 +3563,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_tt_5"
+      "target": "_tt_6"
     },
     {
       "op": "TEST_MASK",
@@ -3579,7 +3574,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_mst_w1_6"
+      "target": "_mst_w1_7"
     },
     {
       "op": "TEST_MASK",
@@ -3590,7 +3585,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_mst8m_7"
+      "target": "_mst8m_8"
     },
     {
       "op": "TEST_MASK",
@@ -3601,7 +3596,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_mst8r_ll_8"
+      "target": "_mst8r_ll_9"
     },
     {
       "op": "TEST_MASK",
@@ -3618,8 +3613,8 @@
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 2101436,
-      "label": "_mst8r_ll_8"
+      "imm32": 2101437,
+      "label": "_mst8r_ll_9"
     },
     {
       "op": "BRANCH_FWD",
@@ -3631,12 +3626,12 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 2105376,
-      "label": "_mst8m_7"
+      "label": "_mst8m_8"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_mst8m_lo_9"
+      "target": "_mst8m_lo_10"
     },
     {
       "op": "TEST_MASK",
@@ -3680,7 +3675,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 1053003
+      "imm32": 1053004
     },
     {
       "op": "BRANCH_FWD",
@@ -3692,12 +3687,12 @@
       "src": 0,
       "cond_mode": 0,
       "imm32": 4096,
-      "label": "_mst8m_lo_9"
+      "label": "_mst8m_lo_10"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_mst8s_10"
+      "target": "_mst8s_11"
     },
     {
       "op": "BITFIELD_ASM",
@@ -3712,7 +3707,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 4425
+      "imm32": 4426
     },
     {
       "op": "BRANCH_FWD",
@@ -3724,7 +3719,7 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 262151,
-      "label": "_mst8s_10"
+      "label": "_mst8s_11"
     },
     {
       "op": "BRANCH_FWD",
@@ -3735,7 +3730,7 @@
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 1053132
+      "imm32": 1052893
     },
     {
       "op": "BRANCH_FWD",
@@ -3747,12 +3742,12 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 7,
-      "label": "_mst_w1_6"
+      "label": "_mst_w1_7"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_mstw1m_11"
+      "target": "_mstw1m_12"
     },
     {
       "op": "TEST_MASK",
@@ -3778,7 +3773,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 4191
+      "imm32": 4188
     },
     {
       "op": "BRANCH_FWD",
@@ -3790,12 +3785,12 @@
       "src": 0,
       "cond_mode": 0,
       "imm32": 4096,
-      "label": "_mstw1m_11"
+      "label": "_mstw1m_12"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_mstw1s_12"
+      "target": "_mstw1s_13"
     },
     {
       "op": "TEST_MASK",
@@ -3830,7 +3825,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 4431
+      "imm32": 4432
     },
     {
       "op": "BRANCH_FWD",
@@ -3842,12 +3837,12 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 67111936,
-      "label": "_mstw1s_12"
+      "label": "_mstw1s_13"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_mst16s_13"
+      "target": "_mst16s_14"
     },
     {
       "op": "BITFIELD_ASM",
@@ -3871,7 +3866,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 1053013
+      "imm32": 1053014
     },
     {
       "op": "BRANCH_FWD",
@@ -3883,7 +3878,7 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 327687,
-      "label": "_mst16s_13"
+      "label": "_mst16s_14"
     },
     {
       "op": "BRANCH_FWD",
@@ -3894,7 +3889,7 @@
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 1053169
+      "imm32": 1053133
     },
     {
       "op": "BRANCH_FWD",
@@ -3906,12 +3901,12 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 7,
-      "label": "_tt_5"
+      "label": "_tt_6"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_mld_m_14"
+      "target": "_mld_m_15"
     },
     {
       "op": "BITFIELD_ASM",
@@ -3926,7 +3921,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 4195
+      "imm32": 4192
     },
     {
       "op": "BRANCH_FWD",
@@ -3938,12 +3933,12 @@
       "src": 0,
       "cond_mode": 0,
       "imm32": 4096,
-      "label": "_mld_m_14"
+      "label": "_mld_m_15"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_mld_s_15"
+      "target": "_mld_s_16"
     },
     {
       "op": "BITFIELD_ASM",
@@ -3967,7 +3962,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 4405
+      "imm32": 4406
     },
     {
       "op": "BRANCH_FWD",
@@ -3981,7 +3976,7 @@
       "hi": 1,
       "lo": 0,
       "shift": 1,
-      "label": "_mld_s_15"
+      "label": "_mld_s_16"
     },
     {
       "op": "BITFIELD_ASM",
@@ -3997,7 +3992,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 1052985
+      "imm32": 1052986
     },
     {
       "op": "BRANCH_FWD",
@@ -4009,12 +4004,12 @@
       "src": 3,
       "cond_mode": 0,
       "imm32": 1,
-      "label": "_tt_4"
+      "label": "_tt_5"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_tt_16"
+      "target": "_tt_17"
     },
     {
       "op": "TEST_MASK",
@@ -4025,7 +4020,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_lea_s_17"
+      "target": "_lea_s_18"
     },
     {
       "op": "BITFIELD_ASM",
@@ -4049,7 +4044,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 4366
+      "imm32": 4367
     },
     {
       "op": "BRANCH_FWD",
@@ -4061,7 +4056,7 @@
       "src": 0,
       "cond_mode": 0,
       "imm32": 4,
-      "label": "_lea_s_17"
+      "label": "_lea_s_18"
     },
     {
       "op": "BRANCH_FWD",
@@ -4090,7 +4085,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 1052946
+      "imm32": 1052947
     },
     {
       "op": "BRANCH_FWD",
@@ -4102,12 +4097,12 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 7,
-      "label": "_tt_16"
+      "label": "_tt_17"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_mvx_m_18"
+      "target": "_mvx_m_19"
     },
     {
       "op": "TEST_MASK",
@@ -4118,7 +4113,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_mvx_n_19"
+      "target": "_mvx_n_20"
     },
     {
       "op": "SET_FIELD",
@@ -4140,41 +4135,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 1052777
-    },
-    {
-      "op": "BRANCH_FWD",
-      "cond_mode": 0,
-      "target": "_common_accept"
-    },
-    {
-      "op": "TEST_MASK",
-      "src": 3,
-      "cond_mode": 1,
-      "imm32": 301994496,
-      "label": "_mvx_n_19"
-    },
-    {
-      "op": "BRANCH_FWD",
-      "cond_mode": 2,
-      "target": "_mvx32_20"
-    },
-    {
-      "op": "TEST_MASK",
-      "src": 0,
-      "cond_mode": 0,
-      "imm32": 2048
-    },
-    {
-      "op": "BRANCH_FWD",
-      "cond_mode": 2,
-      "target": "_mvx32_20"
-    },
-    {
-      "op": "SET_FIELD",
-      "dst": 3,
-      "cond_mode": 1,
-      "imm32": 4265
+      "imm32": 1052778
     },
     {
       "op": "BRANCH_FWD",
@@ -4188,7 +4149,7 @@
       "hi": 12,
       "lo": 12,
       "shift": 1,
-      "label": "_mvx32_20"
+      "label": "_mvx_n_20"
     },
     {
       "op": "BITFIELD_ASM",
@@ -4200,11 +4161,32 @@
       "or_acc": true
     },
     {
+      "op": "TEST_MASK",
+      "src": 3,
+      "cond_mode": 0,
+      "imm32": 4096
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 2,
+      "target": "_mvx_go_21"
+    },
+    {
+      "op": "BITFIELD_ASM",
+      "dst": 2,
+      "src": 0,
+      "hi": 11,
+      "lo": 11,
+      "shift": 2,
+      "or_acc": true
+    },
+    {
       "op": "SET_FIELD",
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 4197
+      "imm32": 4194,
+      "label": "_mvx_go_21"
     },
     {
       "op": "BRANCH_FWD",
@@ -4219,18 +4201,7 @@
       "lo": 12,
       "shift": 6,
       "or_acc": true,
-      "label": "_mvx_m_18"
-    },
-    {
-      "op": "TEST_MASK",
-      "src": 0,
-      "cond_mode": 1,
-      "imm32": 1212172352
-    },
-    {
-      "op": "BRANCH_FWD",
-      "cond_mode": 1,
-      "target": "p_root_reject"
+      "label": "_mvx_m_19"
     },
     {
       "op": "TEST_MASK",
@@ -4241,7 +4212,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_mvx_sib_21"
+      "target": "_mvx_sib_22"
     },
     {
       "op": "TEST_MASK",
@@ -4252,7 +4223,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_mvx_brs_22"
+      "target": "_mvx_brs_23"
     },
     {
       "op": "BITFIELD_ASM",
@@ -4276,7 +4247,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 4386
+      "imm32": 4387
     },
     {
       "op": "BRANCH_FWD",
@@ -4290,7 +4261,7 @@
       "hi": 1,
       "lo": 1,
       "shift": 1,
-      "label": "_mvx_brs_22"
+      "label": "_mvx_brs_23"
     },
     {
       "op": "BITFIELD_ASM",
@@ -4302,11 +4273,35 @@
       "or_acc": true
     },
     {
+      "op": "TEST_MASK",
+      "src": 0,
+      "cond_mode": 0,
+      "imm32": 2048
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "_mvx_brs64_24"
+    },
+    {
       "op": "SET_FIELD",
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 1052966
+      "imm32": 1052967
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 0,
+      "target": "_common_accept"
+    },
+    {
+      "op": "SET_FIELD",
+      "dst": 3,
+      "src": 2,
+      "cond_mode": 4,
+      "imm32": 4391,
+      "label": "_mvx_brs64_24"
     },
     {
       "op": "BRANCH_FWD",
@@ -4318,12 +4313,12 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 1074020422,
-      "label": "_mvx_sib_21"
+      "label": "_mvx_sib_22"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_mvxs_r_23"
+      "target": "_mvxs_r_25"
     },
     {
       "op": "BITFIELD_ASM",
@@ -4338,7 +4333,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 1052974
+      "imm32": 1052975
     },
     {
       "op": "BRANCH_FWD",
@@ -4350,18 +4345,18 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 278599,
-      "label": "_mvxs_r_23"
+      "label": "_mvxs_r_25"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_mvxs_s16_24"
+      "target": "_mvxs_s16_26"
     },
     {
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 1052892
+      "imm32": 1052877
     },
     {
       "op": "BRANCH_FWD",
@@ -4372,8 +4367,8 @@
       "op": "TEST_MASK",
       "src": 0,
       "cond_mode": 1,
-      "imm32": 1078280263,
-      "label": "_mvxs_s16_24"
+      "imm32": 1078282311,
+      "label": "_mvxs_s16_26"
     },
     {
       "op": "BRANCH_FWD",
@@ -4384,7 +4379,7 @@
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 2101554
+      "imm32": 2101555
     },
     {
       "op": "BRANCH_FWD",
@@ -4396,12 +4391,12 @@
       "src": 3,
       "cond_mode": 0,
       "imm32": 2,
-      "label": "_tt_3"
+      "label": "_tt_4"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_tt_25"
+      "target": "_tt_27"
     },
     {
       "op": "TEST_MASK",
@@ -4412,7 +4407,18 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_tt_26"
+      "target": "_tt_28"
+    },
+    {
+      "op": "TEST_MASK",
+      "src": 0,
+      "cond_mode": 0,
+      "imm32": 56
+    },
+    {
+      "op": "BRANCH_FWD",
+      "cond_mode": 1,
+      "target": "p_root_reject"
     },
     {
       "op": "TEST_MASK",
@@ -4423,7 +4429,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_mmi_m_27"
+      "target": "_mmi_m_29"
     },
     {
       "op": "TEST_MASK",
@@ -4434,7 +4440,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_mmi_rw1_28"
+      "target": "_mmi_rw1_30"
     },
     {
       "op": "TEST_MASK",
@@ -4464,7 +4470,7 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 67111936,
-      "label": "_mmi_rw1_28"
+      "label": "_mmi_rw1_30"
     },
     {
       "op": "BRANCH_FWD",
@@ -4491,7 +4497,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 4193
+      "imm32": 4190
     },
     {
       "op": "BRANCH_FWD",
@@ -4503,12 +4509,12 @@
       "src": 0,
       "cond_mode": 0,
       "imm32": 4096,
-      "label": "_mmi_m_27"
+      "label": "_mmi_m_29"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_mmi_akok_29"
+      "target": "_mmi_akok_31"
     },
     {
       "op": "TEST_MASK",
@@ -4528,7 +4534,7 @@
       "hi": 31,
       "lo": 0,
       "shift": 0,
-      "label": "_mmi_akok_29"
+      "label": "_mmi_akok_31"
     },
     {
       "op": "BITFIELD_ASM",
@@ -4556,7 +4562,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_mmi_mw1_30"
+      "target": "_mmi_mw1_32"
     },
     {
       "op": "PEEK_LE",
@@ -4580,7 +4586,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 1053029
+      "imm32": 1053030
     },
     {
       "op": "BRANCH_FWD",
@@ -4592,7 +4598,7 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 201329664,
-      "label": "_mmi_mw1_30"
+      "label": "_mmi_mw1_32"
     },
     {
       "op": "BRANCH_FWD",
@@ -4608,7 +4614,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_mmi_m16_31"
+      "target": "_mmi_m16_33"
     },
     {
       "op": "PEEK_LE",
@@ -4620,7 +4626,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 0,
-      "target": "_mmi_mw1g_32"
+      "target": "_mmi_mw1g_34"
     },
     {
       "op": "PEEK_LE",
@@ -4628,7 +4634,7 @@
       "offset": 0,
       "width": 2,
       "cond_mode": 0,
-      "label": "_mmi_m16_31"
+      "label": "_mmi_m16_33"
     },
     {
       "op": "BITFIELD_ASM",
@@ -4639,7 +4645,7 @@
       "shift": 32,
       "or_acc": true,
       "to_field": true,
-      "label": "_mmi_mw1g_32"
+      "label": "_mmi_mw1g_34"
     },
     {
       "op": "BITFIELD_ASM",
@@ -4655,7 +4661,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 1053036
+      "imm32": 1053037
     },
     {
       "op": "BRANCH_FWD",
@@ -4667,7 +4673,7 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 7,
-      "label": "_tt_26"
+      "label": "_tt_28"
     },
     {
       "op": "BRANCH_FWD",
@@ -4683,7 +4689,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_tst_w1_33"
+      "target": "_tst_w1_35"
     },
     {
       "op": "TEST_MASK",
@@ -4694,7 +4700,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_tst_8lo_34"
+      "target": "_tst_8lo_36"
     },
     {
       "op": "TEST_MASK",
@@ -4711,8 +4717,8 @@
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 4467,
-      "label": "_tst_8lo_34"
+      "imm32": 4343,
+      "label": "_tst_8lo_36"
     },
     {
       "op": "BRANCH_FWD",
@@ -4724,7 +4730,7 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 201329664,
-      "label": "_tst_w1_33"
+      "label": "_tst_w1_35"
     },
     {
       "op": "BRANCH_FWD",
@@ -4744,7 +4750,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 4188
+      "imm32": 4185
     },
     {
       "op": "BRANCH_FWD",
@@ -4756,12 +4762,12 @@
       "src": 3,
       "cond_mode": 0,
       "imm32": 1,
-      "label": "_tt_25"
+      "label": "_tt_27"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_tt_35"
+      "target": "_tt_37"
     },
     {
       "op": "TEST_MASK",
@@ -4772,7 +4778,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_armr_m_36"
+      "target": "_armr_m_38"
     },
     {
       "op": "TEST_MASK",
@@ -4783,7 +4789,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_armr_rw1_37"
+      "target": "_armr_rw1_39"
     },
     {
       "op": "TEST_MASK",
@@ -4794,7 +4800,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_r8_lo_39"
+      "target": "_r8_lo_41"
     },
     {
       "op": "TEST_MASK",
@@ -4812,18 +4818,18 @@
       "src": 3,
       "cond_mode": 1,
       "imm32": 1879076864,
-      "label": "_r8_lo_39"
+      "label": "_r8_lo_41"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_r8_n7_40"
+      "target": "_r8_n7_42"
     },
     {
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 4342
+      "imm32": 4339
     },
     {
       "op": "BRANCH_FWD",
@@ -4835,18 +4841,18 @@
       "src": 3,
       "cond_mode": 1,
       "imm32": 28672,
-      "label": "_r8_n7_40"
+      "label": "_r8_n7_42"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_r8_n0_41"
+      "target": "_r8_n0_43"
     },
     {
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 3150327
+      "imm32": 3150328
     },
     {
       "op": "BRANCH_FWD",
@@ -4858,18 +4864,18 @@
       "src": 3,
       "cond_mode": 1,
       "imm32": 268464128,
-      "label": "_r8_n0_41"
+      "label": "_r8_n0_43"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_r8_hi_42"
+      "target": "_r8_hi_44"
     },
     {
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 1052854
+      "imm32": 1052851
     },
     {
       "op": "BRANCH_FWD",
@@ -4881,7 +4887,7 @@
       "src": 3,
       "cond_mode": 1,
       "imm32": 1073762304,
-      "label": "_r8_hi_42"
+      "label": "_r8_hi_44"
     },
     {
       "op": "BRANCH_FWD",
@@ -4901,7 +4907,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 1052825
+      "imm32": 1052826
     },
     {
       "op": "BRANCH_FWD",
@@ -4913,12 +4919,12 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 67111936,
-      "label": "_armr_rw1_37"
+      "label": "_armr_rw1_39"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_armr_r16_38"
+      "target": "_armr_r16_40"
     },
     {
       "op": "BITFIELD_ASM",
@@ -4942,7 +4948,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 4205
+      "imm32": 4206
     },
     {
       "op": "BRANCH_FWD",
@@ -4954,18 +4960,18 @@
       "src": 3,
       "cond_mode": 1,
       "imm32": 1879076864,
-      "label": "_armr_r16_38"
+      "label": "_armr_r16_40"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_r16_n7_43"
+      "target": "_r16_n7_45"
     },
     {
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 4334
+      "imm32": 4266
     },
     {
       "op": "BRANCH_FWD",
@@ -4977,18 +4983,18 @@
       "src": 3,
       "cond_mode": 1,
       "imm32": 268464128,
-      "label": "_r16_n7_43"
+      "label": "_r16_n7_45"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_r16_n1_44"
+      "target": "_r16_n1_46"
     },
     {
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 1052850
+      "imm32": 1052849
     },
     {
       "op": "BRANCH_FWD",
@@ -5000,18 +5006,18 @@
       "src": 3,
       "cond_mode": 1,
       "imm32": 1342205952,
-      "label": "_r16_n1_44"
+      "label": "_r16_n1_46"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_r16_n5_45"
+      "target": "_r16_n5_47"
     },
     {
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 3149973
+      "imm32": 3149974
     },
     {
       "op": "BRANCH_FWD",
@@ -5023,7 +5029,7 @@
       "src": 3,
       "cond_mode": 0,
       "imm32": 20480,
-      "label": "_r16_n5_45"
+      "label": "_r16_n5_47"
     },
     {
       "op": "BRANCH_FWD",
@@ -5043,7 +5049,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 3149965
+      "imm32": 3149966
     },
     {
       "op": "BRANCH_FWD",
@@ -5058,7 +5064,7 @@
       "lo": 12,
       "shift": 6,
       "or_acc": true,
-      "label": "_armr_m_36"
+      "label": "_armr_m_38"
     },
     {
       "op": "TEST_MASK",
@@ -5069,7 +5075,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_armr_nc_46"
+      "target": "_armr_nc_48"
     },
     {
       "op": "TEST_MASK",
@@ -5091,7 +5097,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_armr_cok_47"
+      "target": "_armr_cok_49"
     },
     {
       "op": "TEST_MASK",
@@ -5111,7 +5117,7 @@
       "hi": 1,
       "lo": 1,
       "shift": 1,
-      "label": "_armr_cok_47"
+      "label": "_armr_cok_49"
     },
     {
       "op": "BITFIELD_ASM",
@@ -5127,7 +5133,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 1053126
+      "imm32": 1053127
     },
     {
       "op": "BRANCH_FWD",
@@ -5139,12 +5145,12 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 69063,
-      "label": "_armr_nc_46"
+      "label": "_armr_nc_48"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_armr_na_48"
+      "target": "_armr_na_50"
     },
     {
       "op": "TEST_MASK",
@@ -5170,7 +5176,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 2101712
+      "imm32": 2101713
     },
     {
       "op": "BRANCH_FWD",
@@ -5182,18 +5188,18 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 1078087111,
-      "label": "_armr_na_48"
+      "label": "_armr_na_50"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_armr_no_49"
+      "target": "_armr_no_51"
     },
     {
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 2101719
+      "imm32": 2101720
     },
     {
       "op": "BRANCH_FWD",
@@ -5205,12 +5211,12 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 1141198279,
-      "label": "_armr_no_49"
+      "label": "_armr_no_51"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_armr_16g_50"
+      "target": "_armr_16g_52"
     },
     {
       "op": "TEST_MASK",
@@ -5230,14 +5236,14 @@
       "hi": 8,
       "lo": 8,
       "shift": 2,
-      "label": "_armr_16g_50"
+      "label": "_armr_16g_52"
     },
     {
       "op": "SET_FIELD",
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 3150298
+      "imm32": 3150299
     },
     {
       "op": "BRANCH_FWD",
@@ -5249,7 +5255,7 @@
       "src": 0,
       "cond_mode": 0,
       "imm32": 4096,
-      "label": "_tt_35"
+      "label": "_tt_37"
     },
     {
       "op": "BRANCH_FWD",
@@ -5282,7 +5288,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_arm_n8_51"
+      "target": "_arm_n8_53"
     },
     {
       "op": "TEST_MASK",
@@ -5300,7 +5306,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 1053122
+      "imm32": 1053123
     },
     {
       "op": "BRANCH_FWD",
@@ -5312,12 +5318,12 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 1094731200,
-      "label": "_arm_n8_51"
+      "label": "_arm_n8_53"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_arm_ns_52"
+      "target": "_arm_ns_54"
     },
     {
       "op": "BITFIELD_ASM",
@@ -5333,7 +5339,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 1053102
+      "imm32": 1053103
     },
     {
       "op": "BRANCH_FWD",
@@ -5345,12 +5351,12 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 1103120832,
-      "label": "_arm_ns_52"
+      "label": "_arm_ns_54"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_arm_nc_53"
+      "target": "_arm_nc_55"
     },
     {
       "op": "BITFIELD_ASM",
@@ -5366,7 +5372,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 1053110
+      "imm32": 1053111
     },
     {
       "op": "BRANCH_FWD",
@@ -5378,7 +5384,7 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 1207978432,
-      "label": "_arm_nc_53"
+      "label": "_arm_nc_55"
     },
     {
       "op": "BRANCH_FWD",
@@ -5390,7 +5396,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 1053118
+      "imm32": 1053119
     },
     {
       "op": "BRANCH_FWD",
@@ -5402,12 +5408,12 @@
       "src": 3,
       "cond_mode": 0,
       "imm32": 4,
-      "label": "_tt_2"
+      "label": "_tt_3"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_tt_54"
+      "target": "_tt_56"
     },
     {
       "op": "TEST_MASK",
@@ -5418,7 +5424,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_tt_55"
+      "target": "_tt_57"
     },
     {
       "op": "TEST_MASK",
@@ -5429,7 +5435,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_tt_56"
+      "target": "_tt_58"
     },
     {
       "op": "TEST_MASK",
@@ -5440,7 +5446,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_imr_m_57"
+      "target": "_imr_m_59"
     },
     {
       "op": "BITFIELD_ASM",
@@ -5455,7 +5461,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 4186
+      "imm32": 4183
     },
     {
       "op": "BRANCH_FWD",
@@ -5467,7 +5473,7 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 268441600,
-      "label": "_imr_m_57"
+      "label": "_imr_m_59"
     },
     {
       "op": "BRANCH_FWD",
@@ -5487,7 +5493,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 1053154
+      "imm32": 1053155
     },
     {
       "op": "BRANCH_FWD",
@@ -5499,7 +5505,7 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 7,
-      "label": "_tt_56"
+      "label": "_tt_58"
     },
     {
       "op": "BRANCH_FWD",
@@ -5515,7 +5521,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_imul_i8_58"
+      "target": "_imul_i8_60"
     },
     {
       "op": "PEEK_LE",
@@ -5527,7 +5533,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 0,
-      "target": "_imul_fin_59"
+      "target": "_imul_fin_61"
     },
     {
       "op": "PEEK_LE",
@@ -5535,7 +5541,7 @@
       "offset": 0,
       "width": 1,
       "cond_mode": 10,
-      "label": "_imul_i8_58"
+      "label": "_imul_i8_60"
     },
     {
       "op": "BITFIELD_ASM",
@@ -5544,14 +5550,14 @@
       "hi": 11,
       "lo": 11,
       "shift": 1,
-      "label": "_imul_fin_59"
+      "label": "_imul_fin_61"
     },
     {
       "op": "SET_FIELD",
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 1052930
+      "imm32": 1052931
     },
     {
       "op": "BRANCH_FWD",
@@ -5563,12 +5569,12 @@
       "src": 3,
       "cond_mode": 0,
       "imm32": 1,
-      "label": "_tt_55"
+      "label": "_tt_57"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_tt_60"
+      "target": "_tt_62"
     },
     {
       "op": "TEST_MASK",
@@ -5631,7 +5637,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_cm64_61"
+      "target": "_cm64_63"
     },
     {
       "op": "SET_FIELD",
@@ -5651,7 +5657,7 @@
       "src": 2,
       "cond_mode": 4,
       "imm32": 4109,
-      "label": "_cm64_61"
+      "label": "_cm64_63"
     },
     {
       "op": "BRANCH_FWD",
@@ -5663,7 +5669,7 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 16785671,
-      "label": "_tt_60"
+      "label": "_tt_62"
     },
     {
       "op": "BRANCH_FWD",
@@ -5690,7 +5696,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_scc_nf_62"
+      "target": "_scc_nf_64"
     },
     {
       "op": "TEST_MASK",
@@ -5701,7 +5707,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_scc_fm_63"
+      "target": "_scc_fm_65"
     },
     {
       "op": "SET_FIELD",
@@ -5718,8 +5724,8 @@
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 1052876,
-      "label": "_scc_fm_63"
+      "imm32": 1052855,
+      "label": "_scc_fm_65"
     },
     {
       "op": "BRANCH_FWD",
@@ -5731,12 +5737,12 @@
       "src": 3,
       "cond_mode": 1,
       "imm32": 67116032,
-      "label": "_scc_nf_62"
+      "label": "_scc_nf_64"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_scc_25_64"
+      "target": "_scc_25_66"
     },
     {
       "op": "TEST_MASK",
@@ -5754,12 +5760,12 @@
       "src": 0,
       "cond_mode": 0,
       "imm32": 1,
-      "label": "_scc_25_64"
+      "label": "_scc_25_66"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_scc_m25_65"
+      "target": "_scc_m25_67"
     },
     {
       "op": "BITFIELD_ASM",
@@ -5788,7 +5794,7 @@
       "hi": 11,
       "lo": 9,
       "shift": 1,
-      "label": "_scc_m25_65"
+      "label": "_scc_m25_67"
     },
     {
       "op": "SET_FIELD",
@@ -5807,12 +5813,12 @@
       "src": 3,
       "cond_mode": 0,
       "imm32": 2,
-      "label": "_tt_54"
+      "label": "_tt_56"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_tt_66"
+      "target": "_tt_68"
     },
     {
       "op": "TEST_MASK",
@@ -5823,7 +5829,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_tt_67"
+      "target": "_tt_69"
     },
     {
       "op": "TEST_MASK",
@@ -5834,7 +5840,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_g1_mem_68"
+      "target": "_g1_mem_70"
     },
     {
       "op": "TEST_MASK",
@@ -5845,7 +5851,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_g1_rw1_69"
+      "target": "_g1_rw1_71"
     },
     {
       "op": "TEST_MASK",
@@ -5856,7 +5862,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_g80_hi_70"
+      "target": "_g80_hi_72"
     },
     {
       "op": "PEEK_LE",
@@ -5875,13 +5881,14 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_g80_n0_71"
+      "target": "_g80_n0_73"
     },
     {
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 3150323
+      "imm32": 3150324,
+      "label": "_g1_add8_imm"
     },
     {
       "op": "BRANCH_FWD",
@@ -5893,12 +5900,12 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 524344,
-      "label": "_g80_n0_71"
+      "label": "_g80_n0_73"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_g80_em_73"
+      "target": "_g80_em_75"
     },
     {
       "op": "TEST_MASK",
@@ -5909,7 +5916,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_g80_em_73"
+      "target": "_g80_em_75"
     },
     {
       "op": "TEST_MASK",
@@ -5936,14 +5943,14 @@
       "hi": 5,
       "lo": 3,
       "shift": 0,
-      "label": "_g80_em_73"
+      "label": "_g80_em_75"
     },
     {
       "op": "SET_FIELD",
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 4260
+      "imm32": 4261
     },
     {
       "op": "BRANCH_FWD",
@@ -5956,7 +5963,7 @@
       "src": 2,
       "cond_mode": 4,
       "imm32": 134744068,
-      "label": "_g80_hi_70"
+      "label": "_g80_hi_72"
     },
     {
       "op": "PEEK_LE",
@@ -5974,7 +5981,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_g80h_em_76"
+      "target": "_g80h_em_78"
     },
     {
       "op": "BITFIELD_ASM",
@@ -5994,7 +6001,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_g80h_em_76"
+      "target": "_g80h_em_78"
     },
     {
       "op": "TEST_MASK",
@@ -6005,7 +6012,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_g80h_em_76"
+      "target": "_g80h_em_78"
     },
     {
       "op": "TEST_MASK",
@@ -6032,14 +6039,14 @@
       "hi": 5,
       "lo": 3,
       "shift": 1,
-      "label": "_g80h_em_76"
+      "label": "_g80h_em_78"
     },
     {
       "op": "SET_FIELD",
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 1052844
+      "imm32": 1052845
     },
     {
       "op": "BRANCH_FWD",
@@ -6051,12 +6058,12 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 67111936,
-      "label": "_g1_rw1_69"
+      "label": "_g1_rw1_71"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_g1_r16_77"
+      "target": "_g1_r16_79"
     },
     {
       "op": "TEST_MASK",
@@ -6067,7 +6074,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_g1_ri8_78"
+      "target": "_g1_ri8_80"
     },
     {
       "op": "PEEK_LE",
@@ -6079,7 +6086,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 0,
-      "target": "_g1_rdp_79"
+      "target": "_g1_rdp_81"
     },
     {
       "op": "PEEK_LE",
@@ -6087,7 +6094,7 @@
       "offset": 0,
       "width": 1,
       "cond_mode": 10,
-      "label": "_g1_ri8_78"
+      "label": "_g1_ri8_80"
     },
     {
       "op": "BITFIELD_ASM",
@@ -6096,7 +6103,7 @@
       "hi": 5,
       "lo": 3,
       "shift": 0,
-      "label": "_g1_rdp_79"
+      "label": "_g1_rdp_81"
     },
     {
       "op": "BITFIELD_ASM",
@@ -6113,7 +6120,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 4221
+      "imm32": 4222
     },
     {
       "op": "BRANCH_FWD",
@@ -6125,7 +6132,7 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 2151186488,
-      "label": "_g1_r16_77"
+      "label": "_g1_r16_79"
     },
     {
       "op": "BRANCH_FWD",
@@ -6143,7 +6150,7 @@
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 4338
+      "imm32": 4335
     },
     {
       "op": "BRANCH_FWD",
@@ -6155,7 +6162,7 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 1073790976,
-      "label": "_g1_mem_68"
+      "label": "_g1_mem_70"
     },
     {
       "op": "BRANCH_FWD",
@@ -6207,7 +6214,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_g1_mrmw_81"
+      "target": "_g1_mrmw_83"
     },
     {
       "op": "BITFIELD_ASM",
@@ -6226,14 +6233,14 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_g1_mcw1_82"
+      "target": "_g1_mcw1_84"
     },
     {
       "op": "SET_FIELD",
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 1053056
+      "imm32": 1053057
     },
     {
       "op": "BRANCH_FWD",
@@ -6245,7 +6252,7 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 201329664,
-      "label": "_g1_mcw1_82"
+      "label": "_g1_mcw1_84"
     },
     {
       "op": "BRANCH_FWD",
@@ -6266,7 +6273,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 1053060
+      "imm32": 1053061
     },
     {
       "op": "BRANCH_FWD",
@@ -6278,12 +6285,12 @@
       "src": 0,
       "cond_mode": 0,
       "imm32": 2,
-      "label": "_g1_mrmw_81"
+      "label": "_g1_mrmw_83"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_g1_mrip_83"
+      "target": "_g1_mrip_85"
     },
     {
       "op": "TEST_MASK",
@@ -6300,7 +6307,7 @@
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 2101648
+      "imm32": 2101649
     },
     {
       "op": "BRANCH_FWD",
@@ -6312,12 +6319,12 @@
       "src": 0,
       "cond_mode": 0,
       "imm32": 16384,
-      "label": "_g1_mrip_83"
+      "label": "_g1_mrip_85"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_g1_mr64_84"
+      "target": "_g1_mr64_86"
     },
     {
       "op": "TEST_MASK",
@@ -6328,7 +6335,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_g1_mgo_85"
+      "target": "_g1_mgo_87"
     },
     {
       "op": "TEST_MASK",
@@ -6339,7 +6346,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_g1_mgo_85"
+      "target": "_g1_mgo_87"
     },
     {
       "op": "BRANCH_FWD",
@@ -6351,12 +6358,12 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 134219832,
-      "label": "_g1_mr64_84"
+      "label": "_g1_mr64_86"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_g1_mgo_85"
+      "target": "_g1_mgo_87"
     },
     {
       "op": "TEST_MASK",
@@ -6376,14 +6383,14 @@
       "hi": 5,
       "lo": 3,
       "shift": 2,
-      "label": "_g1_mgo_85"
+      "label": "_g1_mgo_87"
     },
     {
       "op": "SET_FIELD",
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 2101651
+      "imm32": 2101652
     },
     {
       "op": "BRANCH_FWD",
@@ -6395,12 +6402,12 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 7,
-      "label": "_tt_67"
+      "label": "_tt_69"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_shi_reg_86"
+      "target": "_shi_reg_88"
     },
     {
       "op": "TEST_MASK",
@@ -6458,13 +6465,13 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_shi_mrip_87"
+      "target": "_shi_mrip_89"
     },
     {
       "op": "TEST_MASK",
       "src": 0,
       "cond_mode": 1,
-      "imm32": 16408
+      "imm32": 2113592
     },
     {
       "op": "BRANCH_FWD",
@@ -6475,7 +6482,7 @@
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 2101480
+      "imm32": 2101481
     },
     {
       "op": "BRANCH_FWD",
@@ -6487,7 +6494,7 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 2100272,
-      "label": "_shi_mrip_87"
+      "label": "_shi_mrip_89"
     },
     {
       "op": "BRANCH_FWD",
@@ -6516,7 +6523,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 2101483
+      "imm32": 2101484
     },
     {
       "op": "BRANCH_FWD",
@@ -6528,12 +6535,12 @@
       "src": 3,
       "cond_mode": 0,
       "imm32": 8192,
-      "label": "_shi_reg_86"
+      "label": "_shi_reg_88"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_shi_d1_88"
+      "target": "_shi_d1_90"
     },
     {
       "op": "PEEK_LE",
@@ -6545,26 +6552,26 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 0,
-      "target": "_shi_dp_89"
+      "target": "_shi_dp_91"
     },
     {
       "op": "SET_FIELD",
       "dst": 1,
       "cond_mode": 1,
       "imm32": 1,
-      "label": "_shi_d1_88"
+      "label": "_shi_d1_90"
     },
     {
       "op": "TEST_MASK",
       "src": 0,
       "cond_mode": 0,
       "imm32": 16384,
-      "label": "_shi_dp_89"
+      "label": "_shi_dp_91"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_shi_w1_90"
+      "target": "_shi_w1_92"
     },
     {
       "op": "TEST_MASK",
@@ -6592,7 +6599,7 @@
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 3150239
+      "imm32": 3150240
     },
     {
       "op": "BRANCH_FWD",
@@ -6604,7 +6611,7 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 67111936,
-      "label": "_shi_w1_90"
+      "label": "_shi_w1_92"
     },
     {
       "op": "BRANCH_FWD",
@@ -6655,7 +6662,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 4298
+      "imm32": 4299
     },
     {
       "op": "BRANCH_FWD",
@@ -6667,12 +6674,12 @@
       "src": 3,
       "cond_mode": 0,
       "imm32": 1,
-      "label": "_tt_66"
+      "label": "_tt_68"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_tt_91"
+      "target": "_tt_93"
     },
     {
       "op": "TEST_MASK",
@@ -6751,7 +6758,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 4314
+      "imm32": 4315
     },
     {
       "op": "BRANCH_FWD",
@@ -6763,7 +6770,7 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 7,
-      "label": "_tt_91"
+      "label": "_tt_93"
     },
     {
       "op": "BRANCH_FWD",
@@ -6779,7 +6786,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_g3_w1_92"
+      "target": "_g3_w1_94"
     },
     {
       "op": "TEST_MASK",
@@ -6808,7 +6815,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_g3_8lo_93"
+      "target": "_g3_8lo_95"
     },
     {
       "op": "SET_FIELD",
@@ -6821,7 +6828,7 @@
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 1052838
+      "imm32": 1052774
     },
     {
       "op": "BRANCH_FWD",
@@ -6832,8 +6839,8 @@
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 4475,
-      "label": "_g3_8lo_93"
+      "imm32": 4468,
+      "label": "_g3_8lo_95"
     },
     {
       "op": "BRANCH_FWD",
@@ -6845,12 +6852,12 @@
       "src": 0,
       "cond_mode": 0,
       "imm32": 3072,
-      "label": "_g3_w1_92"
+      "label": "_g3_w1_94"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_g3_32_94"
+      "target": "_g3_32_96"
     },
     {
       "op": "TEST_MASK",
@@ -6861,13 +6868,13 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_g3_16_97"
+      "target": "_g3_16_99"
     },
     {
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 2101325
+      "imm32": 2101322
     },
     {
       "op": "BRANCH_FWD",
@@ -6879,7 +6886,7 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 70257720,
-      "label": "_g3_16_97"
+      "label": "_g3_16_99"
     },
     {
       "op": "BRANCH_FWD",
@@ -6890,7 +6897,7 @@
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 3150235
+      "imm32": 3150236
     },
     {
       "op": "BRANCH_FWD",
@@ -6902,12 +6909,12 @@
       "src": 0,
       "cond_mode": 0,
       "imm32": 32,
-      "label": "_g3_32_94"
+      "label": "_g3_32_96"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_g3_32hi_95"
+      "target": "_g3_32hi_97"
     },
     {
       "op": "TEST_MASK",
@@ -6918,7 +6925,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_g3_32nn_96"
+      "target": "_g3_32nn_98"
     },
     {
       "op": "PEEK_LE",
@@ -6931,7 +6938,7 @@
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 4502
+      "imm32": 4476
     },
     {
       "op": "BRANCH_FWD",
@@ -6943,7 +6950,7 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 1048624,
-      "label": "_g3_32nn_96"
+      "label": "_g3_32nn_98"
     },
     {
       "op": "BRANCH_FWD",
@@ -6963,7 +6970,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 4346
+      "imm32": 4347
     },
     {
       "op": "BRANCH_FWD",
@@ -6975,7 +6982,7 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 3145776,
-      "label": "_g3_32hi_95"
+      "label": "_g3_32hi_97"
     },
     {
       "op": "BRANCH_FWD",
@@ -6995,7 +7002,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 3150086
+      "imm32": 3150087
     },
     {
       "op": "BRANCH_FWD",
@@ -7007,12 +7014,12 @@
       "src": 3,
       "cond_mode": 0,
       "imm32": 1,
-      "label": "_tt_1"
+      "label": "_tt_2"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 1,
-      "target": "_tt_98"
+      "target": "_tt_100"
     },
     {
       "op": "TEST_MASK",
@@ -7023,7 +7030,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_g5_n8_99"
+      "target": "_g5_n8_101"
     },
     {
       "op": "TEST_MASK",
@@ -7043,22 +7050,16 @@
       "imm32": 1
     },
     {
-      "op": "SET_FIELD",
-      "dst": 3,
-      "cond_mode": 1,
-      "imm32": 3150323
-    },
-    {
       "op": "BRANCH_FWD",
       "cond_mode": 0,
-      "target": "_common_accept"
+      "target": "_g1_add8_imm"
     },
     {
       "op": "TEST_MASK",
       "src": 0,
       "cond_mode": 0,
       "imm32": 16384,
-      "label": "_g5_n8_99"
+      "label": "_g5_n8_101"
     },
     {
       "op": "BRANCH_FWD",
@@ -7074,7 +7075,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_g5_m_100"
+      "target": "_g5_m_102"
     },
     {
       "op": "TEST_MASK",
@@ -7096,7 +7097,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_g5_c_102"
+      "target": "_g5_c_104"
     },
     {
       "op": "BITFIELD_ASM",
@@ -7120,7 +7121,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 4348
+      "imm32": 4349
     },
     {
       "op": "BRANCH_FWD",
@@ -7132,7 +7133,7 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 1051704,
-      "label": "_g5_c_102"
+      "label": "_g5_c_104"
     },
     {
       "op": "BRANCH_FWD",
@@ -7143,7 +7144,7 @@
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 3150050
+      "imm32": 3150051
     },
     {
       "op": "BRANCH_FWD",
@@ -7155,7 +7156,7 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 3128,
-      "label": "_g5_m_100"
+      "label": "_g5_m_102"
     },
     {
       "op": "BRANCH_FWD",
@@ -7171,7 +7172,7 @@
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_g5_s_101"
+      "target": "_g5_s_103"
     },
     {
       "op": "BITFIELD_ASM",
@@ -7186,7 +7187,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 2101734
+      "imm32": 2101735
     },
     {
       "op": "BRANCH_FWD",
@@ -7198,7 +7199,7 @@
       "src": 0,
       "cond_mode": 1,
       "imm32": 393223,
-      "label": "_g5_s_101"
+      "label": "_g5_s_103"
     },
     {
       "op": "BRANCH_FWD",
@@ -7209,7 +7210,7 @@
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 3150317
+      "imm32": 3150318
     },
     {
       "op": "BRANCH_FWD",
@@ -7221,12 +7222,12 @@
       "src": 3,
       "cond_mode": 0,
       "imm32": 32,
-      "label": "_tt_98"
+      "label": "_tt_100"
     },
     {
       "op": "BRANCH_FWD",
       "cond_mode": 2,
-      "target": "_prs_sak_103"
+      "target": "_prs_sak_105"
     },
     {
       "op": "TEST_MASK",
@@ -7244,7 +7245,7 @@
       "src": 3,
       "cond_mode": 0,
       "imm32": 64,
-      "label": "_prs_sak_103"
+      "label": "_prs_sak_105"
     },
     {
       "op": "BRANCH_FWD",
@@ -7366,7 +7367,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 3150015
+      "imm32": 3150016
     },
     {
       "op": "BRANCH_FWD",
@@ -7377,7 +7378,7 @@
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 2101447,
+      "imm32": 2101448,
       "label": "_hi8_movhh"
     },
     {
@@ -7447,7 +7448,7 @@
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 1052844,
+      "imm32": 1052839,
       "label": "_hi8_tsthl"
     },
     {
@@ -7459,7 +7460,7 @@
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 1052848,
+      "imm32": 1052845,
       "label": "_hi8_tsthh"
     },
     {
@@ -7503,7 +7504,7 @@
       "dst": 3,
       "src": 2,
       "cond_mode": 4,
-      "imm32": 1052829
+      "imm32": 1052830
     },
     {
       "op": "BRANCH_FWD",
@@ -7514,7 +7515,7 @@
       "op": "SET_FIELD",
       "dst": 3,
       "cond_mode": 1,
-      "imm32": 2101409,
+      "imm32": 2101410,
       "label": "_hi8_cmphh"
     },
     {
@@ -7537,19 +7538,9 @@
       "ustate_val": 255
     },
     {
-      "op": "BITFIELD_ASM",
-      "dst": 1,
-      "src": 2,
-      "hi": 7,
-      "lo": 0,
-      "shift": 32,
-      "or_acc": true,
-      "to_field": true
-    },
-    {
       "op": "BRANCH_FWD",
       "cond_mode": 0,
-      "target": "_tail_mimm_fin"
+      "target": "_tail_mimm_or32"
     },
     {
       "op": "PEEK_LE",
@@ -7619,7 +7610,8 @@
       "lo": 0,
       "shift": 32,
       "or_acc": true,
-      "to_field": true
+      "to_field": true,
+      "label": "_tail_mimm_or32"
     },
     {
       "op": "SET_FIELD",
@@ -9453,80 +9445,8 @@
         }
       ]
     },
-    "T_X64_MOV64_ABS0": {
-      "id": 71,
-      "category": "x64_mov",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 1,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_PASSB",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0x80060DF8",
-          "use_imm": true
-        }
-      ]
-    },
-    "T_X64_MOV64_ABS1": {
-      "id": 72,
-      "category": "x64_mov",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 1,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_SLL",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0x804005C0",
-          "use_imm": true
-        }
-      ]
-    },
-    "T_X64_MOV64_ABS2": {
-      "id": 73,
-      "category": "x64_mov",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 1,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_OR",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0x80040FC0",
-          "use_imm": true
-        }
-      ]
-    },
     "T_X64_RET0": {
-      "id": 74,
+      "id": 71,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -9550,7 +9470,7 @@
       ]
     },
     "T_X64_RET1": {
-      "id": 75,
+      "id": 72,
       "category": "x64_br",
       "foldable": false,
       "atomic_macro": true,
@@ -9574,7 +9494,7 @@
       ]
     },
     "T_X64_RET2": {
-      "id": 76,
+      "id": 73,
       "category": "x64_br",
       "foldable": false,
       "atomic_macro": true,
@@ -9598,7 +9518,7 @@
       ]
     },
     "T_X64_IDIV64_0": {
-      "id": 77,
+      "id": 74,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -9622,7 +9542,7 @@
       ]
     },
     "T_X64_IDIV64_1": {
-      "id": 78,
+      "id": 75,
       "category": "x64_mul",
       "foldable": false,
       "atomic_macro": true,
@@ -9645,7 +9565,7 @@
       ]
     },
     "T_X64_IDIV64_2": {
-      "id": 79,
+      "id": 76,
       "category": "x64_mul",
       "foldable": false,
       "atomic_macro": true,
@@ -9668,7 +9588,7 @@
       ]
     },
     "T_X64_VMOVDQ_LD": {
-      "id": 80,
+      "id": 77,
       "category": "x64_avx2",
       "foldable": false,
       "atomic_macro": true,
@@ -9691,7 +9611,7 @@
       ]
     },
     "T_X64_VMOVDQ_ST": {
-      "id": 81,
+      "id": 78,
       "category": "x64_avx2",
       "foldable": false,
       "atomic_macro": true,
@@ -9714,7 +9634,7 @@
       ]
     },
     "T_X64_VPSHUFD": {
-      "id": 82,
+      "id": 79,
       "category": "x64_avx2",
       "foldable": false,
       "atomic_macro": true,
@@ -9736,7 +9656,7 @@
       ]
     },
     "T_X64_VPSHIFT_IMM": {
-      "id": 83,
+      "id": 80,
       "category": "x64_avx2",
       "foldable": false,
       "atomic_macro": true,
@@ -9758,7 +9678,7 @@
       ]
     },
     "T_X64_VPAND": {
-      "id": 84,
+      "id": 81,
       "category": "x64_avx2",
       "foldable": false,
       "atomic_macro": true,
@@ -9780,7 +9700,7 @@
       ]
     },
     "T_X64_VPXOR": {
-      "id": 85,
+      "id": 82,
       "category": "x64_avx2",
       "foldable": false,
       "atomic_macro": true,
@@ -9802,7 +9722,7 @@
       ]
     },
     "T_X64_VPADDD": {
-      "id": 86,
+      "id": 83,
       "category": "x64_avx2",
       "foldable": false,
       "atomic_macro": true,
@@ -9824,7 +9744,7 @@
       ]
     },
     "T_X64_VPMULLD": {
-      "id": 87,
+      "id": 84,
       "category": "x64_avx2",
       "foldable": false,
       "atomic_macro": true,
@@ -9846,7 +9766,7 @@
       ]
     },
     "T_X64_VPSLLVD": {
-      "id": 88,
+      "id": 85,
       "category": "x64_avx2",
       "foldable": false,
       "atomic_macro": true,
@@ -9868,7 +9788,7 @@
       ]
     },
     "T_X64_VPBROADCASTD": {
-      "id": 89,
+      "id": 86,
       "category": "x64_avx2",
       "foldable": false,
       "atomic_macro": true,
@@ -9890,7 +9810,7 @@
       ]
     },
     "T_X64_IMUL": {
-      "id": 90,
+      "id": 87,
       "category": "x64_mul",
       "foldable": false,
       "atomic_macro": true,
@@ -9915,7 +9835,7 @@
       "zext32": true
     },
     "T_X64_IMUL64_RR": {
-      "id": 91,
+      "id": 88,
       "category": "x64_mul",
       "foldable": false,
       "atomic_macro": true,
@@ -9938,7 +9858,7 @@
       ]
     },
     "T_X64_TEST": {
-      "id": 92,
+      "id": 89,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -9964,7 +9884,7 @@
       "wr_aux6": true
     },
     "T_X64_TEST16_RMR": {
-      "id": 93,
+      "id": 90,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -9990,7 +9910,7 @@
       "wr_aux6": true
     },
     "T_X64_TEST64_RMR": {
-      "id": 94,
+      "id": 91,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -10016,7 +9936,7 @@
       "wr_aux6": true
     },
     "T_X64_MOV": {
-      "id": 95,
+      "id": 92,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -10041,7 +9961,7 @@
       ]
     },
     "T_X64_MOV64_RMR": {
-      "id": 96,
+      "id": 93,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -10065,7 +9985,7 @@
       ]
     },
     "T_X64_MOV_IMM": {
-      "id": 97,
+      "id": 94,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -10090,7 +10010,7 @@
       ]
     },
     "T_X64_MOV64_IMM": {
-      "id": 98,
+      "id": 95,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -10114,7 +10034,7 @@
       ]
     },
     "T_X64_MOV32_RRM": {
-      "id": 99,
+      "id": 96,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -10139,7 +10059,7 @@
       ]
     },
     "T_X64_MOV64_RRM": {
-      "id": 100,
+      "id": 97,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -10163,7 +10083,7 @@
       ]
     },
     "T_X64_MOVZX": {
-      "id": 101,
+      "id": 98,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -10188,7 +10108,7 @@
       ]
     },
     "T_X64_MOVZW32_R": {
-      "id": 102,
+      "id": 99,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -10213,7 +10133,7 @@
       ]
     },
     "T_X64_MOVSB32_R": {
-      "id": 103,
+      "id": 100,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -10238,7 +10158,7 @@
       ]
     },
     "T_X64_MOVSW32_R": {
-      "id": 104,
+      "id": 101,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -10262,8 +10182,106 @@
         }
       ]
     },
-    "T_X64_MOVZB_AH0": {
+    "T_X64_TEST8_HI_I0": {
+      "id": 102,
+      "category": "x64_alu",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SRL",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0x801005C5",
+          "use_imm": true
+        }
+      ]
+    },
+    "T_X64_TEST8_HI_I1": {
+      "id": 103,
+      "category": "x64_alu",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_AND",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0x800001EF",
+          "use_imm": true,
+          "amode": 1
+        }
+      ],
+      "wr_aux6": true
+    },
+    "T_X64_MOVSB64_R": {
+      "id": 104,
+      "category": "x64_mov",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SEXT_B",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0x800001C2",
+          "use_imm": false
+        }
+      ]
+    },
+    "T_X64_MOVSW64_R": {
       "id": 105,
+      "category": "x64_mov",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SEXT_H",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0x800001C2",
+          "use_imm": false
+        }
+      ]
+    },
+    "T_X64_MOVZB_AH0": {
+      "id": 106,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -10287,7 +10305,7 @@
       ]
     },
     "T_X64_MOVZB_AH1": {
-      "id": 106,
+      "id": 107,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -10312,7 +10330,7 @@
       ]
     },
     "T_X64_MOVSB_AH0": {
-      "id": 107,
+      "id": 108,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -10336,7 +10354,7 @@
       ]
     },
     "T_X64_MOVSB_AH1": {
-      "id": 108,
+      "id": 109,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -10361,7 +10379,7 @@
       ]
     },
     "T_X64_ALU32_RMR_0": {
-      "id": 109,
+      "id": 110,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -10387,7 +10405,7 @@
       "wr_aux6": true
     },
     "T_X64_ALU32_RMR_1": {
-      "id": 110,
+      "id": 111,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -10413,7 +10431,7 @@
       "wr_aux6": true
     },
     "T_X64_ALU32_RMR_2": {
-      "id": 111,
+      "id": 112,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -10440,7 +10458,7 @@
       "rd_aux6": true
     },
     "T_X64_ALU32_RMR_3": {
-      "id": 112,
+      "id": 113,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -10467,7 +10485,7 @@
       "rd_aux6": true
     },
     "T_X64_ALU32_RMR_4": {
-      "id": 113,
+      "id": 114,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -10493,7 +10511,7 @@
       "wr_aux6": true
     },
     "T_X64_ALU32_RMR_5": {
-      "id": 114,
+      "id": 115,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -10519,7 +10537,7 @@
       "wr_aux6": true
     },
     "T_X64_ALU32_RMR_6": {
-      "id": 115,
+      "id": 116,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -10545,7 +10563,7 @@
       "wr_aux6": true
     },
     "T_X64_ALU32_RMR_7": {
-      "id": 116,
+      "id": 117,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -10571,7 +10589,7 @@
       "wr_aux6": true
     },
     "T_X64_ALU64_RMR_0": {
-      "id": 117,
+      "id": 118,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -10597,7 +10615,7 @@
       "wr_aux6": true
     },
     "T_X64_ALU64_RMR_1": {
-      "id": 118,
+      "id": 119,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -10623,7 +10641,7 @@
       "wr_aux6": true
     },
     "T_X64_ALU64_RMR_2": {
-      "id": 119,
+      "id": 120,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -10650,7 +10668,7 @@
       "rd_aux6": true
     },
     "T_X64_ALU64_RMR_3": {
-      "id": 120,
+      "id": 121,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -10677,7 +10695,7 @@
       "rd_aux6": true
     },
     "T_X64_ALU64_RMR_4": {
-      "id": 121,
+      "id": 122,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -10703,7 +10721,7 @@
       "wr_aux6": true
     },
     "T_X64_ALU64_RMR_5": {
-      "id": 122,
+      "id": 123,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -10729,7 +10747,7 @@
       "wr_aux6": true
     },
     "T_X64_ALU64_RMR_6": {
-      "id": 123,
+      "id": 124,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -10755,7 +10773,7 @@
       "wr_aux6": true
     },
     "T_X64_ALU64_RMR_7": {
-      "id": 124,
+      "id": 125,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -10781,7 +10799,7 @@
       "wr_aux6": true
     },
     "T_X64_ALU32_IMM_0": {
-      "id": 125,
+      "id": 126,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -10807,7 +10825,7 @@
       "wr_aux6": true
     },
     "T_X64_ALU32_IMM_1": {
-      "id": 126,
+      "id": 127,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -10833,7 +10851,7 @@
       "wr_aux6": true
     },
     "T_X64_ALU32_IMM_2": {
-      "id": 127,
+      "id": 128,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -10860,7 +10878,7 @@
       "rd_aux6": true
     },
     "T_X64_ALU32_IMM_3": {
-      "id": 128,
+      "id": 129,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -10887,7 +10905,7 @@
       "rd_aux6": true
     },
     "T_X64_ALU32_IMM_4": {
-      "id": 129,
+      "id": 130,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -10913,7 +10931,7 @@
       "wr_aux6": true
     },
     "T_X64_ALU32_IMM_5": {
-      "id": 130,
+      "id": 131,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -10939,7 +10957,7 @@
       "wr_aux6": true
     },
     "T_X64_ALU32_IMM_6": {
-      "id": 131,
+      "id": 132,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -10965,7 +10983,7 @@
       "wr_aux6": true
     },
     "T_X64_ALU32_IMM_7": {
-      "id": 132,
+      "id": 133,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -10991,7 +11009,7 @@
       "wr_aux6": true
     },
     "T_X64_ALU64_IMM_0": {
-      "id": 133,
+      "id": 134,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11017,7 +11035,7 @@
       "wr_aux6": true
     },
     "T_X64_ALU64_IMM_1": {
-      "id": 134,
+      "id": 135,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11043,7 +11061,7 @@
       "wr_aux6": true
     },
     "T_X64_ALU64_IMM_2": {
-      "id": 135,
+      "id": 136,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11070,7 +11088,7 @@
       "rd_aux6": true
     },
     "T_X64_ALU64_IMM_3": {
-      "id": 136,
+      "id": 137,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11097,7 +11115,7 @@
       "rd_aux6": true
     },
     "T_X64_ALU64_IMM_4": {
-      "id": 137,
+      "id": 138,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11123,7 +11141,7 @@
       "wr_aux6": true
     },
     "T_X64_ALU64_IMM_5": {
-      "id": 138,
+      "id": 139,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11149,7 +11167,7 @@
       "wr_aux6": true
     },
     "T_X64_ALU64_IMM_6": {
-      "id": 139,
+      "id": 140,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11175,7 +11193,7 @@
       "wr_aux6": true
     },
     "T_X64_ALU64_IMM_7": {
-      "id": 140,
+      "id": 141,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11201,7 +11219,7 @@
       "wr_aux6": true
     },
     "T_X64_ALU16_RMR_0_0": {
-      "id": 141,
+      "id": 142,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11227,7 +11245,7 @@
       "wr_aux6": true
     },
     "T_X64_ALU16_RMR_0_M1": {
-      "id": 142,
+      "id": 143,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11251,7 +11269,7 @@
       ]
     },
     "T_X64_ALU16_RMR_0_M2": {
-      "id": 143,
+      "id": 144,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11275,7 +11293,7 @@
       ]
     },
     "T_X64_ALU16_RMR_0_M3": {
-      "id": 144,
+      "id": 145,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11299,7 +11317,7 @@
       ]
     },
     "T_X64_ALU16_RMR_2_0": {
-      "id": 145,
+      "id": 146,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11326,7 +11344,7 @@
       "rd_aux6": true
     },
     "T_X64_ALU16_RMR_2_M1": {
-      "id": 146,
+      "id": 147,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11350,7 +11368,7 @@
       ]
     },
     "T_X64_ALU16_RMR_2_M2": {
-      "id": 147,
+      "id": 148,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11374,7 +11392,7 @@
       ]
     },
     "T_X64_ALU16_RMR_2_M3": {
-      "id": 148,
+      "id": 149,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11398,7 +11416,7 @@
       ]
     },
     "T_X64_ALU16_RMR_5_0": {
-      "id": 149,
+      "id": 150,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11424,7 +11442,7 @@
       "wr_aux6": true
     },
     "T_X64_ALU16_RMR_5_M1": {
-      "id": 150,
+      "id": 151,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11448,7 +11466,7 @@
       ]
     },
     "T_X64_ALU16_RMR_5_M2": {
-      "id": 151,
+      "id": 152,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11472,7 +11490,7 @@
       ]
     },
     "T_X64_ALU16_RMR_5_M3": {
-      "id": 152,
+      "id": 153,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11496,7 +11514,7 @@
       ]
     },
     "T_X64_ALU8_RMR_4_0": {
-      "id": 153,
+      "id": 154,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11520,7 +11538,7 @@
       ]
     },
     "T_X64_ALU8_RMR_4_1": {
-      "id": 154,
+      "id": 155,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11546,7 +11564,7 @@
       "wr_aux6": true
     },
     "T_X64_ALU8_RMR_6_0": {
-      "id": 155,
+      "id": 156,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11570,7 +11588,7 @@
       ]
     },
     "T_X64_ALU8_RMR_6_1": {
-      "id": 156,
+      "id": 157,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11596,7 +11614,7 @@
       "wr_aux6": true
     },
     "T_X64_CMP8_LH_0": {
-      "id": 157,
+      "id": 158,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11620,7 +11638,7 @@
       ]
     },
     "T_X64_CMP8_LH_1": {
-      "id": 158,
+      "id": 159,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11646,7 +11664,7 @@
       "wr_aux6": true
     },
     "T_X64_CMP8_HL_0": {
-      "id": 159,
+      "id": 160,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11670,7 +11688,7 @@
       ]
     },
     "T_X64_CMP8_HL_1": {
-      "id": 160,
+      "id": 161,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11696,7 +11714,7 @@
       "wr_aux6": true
     },
     "T_X64_CMP8_HH_0": {
-      "id": 161,
+      "id": 162,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11720,7 +11738,7 @@
       ]
     },
     "T_X64_CMP8_HH_1": {
-      "id": 162,
+      "id": 163,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11744,7 +11762,7 @@
       ]
     },
     "T_X64_CMP8_HH_2": {
-      "id": 163,
+      "id": 164,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11770,7 +11788,7 @@
       "wr_aux6": true
     },
     "T_X64_JMP8": {
-      "id": 164,
+      "id": 165,
       "category": "x64_br",
       "foldable": false,
       "atomic_macro": true,
@@ -11793,7 +11811,7 @@
       ]
     },
     "T_X64_ALU8_IMM_1": {
-      "id": 165,
+      "id": 166,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11818,8 +11836,8 @@
       ],
       "wr_aux6": true
     },
-    "T_X64_TEST8_HI_I0": {
-      "id": 166,
+    "T_X64_TEST8_HL_0": {
+      "id": 167,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11842,8 +11860,8 @@
         }
       ]
     },
-    "T_X64_TEST8_HI_I1": {
-      "id": 167,
+    "T_X64_TEST8_HL_1": {
+      "id": 168,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11861,15 +11879,15 @@
           "rva23_op": "ALU_AND",
           "width": "64b",
           "bounds_guard": false,
-          "imm32": "0x800001EF",
-          "use_imm": true,
+          "imm32": "0x800000AF",
+          "use_imm": false,
           "amode": 1
         }
       ],
       "wr_aux6": true
     },
     "T_X64_ALU8_IMM_4": {
-      "id": 168,
+      "id": 169,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11894,14 +11912,14 @@
       ],
       "wr_aux6": true
     },
-    "T_X64_MOVSW64_R": {
-      "id": 169,
-      "category": "x64_mov",
+    "T_X64_CMP16_RMR": {
+      "id": 170,
+      "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
       "reg_direct": true,
       "pop_arity": 0,
-      "push_arity": 1,
+      "push_arity": 0,
       "guest_len_min": 1,
       "guest_len_max": 15,
       "linmem_guard": false,
@@ -11910,16 +11928,18 @@
         {
           "kind": "native_uop",
           "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_SEXT_H",
+          "rva23_op": "ALU_SUB",
           "width": "64b",
           "bounds_guard": false,
-          "imm32": "0x800001C2",
-          "use_imm": false
+          "imm32": "0x80000087",
+          "use_imm": false,
+          "amode": 2
         }
-      ]
+      ],
+      "wr_aux6": true
     },
     "T_X64_ALU8_IMM_6": {
-      "id": 170,
+      "id": 171,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11945,7 +11965,7 @@
       "wr_aux6": true
     },
     "T_X64_CMP8_IMM": {
-      "id": 171,
+      "id": 172,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -11970,108 +11990,8 @@
       ],
       "wr_aux6": true
     },
-    "T_X64_TEST8_HL_0": {
-      "id": 172,
-      "category": "x64_alu",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 1,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_SRL",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0x801005C5",
-          "use_imm": true
-        }
-      ]
-    },
-    "T_X64_TEST8_HL_1": {
-      "id": 173,
-      "category": "x64_alu",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 0,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_AND",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0x800000AF",
-          "use_imm": false,
-          "amode": 1
-        }
-      ],
-      "wr_aux6": true
-    },
-    "T_X64_OR8_HI_I0": {
-      "id": 174,
-      "category": "x64_alu",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 1,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_OR",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0x800001C0",
-          "use_imm": true
-        }
-      ]
-    },
-    "T_X64_OR8_HI_I1": {
-      "id": 175,
-      "category": "x64_alu",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 0,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_SRL",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0x801005C7",
-          "use_imm": true,
-          "amode": 1
-        }
-      ],
-      "wr_aux6": true
-    },
     "T_X64_TEST8_HH_0": {
-      "id": 176,
+      "id": 173,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -12095,7 +12015,7 @@
       ]
     },
     "T_X64_TEST8_HH_1": {
-      "id": 177,
+      "id": 174,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -12120,8 +12040,58 @@
       ],
       "wr_aux6": true
     },
+    "T_X64_OR8_HI_I0": {
+      "id": 175,
+      "category": "x64_alu",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_OR",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0x800001C0",
+          "use_imm": true
+        }
+      ]
+    },
+    "T_X64_OR8_HI_I1": {
+      "id": 176,
+      "category": "x64_alu",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SRL",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0x801005C7",
+          "use_imm": true,
+          "amode": 1
+        }
+      ],
+      "wr_aux6": true
+    },
     "T_X64_ALU16_RMR_1_0": {
-      "id": 178,
+      "id": 177,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -12145,7 +12115,7 @@
       ]
     },
     "T_X64_ALU16_RMR_1_1": {
-      "id": 179,
+      "id": 178,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -12170,58 +12140,8 @@
       ],
       "wr_aux6": true
     },
-    "T_X64_AND8_HI_I0": {
-      "id": 180,
-      "category": "x64_alu",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 1,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_AND",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0x800001C0",
-          "use_imm": true
-        }
-      ]
-    },
-    "T_X64_AND8_HI_I1": {
-      "id": 181,
-      "category": "x64_alu",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 0,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_SRL",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0x801005C7",
-          "use_imm": true,
-          "amode": 1
-        }
-      ],
-      "wr_aux6": true
-    },
     "T_X64_ALU8_RMR_1_0": {
-      "id": 182,
+      "id": 179,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -12245,7 +12165,7 @@
       ]
     },
     "T_X64_ALU8_RMR_1_1": {
-      "id": 183,
+      "id": 180,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -12270,8 +12190,8 @@
       ],
       "wr_aux6": true
     },
-    "T_X64_XOR8_HI_I0": {
-      "id": 184,
+    "T_X64_AND8_HI_I0": {
+      "id": 181,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -12286,7 +12206,7 @@
         {
           "kind": "native_uop",
           "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_XOR",
+          "rva23_op": "ALU_AND",
           "width": "64b",
           "bounds_guard": false,
           "imm32": "0x800001C0",
@@ -12294,8 +12214,8 @@
         }
       ]
     },
-    "T_X64_XOR8_HI_I1": {
-      "id": 185,
+    "T_X64_AND8_HI_I1": {
+      "id": 182,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -12320,444 +12240,8 @@
       ],
       "wr_aux6": true
     },
-    "T_X64_CMP8_HI_I0": {
-      "id": 186,
-      "category": "x64_alu",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 1,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_SRL",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0x801005C5",
-          "use_imm": true
-        }
-      ]
-    },
-    "T_X64_CMP8_HI_I1": {
-      "id": 187,
-      "category": "x64_alu",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 0,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_SUB",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0x800001EF",
-          "use_imm": true,
-          "amode": 1
-        }
-      ],
-      "wr_aux6": true
-    },
-    "T_X64_MOV8_RMR_0": {
-      "id": 188,
-      "category": "x64_mov",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 1,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_AND",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0x81FE05D5",
-          "use_imm": true
-        }
-      ]
-    },
-    "T_X64_MOV8_RMR_1": {
-      "id": 189,
-      "category": "x64_mov",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 1,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_AND",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0xBE0005C0",
-          "use_imm": true
-        }
-      ]
-    },
-    "T_X64_MOV8_RMR_2": {
-      "id": 190,
-      "category": "x64_mov",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 1,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_OR",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0x80000140",
-          "use_imm": false
-        }
-      ]
-    },
-    "T_X64_MOV8_LH_0": {
-      "id": 191,
-      "category": "x64_mov",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 1,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_SRL",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0x801005D5",
-          "use_imm": true
-        }
-      ]
-    },
-    "T_X64_MOV8_LH_1": {
-      "id": 192,
-      "category": "x64_mov",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 1,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_AND",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0x81FE05ED",
-          "use_imm": true
-        }
-      ]
-    },
-    "T_X64_MOV8_LH_2": {
-      "id": 193,
-      "category": "x64_mov",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 1,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_AND",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0xBE0005C0",
-          "use_imm": true
-        }
-      ]
-    },
-    "T_X64_MOV8_LH_3": {
-      "id": 194,
-      "category": "x64_mov",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 1,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_OR",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0x80000140",
-          "use_imm": false
-        }
-      ]
-    },
-    "T_X64_MOV8_HL_0": {
-      "id": 195,
-      "category": "x64_mov",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 1,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_SLL",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0x801005D5",
-          "use_imm": true
-        }
-      ]
-    },
-    "T_X64_MOV8_HL_1": {
-      "id": 196,
-      "category": "x64_mov",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 1,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_AND",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0x800001ED",
-          "use_imm": true
-        }
-      ]
-    },
-    "T_X64_MOV8_HL_2": {
-      "id": 197,
-      "category": "x64_mov",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 1,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_ANDN",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0x800001C0",
-          "use_imm": true
-        }
-      ]
-    },
-    "T_X64_MOV8_HL_3": {
-      "id": 198,
-      "category": "x64_mov",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 1,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_OR",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0x80000140",
-          "use_imm": false
-        }
-      ]
-    },
-    "T_X64_MOV8_HH_0": {
-      "id": 199,
-      "category": "x64_mov",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 1,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_AND",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0x800001D5",
-          "use_imm": true
-        }
-      ]
-    },
-    "T_X64_MOV8_HH_1": {
-      "id": 200,
-      "category": "x64_mov",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 1,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_ANDN",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0x800001C0",
-          "use_imm": true
-        }
-      ]
-    },
-    "T_X64_MOV8_HH_2": {
-      "id": 201,
-      "category": "x64_mov",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 1,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_OR",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0x80000140",
-          "use_imm": false
-        }
-      ]
-    },
-    "T_X64_ROT": {
-      "id": 202,
-      "category": "x64_zbb",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 1,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_ROLW",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0x800001C0",
-          "use_imm": true,
-          "amode": 4
-        }
-      ]
-    },
-    "T_X64_ROR32_I": {
-      "id": 203,
-      "category": "x64_zbb",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 1,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_RORW",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0x800001C0",
-          "use_imm": true,
-          "amode": 4
-        }
-      ]
-    },
     "T_X64_SET_F_M0": {
-      "id": 204,
+      "id": 183,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -12784,7 +12268,7 @@
       "rd_aux6": true
     },
     "T_X64_SET_F_M1": {
-      "id": 205,
+      "id": 184,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -12807,8 +12291,542 @@
         }
       ]
     },
-    "T_X64_SH32_I_4": {
+    "T_X64_XOR8_HI_I0": {
+      "id": 185,
+      "category": "x64_alu",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_XOR",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0x800001C0",
+          "use_imm": true
+        }
+      ]
+    },
+    "T_X64_XOR8_HI_I1": {
+      "id": 186,
+      "category": "x64_alu",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SRL",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0x801005C7",
+          "use_imm": true,
+          "amode": 1
+        }
+      ],
+      "wr_aux6": true
+    },
+    "T_X64_CMP8_HI_I0": {
+      "id": 187,
+      "category": "x64_alu",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SRL",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0x801005C5",
+          "use_imm": true
+        }
+      ]
+    },
+    "T_X64_CMP8_HI_I1": {
+      "id": 188,
+      "category": "x64_alu",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SUB",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0x800001EF",
+          "use_imm": true,
+          "amode": 1
+        }
+      ],
+      "wr_aux6": true
+    },
+    "T_X64_MOV8_RMR_0": {
+      "id": 189,
+      "category": "x64_mov",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_AND",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0x81FE05D5",
+          "use_imm": true
+        }
+      ]
+    },
+    "T_X64_MOV8_RMR_1": {
+      "id": 190,
+      "category": "x64_mov",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_AND",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0xBE0005C0",
+          "use_imm": true
+        }
+      ]
+    },
+    "T_X64_MOV8_RMR_2": {
+      "id": 191,
+      "category": "x64_mov",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_OR",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0x80000140",
+          "use_imm": false
+        }
+      ]
+    },
+    "T_X64_MOV8_LH_0": {
+      "id": 192,
+      "category": "x64_mov",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SRL",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0x801005D5",
+          "use_imm": true
+        }
+      ]
+    },
+    "T_X64_MOV8_LH_1": {
+      "id": 193,
+      "category": "x64_mov",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_AND",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0x81FE05ED",
+          "use_imm": true
+        }
+      ]
+    },
+    "T_X64_MOV8_LH_2": {
+      "id": 194,
+      "category": "x64_mov",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_AND",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0xBE0005C0",
+          "use_imm": true
+        }
+      ]
+    },
+    "T_X64_MOV8_LH_3": {
+      "id": 195,
+      "category": "x64_mov",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_OR",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0x80000140",
+          "use_imm": false
+        }
+      ]
+    },
+    "T_X64_MOV8_HL_0": {
+      "id": 196,
+      "category": "x64_mov",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SLL",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0x801005D5",
+          "use_imm": true
+        }
+      ]
+    },
+    "T_X64_MOV8_HL_1": {
+      "id": 197,
+      "category": "x64_mov",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_AND",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0x800001ED",
+          "use_imm": true
+        }
+      ]
+    },
+    "T_X64_MOV8_HL_2": {
+      "id": 198,
+      "category": "x64_mov",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_ANDN",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0x800001C0",
+          "use_imm": true
+        }
+      ]
+    },
+    "T_X64_MOV8_HL_3": {
+      "id": 199,
+      "category": "x64_mov",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_OR",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0x80000140",
+          "use_imm": false
+        }
+      ]
+    },
+    "T_X64_MOV8_HH_0": {
+      "id": 200,
+      "category": "x64_mov",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_AND",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0x800001D5",
+          "use_imm": true
+        }
+      ]
+    },
+    "T_X64_MOV8_HH_1": {
+      "id": 201,
+      "category": "x64_mov",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_ANDN",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0x800001C0",
+          "use_imm": true
+        }
+      ]
+    },
+    "T_X64_MOV8_HH_2": {
+      "id": 202,
+      "category": "x64_mov",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_OR",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0x80000140",
+          "use_imm": false
+        }
+      ]
+    },
+    "T_X64_ROT": {
+      "id": 203,
+      "category": "x64_zbb",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_ROLW",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0x800001C0",
+          "use_imm": true,
+          "amode": 4
+        }
+      ]
+    },
+    "T_X64_ROR32_I": {
+      "id": 204,
+      "category": "x64_zbb",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_RORW",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0x800001C0",
+          "use_imm": true,
+          "amode": 4
+        }
+      ]
+    },
+    "T_X64_LD_U8_S0_0": {
+      "id": 205,
+      "category": "x64_mem",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_ADD",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0x8000005E",
+          "use_imm": false
+        }
+      ]
+    },
+    "T_X64_LD_U8_S0_1": {
       "id": 206,
+      "category": "x64_mem",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": true,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_LOAD",
+          "rva23_op": "MEM_LBU",
+          "width": "8b",
+          "bounds_guard": false,
+          "ztso_ord": true,
+          "imm32": "0x800001F2"
+        }
+      ]
+    },
+    "T_X64_SH32_I_4": {
+      "id": 207,
       "category": "x64_shift",
       "foldable": false,
       "atomic_macro": true,
@@ -12834,7 +12852,7 @@
       "wr_aux6": true
     },
     "T_X64_SH32_I_5": {
-      "id": 207,
+      "id": 208,
       "category": "x64_shift",
       "foldable": false,
       "atomic_macro": true,
@@ -12860,7 +12878,7 @@
       "wr_aux6": true
     },
     "T_X64_SH32_I_6": {
-      "id": 208,
+      "id": 209,
       "category": "x64_shift",
       "foldable": false,
       "atomic_macro": true,
@@ -12886,7 +12904,7 @@
       "wr_aux6": true
     },
     "T_X64_SH32_I_7": {
-      "id": 209,
+      "id": 210,
       "category": "x64_shift",
       "foldable": false,
       "atomic_macro": true,
@@ -12912,7 +12930,7 @@
       "wr_aux6": true
     },
     "T_X64_CALL0": {
-      "id": 210,
+      "id": 211,
       "category": "x64_br",
       "foldable": false,
       "atomic_macro": true,
@@ -12936,7 +12954,7 @@
       ]
     },
     "T_X64_CALL1": {
-      "id": 211,
+      "id": 212,
       "category": "x64_br",
       "foldable": false,
       "atomic_macro": true,
@@ -12960,7 +12978,7 @@
       ]
     },
     "T_X64_CALL2": {
-      "id": 212,
+      "id": 213,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -12984,7 +13002,7 @@
       ]
     },
     "T_X64_CALL3": {
-      "id": 213,
+      "id": 214,
       "category": "x64_br",
       "foldable": false,
       "atomic_macro": true,
@@ -13008,7 +13026,7 @@
       ]
     },
     "T_X64_SH64_I_4": {
-      "id": 214,
+      "id": 215,
       "category": "x64_shift",
       "foldable": false,
       "atomic_macro": true,
@@ -13034,7 +13052,7 @@
       "wr_aux6": true
     },
     "T_X64_SH64_I_5": {
-      "id": 215,
+      "id": 216,
       "category": "x64_shift",
       "foldable": false,
       "atomic_macro": true,
@@ -13060,7 +13078,7 @@
       "wr_aux6": true
     },
     "T_X64_SH64_I_6": {
-      "id": 216,
+      "id": 217,
       "category": "x64_shift",
       "foldable": false,
       "atomic_macro": true,
@@ -13086,7 +13104,7 @@
       "wr_aux6": true
     },
     "T_X64_SH64_I_7": {
-      "id": 217,
+      "id": 218,
       "category": "x64_shift",
       "foldable": false,
       "atomic_macro": true,
@@ -13112,7 +13130,7 @@
       "wr_aux6": true
     },
     "T_X64_SH32_C_0": {
-      "id": 218,
+      "id": 219,
       "category": "x64_zbb",
       "foldable": false,
       "atomic_macro": true,
@@ -13137,7 +13155,7 @@
       ]
     },
     "T_X64_SH32_C_1": {
-      "id": 219,
+      "id": 220,
       "category": "x64_zbb",
       "foldable": false,
       "atomic_macro": true,
@@ -13161,8 +13179,8 @@
         }
       ]
     },
-    "T_X64_LD_U8_S0_0": {
-      "id": 220,
+    "T_X64_ST1_S0_0": {
+      "id": 221,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -13185,14 +13203,14 @@
         }
       ]
     },
-    "T_X64_LD_U8_S0_1": {
-      "id": 221,
+    "T_X64_ST1_S0_1": {
+      "id": 222,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
       "reg_direct": true,
       "pop_arity": 0,
-      "push_arity": 1,
+      "push_arity": 0,
       "guest_len_min": 1,
       "guest_len_max": 15,
       "linmem_guard": false,
@@ -13200,17 +13218,17 @@
       "ops": [
         {
           "kind": "native_uop",
-          "uop_class": "UOP_LOAD",
-          "rva23_op": "MEM_LBU",
+          "uop_class": "UOP_STORE",
+          "rva23_op": "MEM_SB",
           "width": "8b",
           "bounds_guard": false,
           "ztso_ord": true,
-          "imm32": "0x800001F2"
+          "imm32": "0x800000B7"
         }
       ]
     },
     "T_X64_SH32_C_4": {
-      "id": 222,
+      "id": 223,
       "category": "x64_shift",
       "foldable": false,
       "atomic_macro": true,
@@ -13236,7 +13254,7 @@
       "wr_aux6": true
     },
     "T_X64_SH32_C_5": {
-      "id": 223,
+      "id": 224,
       "category": "x64_shift",
       "foldable": false,
       "atomic_macro": true,
@@ -13262,7 +13280,7 @@
       "wr_aux6": true
     },
     "T_X64_SH32_C_6": {
-      "id": 224,
+      "id": 225,
       "category": "x64_shift",
       "foldable": false,
       "atomic_macro": true,
@@ -13288,7 +13306,7 @@
       "wr_aux6": true
     },
     "T_X64_SH32_C_7": {
-      "id": 225,
+      "id": 226,
       "category": "x64_shift",
       "foldable": false,
       "atomic_macro": true,
@@ -13314,7 +13332,7 @@
       "wr_aux6": true
     },
     "T_X64_CALLR0": {
-      "id": 226,
+      "id": 227,
       "category": "x64_br",
       "foldable": false,
       "atomic_macro": true,
@@ -13338,7 +13356,7 @@
       ]
     },
     "T_X64_CALLR1": {
-      "id": 227,
+      "id": 228,
       "category": "x64_br",
       "foldable": false,
       "atomic_macro": true,
@@ -13362,7 +13380,7 @@
       ]
     },
     "T_X64_CALLR2": {
-      "id": 228,
+      "id": 229,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -13386,7 +13404,7 @@
       ]
     },
     "T_X64_CALLR3": {
-      "id": 229,
+      "id": 230,
       "category": "x64_br",
       "foldable": false,
       "atomic_macro": true,
@@ -13410,7 +13428,7 @@
       ]
     },
     "T_X64_SHL64_C": {
-      "id": 230,
+      "id": 231,
       "category": "x64_shift",
       "foldable": false,
       "atomic_macro": true,
@@ -13436,7 +13454,7 @@
       "wr_aux6": true
     },
     "T_X64_SHR64_C": {
-      "id": 231,
+      "id": 232,
       "category": "x64_shift",
       "foldable": false,
       "atomic_macro": true,
@@ -13461,8 +13479,8 @@
       ],
       "wr_aux6": true
     },
-    "T_X64_ROL8_M0": {
-      "id": 232,
+    "T_X64_SHL8_M0": {
+      "id": 233,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -13485,8 +13503,8 @@
         }
       ]
     },
-    "T_X64_ROL8_M1": {
-      "id": 233,
+    "T_X64_SHL8_M1": {
+      "id": 234,
       "category": "x64_shift",
       "foldable": false,
       "atomic_macro": true,
@@ -13511,8 +13529,8 @@
       ],
       "wr_aux6": true
     },
-    "T_X64_ROL8_M2": {
-      "id": 234,
+    "T_X64_SHL8_M2": {
+      "id": 235,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -13536,7 +13554,7 @@
       ]
     },
     "T_X64_SHL8_R0": {
-      "id": 235,
+      "id": 236,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -13560,7 +13578,7 @@
       ]
     },
     "T_X64_SHL8_R1": {
-      "id": 236,
+      "id": 237,
       "category": "x64_shift",
       "foldable": false,
       "atomic_macro": true,
@@ -13586,7 +13604,7 @@
       "wr_aux6": true
     },
     "T_X64_SHL8_R2": {
-      "id": 237,
+      "id": 238,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -13609,8 +13627,8 @@
         }
       ]
     },
-    "T_X64_CMP16_RMR": {
-      "id": 238,
+    "T_X64_CMP16_IMM": {
+      "id": 239,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -13628,15 +13646,15 @@
           "rva23_op": "ALU_SUB",
           "width": "64b",
           "bounds_guard": false,
-          "imm32": "0x80000087",
-          "use_imm": false,
+          "imm32": "0x800001C7",
+          "use_imm": true,
           "amode": 2
         }
       ],
       "wr_aux6": true
     },
     "T_X64_SHR8_R0": {
-      "id": 239,
+      "id": 240,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -13660,7 +13678,7 @@
       ]
     },
     "T_X64_SHR8_R1": {
-      "id": 240,
+      "id": 241,
       "category": "x64_shift",
       "foldable": false,
       "atomic_macro": true,
@@ -13686,7 +13704,7 @@
       "wr_aux6": true
     },
     "T_X64_SHR8_R2": {
-      "id": 241,
+      "id": 242,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -13709,8 +13727,8 @@
         }
       ]
     },
-    "T_X64_CMP16_IMM": {
-      "id": 242,
+    "T_X64_CMP8_RMR": {
+      "id": 243,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -13728,15 +13746,15 @@
           "rva23_op": "ALU_SUB",
           "width": "64b",
           "bounds_guard": false,
-          "imm32": "0x800001C7",
-          "use_imm": true,
-          "amode": 2
+          "imm32": "0x80000087",
+          "use_imm": false,
+          "amode": 1
         }
       ],
       "wr_aux6": true
     },
     "T_X64_SHL32_R0": {
-      "id": 243,
+      "id": 244,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -13760,7 +13778,7 @@
       ]
     },
     "T_X64_SHL32_R1": {
-      "id": 244,
+      "id": 245,
       "category": "x64_shift",
       "foldable": false,
       "atomic_macro": true,
@@ -13786,7 +13804,7 @@
       "wr_aux6": true
     },
     "T_X64_SHL32_R2": {
-      "id": 245,
+      "id": 246,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -13809,8 +13827,8 @@
         }
       ]
     },
-    "T_X64_CMP8_RMR": {
-      "id": 246,
+    "T_X64_TEST8_RMR": {
+      "id": 247,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -13825,7 +13843,7 @@
         {
           "kind": "native_uop",
           "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_SUB",
+          "rva23_op": "ALU_AND",
           "width": "64b",
           "bounds_guard": false,
           "imm32": "0x80000087",
@@ -13836,7 +13854,7 @@
       "wr_aux6": true
     },
     "T_X64_SHR32_R0": {
-      "id": 247,
+      "id": 248,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -13860,7 +13878,7 @@
       ]
     },
     "T_X64_SHR32_R1": {
-      "id": 248,
+      "id": 249,
       "category": "x64_shift",
       "foldable": false,
       "atomic_macro": true,
@@ -13886,7 +13904,7 @@
       "wr_aux6": true
     },
     "T_X64_SHR32_R2": {
-      "id": 249,
+      "id": 250,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -13910,7 +13928,7 @@
       ]
     },
     "T_X64_NOT32": {
-      "id": 250,
+      "id": 251,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -13935,7 +13953,7 @@
       ]
     },
     "T_X64_NOT_NEG": {
-      "id": 251,
+      "id": 252,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -13961,7 +13979,7 @@
       "wr_aux6": true
     },
     "T_X64_INC_DEC": {
-      "id": 252,
+      "id": 253,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -13987,7 +14005,7 @@
       "wr_aux6": true
     },
     "T_X64_DEC32": {
-      "id": 253,
+      "id": 254,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -14013,7 +14031,7 @@
       "wr_aux6": true
     },
     "T_X64_INC64": {
-      "id": 254,
+      "id": 255,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -14039,7 +14057,7 @@
       "wr_aux6": true
     },
     "T_X64_DEC64": {
-      "id": 255,
+      "id": 256,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -14065,7 +14083,7 @@
       "wr_aux6": true
     },
     "T_X64_CDQ": {
-      "id": 256,
+      "id": 257,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -14090,7 +14108,7 @@
       ]
     },
     "T_X64_CQO": {
-      "id": 257,
+      "id": 258,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -14114,7 +14132,7 @@
       ]
     },
     "T_X64_IMUL32_I0": {
-      "id": 258,
+      "id": 259,
       "category": "x64_mul",
       "foldable": false,
       "atomic_macro": true,
@@ -14138,7 +14156,7 @@
       ]
     },
     "T_X64_IMUL32_I1": {
-      "id": 259,
+      "id": 260,
       "category": "x64_mul",
       "foldable": false,
       "atomic_macro": true,
@@ -14163,7 +14181,7 @@
       "zext32": true
     },
     "T_X64_IMUL64_I0": {
-      "id": 260,
+      "id": 261,
       "category": "x64_mul",
       "foldable": false,
       "atomic_macro": true,
@@ -14187,7 +14205,7 @@
       ]
     },
     "T_X64_IMUL64_I1": {
-      "id": 261,
+      "id": 262,
       "category": "x64_mul",
       "foldable": false,
       "atomic_macro": true,
@@ -14210,7 +14228,7 @@
       ]
     },
     "T_X64_DIV32_0": {
-      "id": 262,
+      "id": 263,
       "category": "x64_mul",
       "foldable": false,
       "atomic_macro": true,
@@ -14233,7 +14251,7 @@
       ]
     },
     "T_X64_DIV32_1": {
-      "id": 263,
+      "id": 264,
       "category": "x64_mul",
       "foldable": false,
       "atomic_macro": true,
@@ -14256,7 +14274,7 @@
       ]
     },
     "T_X64_DIV32_2": {
-      "id": 264,
+      "id": 265,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -14281,7 +14299,7 @@
       ]
     },
     "T_X64_DIV32_3": {
-      "id": 265,
+      "id": 266,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -14306,7 +14324,7 @@
       ]
     },
     "T_X64_IDIV32_0": {
-      "id": 266,
+      "id": 267,
       "category": "x64_mul",
       "foldable": false,
       "atomic_macro": true,
@@ -14329,7 +14347,7 @@
       ]
     },
     "T_X64_IDIV32_1": {
-      "id": 267,
+      "id": 268,
       "category": "x64_mul",
       "foldable": false,
       "atomic_macro": true,
@@ -14352,7 +14370,7 @@
       ]
     },
     "T_X64_IDIV32_2": {
-      "id": 268,
+      "id": 269,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -14377,7 +14395,7 @@
       ]
     },
     "T_X64_IDIV32_3": {
-      "id": 269,
+      "id": 270,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -14402,7 +14420,7 @@
       ]
     },
     "T_X64_LEA": {
-      "id": 270,
+      "id": 271,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -14427,7 +14445,7 @@
       ]
     },
     "T_X64_LEA32_RIP": {
-      "id": 271,
+      "id": 272,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -14452,7 +14470,7 @@
       ]
     },
     "T_X64_LEA64_BASE": {
-      "id": 272,
+      "id": 273,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -14476,7 +14494,7 @@
       ]
     },
     "T_X64_LEA64_RIP": {
-      "id": 273,
+      "id": 274,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -14500,7 +14518,7 @@
       ]
     },
     "T_X64_LEA32_S0_0": {
-      "id": 274,
+      "id": 275,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -14524,7 +14542,7 @@
       ]
     },
     "T_X64_LEA32_S0_1": {
-      "id": 275,
+      "id": 276,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -14549,7 +14567,7 @@
       ]
     },
     "T_X64_LEA32_S1_0": {
-      "id": 276,
+      "id": 277,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -14573,7 +14591,7 @@
       ]
     },
     "T_X64_LEA32_S1_1": {
-      "id": 277,
+      "id": 278,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -14598,7 +14616,7 @@
       ]
     },
     "T_X64_LEA32_S2_0": {
-      "id": 278,
+      "id": 279,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -14622,7 +14640,7 @@
       ]
     },
     "T_X64_LEA32_S2_1": {
-      "id": 279,
+      "id": 280,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -14647,7 +14665,7 @@
       ]
     },
     "T_X64_LEA32_S3_0": {
-      "id": 280,
+      "id": 281,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -14671,7 +14689,7 @@
       ]
     },
     "T_X64_LEA32_S3_1": {
-      "id": 281,
+      "id": 282,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -14696,7 +14714,7 @@
       ]
     },
     "T_X64_LEA64_S0_0": {
-      "id": 282,
+      "id": 283,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -14720,7 +14738,7 @@
       ]
     },
     "T_X64_LEA64_S0_1": {
-      "id": 283,
+      "id": 284,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -14744,7 +14762,7 @@
       ]
     },
     "T_X64_LEA64_S1_0": {
-      "id": 284,
+      "id": 285,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -14768,7 +14786,7 @@
       ]
     },
     "T_X64_LEA64_S1_1": {
-      "id": 285,
+      "id": 286,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -14792,7 +14810,7 @@
       ]
     },
     "T_X64_LEA64_S2_0": {
-      "id": 286,
+      "id": 287,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -14816,7 +14834,7 @@
       ]
     },
     "T_X64_LEA64_S2_1": {
-      "id": 287,
+      "id": 288,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -14840,7 +14858,7 @@
       ]
     },
     "T_X64_LEA64_S3_0": {
-      "id": 288,
+      "id": 289,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -14864,7 +14882,7 @@
       ]
     },
     "T_X64_LEA64_S3_1": {
-      "id": 289,
+      "id": 290,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -14888,7 +14906,7 @@
       ]
     },
     "T_X64_LD_U8_B0": {
-      "id": 290,
+      "id": 291,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -14912,7 +14930,7 @@
       ]
     },
     "T_X64_LD_U8_R0": {
-      "id": 291,
+      "id": 292,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -14936,7 +14954,7 @@
       ]
     },
     "T_X64_LD_U16_B0": {
-      "id": 292,
+      "id": 293,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -14960,7 +14978,7 @@
       ]
     },
     "T_X64_LD_U16_R0": {
-      "id": 293,
+      "id": 294,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -14984,7 +15002,7 @@
       ]
     },
     "T_X64_LD_S8_32_B0": {
-      "id": 294,
+      "id": 295,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15008,7 +15026,7 @@
       ]
     },
     "T_X64_LD_S8_32_B1": {
-      "id": 295,
+      "id": 296,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -15033,7 +15051,7 @@
       ]
     },
     "T_X64_LD_S8_32_R0": {
-      "id": 296,
+      "id": 297,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15057,7 +15075,7 @@
       ]
     },
     "T_X64_LD_S8_32_R1": {
-      "id": 297,
+      "id": 298,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -15082,7 +15100,7 @@
       ]
     },
     "T_X64_LD_S16_32_B0": {
-      "id": 298,
+      "id": 299,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15106,7 +15124,7 @@
       ]
     },
     "T_X64_LD_S16_32_B1": {
-      "id": 299,
+      "id": 300,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -15131,7 +15149,7 @@
       ]
     },
     "T_X64_LD_S16_32_R0": {
-      "id": 300,
+      "id": 301,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15155,7 +15173,7 @@
       ]
     },
     "T_X64_LD_S16_32_R1": {
-      "id": 301,
+      "id": 302,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -15180,7 +15198,7 @@
       ]
     },
     "T_X64_LD_U16_S0_0": {
-      "id": 302,
+      "id": 303,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15204,7 +15222,7 @@
       ]
     },
     "T_X64_LD_U16_S0_1": {
-      "id": 303,
+      "id": 304,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15228,7 +15246,7 @@
       ]
     },
     "T_X64_LD_U16_S1_0": {
-      "id": 304,
+      "id": 305,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15252,7 +15270,7 @@
       ]
     },
     "T_X64_LD_U16_S1_1": {
-      "id": 305,
+      "id": 306,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15276,7 +15294,7 @@
       ]
     },
     "T_X64_LD_S16_32_S1_0": {
-      "id": 306,
+      "id": 307,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15300,7 +15318,7 @@
       ]
     },
     "T_X64_LD_S16_32_S1_1": {
-      "id": 307,
+      "id": 308,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15324,7 +15342,7 @@
       ]
     },
     "T_X64_LD_S16_32_S1_2": {
-      "id": 308,
+      "id": 309,
       "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
@@ -15349,7 +15367,7 @@
       ]
     },
     "T_X64_LD_U32_B0": {
-      "id": 309,
+      "id": 310,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15373,7 +15391,7 @@
       ]
     },
     "T_X64_LD_U32_R0": {
-      "id": 310,
+      "id": 311,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15397,7 +15415,7 @@
       ]
     },
     "T_X64_LD_U64_B0": {
-      "id": 311,
+      "id": 312,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15421,7 +15439,7 @@
       ]
     },
     "T_X64_LD_U64_R0": {
-      "id": 312,
+      "id": 313,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15445,7 +15463,7 @@
       ]
     },
     "T_X64_LD_U32_S0_0": {
-      "id": 313,
+      "id": 314,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15469,7 +15487,7 @@
       ]
     },
     "T_X64_LD_U32_S0_1": {
-      "id": 314,
+      "id": 315,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15493,7 +15511,7 @@
       ]
     },
     "T_X64_LD_U32_S1_0": {
-      "id": 315,
+      "id": 316,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15517,7 +15535,7 @@
       ]
     },
     "T_X64_LD_U32_S1_1": {
-      "id": 316,
+      "id": 317,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15541,7 +15559,7 @@
       ]
     },
     "T_X64_LD_U32_S2_0": {
-      "id": 317,
+      "id": 318,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15565,7 +15583,7 @@
       ]
     },
     "T_X64_LD_U32_S2_1": {
-      "id": 318,
+      "id": 319,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15589,7 +15607,7 @@
       ]
     },
     "T_X64_LD_U32_S3_0": {
-      "id": 319,
+      "id": 320,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15613,7 +15631,7 @@
       ]
     },
     "T_X64_LD_U32_S3_1": {
-      "id": 320,
+      "id": 321,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15637,7 +15655,7 @@
       ]
     },
     "T_X64_LD_U64_S0_0": {
-      "id": 321,
+      "id": 322,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15661,7 +15679,7 @@
       ]
     },
     "T_X64_LD_U64_S0_1": {
-      "id": 322,
+      "id": 323,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15685,7 +15703,7 @@
       ]
     },
     "T_X64_LD_U64_S1_0": {
-      "id": 323,
+      "id": 324,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15709,7 +15727,7 @@
       ]
     },
     "T_X64_LD_U64_S1_1": {
-      "id": 324,
+      "id": 325,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15733,7 +15751,7 @@
       ]
     },
     "T_X64_LD_U64_S2_0": {
-      "id": 325,
+      "id": 326,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15757,7 +15775,7 @@
       ]
     },
     "T_X64_LD_U64_S2_1": {
-      "id": 326,
+      "id": 327,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15781,7 +15799,7 @@
       ]
     },
     "T_X64_LD_U64_S3_0": {
-      "id": 327,
+      "id": 328,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15805,7 +15823,7 @@
       ]
     },
     "T_X64_LD_U64_S3_1": {
-      "id": 328,
+      "id": 329,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15829,7 +15847,7 @@
       ]
     },
     "T_X64_ST1_B": {
-      "id": 329,
+      "id": 330,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15853,7 +15871,7 @@
       ]
     },
     "T_X64_ST1_R": {
-      "id": 330,
+      "id": 331,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15877,7 +15895,7 @@
       ]
     },
     "T_X64_ST1H_B0": {
-      "id": 331,
+      "id": 332,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15901,7 +15919,7 @@
       ]
     },
     "T_X64_ST1H_B1": {
-      "id": 332,
+      "id": 333,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15925,7 +15943,7 @@
       ]
     },
     "T_X64_ST1H_R0": {
-      "id": 333,
+      "id": 334,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15949,7 +15967,7 @@
       ]
     },
     "T_X64_ST1H_R1": {
-      "id": 334,
+      "id": 335,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15973,7 +15991,7 @@
       ]
     },
     "T_X64_ST4_B": {
-      "id": 335,
+      "id": 336,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -15997,7 +16015,7 @@
       ]
     },
     "T_X64_ST4_R": {
-      "id": 336,
+      "id": 337,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16021,7 +16039,7 @@
       ]
     },
     "T_X64_ST2_B": {
-      "id": 337,
+      "id": 338,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16045,7 +16063,7 @@
       ]
     },
     "T_X64_ST2_R": {
-      "id": 338,
+      "id": 339,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16069,7 +16087,7 @@
       ]
     },
     "T_X64_ST8_B": {
-      "id": 339,
+      "id": 340,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16093,7 +16111,7 @@
       ]
     },
     "T_X64_ST8_R": {
-      "id": 340,
+      "id": 341,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16117,7 +16135,7 @@
       ]
     },
     "T_X64_ST4_S0_0": {
-      "id": 341,
+      "id": 342,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16141,7 +16159,7 @@
       ]
     },
     "T_X64_ST4_S0_1": {
-      "id": 342,
+      "id": 343,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16165,7 +16183,7 @@
       ]
     },
     "T_X64_ST4_S1_0": {
-      "id": 343,
+      "id": 344,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16189,7 +16207,7 @@
       ]
     },
     "T_X64_ST4_S1_1": {
-      "id": 344,
+      "id": 345,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16213,7 +16231,7 @@
       ]
     },
     "T_X64_ST4_S2_0": {
-      "id": 345,
+      "id": 346,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16237,7 +16255,7 @@
       ]
     },
     "T_X64_ST4_S2_1": {
-      "id": 346,
+      "id": 347,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16261,7 +16279,7 @@
       ]
     },
     "T_X64_ST4_S3_0": {
-      "id": 347,
+      "id": 348,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16285,7 +16303,7 @@
       ]
     },
     "T_X64_ST4_S3_1": {
-      "id": 348,
+      "id": 349,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16309,7 +16327,7 @@
       ]
     },
     "T_X64_ST8_S0_0": {
-      "id": 349,
+      "id": 350,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16333,7 +16351,7 @@
       ]
     },
     "T_X64_ST8_S0_1": {
-      "id": 350,
+      "id": 351,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16357,7 +16375,7 @@
       ]
     },
     "T_X64_ST8_S1_0": {
-      "id": 351,
+      "id": 352,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16381,7 +16399,7 @@
       ]
     },
     "T_X64_ST8_S1_1": {
-      "id": 352,
+      "id": 353,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16405,7 +16423,7 @@
       ]
     },
     "T_X64_ST8_S2_0": {
-      "id": 353,
+      "id": 354,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16429,7 +16447,7 @@
       ]
     },
     "T_X64_ST8_S2_1": {
-      "id": 354,
+      "id": 355,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16453,7 +16471,7 @@
       ]
     },
     "T_X64_ST8_S3_0": {
-      "id": 355,
+      "id": 356,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16477,7 +16495,7 @@
       ]
     },
     "T_X64_ST8_S3_1": {
-      "id": 356,
+      "id": 357,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16501,7 +16519,7 @@
       ]
     },
     "T_X64_MMI1_B0": {
-      "id": 357,
+      "id": 358,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16525,7 +16543,7 @@
       ]
     },
     "T_X64_MMI1_B1": {
-      "id": 358,
+      "id": 359,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16549,7 +16567,7 @@
       ]
     },
     "T_X64_MMI1_R0": {
-      "id": 359,
+      "id": 360,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16573,7 +16591,7 @@
       ]
     },
     "T_X64_MMI1_R1": {
-      "id": 360,
+      "id": 361,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16597,7 +16615,7 @@
       ]
     },
     "T_X64_MMI1_S0_0": {
-      "id": 361,
+      "id": 362,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16621,7 +16639,7 @@
       ]
     },
     "T_X64_MMI1_S0_1": {
-      "id": 362,
+      "id": 363,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16645,7 +16663,7 @@
       ]
     },
     "T_X64_MMI1_S0_2": {
-      "id": 363,
+      "id": 364,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16669,7 +16687,7 @@
       ]
     },
     "T_X64_MMI4_B0": {
-      "id": 364,
+      "id": 365,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16693,7 +16711,7 @@
       ]
     },
     "T_X64_MMI4_B1": {
-      "id": 365,
+      "id": 366,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16717,7 +16735,7 @@
       ]
     },
     "T_X64_MMI4_R0": {
-      "id": 366,
+      "id": 367,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16741,7 +16759,7 @@
       ]
     },
     "T_X64_MMI4_R1": {
-      "id": 367,
+      "id": 368,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16765,7 +16783,7 @@
       ]
     },
     "T_X64_MMI4_S0_0": {
-      "id": 368,
+      "id": 369,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16789,7 +16807,7 @@
       ]
     },
     "T_X64_MMI4_S0_1": {
-      "id": 369,
+      "id": 370,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16813,7 +16831,7 @@
       ]
     },
     "T_X64_MMI4_S0_2": {
-      "id": 370,
+      "id": 371,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -16836,202 +16854,8 @@
         }
       ]
     },
-    "T_X64_TEST8_RMR": {
-      "id": 371,
-      "category": "x64_alu",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 0,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_AND",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0x80000087",
-          "use_imm": false,
-          "amode": 1
-        }
-      ],
-      "wr_aux6": true
-    },
-    "T_X64_MMI2_B0": {
-      "id": 372,
-      "category": "x64_mem",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 1,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_PASSB",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0x80060DFD",
-          "use_imm": true
-        }
-      ]
-    },
-    "T_X64_MMI2_B1": {
-      "id": 373,
-      "category": "x64_mem",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 0,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": true,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_STORE",
-          "rva23_op": "MEM_SH",
-          "width": "16b",
-          "bounds_guard": false,
-          "ztso_ord": true,
-          "imm32": "0x80060F4F"
-        }
-      ]
-    },
-    "T_X64_MMI2_R0": {
-      "id": 374,
-      "category": "x64_mem",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 1,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_PASSB",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0x80060DFD",
-          "use_imm": true
-        }
-      ]
-    },
-    "T_X64_MMI2_R1": {
-      "id": 375,
-      "category": "x64_mem",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 0,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": true,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_STORE",
-          "rva23_op": "MEM_SH",
-          "width": "16b",
-          "bounds_guard": false,
-          "ztso_ord": true,
-          "imm32": "0x8004097F"
-        }
-      ]
-    },
-    "T_X64_MMI2_S0_0": {
-      "id": 376,
-      "category": "x64_mem",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 1,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_ADD",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0x8000005E",
-          "use_imm": false
-        }
-      ]
-    },
-    "T_X64_MMI2_S0_1": {
-      "id": 377,
-      "category": "x64_mem",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 1,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_PASSB",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0x80060DFD",
-          "use_imm": true
-        }
-      ]
-    },
-    "T_X64_MMI2_S0_2": {
-      "id": 378,
-      "category": "x64_mem",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 0,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": true,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_STORE",
-          "rva23_op": "MEM_SH",
-          "width": "16b",
-          "bounds_guard": false,
-          "ztso_ord": true,
-          "imm32": "0x80060F77"
-        }
-      ]
-    },
     "T_X64_TEST8_IMM": {
-      "id": 379,
+      "id": 372,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -17056,8 +16880,202 @@
       ],
       "wr_aux6": true
     },
-    "T_X64_MMI8_B0": {
+    "T_X64_MMI2_B0": {
+      "id": 373,
+      "category": "x64_mem",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_PASSB",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0x80060DFD",
+          "use_imm": true
+        }
+      ]
+    },
+    "T_X64_MMI2_B1": {
+      "id": 374,
+      "category": "x64_mem",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": true,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_STORE",
+          "rva23_op": "MEM_SH",
+          "width": "16b",
+          "bounds_guard": false,
+          "ztso_ord": true,
+          "imm32": "0x80060F4F"
+        }
+      ]
+    },
+    "T_X64_MMI2_R0": {
+      "id": 375,
+      "category": "x64_mem",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_PASSB",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0x80060DFD",
+          "use_imm": true
+        }
+      ]
+    },
+    "T_X64_MMI2_R1": {
+      "id": 376,
+      "category": "x64_mem",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": true,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_STORE",
+          "rva23_op": "MEM_SH",
+          "width": "16b",
+          "bounds_guard": false,
+          "ztso_ord": true,
+          "imm32": "0x8004097F"
+        }
+      ]
+    },
+    "T_X64_MMI2_S0_0": {
+      "id": 377,
+      "category": "x64_mem",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_ADD",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0x8000005E",
+          "use_imm": false
+        }
+      ]
+    },
+    "T_X64_MMI2_S0_1": {
+      "id": 378,
+      "category": "x64_mem",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_PASSB",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0x80060DFD",
+          "use_imm": true
+        }
+      ]
+    },
+    "T_X64_MMI2_S0_2": {
+      "id": 379,
+      "category": "x64_mem",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": true,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_STORE",
+          "rva23_op": "MEM_SH",
+          "width": "16b",
+          "bounds_guard": false,
+          "ztso_ord": true,
+          "imm32": "0x80060F77"
+        }
+      ]
+    },
+    "T_X64_TEST32_IMM": {
       "id": 380,
+      "category": "x64_alu",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 0,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_AND",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0x800001C7",
+          "use_imm": true,
+          "amode": 4
+        }
+      ],
+      "wr_aux6": true
+    },
+    "T_X64_MMI8_B0": {
+      "id": 381,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -17081,7 +17099,7 @@
       ]
     },
     "T_X64_MMI8_B1": {
-      "id": 381,
+      "id": 382,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -17105,7 +17123,7 @@
       ]
     },
     "T_X64_MMI8_R0": {
-      "id": 382,
+      "id": 383,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -17129,7 +17147,7 @@
       ]
     },
     "T_X64_MMI8_R1": {
-      "id": 383,
+      "id": 384,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -17153,7 +17171,7 @@
       ]
     },
     "T_X64_CMI1_B0": {
-      "id": 384,
+      "id": 385,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -17177,7 +17195,7 @@
       ]
     },
     "T_X64_CMI1_B1": {
-      "id": 385,
+      "id": 386,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -17203,7 +17221,7 @@
       "wr_aux6": true
     },
     "T_X64_CMI1_R0": {
-      "id": 386,
+      "id": 387,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -17227,7 +17245,7 @@
       ]
     },
     "T_X64_CMI1_R1": {
-      "id": 387,
+      "id": 388,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -17253,7 +17271,7 @@
       "wr_aux6": true
     },
     "T_X64_CMI4_B0": {
-      "id": 388,
+      "id": 389,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -17277,7 +17295,7 @@
       ]
     },
     "T_X64_CMI4_B1": {
-      "id": 389,
+      "id": 390,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -17303,7 +17321,7 @@
       "wr_aux6": true
     },
     "T_X64_CMI4_R0": {
-      "id": 390,
+      "id": 391,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -17327,7 +17345,7 @@
       ]
     },
     "T_X64_CMI4_R1": {
-      "id": 391,
+      "id": 392,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -17353,7 +17371,7 @@
       "wr_aux6": true
     },
     "T_X64_CMI2_B0": {
-      "id": 392,
+      "id": 393,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -17377,7 +17395,7 @@
       ]
     },
     "T_X64_CMI2_B1": {
-      "id": 393,
+      "id": 394,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -17403,7 +17421,7 @@
       "wr_aux6": true
     },
     "T_X64_CMI2_R0": {
-      "id": 394,
+      "id": 395,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -17427,7 +17445,7 @@
       ]
     },
     "T_X64_CMI2_R1": {
-      "id": 395,
+      "id": 396,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -17453,7 +17471,7 @@
       "wr_aux6": true
     },
     "T_X64_CMI8_B0": {
-      "id": 396,
+      "id": 397,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -17477,7 +17495,7 @@
       ]
     },
     "T_X64_CMI8_B1": {
-      "id": 397,
+      "id": 398,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -17503,7 +17521,7 @@
       "wr_aux6": true
     },
     "T_X64_CMI8_R0": {
-      "id": 398,
+      "id": 399,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -17527,7 +17545,7 @@
       ]
     },
     "T_X64_CMI8_R1": {
-      "id": 399,
+      "id": 400,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -17553,7 +17571,7 @@
       "wr_aux6": true
     },
     "T_X64_AMI8_B0": {
-      "id": 400,
+      "id": 401,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -17577,7 +17595,7 @@
       ]
     },
     "T_X64_AMI8_B1": {
-      "id": 401,
+      "id": 402,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -17603,7 +17621,7 @@
       "wr_aux6": true
     },
     "T_X64_AMI8_B2": {
-      "id": 402,
+      "id": 403,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -17627,7 +17645,7 @@
       ]
     },
     "T_X64_AMI8_R0": {
-      "id": 403,
+      "id": 404,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -17651,7 +17669,7 @@
       ]
     },
     "T_X64_AMI8_R1": {
-      "id": 404,
+      "id": 405,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -17677,7 +17695,7 @@
       "wr_aux6": true
     },
     "T_X64_AMI8_R2": {
-      "id": 405,
+      "id": 406,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -17700,34 +17718,30 @@
         }
       ]
     },
-    "T_X64_TEST32_IMM": {
-      "id": 406,
-      "category": "x64_alu",
+    "T_X64_VMOVD": {
+      "id": 407,
+      "category": "x64_avx2",
       "foldable": false,
       "atomic_macro": true,
       "reg_direct": true,
       "pop_arity": 0,
       "push_arity": 0,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
+      "guest_len_min": 4,
+      "guest_len_max": 11,
       "linmem_guard": false,
       "req_ztso": false,
       "ops": [
         {
           "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_AND",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0x800001C7",
-          "use_imm": true,
-          "amode": 4
+          "uop_class": "UOP_VEC",
+          "rva23_op": "RVV_VMV_V_X",
+          "width": "v128_i32",
+          "bounds_guard": false
         }
-      ],
-      "wr_aux6": true
+      ]
     },
     "T_X64_OMI1_R0": {
-      "id": 407,
+      "id": 408,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -17751,7 +17765,7 @@
       ]
     },
     "T_X64_OMI1_R1": {
-      "id": 408,
+      "id": 409,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -17777,7 +17791,7 @@
       "wr_aux6": true
     },
     "T_X64_OMI1_R2": {
-      "id": 409,
+      "id": 410,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -17800,30 +17814,30 @@
         }
       ]
     },
-    "T_X64_VMOVD": {
-      "id": 410,
+    "T_X64_VZEROUPPER": {
+      "id": 411,
       "category": "x64_avx2",
       "foldable": false,
       "atomic_macro": true,
       "reg_direct": true,
       "pop_arity": 0,
       "push_arity": 0,
-      "guest_len_min": 4,
-      "guest_len_max": 11,
+      "guest_len_min": 3,
+      "guest_len_max": 3,
       "linmem_guard": false,
       "req_ztso": false,
       "ops": [
         {
           "kind": "native_uop",
           "uop_class": "UOP_VEC",
-          "rva23_op": "RVV_VMV_V_X",
-          "width": "v128_i32",
+          "rva23_op": "BR_NOP",
+          "width": "void",
           "bounds_guard": false
         }
       ]
     },
     "T_X64_DIV16_0": {
-      "id": 411,
+      "id": 412,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -17847,7 +17861,7 @@
       ]
     },
     "T_X64_DIV16_1": {
-      "id": 412,
+      "id": 413,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -17871,7 +17885,7 @@
       ]
     },
     "T_X64_DIV16_2": {
-      "id": 413,
+      "id": 414,
       "category": "x64_mul",
       "foldable": false,
       "atomic_macro": true,
@@ -17896,7 +17910,7 @@
       "zext32": true
     },
     "T_X64_DIV16_3": {
-      "id": 414,
+      "id": 415,
       "category": "x64_mul",
       "foldable": false,
       "atomic_macro": true,
@@ -17921,7 +17935,7 @@
       "zext32": true
     },
     "T_X64_SHR8_I0": {
-      "id": 415,
+      "id": 416,
       "category": "x64_shift",
       "foldable": false,
       "atomic_macro": true,
@@ -17945,7 +17959,7 @@
       ]
     },
     "T_X64_SHR8_I1": {
-      "id": 416,
+      "id": 417,
       "category": "x64_shift",
       "foldable": false,
       "atomic_macro": true,
@@ -17971,7 +17985,7 @@
       "wr_aux6": true
     },
     "T_X64_SHR8_I2": {
-      "id": 417,
+      "id": 418,
       "category": "x64_shift",
       "foldable": false,
       "atomic_macro": true,
@@ -17995,7 +18009,7 @@
       ]
     },
     "T_X64_SHR8_I3": {
-      "id": 418,
+      "id": 419,
       "category": "x64_shift",
       "foldable": false,
       "atomic_macro": true,
@@ -18019,7 +18033,7 @@
       ]
     },
     "T_X64_NMI1_R0": {
-      "id": 419,
+      "id": 420,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -18043,7 +18057,7 @@
       ]
     },
     "T_X64_NMI1_R1": {
-      "id": 420,
+      "id": 421,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -18069,7 +18083,7 @@
       "wr_aux6": true
     },
     "T_X64_NMI1_R2": {
-      "id": 421,
+      "id": 422,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -18092,30 +18106,30 @@
         }
       ]
     },
-    "T_X64_VZEROUPPER": {
-      "id": 422,
+    "T_X64_VPERM_BLEND": {
+      "id": 423,
       "category": "x64_avx2",
       "foldable": false,
       "atomic_macro": true,
       "reg_direct": true,
       "pop_arity": 0,
       "push_arity": 0,
-      "guest_len_min": 3,
-      "guest_len_max": 3,
+      "guest_len_min": 6,
+      "guest_len_max": 13,
       "linmem_guard": false,
       "req_ztso": false,
       "ops": [
         {
           "kind": "native_uop",
           "uop_class": "UOP_VEC",
-          "rva23_op": "BR_NOP",
-          "width": "void",
+          "rva23_op": "RVV_VMERGE_VVM",
+          "width": "v128_i32",
           "bounds_guard": false
         }
       ]
     },
     "T_X64_SMI8_R0": {
-      "id": 423,
+      "id": 424,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -18139,7 +18153,7 @@
       ]
     },
     "T_X64_SMI8_R1": {
-      "id": 424,
+      "id": 425,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -18165,7 +18179,7 @@
       "wr_aux6": true
     },
     "T_X64_SMI8_R2": {
-      "id": 425,
+      "id": 426,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -18188,8 +18202,8 @@
         }
       ]
     },
-    "T_X64_VPERM_BLEND": {
-      "id": 426,
+    "T_X64_VPEXT_INS": {
+      "id": 427,
       "category": "x64_avx2",
       "foldable": false,
       "atomic_macro": true,
@@ -18204,14 +18218,14 @@
         {
           "kind": "native_uop",
           "uop_class": "UOP_VEC",
-          "rva23_op": "RVV_VMERGE_VVM",
+          "rva23_op": "RVV_VSLIDEDOWN",
           "width": "v128_i32",
           "bounds_guard": false
         }
       ]
     },
     "T_X64_XMI1_R0": {
-      "id": 427,
+      "id": 428,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -18235,7 +18249,7 @@
       ]
     },
     "T_X64_XMI1_R1": {
-      "id": 428,
+      "id": 429,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -18261,7 +18275,7 @@
       "wr_aux6": true
     },
     "T_X64_XMI1_R2": {
-      "id": 429,
+      "id": 430,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -18285,7 +18299,7 @@
       ]
     },
     "T_X64_ARM_5_4_B0": {
-      "id": 430,
+      "id": 431,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -18309,7 +18323,7 @@
       ]
     },
     "T_X64_ARM_5_4_B1": {
-      "id": 431,
+      "id": 432,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -18335,7 +18349,7 @@
       "wr_aux6": true
     },
     "T_X64_ARM_5_4_R0": {
-      "id": 432,
+      "id": 433,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -18359,7 +18373,7 @@
       ]
     },
     "T_X64_ARM_5_4_R1": {
-      "id": 433,
+      "id": 434,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -18385,7 +18399,7 @@
       "wr_aux6": true
     },
     "T_X64_ARM_5_8_B0": {
-      "id": 434,
+      "id": 435,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -18409,7 +18423,7 @@
       ]
     },
     "T_X64_ARM_5_8_B1": {
-      "id": 435,
+      "id": 436,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -18435,7 +18449,7 @@
       "wr_aux6": true
     },
     "T_X64_ARM_5_8_R0": {
-      "id": 436,
+      "id": 437,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -18459,7 +18473,7 @@
       ]
     },
     "T_X64_ARM_5_8_R1": {
-      "id": 437,
+      "id": 438,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -18485,7 +18499,7 @@
       "wr_aux6": true
     },
     "T_X64_ARM_7_4_B0": {
-      "id": 438,
+      "id": 439,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -18509,7 +18523,7 @@
       ]
     },
     "T_X64_ARM_7_4_B1": {
-      "id": 439,
+      "id": 440,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -18535,7 +18549,7 @@
       "wr_aux6": true
     },
     "T_X64_ARM_7_4_R0": {
-      "id": 440,
+      "id": 441,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -18559,7 +18573,7 @@
       ]
     },
     "T_X64_ARM_7_4_R1": {
-      "id": 441,
+      "id": 442,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -18585,7 +18599,7 @@
       "wr_aux6": true
     },
     "T_X64_ARM_7_2_B0": {
-      "id": 442,
+      "id": 443,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -18609,7 +18623,7 @@
       ]
     },
     "T_X64_ARM_7_2_B1": {
-      "id": 443,
+      "id": 444,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -18635,7 +18649,7 @@
       "wr_aux6": true
     },
     "T_X64_ARM_7_2_R0": {
-      "id": 444,
+      "id": 445,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -18659,7 +18673,7 @@
       ]
     },
     "T_X64_ARM_7_2_R1": {
-      "id": 445,
+      "id": 446,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -18685,7 +18699,7 @@
       "wr_aux6": true
     },
     "T_X64_ARM_0_8_B0": {
-      "id": 446,
+      "id": 447,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -18709,7 +18723,7 @@
       ]
     },
     "T_X64_ARM_0_8_B1": {
-      "id": 447,
+      "id": 448,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -18735,7 +18749,7 @@
       "wr_aux6": true
     },
     "T_X64_ARM_0_8_R0": {
-      "id": 448,
+      "id": 449,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -18759,7 +18773,7 @@
       ]
     },
     "T_X64_ARM_0_8_R1": {
-      "id": 449,
+      "id": 450,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -18785,7 +18799,7 @@
       "wr_aux6": true
     },
     "T_X64_ARM_7_1_B0": {
-      "id": 450,
+      "id": 451,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -18809,7 +18823,7 @@
       ]
     },
     "T_X64_ARM_7_1_B1": {
-      "id": 451,
+      "id": 452,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -18835,7 +18849,7 @@
       "wr_aux6": true
     },
     "T_X64_ARM_7_1_R0": {
-      "id": 452,
+      "id": 453,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -18859,7 +18873,7 @@
       ]
     },
     "T_X64_ARM_7_1_R1": {
-      "id": 453,
+      "id": 454,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -18885,7 +18899,7 @@
       "wr_aux6": true
     },
     "T_X64_CMR_4_B0": {
-      "id": 454,
+      "id": 455,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -18909,7 +18923,7 @@
       ]
     },
     "T_X64_CMR_4_B1": {
-      "id": 455,
+      "id": 456,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -18935,7 +18949,7 @@
       "wr_aux6": true
     },
     "T_X64_CMR_4_R0": {
-      "id": 456,
+      "id": 457,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -18959,7 +18973,7 @@
       ]
     },
     "T_X64_CMR_4_R1": {
-      "id": 457,
+      "id": 458,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -18985,7 +18999,7 @@
       "wr_aux6": true
     },
     "T_X64_CMR_2_B0": {
-      "id": 458,
+      "id": 459,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -19009,7 +19023,7 @@
       ]
     },
     "T_X64_CMR_2_B1": {
-      "id": 459,
+      "id": 460,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -19034,8 +19048,8 @@
       ],
       "wr_aux6": true
     },
-    "T_X64_ST1_S0_0": {
-      "id": 460,
+    "T_X64_ST2_S1_0": {
+      "id": 461,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -19050,7 +19064,7 @@
         {
           "kind": "native_uop",
           "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_ADD",
+          "rva23_op": "ALU_SH1ADD",
           "width": "64b",
           "bounds_guard": false,
           "imm32": "0x8000005E",
@@ -19058,8 +19072,8 @@
         }
       ]
     },
-    "T_X64_ST1_S0_1": {
-      "id": 461,
+    "T_X64_ST2_S1_1": {
+      "id": 462,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -19074,8 +19088,8 @@
         {
           "kind": "native_uop",
           "uop_class": "UOP_STORE",
-          "rva23_op": "MEM_SB",
-          "width": "8b",
+          "rva23_op": "MEM_SH",
+          "width": "16b",
           "bounds_guard": false,
           "ztso_ord": true,
           "imm32": "0x800000B7"
@@ -19083,7 +19097,7 @@
       ]
     },
     "T_X64_CMR_8_B0": {
-      "id": 462,
+      "id": 463,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -19107,7 +19121,7 @@
       ]
     },
     "T_X64_CMR_8_B1": {
-      "id": 463,
+      "id": 464,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -19133,7 +19147,7 @@
       "wr_aux6": true
     },
     "T_X64_AMR_0_1_B0": {
-      "id": 464,
+      "id": 465,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -19157,7 +19171,7 @@
       ]
     },
     "T_X64_AMR_0_1_B1": {
-      "id": 465,
+      "id": 466,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -19183,7 +19197,7 @@
       "wr_aux6": true
     },
     "T_X64_AMR_0_1_B2": {
-      "id": 466,
+      "id": 467,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -19206,30 +19220,30 @@
         }
       ]
     },
-    "T_X64_VPEXT_INS": {
-      "id": 467,
-      "category": "x64_avx2",
+    "T_X64_PAD1_1": {
+      "id": 468,
+      "category": "x64_ctrl",
       "foldable": false,
       "atomic_macro": true,
       "reg_direct": true,
       "pop_arity": 0,
       "push_arity": 0,
-      "guest_len_min": 6,
-      "guest_len_max": 13,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
       "linmem_guard": false,
       "req_ztso": false,
       "ops": [
         {
           "kind": "native_uop",
-          "uop_class": "UOP_VEC",
-          "rva23_op": "RVV_VSLIDEDOWN",
-          "width": "v128_i32",
+          "uop_class": "UOP_BRANCH",
+          "rva23_op": "BR_NOP",
+          "width": "64b",
           "bounds_guard": false
         }
       ]
     },
     "T_X64_AMR_0_4_B0": {
-      "id": 468,
+      "id": 469,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -19253,7 +19267,7 @@
       ]
     },
     "T_X64_AMR_0_4_B1": {
-      "id": 469,
+      "id": 470,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -19279,7 +19293,7 @@
       "wr_aux6": true
     },
     "T_X64_AMR_0_4_B2": {
-      "id": 470,
+      "id": 471,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -19303,7 +19317,7 @@
       ]
     },
     "T_X64_AMR_1_4_R0": {
-      "id": 471,
+      "id": 472,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -19327,7 +19341,7 @@
       ]
     },
     "T_X64_AMR_1_4_R1": {
-      "id": 472,
+      "id": 473,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -19353,7 +19367,7 @@
       "wr_aux6": true
     },
     "T_X64_AMR_1_4_R2": {
-      "id": 473,
+      "id": 474,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -19377,7 +19391,7 @@
       ]
     },
     "T_X64_AMR_0_2_S1_0": {
-      "id": 474,
+      "id": 475,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -19401,7 +19415,7 @@
       ]
     },
     "T_X64_AMR_0_2_S1_1": {
-      "id": 475,
+      "id": 476,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -19425,7 +19439,7 @@
       ]
     },
     "T_X64_AMR_0_2_S1_2": {
-      "id": 476,
+      "id": 477,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -19451,7 +19465,7 @@
       "wr_aux6": true
     },
     "T_X64_AMR_0_2_S1_3": {
-      "id": 477,
+      "id": 478,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -19475,7 +19489,7 @@
       ]
     },
     "T_X64_AMR_5_2_S1_0": {
-      "id": 478,
+      "id": 479,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -19499,7 +19513,7 @@
       ]
     },
     "T_X64_AMR_5_2_S1_1": {
-      "id": 479,
+      "id": 480,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -19523,7 +19537,7 @@
       ]
     },
     "T_X64_AMR_5_2_S1_2": {
-      "id": 480,
+      "id": 481,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -19549,7 +19563,7 @@
       "wr_aux6": true
     },
     "T_X64_AMR_5_2_S1_3": {
-      "id": 481,
+      "id": 482,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -19573,7 +19587,7 @@
       ]
     },
     "T_X64_IMUL32_B0": {
-      "id": 482,
+      "id": 483,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -19597,7 +19611,7 @@
       ]
     },
     "T_X64_IMUL32_B1": {
-      "id": 483,
+      "id": 484,
       "category": "x64_mul",
       "foldable": false,
       "atomic_macro": true,
@@ -19622,7 +19636,7 @@
       "zext32": true
     },
     "T_X64_IMUL32_R0": {
-      "id": 484,
+      "id": 485,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -19646,7 +19660,7 @@
       ]
     },
     "T_X64_IMUL32_R1": {
-      "id": 485,
+      "id": 486,
       "category": "x64_mul",
       "foldable": false,
       "atomic_macro": true,
@@ -19671,7 +19685,7 @@
       "zext32": true
     },
     "T_X64_INC32_B0": {
-      "id": 486,
+      "id": 487,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -19695,7 +19709,7 @@
       ]
     },
     "T_X64_INC32_B1": {
-      "id": 487,
+      "id": 488,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -19721,7 +19735,7 @@
       "wr_aux6": true
     },
     "T_X64_INC32_B2": {
-      "id": 488,
+      "id": 489,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -19744,8 +19758,8 @@
         }
       ]
     },
-    "T_X64_PAD1_1": {
-      "id": 489,
+    "T_X64_PAD1_2": {
+      "id": 490,
       "category": "x64_ctrl",
       "foldable": false,
       "atomic_macro": true,
@@ -19767,7 +19781,7 @@
       ]
     },
     "T_X64_INC32_R0": {
-      "id": 490,
+      "id": 491,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -19791,7 +19805,7 @@
       ]
     },
     "T_X64_INC32_R1": {
-      "id": 491,
+      "id": 492,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -19817,7 +19831,7 @@
       "wr_aux6": true
     },
     "T_X64_INC32_R2": {
-      "id": 492,
+      "id": 493,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -19841,7 +19855,7 @@
       ]
     },
     "T_X64_INC32_S2_0": {
-      "id": 493,
+      "id": 494,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -19865,7 +19879,7 @@
       ]
     },
     "T_X64_INC32_S2_1": {
-      "id": 494,
+      "id": 495,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -19889,7 +19903,7 @@
       ]
     },
     "T_X64_INC32_S2_2": {
-      "id": 495,
+      "id": 496,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -19915,7 +19929,7 @@
       "wr_aux6": true
     },
     "T_X64_INC32_S2_3": {
-      "id": 496,
+      "id": 497,
       "category": "x64_mem",
       "foldable": false,
       "atomic_macro": true,
@@ -19938,9 +19952,9 @@
         }
       ]
     },
-    "T_X64_ST2_S1_0": {
-      "id": 497,
-      "category": "x64_mem",
+    "T_X64_BSWAP_0": {
+      "id": 498,
+      "category": "x64_zbb",
       "foldable": false,
       "atomic_macro": true,
       "reg_direct": true,
@@ -19954,40 +19968,41 @@
         {
           "kind": "native_uop",
           "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_SH1ADD",
+          "rva23_op": "ALU_REV8",
           "width": "64b",
           "bounds_guard": false,
-          "imm32": "0x8000005E",
+          "imm32": "0x800001C0",
           "use_imm": false
         }
       ]
     },
-    "T_X64_ST2_S1_1": {
-      "id": 498,
-      "category": "x64_mem",
+    "T_X64_BSWAP_1": {
+      "id": 499,
+      "category": "x64_zbb",
       "foldable": false,
       "atomic_macro": true,
       "reg_direct": true,
       "pop_arity": 0,
-      "push_arity": 0,
+      "push_arity": 1,
       "guest_len_min": 1,
       "guest_len_max": 15,
       "linmem_guard": false,
-      "req_ztso": true,
+      "req_ztso": false,
       "ops": [
         {
           "kind": "native_uop",
-          "uop_class": "UOP_STORE",
-          "rva23_op": "MEM_SH",
-          "width": "16b",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_SRL",
+          "width": "64b",
           "bounds_guard": false,
-          "ztso_ord": true,
-          "imm32": "0x800000B7"
+          "imm32": "0x804005C0",
+          "use_imm": true,
+          "amode": 4
         }
       ]
     },
     "T_X64_ALU8_IMM_0_0": {
-      "id": 499,
+      "id": 500,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -20013,7 +20028,7 @@
       "wr_aux6": true
     },
     "T_X64_ALU8_IMM_0_M1": {
-      "id": 500,
+      "id": 501,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -20037,7 +20052,7 @@
       ]
     },
     "T_X64_ALU8_IMM_0_M2": {
-      "id": 501,
+      "id": 502,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -20061,7 +20076,7 @@
       ]
     },
     "T_X64_ALU8_IMM_0_M3": {
-      "id": 502,
+      "id": 503,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -20085,7 +20100,7 @@
       ]
     },
     "T_X64_ALU8_RMR_0_0": {
-      "id": 503,
+      "id": 504,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -20111,7 +20126,7 @@
       "wr_aux6": true
     },
     "T_X64_ALU8_RMR_0_M1": {
-      "id": 504,
+      "id": 505,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -20135,7 +20150,7 @@
       ]
     },
     "T_X64_ALU8_RMR_0_M2": {
-      "id": 505,
+      "id": 506,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -20159,7 +20174,7 @@
       ]
     },
     "T_X64_ALU8_RMR_0_M3": {
-      "id": 506,
+      "id": 507,
       "category": "x64_alu",
       "foldable": false,
       "atomic_macro": true,
@@ -20182,33 +20197,9 @@
         }
       ]
     },
-    "T_X64_BSWAP32_0": {
-      "id": 507,
-      "category": "x64_zbb",
-      "foldable": false,
-      "atomic_macro": true,
-      "reg_direct": true,
-      "pop_arity": 0,
-      "push_arity": 1,
-      "guest_len_min": 1,
-      "guest_len_max": 15,
-      "linmem_guard": false,
-      "req_ztso": false,
-      "ops": [
-        {
-          "kind": "native_uop",
-          "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_REV8",
-          "width": "64b",
-          "bounds_guard": false,
-          "imm32": "0x800001C0",
-          "use_imm": false
-        }
-      ]
-    },
-    "T_X64_BSWAP32_1": {
+    "T_X64_MOV64_ABS0": {
       "id": 508,
-      "category": "x64_zbb",
+      "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
       "reg_direct": true,
@@ -20222,18 +20213,17 @@
         {
           "kind": "native_uop",
           "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_SRL",
+          "rva23_op": "ALU_PASSB",
           "width": "64b",
           "bounds_guard": false,
-          "imm32": "0x804005C0",
-          "use_imm": true,
-          "amode": 4
+          "imm32": "0x80060DFD",
+          "use_imm": true
         }
       ]
     },
-    "T_X64_BSWAP64_0": {
+    "T_X64_MOV64_ABS1": {
       "id": 509,
-      "category": "x64_zbb",
+      "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
       "reg_direct": true,
@@ -20247,17 +20237,17 @@
         {
           "kind": "native_uop",
           "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_REV8",
+          "rva23_op": "ALU_SLL",
           "width": "64b",
           "bounds_guard": false,
-          "imm32": "0x800001C0",
-          "use_imm": false
+          "imm32": "0x804005ED",
+          "use_imm": true
         }
       ]
     },
-    "T_X64_BSWAP64_1": {
+    "T_X64_MOV64_ABS2": {
       "id": 510,
-      "category": "x64_zbb",
+      "category": "x64_mov",
       "foldable": false,
       "atomic_macro": true,
       "reg_direct": true,
@@ -20271,10 +20261,34 @@
         {
           "kind": "native_uop",
           "uop_class": "UOP_ALU",
-          "rva23_op": "ALU_ADD",
+          "rva23_op": "ALU_PASSB",
           "width": "64b",
           "bounds_guard": false,
-          "imm32": "0x800001C0",
+          "imm32": "0x80060FF8",
+          "use_imm": true
+        }
+      ]
+    },
+    "T_X64_MOV64_ABS3": {
+      "id": 511,
+      "category": "x64_mov",
+      "foldable": false,
+      "atomic_macro": true,
+      "reg_direct": true,
+      "pop_arity": 0,
+      "push_arity": 1,
+      "guest_len_min": 1,
+      "guest_len_max": 15,
+      "linmem_guard": false,
+      "req_ztso": false,
+      "ops": [
+        {
+          "kind": "native_uop",
+          "uop_class": "UOP_ALU",
+          "rva23_op": "ALU_ADD_UW",
+          "width": "64b",
+          "bounds_guard": false,
+          "imm32": "0x80000540",
           "use_imm": false
         }
       ]
@@ -20282,8 +20296,8 @@
   },
   "signature": {
     "algorithm": "sha256+crc32",
-    "pack_hash": "0xf159b08a",
-    "crc32": "0x9f4b77cc",
-    "sha256": "8ab059f1d1c4bf2218953d13b79f7d3d90967ef16845a4e1e0fa07ebc8cc7d65"
+    "pack_hash": "0x6e5836fa",
+    "crc32": "0xca1116b9",
+    "sha256": "fa36586e6e2e07b1473410565b47ce177de35d13d52fa67993915df93c8698fb"
   }
 }
