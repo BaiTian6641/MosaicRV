@@ -4049,7 +4049,9 @@ module w4_cluster_top #(
 
   // 32-bit lane extraction for 32-bit MMIO peripherals
   logic [31:0] mm_wdata32_c;
+  logic [3:0]  mm_wstrb32_c;
   assign mm_wdata32_c = mm_addr_q[2] ? mm_wdata_q[63:32] : mm_wdata_q[31:0];
+  assign mm_wstrb32_c = mm_addr_q[2] ? mm_wstrb_q[7:4]   : mm_wstrb_q[3:0];
 
   // Combine internal + external wired IRQ sources for PLIC and APLIC
   logic [NUM_IRQ_SOURCES-1:0] soc_irq_src_c;
@@ -4176,6 +4178,7 @@ module w4_cluster_top #(
       .mmio_req_we_i      (mm_we_q),
       .mmio_req_addr_i    (mm_addr_q[11:0]),
       .mmio_req_wdata_i   (mm_wdata32_c),
+      .mmio_req_wstrb_i   (mm_wstrb32_c),
       .mmio_rsp_valid_o   (virtio_rsp_v_w),
       .mmio_rsp_ready_i   ((mm_state_q == MM_RSP) && (mm_slv_q == SLV_VIRTIO)),
       .mmio_rsp_rdata_o   (virtio_rsp_rdata_w),

@@ -59,6 +59,7 @@ module mosaic_virtio_mmio #(
     input  logic             mmio_req_we_i,
     input  logic [11:0]      mmio_req_addr_i,
     input  logic [31:0]      mmio_req_wdata_i,
+    input  logic [3:0]       mmio_req_wstrb_i = 4'hF,
 
     output logic             mmio_rsp_valid_o,
     input  logic             mmio_rsp_ready_i,
@@ -200,11 +201,11 @@ module mosaic_virtio_mmio #(
     rdata_c = 32'd0;
     // VirtIO v1.2 section 4.2.2: control registers (< 0x100) enforce strict
     // 32-bit alignment, while device-specific config space (0x100..0x13F)
-    // permits 8-bit, 16-bit, and 32-bit reads returning the naturally
-    // lane-aligned 32-bit word so w4_cluster_top ({rdata, rdata}) and the
-    // core LSU / Debug SBA (>> {addr[2:0], 3'b000}) extract the exact sub-word
-    // lanes cleanly. Writes retain 32-bit alignment (no byte-enable strobes).
-    err_c   = (mmio_req_addr_i[1:0] != 2'b00) && !(is_cfg_space_c && !mmio_req_we_i);
+    // permits 8-bit, 16-bit, and 32-bit reads (returning the naturally
+    // lane-aligned 32-bit word so w4_cluster_top {rdata, rdata} and the core
+    // LSU / Debug SBA extract the exact sub-word lanes cleanly) and
+    // byte-strobed 8-bit, 16-bit, and 32-bit writes via mmio_req_wstrb_i.
+    err_c   = (mmio_req_addr_i[1:0] != 2'b00) && !is_cfg_space_c;
 
     if (!err_c) begin
       if (is_cfg_space_c) begin
@@ -510,8 +511,12 @@ module mosaic_virtio_mmio #(
             12'h0A0: if (q_sel_valid_c) q_dev_addr_q[q_sel_idx_c][31:0]   <= mmio_req_wdata_i;
             12'h0A4: if (q_sel_valid_c) q_dev_addr_q[q_sel_idx_c][63:32]  <= mmio_req_wdata_i;
             default: begin
-              if ((mmio_req_addr_i >= 12'h100) && (mmio_req_addr_i < 12'h140)) begin
-                cfg_space_q[cfg_rd_idx_c] <= mmio_req_wdata_i;
+              if (is_cfg_space_c) begin
+                for (int b = 0; b < 4; b = b + 1) begin
+                  if (mmio_req_wstrb_i[b]) begin
+                    cfg_space_q[cfg_rd_idx_c][b*8 +: 8] <= mmio_req_wdata_i[b*8 +: 8];
+                  end
+                end
               end
             end
           endcase

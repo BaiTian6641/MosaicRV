@@ -1086,7 +1086,7 @@ void RunVirtioMmioTest() {
   dut.cfg_irq_pulse_i = 0;
   dut.cfg_wr_en_i = 0; dut.cfg_wr_idx_i = 0; dut.cfg_wr_data_i = 0;
   dut.mmio_req_valid_i = 0; dut.mmio_req_we_i = 0;
-  dut.mmio_req_addr_i = 0; dut.mmio_req_wdata_i = 0;
+  dut.mmio_req_addr_i = 0; dut.mmio_req_wdata_i = 0; dut.mmio_req_wstrb_i = 0xFu;
   dut.mmio_rsp_ready_i = 1;
   dut.dma_req_ready_i = 1; dut.dma_rsp_valid_i = 0;
   dut.dma_rsp_rdata_i = 0; dut.dma_rsp_err_i = 0;
@@ -1169,11 +1169,11 @@ void RunVirtioMmioTest() {
   tick();
   dut.cfg_wr_en_i = 0;
 
-  auto wr = [&](uint16_t addr, uint32_t data) {
+  auto wr = [&](uint16_t addr, uint32_t data, uint8_t wstrb = 0xFu) {
     dut.mmio_req_valid_i = 1; dut.mmio_req_we_i = 1;
-    dut.mmio_req_addr_i = addr; dut.mmio_req_wdata_i = data;
+    dut.mmio_req_addr_i = addr; dut.mmio_req_wdata_i = data; dut.mmio_req_wstrb_i = wstrb;
     tick();
-    dut.mmio_req_valid_i = 0; dut.mmio_req_we_i = 0;
+    dut.mmio_req_valid_i = 0; dut.mmio_req_we_i = 0; dut.mmio_req_wstrb_i = 0xFu;
     Check(dut.mmio_rsp_valid_o == 1 && dut.mmio_rsp_err_o == 0, "VirtIO MMIO write ok");
   };
   auto rd = [&](uint16_t addr) -> uint32_t {
@@ -1314,23 +1314,70 @@ void RunVirtioMmioTest() {
     CheckEq(lsu_h, kExpHalfs[idx], "VirtIO 16-bit cfg read LSU halfword-lane extraction exact");
   }
 
-  // Negative controls: unaligned control-register reads (< 0x100), unaligned writes, and out-of-range reads MUST error
-  auto expect_err = [&](uint16_t addr, bool we, uint32_t wdata, const char* msg) {
+  // 5. SOC-P1-1: VirtIO v1.2 section 4.2.2 byte-strobed 8-bit & 16-bit config-space writes (0x100..0x107)
+  // Verify each single-byte write at 0x100..0x107 updates ONLY its target byte lane and preserves all adjacent bytes!
+  uint32_t exp_w0 = kCfgW0;
+  uint32_t exp_w1 = kCfgW1;
+  const uint8_t kPatchBytes[8] = {0x5A, 0x6B, 0x7C, 0x8D, 0x9E, 0xAF, 0xB0, 0xC1};
+  for (uint16_t off = 0; off < 8; ++off) {
+    const uint16_t addr = 0x100u + off;
+    const unsigned lane = off & 3u;
+    const uint8_t strb = static_cast<uint8_t>(1u << lane);
+    // Drive distinct poison bytes in unenabled lanes to prove hardware strictly masks via mmio_req_wstrb_i!
+    const uint32_t poison = 0x55555555u ^ (0xFFu << (lane * 8u));
+    const uint32_t wdata = (poison & ~(0xFFu << (lane * 8u))) | (static_cast<uint32_t>(kPatchBytes[off]) << (lane * 8u));
+    wr(addr, wdata, strb);
+    if (off < 4) {
+      exp_w0 = (exp_w0 & ~(0xFFu << (lane * 8u))) | (static_cast<uint32_t>(kPatchBytes[off]) << (lane * 8u));
+    } else {
+      exp_w1 = (exp_w1 & ~(0xFFu << (lane * 8u))) | (static_cast<uint32_t>(kPatchBytes[off]) << (lane * 8u));
+    }
+    CheckEq(rd(0x100), exp_w0, "VirtIO 8-bit cfg write preserves adjacent bytes in word 0");
+    CheckEq(rd(0x104), exp_w1, "VirtIO 8-bit cfg write preserves adjacent bytes in word 1");
+  }
+
+  // Verify 16-bit halfword writes at 0x100, 0x102, 0x104, 0x106 preserve untouched halfwords!
+  const uint16_t kPatchHalfs[4] = {0x1234u, 0x5678u, 0x9ABCu, 0xDEF0u};
+  for (uint16_t idx = 0; idx < 4; ++idx) {
+    const uint16_t addr = 0x100u + idx * 2u;
+    const unsigned hi_half = idx & 1u;
+    const uint8_t strb = hi_half ? 0xCu : 0x3u;
+    const uint32_t shift = hi_half * 16u;
+    const uint32_t wdata = (0xA5A5A5A5u & ~(0xFFFFu << shift)) | (static_cast<uint32_t>(kPatchHalfs[idx]) << shift);
+    wr(addr, wdata, strb);
+    if (idx < 2) {
+      exp_w0 = (exp_w0 & ~(0xFFFFu << shift)) | (static_cast<uint32_t>(kPatchHalfs[idx]) << shift);
+    } else {
+      exp_w1 = (exp_w1 & ~(0xFFFFu << shift)) | (static_cast<uint32_t>(kPatchHalfs[idx]) << shift);
+    }
+    CheckEq(rd(0x100), exp_w0, "VirtIO 16-bit cfg write preserves adjacent halfword in word 0");
+    CheckEq(rd(0x104), exp_w1, "VirtIO 16-bit cfg write preserves adjacent halfword in word 1");
+  }
+  CheckEq(rd(0x100), 0x56781234u, "VirtIO config word 0 exact after 16-bit writes");
+  CheckEq(rd(0x104), 0xDEF09ABCu, "VirtIO config word 1 exact after 16-bit writes");
+
+  // Negative controls: unaligned control-register reads/writes (< 0x100) and out-of-range reads/writes (>= 0x140) MUST error
+  auto expect_err = [&](uint16_t addr, bool we, uint32_t wdata, uint8_t wstrb, const char* msg) {
     dut.mmio_req_valid_i = 1; dut.mmio_req_we_i = we ? 1 : 0;
-    dut.mmio_req_addr_i = addr; dut.mmio_req_wdata_i = wdata;
+    dut.mmio_req_addr_i = addr; dut.mmio_req_wdata_i = wdata; dut.mmio_req_wstrb_i = wstrb;
     tick();
-    dut.mmio_req_valid_i = 0; dut.mmio_req_we_i = 0;
+    dut.mmio_req_valid_i = 0; dut.mmio_req_we_i = 0; dut.mmio_req_wstrb_i = 0xFu;
     Check(dut.mmio_rsp_valid_o == 1 && dut.mmio_rsp_err_o == 1, msg);
   };
-  expect_err(0x001, false, 0, "VirtIO unaligned read 0x001 (< 0x100) raises error");
-  expect_err(0x002, false, 0, "VirtIO unaligned read 0x002 (< 0x100) raises error");
-  expect_err(0x003, false, 0, "VirtIO unaligned read 0x003 (< 0x100) raises error");
-  expect_err(0x071, false, 0, "VirtIO unaligned read 0x071 (Status+1) raises error");
-  expect_err(0x0FE, false, 0, "VirtIO unaligned read 0x0FE (< 0x100) raises error");
-  expect_err(0x101, true, 0xDEADBEEFu, "VirtIO unaligned write 0x101 rejected cleanly");
-  expect_err(0x140, false, 0, "VirtIO out-of-range read 0x140 raises error");
-  expect_err(0x141, false, 0, "VirtIO out-of-range read 0x141 raises error");
-  CheckEq(rd(0x100), kCfgW0, "VirtIO config word 0 uncorrupted after rejected unaligned write");
+  expect_err(0x001, false, 0, 0xFu, "VirtIO unaligned read 0x001 (< 0x100) raises error");
+  expect_err(0x002, false, 0, 0xFu, "VirtIO unaligned read 0x002 (< 0x100) raises error");
+  expect_err(0x003, false, 0, 0xFu, "VirtIO unaligned read 0x003 (< 0x100) raises error");
+  expect_err(0x071, false, 0, 0xFu, "VirtIO unaligned read 0x071 (Status+1) raises error");
+  expect_err(0x0FE, false, 0, 0xFu, "VirtIO unaligned read 0x0FE (< 0x100) raises error");
+  expect_err(0x071, true, 0x0000FF00u, 0x2u, "VirtIO unaligned write 0x071 (< 0x100) rejected cleanly");
+  expect_err(0x072, true, 0xFFFF0000u, 0xCu, "VirtIO unaligned write 0x072 (< 0x100) rejected cleanly");
+  expect_err(0x081, true, 0x0000AA00u, 0x2u, "VirtIO unaligned write 0x081 (< 0x100) rejected cleanly");
+  expect_err(0x140, false, 0, 0xFu, "VirtIO out-of-range read 0x140 raises error");
+  expect_err(0x141, false, 0, 0xFu, "VirtIO out-of-range read 0x141 raises error");
+  expect_err(0x140, true, 0xDEADBEEFu, 0xFu, "VirtIO out-of-range write 0x140 rejected cleanly");
+  expect_err(0x141, true, 0x0000BB00u, 0x2u, "VirtIO out-of-range unaligned write 0x141 rejected cleanly");
+  CheckEq(rd(0x070), 1u | 2u | 8u | 4u, "VirtIO Status register uncorrupted after rejected unaligned <0x100 writes");
+  CheckEq(rd(0x100), 0x56781234u, "VirtIO config word 0 uncorrupted after out-of-range writes");
 }
 
 }  // namespace
