@@ -111,6 +111,8 @@ module mosaic_ptw2 #(
     input  logic        sse_en_i         = 1'b0,
     input  logic        vs_sse_en_i      = 1'b0,
     input  logic        xl_ss_op_i       = 1'b0,
+    // W4 v3.0 Dual-Format guest PTW selector (VS-stage / HS-stage; G-stage stays RV).
+    input  logic [1:0]  hptw_guest_fmt_i = 2'b00,
 
     // -------------------------------------------------------- translation result
     output logic        xl_rsp_valid_o,
@@ -307,6 +309,7 @@ module mosaic_ptw2 #(
   logic        vs_pg16k_q, g_pg16k_q;
   logic        adue_q, vs_adue_q, svvptc_q;
   logic        vs_sse_en_q, xl_ss_op_q;
+  logic [1:0]  vs_guest_fmt_q;
   logic        vs_paged_q;
   logic        g_active_q;
   logic [1:0]  vs_level_q;
@@ -400,8 +403,10 @@ module mosaic_ptw2 #(
   logic        g_stage_sel;
 
   assign v              = xl_v_i;
-  assign hs_pg16k_eff_c = ENABLE_PG16K && (pg16k_split_en_i ? hs_pg16k_en_i : pg16k_en_i);
-  assign vs_pg16k_eff_c = ENABLE_PG16K && (pg16k_split_en_i ? vs_pg16k_en_i : pg16k_en_i);
+  assign hs_pg16k_eff_c = ENABLE_PG16K && (hptw_guest_fmt_i == 2'b00) &&
+                          (pg16k_split_en_i ? hs_pg16k_en_i : pg16k_en_i);
+  assign vs_pg16k_eff_c = ENABLE_PG16K && (hptw_guest_fmt_i == 2'b00) &&
+                          (pg16k_split_en_i ? vs_pg16k_en_i : pg16k_en_i);
   assign g_pg16k_eff_c  = ENABLE_PG16K && (pg16k_split_en_i ? g_pg16k_en_i  : pg16k_en_i);
 
   // Whether the G stage is actually used. MOSAIC_PTW2_MUTANT_NO_G_DATA makes
@@ -433,10 +438,13 @@ module mosaic_ptw2 #(
   // when V=1 with hgatp paged, this controller owns it and answers u_vs.
   assign c_vs_pte_ready = (state_q == S_VS_WAIT) &&
                           (implicit_g_c ? vs_pte_req_valid : pte_req_ready_i);
+  logic vpte_g_abort_c;
+  assign vpte_g_abort_c = (state_q == S_VPTE_GW) && g_rsp_valid && g_fault;
   assign c_vs_pte_rsp_valid =
-      pte_rsp_valid_i &&
-      (((state_q == S_VPTE_RD) && vpte_sent_q) ||
-       ((state_q == S_VS_WAIT) && !implicit_g_c));
+      (pte_rsp_valid_i &&
+       (((state_q == S_VPTE_RD) && vpte_sent_q) ||
+        ((state_q == S_VS_WAIT) && !implicit_g_c))) ||
+      vpte_g_abort_c;
   assign c_vs_pte_rsp_rdata = pte_rsp_rdata_i;
   assign c_vs_pte_rsp_fault = pte_rsp_fault_i;
 
@@ -519,7 +527,8 @@ module mosaic_ptw2 #(
 
   // ------------------------------------------------------------------ outputs
   assign c_cancel    = v && xl_cancel_i;
-  assign c_vs_cancel = c_cancel && (state_q != S_IDLE) && (state_q != S_DONE);
+  assign c_vs_cancel = (c_cancel && (state_q != S_IDLE) && (state_q != S_DONE)) ||
+                       vpte_g_abort_c;
 
   assign xl_req_ready_o = v ? (state_q == S_IDLE) : vs_req_ready;
   assign xl_rsp_valid_o = v ? rsp_valid_q  : vs_rsp_valid;
@@ -601,6 +610,7 @@ module mosaic_ptw2 #(
       .svvptc_en_i     (v ? svvptc_q   : svvptc_en_i),
       .sse_en_i        (v ? vs_sse_en_q : sse_en_i),
       .xl_ss_op_i      (v ? xl_ss_op_q  : xl_ss_op_i),
+      .hptw_guest_fmt_i(v ? vs_guest_fmt_q : hptw_guest_fmt_i),
       .xl_cancel_i     (vs_cancel),
       .xl_rsp_valid_o  (vs_rsp_valid),
       .xl_rsp_ready_i  (vs_rsp_ready),
@@ -670,6 +680,7 @@ module mosaic_ptw2 #(
       .pg16k_en_i      (g_pg16k_q),
       .adue_en_i       (adue_q),
       .svvptc_en_i     (svvptc_q),
+      .hptw_guest_fmt_i(2'b00),
       .xl_cancel_i     (g_cancel),
       .xl_rsp_valid_o  (g_rsp_valid),
       .xl_rsp_ready_i  (g_rsp_ready),
@@ -737,6 +748,7 @@ module mosaic_ptw2 #(
       svvptc_q        <= 1'b0;
       vs_sse_en_q     <= 1'b0;
       xl_ss_op_q      <= 1'b0;
+      vs_guest_fmt_q  <= 2'b00;
       vs_paged_q      <= 1'b0;
       g_active_q      <= 1'b0;
       vs_level_q      <= 2'd0;
@@ -801,6 +813,7 @@ module mosaic_ptw2 #(
             svvptc_q   <= svvptc_en_i;
             vs_sse_en_q<= vs_sse_en_i;
             xl_ss_op_q <= xl_ss_op_i;
+            vs_guest_fmt_q <= hptw_guest_fmt_i;
             vs_paged_q <= (xl_vsatp_mode_i != MODE_BARE);
             vs_level_q <= 2'd3;
             vs_perms_q <= 4'hF;

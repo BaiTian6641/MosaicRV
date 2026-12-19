@@ -232,6 +232,13 @@ module mosaic_ptw #(
     // is a valid shadow-stack page rather than a reserved encoding.
     input  logic        sse_en_i    = 1'b0,
     input  logic        xl_ss_op_i  = 1'b0,
+    // W4 v3.0 Dual-Format Hardware Page-Table Walker selector (ignored when
+    // xl_gstage_i=1 since G-stage hgatp is always RISC-V Sv39x4/Sv48x4):
+    //   2'b00 = FMT_RV           (native RISC-V Sv39/Sv48/PG16K, 0-cycle unchanged)
+    //   2'b01 = FMT_ARMV8_VMSA4K (ARMv8 VMSAv8-64 4 KiB 4-level walker)
+    //   2'b10 = FMT_X86_64_PML4  (x86-64 PML4 4 KiB 4-level walker)
+    //   2'b11 = FMT_RESERVED     (clean page fault before any PTE read)
+    input  logic [1:0]  hptw_guest_fmt_i = 2'b00,
 
     // A redirect or a context change withdraws the request. Level-sensitive.
     input  logic        xl_cancel_i,
@@ -303,6 +310,11 @@ module mosaic_ptw #(
   localparam logic [3:0] SATP_MODE_SV39 = 4'd8;
   localparam logic [3:0] SATP_MODE_SV48 = 4'd9;
 
+  localparam logic [1:0] FMT_RV           = 2'b00;
+  localparam logic [1:0] FMT_ARMV8_VMSA4K = 2'b01;
+  localparam logic [1:0] FMT_X86_64_PML4  = 2'b10;
+  localparam logic [1:0] FMT_RESERVED     = 2'b11;
+
   // Under Svade (`adue_en_i=0`) the walk stops at a page fault on clear A/D.
   // Under Svadu (`adue_en_i=1`) ST_AD_CMP + ST_AD_UPD perform an atomic
   // compare-and-swap PTE A/D update over the PTE request/response handshake
@@ -347,6 +359,14 @@ module mosaic_ptw #(
   logic [1:0]  leaf_level_q;
   logic [1:0]  perm_kind_q;
   logic        pbmte_q;
+  logic [1:0]  guest_fmt_q;
+  // Hierarchical table permission accumulators for ARMv8 VMSAv8-4K and x86-64 PML4.
+  logic [1:0]  arm_aptable_q;
+  logic        arm_uxntable_q;
+  logic        arm_pxntable_q;
+  logic        x64_rw_acc_q;
+  logic        x64_us_acc_q;
+  logic        x64_nx_acc_q;
   // The walker reads the PTE's flag bits (7:0), the reserved/PBMT/N high bits
   // (63:54) and -- through `pte_ppn_q`, which is latched from the same read --
   // the PPN. The PPN is a separate latch because the pointer descent and the
@@ -484,11 +504,41 @@ module mosaic_ptw #(
 
   // A leaf PTE has R=1 or X=1; under Zicfiss (sse_en_q=1, !gstage_q),
   // R=0, W=1, X=0 is a valid shadow-stack leaf PTE instead of reserved.
-  logic pte_is_ss_c;
-  assign pte_is_ss_c = sse_en_q && !gstage_q && !pte_q[3] && pte_q[2] && !pte_q[1];
-  assign leaf_c = pte_q[1] | pte_q[3] | pte_is_ss_c;
-  assign pbmt_c = pte_q[62:61];
-  assign napot_c = pte_q[63];
+  logic        pte_is_ss_c;
+  logic        rv_leaf_c;
+  logic        rv_reserved_c;
+  logic        arm_leaf_c;
+  logic        arm_reserved_c;
+  logic        arm_r_c, arm_w_c, arm_u_c, arm_uxn_c, arm_pxn_c, arm_x_c;
+  logic [3:0]  arm_perms_c;
+  logic [2:0]  arm_attr_c;
+  logic [1:0]  arm_pbmt_c;
+  logic        arm_ad_fault_c;
+  logic        x64_leaf_c;
+  logic        x64_reserved_c;
+  logic        x64_r_c, x64_w_c, x64_u_c, x64_x_c;
+  logic [3:0]  x64_perms_c;
+  logic [2:0]  x64_attr_c;
+  logic [1:0]  x64_pbmt_c;
+  logic        x64_ad_fault_c;
+  logic [3:0]  eff_perms_c;
+  logic [2:0]  eff_attr_c;
+  logic [1:0]  eff_pbmt_c;
+  logic [43:0] pte_rsp_ppn_c;
+
+  always_comb begin
+    case (guest_fmt_q)
+      FMT_ARMV8_VMSA4K: pte_rsp_ppn_c = {8'd0, pte_rsp_rdata_i[47:12]};
+      FMT_X86_64_PML4:  pte_rsp_ppn_c = {4'd0, pte_rsp_rdata_i[51:12]};
+      default:          pte_rsp_ppn_c = pte_rsp_rdata_i[53:10];
+    endcase
+  end
+
+  assign pte_is_ss_c = (guest_fmt_q == FMT_RV) && sse_en_q && !gstage_q &&
+                       !pte_q[3] && pte_q[2] && !pte_q[1];
+  assign rv_leaf_c   = pte_q[1] | pte_q[3] | pte_is_ss_c;
+  assign pbmt_c      = pte_q[62:61];
+  assign napot_c     = (guest_fmt_q == FMT_RV) && pte_q[63];
 
   // Svnapot: N=1 is the NAPOT marker. It is valid only at the last level
   // (`level_q == 0`) with `pte.ppn[3:0] == 4'b1000` -- the only standardized
@@ -515,9 +565,90 @@ module mosaic_ptw #(
                          (napot_c & !napot_valid_c);
 `endif
   wire reserved_ptr_c = (pte_q[63:54] != 10'd0);
-  assign reserved_c   = (leaf_c ? reserved_leaf_c : reserved_ptr_c) |
-                        (pte_q[2] & ~pte_q[1] & ~pte_is_ss_c) |
-                        (!pbmte_q && pbmt_c != 0);
+  assign rv_reserved_c = (rv_leaf_c ? reserved_leaf_c : reserved_ptr_c) |
+                         (pte_q[2] & ~pte_q[1] & ~pte_is_ss_c) |
+                         (!pbmte_q && pbmt_c != 0);
+
+  // ARMv8 VMSAv8-4K descriptor decode:
+  //   - Table (level > 0, pte[1:0] == 2'b11): descend + accumulate APTable/UXNTable/PXNTable
+  //   - Block (level in {1, 2}, pte[1:0] == 2'b01): 2 MiB / 1 GiB leaf
+  //   - Page  (level == 0, pte[1:0] == 2'b11): 4 KiB leaf
+  //   - Invalid: pte[0] == 0, or level == 3 && pte[1:0] == 2'b01, or level == 0 && pte[1:0] == 2'b01
+  assign arm_leaf_c     = ((level_q == 2'd0) && (pte_q[1:0] == 2'b11)) ||
+                          (((level_q == 2'd1) || (level_q == 2'd2)) && (pte_q[1:0] == 2'b01));
+  assign arm_reserved_c = ((level_q == 2'd3) && (pte_q[1:0] == 2'b01)) ||
+                          ((level_q == 2'd0) && (pte_q[1:0] == 2'b01));
+  assign arm_r_c        = 1'b1;
+  assign arm_w_c        = !pte_q[7] && !arm_aptable_q[1];
+  assign arm_u_c        =  pte_q[6] && !arm_aptable_q[0];
+`ifdef MOSAIC_PTW_MUTANT_ARM_IGNORE_UXN
+  // NEGATIVE CONTROL (W4 v3.0 ARMv8): UXN and UXNTable are ignored.
+  assign arm_uxn_c      = 1'b0 & arm_uxntable_q;
+`else
+  assign arm_uxn_c      = pte_q[54] | arm_uxntable_q;
+`endif
+  assign arm_pxn_c      = pte_q[53] | arm_pxntable_q | (arm_u_c & arm_w_c);
+  assign arm_x_c        = arm_u_c ? !arm_uxn_c : !arm_pxn_c;
+  assign arm_perms_c    = {arm_x_c, arm_w_c, arm_r_c, arm_u_c};
+  assign arm_attr_c     = {!pte_q[11], pte_q[10], arm_w_c};
+  always_comb begin
+    case (pte_q[4:2])
+      3'd0:    arm_pbmt_c = 2'b00; // PMA
+      3'd1:    arm_pbmt_c = 2'b01; // NC
+      3'd2:    arm_pbmt_c = 2'b10; // IO
+      default: arm_pbmt_c = 2'b00; // PMA
+    endcase
+  end
+  assign arm_ad_fault_c = (pte_q[10] == 1'b0);
+
+  // x86-64 PML4-4K descriptor decode:
+  //   - Present: pte[0] == 1 (0 -> page fault at any level)
+  //   - Leaf: level == 0, OR (level in {1, 2} && PS == pte[7])
+  //   - Reserved: level == 3 && PS == 1
+  //   - Permissions: R=1, W=acc_rw & pte[1], U=acc_us & pte[2], X=!(acc_nx | pte[63])
+  assign x64_leaf_c     = (level_q == 2'd0) ||
+                          (((level_q == 2'd1) || (level_q == 2'd2)) && pte_q[7]);
+  assign x64_reserved_c = (level_q == 2'd3) && pte_q[7];
+  assign x64_r_c        = 1'b1;
+  assign x64_w_c        = x64_rw_acc_q & pte_q[1];
+  assign x64_u_c        = x64_us_acc_q & pte_q[2];
+`ifdef MOSAIC_PTW_MUTANT_X64_IGNORE_NX
+  // NEGATIVE CONTROL (W4 v3.0 x86-64): NX is ignored.
+  assign x64_x_c        = 1'b1 | x64_nx_acc_q;
+`else
+  assign x64_x_c        = !(x64_nx_acc_q | pte_q[63]);
+`endif
+  assign x64_perms_c    = {x64_x_c, x64_w_c, x64_r_c, x64_u_c};
+  assign x64_attr_c     = {pte_q[8], pte_q[5], pte_q[6]};
+  assign x64_pbmt_c     = pte_q[4] ? 2'b01 : 2'b00;
+  assign x64_ad_fault_c = (pte_q[5] == 1'b0) |
+                          ((perm_kind_q == KIND_STORE) & (pte_q[6] == 1'b0));
+
+  always_comb begin
+    case (guest_fmt_q)
+      FMT_ARMV8_VMSA4K: begin
+        leaf_c      = arm_leaf_c;
+        reserved_c  = arm_reserved_c;
+        eff_perms_c = arm_perms_c;
+        eff_attr_c  = arm_attr_c;
+        eff_pbmt_c  = arm_pbmt_c;
+      end
+      FMT_X86_64_PML4: begin
+        leaf_c      = x64_leaf_c;
+        reserved_c  = x64_reserved_c;
+        eff_perms_c = x64_perms_c;
+        eff_attr_c  = x64_attr_c;
+        eff_pbmt_c  = x64_pbmt_c;
+      end
+      default: begin
+        leaf_c      = rv_leaf_c;
+        reserved_c  = rv_reserved_c;
+        eff_perms_c = {pte_q[3], pte_q[2], pte_q[1], pte_q[4]};
+        eff_attr_c  = {pte_q[5], pte_q[6], pte_q[7]};
+        eff_pbmt_c  = pbmt_c;
+      end
+    endcase
+  end
 
   // Step 5, with the U-bit rule in front: U-mode needs U=1; S-mode needs SUM=1
   // for a load/store on a U page and can never fetch from one; the class's own
@@ -526,7 +657,7 @@ module mosaic_ptw #(
   // the I-046 translation cache so a cached permission result cannot drift from
   // a walked one.
   always_comb begin
-    perm_fail_c = !mosaic_pkg::leaf_perm_ok({pte_q[3], pte_q[2], pte_q[1], pte_q[4]},
+    perm_fail_c = !mosaic_pkg::leaf_perm_ok(eff_perms_c,
                                             kind_q, perm_kind_q, priv_q, sum_q, mxr_q);
   end
 
@@ -537,27 +668,44 @@ module mosaic_ptw #(
   // Svade stops with a page fault corresponding to the original access type.
   // The mutant drops the fault, which is the pre-Svade behaviour, and the case's
   // A/D checks name it.
+  logic rv_ad_fault_c;
   logic ad_fault_c;
 `ifdef MOSAIC_PTW_MUTANT_AD_HW_UPDATE
   // NEGATIVE CONTROL (Svade): the A/D fault is suppressed, so an A=0 leaf is
   // served like a hardware-update walker would serve it.
-  assign ad_fault_c = 1'b0;
+  assign rv_ad_fault_c = 1'b0;
 `else
-  assign ad_fault_c = (pte_q[6] == 1'b0) |
-                      ((perm_kind_q == KIND_STORE) & (pte_q[7] == 1'b0));
+  assign rv_ad_fault_c = (pte_q[6] == 1'b0) |
+                         ((perm_kind_q == KIND_STORE) & (pte_q[7] == 1'b0));
 `endif
+  always_comb begin
+    case (guest_fmt_q)
+      FMT_ARMV8_VMSA4K: ad_fault_c = arm_ad_fault_c;
+      FMT_X86_64_PML4:  ad_fault_c = x64_ad_fault_c;
+      default:          ad_fault_c = rv_ad_fault_c;
+    endcase
+  end
 
   // Request-time copies of the two decisions ST_IDLE makes *before* the request
   // is latched: the canonicality test and the fault cause both depend on the
   // request being presented, not on the latched copy of the previous walk.
+  logic [1:0]  req_guest_fmt_c;
+  logic        req_is_rv_c;
   logic        req_is_sv48_c;
+  logic        req_is_4level_c;
   logic        req_pg16k_c;
   logic        canonical_req_c;
   logic [3:0]  page_cause_req_c;
-  assign req_is_sv48_c = (xl_satp_mode_i == SATP_MODE_SV48);
-  assign req_pg16k_c   = ENABLE_PG16K && pg16k_en_i;
+  assign req_guest_fmt_c = xl_gstage_i ? FMT_RV : hptw_guest_fmt_i;
+  assign req_is_rv_c     = (req_guest_fmt_c == FMT_RV);
+  assign req_is_sv48_c   = (xl_satp_mode_i == SATP_MODE_SV48);
+  assign req_is_4level_c = req_is_sv48_c ||
+                           (req_guest_fmt_c == FMT_ARMV8_VMSA4K) ||
+                           (req_guest_fmt_c == FMT_X86_64_PML4);
+  assign req_pg16k_c     = ENABLE_PG16K && pg16k_en_i && req_is_rv_c;
   always_comb begin
-    // Sv39/Sv48 require the virtual address to be sign-extended from bit 38 / 47;
+    // Sv39/Sv48/ARMv8-4K/x86-64-PML4 require canonical virtual addresses
+    // sign-extended from bit 38 (Sv39) or bit 47 (4-level 48-bit VA);
     // Sv39x4 / Sv48x4 guest physical addresses are 41 / 50 bits wide, so upper
     // bits must be zero and a violation is a guest-page fault.
 `ifdef MOSAIC_PTW_MUTANT_G_CANONICAL_OFF
@@ -566,14 +714,14 @@ module mosaic_ptw #(
     // out-of-range-GPA check names it.
     canonical_req_c = xl_gstage_i
                       ? 1'b1
-                      : (req_is_sv48_c ? (xl_va_i[63:48] == {16{xl_va_i[47]}})
-                                       : (xl_va_i[63:39] == {25{xl_va_i[38]}}));
+                      : (req_is_4level_c ? (xl_va_i[63:48] == {16{xl_va_i[47]}})
+                                         : (xl_va_i[63:39] == {25{xl_va_i[38]}}));
 `else
     canonical_req_c = xl_gstage_i
                       ? (req_is_sv48_c ? (xl_va_i[63:50] == 14'd0)
                                        : (xl_va_i[63:41] == 23'd0))
-                      : (req_is_sv48_c ? (xl_va_i[63:48] == {16{xl_va_i[47]}})
-                                       : (xl_va_i[63:39] == {25{xl_va_i[38]}}));
+                      : (req_is_4level_c ? (xl_va_i[63:48] == {16{xl_va_i[47]}})
+                                         : (xl_va_i[63:39] == {25{xl_va_i[38]}}));
 `endif
     case (xl_kind_i)
       KIND_STORE: page_cause_req_c = 4'd15;
@@ -675,6 +823,13 @@ module mosaic_ptw #(
       leaf_level_q     <= 2'd0;
       perm_kind_q      <= KIND_LOAD;
       pbmte_q          <= 1'b0;
+      guest_fmt_q      <= FMT_RV;
+      arm_aptable_q    <= 2'b00;
+      arm_uxntable_q   <= 1'b0;
+      arm_pxntable_q   <= 1'b0;
+      x64_rw_acc_q     <= 1'b1;
+      x64_us_acc_q     <= 1'b1;
+      x64_nx_acc_q     <= 1'b0;
       priv_q           <= 2'b01;
       sum_q            <= 1'b0;
       mxr_q            <= 1'b0;
@@ -708,15 +863,22 @@ module mosaic_ptw #(
             va_q         <= xl_va_i;
             kind_q       <= xl_kind_i;
             gstage_q     <= xl_gstage_i;
-            sv48_q       <= req_is_sv48_c;
+            sv48_q       <= req_is_4level_c;
             pg16k_q      <= req_pg16k_c;
-            adue_q       <= adue_en_i;
-            sse_en_q     <= sse_en_i;
+            adue_q       <= req_is_rv_c ? adue_en_i : 1'b0;
+            sse_en_q     <= req_is_rv_c ? sse_en_i  : 1'b0;
             xl_ss_op_q   <= xl_ss_op_i;
             svvptc_q     <= svvptc_en_i;
             leaf_level_q <= 2'd0;
             perm_kind_q  <= (xl_perm_kind_i == 2'b11) ? xl_kind_i : xl_perm_kind_i;
             pbmte_q      <= xl_pbmte_i;
+            guest_fmt_q    <= req_guest_fmt_c;
+            arm_aptable_q  <= 2'b00;
+            arm_uxntable_q <= 1'b0;
+            arm_pxntable_q <= 1'b0;
+            x64_rw_acc_q   <= 1'b1;
+            x64_us_acc_q   <= 1'b1;
+            x64_nx_acc_q   <= 1'b0;
             priv_q       <= xl_priv_i;
             sum_q        <= xl_sum_i;
             mxr_q        <= xl_mxr_i;
@@ -738,10 +900,11 @@ module mosaic_ptw #(
               rsp_valid_q <= 1'b1;
               bare_ctr_q  <= bare_ctr_q + 32'd1;
               state_q     <= ST_DONE;
-            end else if ((xl_satp_mode_i != SATP_MODE_SV39) &&
-                         (xl_satp_mode_i != SATP_MODE_SV48)) begin
-              // Unreachable through the CSR, which canonicalises MODE to {0,8,9};
-              // a defensive fault rather than a silent Bare.
+            end else if (((xl_satp_mode_i != SATP_MODE_SV39) &&
+                          (xl_satp_mode_i != SATP_MODE_SV48)) ||
+                         (req_guest_fmt_c == FMT_RESERVED)) begin
+              // Unsupported satp.MODE or reserved guest page-table format (2'b11):
+              // defensive clean page fault rather than a silent Bare.
               pa_q        <= 64'd0;
               fault_q     <= 1'b1;
               cause_q     <= page_cause_req_c;
@@ -765,7 +928,7 @@ module mosaic_ptw #(
                 last_fault_tval_q  <= xl_va_i;
                 state_q     <= ST_DONE;
               end else begin
-                level_q     <= req_is_sv48_c ? 2'd3 : 2'd2;
+                level_q     <= req_is_4level_c ? 2'd3 : 2'd2;
                 // G-stage x4 and 16 KiB granule root page tables are 16 KiB aligned.
 `ifdef MOSAIC_PTW_MUTANT_G_ROOT_UNALIGNED
                 // NEGATIVE CONTROL (Sv39x4): the root PPN is not masked, so a
@@ -787,7 +950,7 @@ module mosaic_ptw #(
               // NEGATIVE CONTROL: the canonicality test is dropped, so a
               // non-canonical address enters the walk and reaches the page
               // table. The case's non-canonical checks name it.
-              level_q     <= req_is_sv48_c ? 2'd3 : 2'd2;
+              level_q     <= req_is_4level_c ? 2'd3 : 2'd2;
               table_ppn_q <= (xl_gstage_i || req_pg16k_c) ? {xl_satp_ppn_i[43:2], 2'b0}
                                                           : xl_satp_ppn_i;
               root_ppn_q  <= (xl_gstage_i || req_pg16k_c) ? {xl_satp_ppn_i[43:2], 2'b0}
@@ -811,7 +974,7 @@ module mosaic_ptw #(
           end else if (pte_rsp_valid_i) begin
             beat_sent_q <= 1'b0;
             pte_q       <= pte_rsp_rdata_i;
-            pte_ppn_q   <= pte_rsp_rdata_i[53:10];
+            pte_ppn_q   <= pte_rsp_ppn_c;
             if (pte_rsp_fault_i) begin
               // Step 2's refusal: an access fault, not a page fault.
               pa_q        <= 64'd0;
@@ -839,7 +1002,7 @@ module mosaic_ptw #(
               state_q          <= ST_IDLE;
             end else begin
               pte_q     <= pte_rsp_rdata_i;
-              pte_ppn_q <= pte_rsp_rdata_i[53:10];
+              pte_ppn_q <= pte_rsp_ppn_c;
               if (pte_rsp_fault_i) begin
                 // Step 2's refusal: an access fault, not a page fault.
                 pa_q        <= 64'd0;
@@ -974,6 +1137,15 @@ module mosaic_ptw #(
           end else begin
             level_q     <= level_q - 2'd1;
             table_ppn_q <= pte_ppn_q;
+            if (guest_fmt_q == FMT_ARMV8_VMSA4K) begin
+              arm_aptable_q  <= arm_aptable_q  | pte_q[62:61];
+              arm_uxntable_q <= arm_uxntable_q | pte_q[60];
+              arm_pxntable_q <= arm_pxntable_q | pte_q[59];
+            end else if (guest_fmt_q == FMT_X86_64_PML4) begin
+              x64_rw_acc_q <= x64_rw_acc_q & pte_q[1];
+              x64_us_acc_q <= x64_us_acc_q & pte_q[2];
+              x64_nx_acc_q <= x64_nx_acc_q | pte_q[63];
+            end
             state_q     <= ST_READ;
           end
         end
@@ -1064,9 +1236,9 @@ module mosaic_ptw #(
             pa_q         <= {8'd0, ppn_eff_c, va_q[11:0]};
             fault_q      <= 1'b0;
             cause_q      <= 4'd0;
-            perms_q      <= {pte_q[3], pte_q[2], pte_q[1], pte_q[4]};
-            attr_q       <= {pte_q[5], pte_q[6], pte_q[7]};
-            pbmt_q       <= pbmt_c;
+            perms_q      <= eff_perms_c;
+            attr_q       <= eff_attr_c;
+            pbmt_q       <= eff_pbmt_c;
             bare_q       <= 1'b0;
             leaf_level_q <= napot_c ? 2'd0 : level_q;
             rsp_valid_q  <= 1'b1;
