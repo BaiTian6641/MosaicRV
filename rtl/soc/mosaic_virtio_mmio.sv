@@ -192,41 +192,49 @@ module mosaic_virtio_mmio #(
   logic [31:0] rdata_c;
   logic        err_c;
   logic [3:0]  cfg_rd_idx_c;
-  assign cfg_rd_idx_c = mmio_req_addr_i[5:2];
+  logic        is_cfg_space_c;
+  assign cfg_rd_idx_c   = mmio_req_addr_i[5:2];
+  assign is_cfg_space_c = (mmio_req_addr_i >= 12'h100) && (mmio_req_addr_i < 12'h140);
 
   always_comb begin : comb_mmio_read
     rdata_c = 32'd0;
-    err_c   = (mmio_req_addr_i[1:0] != 2'b00);
+    // VirtIO v1.2 section 4.2.2: control registers (< 0x100) enforce strict
+    // 32-bit alignment, while device-specific config space (0x100..0x13F)
+    // permits 8-bit, 16-bit, and 32-bit reads returning the naturally
+    // lane-aligned 32-bit word so w4_cluster_top ({rdata, rdata}) and the
+    // core LSU / Debug SBA (>> {addr[2:0], 3'b000}) extract the exact sub-word
+    // lanes cleanly. Writes retain 32-bit alignment (no byte-enable strobes).
+    err_c   = (mmio_req_addr_i[1:0] != 2'b00) && !(is_cfg_space_c && !mmio_req_we_i);
 
     if (!err_c) begin
-      case (mmio_req_addr_i)
-        12'h000: rdata_c = VIRTIO_MAGIC;
-        12'h004: rdata_c = VIRTIO_VERSION;
-        12'h008: rdata_c = DEVICE_ID;
-        12'h00C: rdata_c = VENDOR_ID;
-        12'h010: rdata_c = dev_feat_sel_q ? all_dev_features_c[63:32] : all_dev_features_c[31:0];
-        12'h014, 12'h020, 12'h024, 12'h030, 12'h038, 12'h050, 12'h064: begin
-          rdata_c = 32'd0;  // Write-only registers return 0 on read
-        end
-        12'h034: rdata_c = q_sel_valid_c ? 32'(QUEUE_MAX) : 32'd0;
-        12'h044: rdata_c = q_sel_valid_c ? {31'd0, q_ready_q[q_sel_idx_c]} : 32'd0;
-        12'h060: rdata_c = {30'd0, irq_status_q};
-        12'h070: rdata_c = {24'd0, status_q};
-        12'h080: rdata_c = q_sel_valid_c ? q_desc_addr_q[q_sel_idx_c][31:0]  : 32'd0;
-        12'h084: rdata_c = q_sel_valid_c ? q_desc_addr_q[q_sel_idx_c][63:32] : 32'd0;
-        12'h090: rdata_c = q_sel_valid_c ? q_drv_addr_q[q_sel_idx_c][31:0]   : 32'd0;
-        12'h094: rdata_c = q_sel_valid_c ? q_drv_addr_q[q_sel_idx_c][63:32]  : 32'd0;
-        12'h0A0: rdata_c = q_sel_valid_c ? q_dev_addr_q[q_sel_idx_c][31:0]   : 32'd0;
-        12'h0A4: rdata_c = q_sel_valid_c ? q_dev_addr_q[q_sel_idx_c][63:32]  : 32'd0;
-        12'h0FC: rdata_c = cfg_gen_q;
-        default: begin
-          if ((mmio_req_addr_i >= 12'h100) && (mmio_req_addr_i < 12'h140)) begin
-            rdata_c = cfg_space_q[cfg_rd_idx_c];
-          end else begin
+      if (is_cfg_space_c) begin
+        rdata_c = cfg_space_q[cfg_rd_idx_c];
+      end else begin
+        case (mmio_req_addr_i)
+          12'h000: rdata_c = VIRTIO_MAGIC;
+          12'h004: rdata_c = VIRTIO_VERSION;
+          12'h008: rdata_c = DEVICE_ID;
+          12'h00C: rdata_c = VENDOR_ID;
+          12'h010: rdata_c = dev_feat_sel_q ? all_dev_features_c[63:32] : all_dev_features_c[31:0];
+          12'h014, 12'h020, 12'h024, 12'h030, 12'h038, 12'h050, 12'h064: begin
+            rdata_c = 32'd0;  // Write-only registers return 0 on read
+          end
+          12'h034: rdata_c = q_sel_valid_c ? 32'(QUEUE_MAX) : 32'd0;
+          12'h044: rdata_c = q_sel_valid_c ? {31'd0, q_ready_q[q_sel_idx_c]} : 32'd0;
+          12'h060: rdata_c = {30'd0, irq_status_q};
+          12'h070: rdata_c = {24'd0, status_q};
+          12'h080: rdata_c = q_sel_valid_c ? q_desc_addr_q[q_sel_idx_c][31:0]  : 32'd0;
+          12'h084: rdata_c = q_sel_valid_c ? q_desc_addr_q[q_sel_idx_c][63:32] : 32'd0;
+          12'h090: rdata_c = q_sel_valid_c ? q_drv_addr_q[q_sel_idx_c][31:0]   : 32'd0;
+          12'h094: rdata_c = q_sel_valid_c ? q_drv_addr_q[q_sel_idx_c][63:32]  : 32'd0;
+          12'h0A0: rdata_c = q_sel_valid_c ? q_dev_addr_q[q_sel_idx_c][31:0]   : 32'd0;
+          12'h0A4: rdata_c = q_sel_valid_c ? q_dev_addr_q[q_sel_idx_c][63:32]  : 32'd0;
+          12'h0FC: rdata_c = cfg_gen_q;
+          default: begin
             err_c = 1'b1;
           end
-        end
-      endcase
+        endcase
+      end
     end
   end
 

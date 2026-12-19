@@ -16,12 +16,13 @@ import subprocess
 import sys
 import tempfile
 
-sys.path.insert(0, "/tmp/w4_largeapp_jit_bench")
+THIS_DIR = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(THIS_DIR))
 from build_suite1 import build_elf64_flat_image
 
-BASE = pathlib.Path("/tmp/w4_largeapp_jit_bench")
-REPO = pathlib.Path("/Users/flare/MosaicRV")
-SRC = BASE / "nested_jit_bench.c"
+BASE = pathlib.Path(os.environ.get("W4_BENCH_OUT", "/tmp/w4_largeapp_jit_bench"))
+REPO = THIS_DIR.parents[2]
+SRC = THIS_DIR / "nested_jit_bench.c"
 OUT_S2 = BASE / "suite2_bins"
 OUT_S2.mkdir(parents=True, exist_ok=True)
 

@@ -36,7 +36,10 @@ PROFILE_ORDER = ["p0", "p1", "p2", "p3"]
 # Devices the SoC actually implements. A memory map naming any other device is
 # rejected: an unimplemented device must not appear in a published map, or the
 # platform contract silently becomes a lie (docs/implementation-plan.md I-001).
-KNOWN_DEVICES = frozenset(["uart", "test_harness", "clint", "msip"])
+KNOWN_DEVICES = frozenset([
+    "uart", "test_harness", "clint", "msip",
+    "plic", "virtio", "aplic", "imsic", "cluster_csr", "debug",
+])
 
 # RISC-V misa extension bit assignments (ISA manual, "misa" register table).
 # Zicsr/Zifencei/Zicntr/Zihpm are deliberately absent: since those extensions were
@@ -254,7 +257,11 @@ def _validate(bundle: Bundle, document: Any, schema_name: str, where: str) -> No
         bundle.fail("%s%s" % (where, path), message)
 
 
-def load(name: str, config_root: Optional[str] = None) -> Bundle:
+def load(
+    name: str,
+    config_root: Optional[str] = None,
+    memory_map_override: Optional[str] = None,
+) -> Bundle:
     """Gather and check every configuration input for profile `name`."""
     bundle = Bundle(name)
     if name not in PROFILE_ORDER:
@@ -277,7 +284,11 @@ def load(name: str, config_root: Optional[str] = None) -> Bundle:
     )
 
     memory_rel = profile.get("memory_map_file")
-    if memory_rel:
+    if memory_map_override:
+        bundle.memory = _load_json(memory_map_override, bundle, "memory map")
+        if bundle.memory is not None:
+            _validate(bundle, bundle.memory, "memory_map.schema.json", "memory map")
+    elif memory_rel:
         bundle.memory = _load_json(os.path.join(root, memory_rel), bundle, "memory map")
         if bundle.memory is not None:
             _validate(bundle, bundle.memory, "memory_map.schema.json", "memory map")

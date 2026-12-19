@@ -16,8 +16,29 @@ Reproducible builder and pre-verified 4-ISA Linux benchmark staging kit for **Mo
   - Extracts `out/vmlinuz-lts` and uncompressed RISC-V `out/Image` (required by QEMU `-kernel` and OpenSBI `fw_jump`/`fw_payload`).
   - Packs `out/initramfs_alpine_qemu_rv64.cpio.gz` with `/init` and `/root/run_qemu_4isa_bench.sh`.
 - `w4_vcu1525_ddr4.dts` (and compiled `w4_vcu1525_ddr4.dtb`) - Linux 6.x / OpenSBI Device Tree matching `products/w4_chimera_mpu/cluster/w4_cluster_top.sv` (`ACLINT` + `PLIC` + `NS16550A` + `Sstc` + `0x8000_0000` DDR4 window).
+- `../config/mosaic_cfg_pkg_vcu1525_ddr4.svh` - Generated `mosaic_cfg_pkg` matching `config/memory/vcu1525_ddr4.json` (`4 GiB` cacheable DDR4 RAM `0x8000_0000..0x1_7FFF_FFFF` + non-cacheable ACLINT/PLIC/UART/VirtIO/APLIC/IMSIC/Cluster-CSR/Debug MMIO).
 - `src/` - Portable Linux C benchmark wrappers and Nested-JIT RWX/SMC source.
 - `benchmarks/` - Pre-compiled static musl Linux ELFs for all 4 ISAs.
+
+## VCU1525 DDR4 Memory Manifest (`OS-P0-1`)
+
+To build `w4_cluster_top` / `w4_chimera_mpu_top` with the full 4 GiB cacheable DDR4 PMA map (`0x8000_0000..0x1_7FFF_FFFF`) without altering canonical `config/memory/p0..p3.json`:
+
+```bash
+# Regenerate mosaic_cfg_pkg.svh with W4_STD_PROD + VCU1525 DDR4 4 GiB memory map
+python3 products/w4_chimera_mpu/scripts/gen_product_manifest.py \
+  --sku W4_STD_PROD \
+  --memory-map config/memory/vcu1525_ddr4.json \
+  --out products/w4_chimera_mpu/build/sku_W4_STD_PROD_vcu1525_ddr4
+
+# Or directly via tools/gen_manifest.py:
+python3 tools/gen_manifest.py \
+  --profile p3 \
+  --memory-map config/memory/vcu1525_ddr4.json \
+  --out build/p3_vcu1525_ddr4
+```
+
+Pass `-I<out>/rtl` (or include `tools/vcu1525_pcie_bench/config/mosaic_cfg_pkg_vcu1525_ddr4.svh` ahead of default `build/sku_W4_STD_PROD/rtl`) to Vivado / Verilator / slang when building the VCU1525 DDR4 FPGA image.
 
 ## Reproducible Build
 

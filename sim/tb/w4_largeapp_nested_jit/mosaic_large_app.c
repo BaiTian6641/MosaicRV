@@ -333,7 +333,6 @@ static NOINLINE void sha256_update(Sha256Ctx *ctx, const uint8_t *data, uint32_t
 
 static NOINLINE uint64_t sha256_final_hash64(Sha256Ctx *ctx) {
   uint32_t bits = ctx->total_len * 8u;
-  __asm__ volatile("" : "+r"(bits));
   ctx->blk[ctx->blen++] = 0x80u;
   if (ctx->blen > 56u) {
     while (ctx->blen < 64u) ctx->blk[ctx->blen++] = 0u;
@@ -341,13 +340,9 @@ static NOINLINE uint64_t sha256_final_hash64(Sha256Ctx *ctx) {
     ctx->blen = 0u;
   }
   while (ctx->blen < 60u) ctx->blk[ctx->blen++] = 0u;
-  uint32_t b3 = bits >> 24;
-  uint32_t b2 = bits >> 16;
-  uint32_t b1 = bits >> 8;
-  __asm__ volatile("" : "+r"(b3), "+r"(b2), "+r"(b1));
-  ctx->blk[60] = (uint8_t)b3;
-  ctx->blk[61] = (uint8_t)b2;
-  ctx->blk[62] = (uint8_t)b1;
+  ctx->blk[60] = (uint8_t)(bits >> 24);
+  ctx->blk[61] = (uint8_t)(bits >> 16);
+  ctx->blk[62] = (uint8_t)(bits >> 8);
   ctx->blk[63] = (uint8_t)bits;
   sha256_compress(ctx, ctx->blk);
 

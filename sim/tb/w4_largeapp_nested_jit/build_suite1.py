@@ -17,9 +17,10 @@ import subprocess
 import sys
 import tempfile
 
-BASE = pathlib.Path("/tmp/w4_largeapp_jit_bench")
-REPO = pathlib.Path("/Users/flare/MosaicRV")
-SRC = BASE / "mosaic_large_app.c"
+THIS_DIR = pathlib.Path(__file__).resolve().parent
+BASE = pathlib.Path(os.environ.get("W4_BENCH_OUT", "/tmp/w4_largeapp_jit_bench"))
+REPO = THIS_DIR.parents[2]
+SRC = THIS_DIR / "mosaic_large_app.c"
 OUT_S1 = BASE / "suite1_bins"
 OUT_S1.mkdir(parents=True, exist_ok=True)
 
@@ -31,7 +32,6 @@ def build_elf64_flat_image(
     arch_flags: list[str],
     extra_cflags: list[str],
     base_addr: int = 0x1000,
-    split_x64_stages: bool = False,
 ) -> dict:
     clang = "/usr/bin/clang"
     objs = []
@@ -114,98 +114,41 @@ def build_elf64_flat_image(
                     img.extend(obj["raw"][sh_off : sh_off + sh_size])
 
     # 1. RX code sections (.text.entry first, then all SHF_EXECINSTR)
-    if split_x64_stages:
-        # Place Modules 1-4 RX code first, then .rodata + 4 KiB-aligned RW .data/.bss
-        # (keeping all RIP-relative disp32 < +32 KiB to bypass W4-V27-X64PACK-P0-2),
-        # then 4 KiB-aligned stage_kernel_* RX pages (zero RIP-relative data refs).
-        place_sections(lambda n, t, f: t == 1 and n == ".text.entry")
-        place_sections(lambda n, t, f: t == 1 and (f & 4) and n != ".text.entry" and not n.startswith(".text.stage_kernel_"))
-        core_text_bytes = len(img)
-        core_text_pages = (core_text_bytes + 4095) // 4096
+    place_sections(lambda n, t, f: t == 1 and n == ".text.entry")
+    place_sections(lambda n, t, f: t == 1 and (f & 4) and n != ".text.entry")
+    text_bytes = len(img)
+    text_pages = (text_bytes + 4095) // 4096
 
-        # 2. RO data (.rodata)
-        place_sections(lambda n, t, f: t == 1 and not (f & 4) and not (f & 1))
+    # 2. RO data (.rodata)
+    place_sections(lambda n, t, f: t == 1 and not (f & 4) and not (f & 1))
 
-        # 3. Page-align RW data/bss to a fresh 4 KiB page (strict RX/RW separation!)
-        rw_start_off = align_to(len(img), 4096)
-        if rw_start_off > len(img):
-            img.extend(b"\x00" * (rw_start_off - len(img)))
-        rw_start_va = base_addr + rw_start_off
+    # 3. Page-align RW data/bss to a fresh 4 KiB page (standard OS RX/RW separation!)
+    rw_start_off = align_to(len(img), 4096)
+    if rw_start_off > len(img):
+        img.extend(b"\x00" * (rw_start_off - len(img)))
+    rw_start_va = base_addr + rw_start_off
 
-        place_sections(lambda n, t, f: t == 1 and not (f & 4) and (f & 1))
-        rom_len = align_to(len(img), 16)
-        if rom_len > len(img):
-            img.extend(b"\x00" * (rom_len - len(img)))
-        bss_cursor = rom_len
-        place_sections(lambda n, t, f: t == 8, is_bss=True)
-        # Handle COMMON symbols into BSS before materializing BSS zeros
-        globals_map: dict[str, int] = {}
-        for obj in objs:
-            for (sname, sval, ssize, sinfo, shndx) in obj["syms"]:
-                bind = sinfo >> 4
-                if not sname or bind == 0:
-                    continue
-                if shndx == 0xFFF2:
-                    if sname not in globals_map:
-                        bss_cursor = align_to(bss_cursor, max(sval, 8))
-                        globals_map[sname] = base_addr + bss_cursor
-                        bss_cursor += ssize
-        rw_end_off = align_to(bss_cursor, 64)
-        rw_len = (base_addr + rw_end_off) - rw_start_va
-        # Materialize zero-filled BSS + page-align before stage_kernel_* RX pages
-        stages_start_off = align_to(rw_end_off, 4096)
-        if stages_start_off > len(img):
-            img.extend(b"\x00" * (stages_start_off - len(img)))
-        stage_before = len(img)
-        place_sections(lambda n, t, f: t == 1 and (f & 4) and n.startswith(".text.stage_kernel_"))
-        stage_text_bytes = len(img) - stage_before
-        stage_text_pages = (stage_text_bytes + 4095) // 4096
-        text_bytes = core_text_bytes + stage_text_bytes
-        text_pages = core_text_pages + stage_text_pages
-        bss_cursor = len(img)
-        for obj in objs:
-            for (sname, sval, ssize, sinfo, shndx) in obj["syms"]:
-                bind = sinfo >> 4
-                if not sname or bind == 0:
-                    continue
-                if shndx != 0xFFF2 and shndx in obj["sec_vaddr"]:
-                    globals_map[sname] = obj["sec_vaddr"][shndx] + sval
-    else:
-        place_sections(lambda n, t, f: t == 1 and n == ".text.entry")
-        place_sections(lambda n, t, f: t == 1 and (f & 4) and n != ".text.entry")
-        text_bytes = len(img)
-        text_pages = (text_bytes + 4095) // 4096
+    place_sections(lambda n, t, f: t == 1 and not (f & 4) and (f & 1))
+    rom_len = align_to(len(img), 16)
+    if rom_len > len(img):
+        img.extend(b"\x00" * (rom_len - len(img)))
+    bss_cursor = rom_len
+    place_sections(lambda n, t, f: t == 8, is_bss=True)
 
-        # 2. RO data (.rodata)
-        place_sections(lambda n, t, f: t == 1 and not (f & 4) and not (f & 1))
-
-        # 3. Page-align RW data/bss to a fresh 4 KiB page (standard OS RX/RW separation!)
-        rw_start_off = align_to(len(img), 4096)
-        if rw_start_off > len(img):
-            img.extend(b"\x00" * (rw_start_off - len(img)))
-        rw_start_va = base_addr + rw_start_off
-
-        place_sections(lambda n, t, f: t == 1 and not (f & 4) and (f & 1))
-        rom_len = align_to(len(img), 16)
-        if rom_len > len(img):
-            img.extend(b"\x00" * (rom_len - len(img)))
-        bss_cursor = rom_len
-        place_sections(lambda n, t, f: t == 8, is_bss=True)
-
-        globals_map: dict[str, int] = {}
-        for obj in objs:
-            for (sname, sval, ssize, sinfo, shndx) in obj["syms"]:
-                bind = sinfo >> 4
-                if not sname or bind == 0:
-                    continue
-                if shndx == 0xFFF2:
-                    if sname not in globals_map:
-                        bss_cursor = align_to(bss_cursor, max(sval, 8))
-                        globals_map[sname] = base_addr + bss_cursor
-                        bss_cursor += ssize
-                elif shndx in obj["sec_vaddr"]:
-                    globals_map[sname] = obj["sec_vaddr"][shndx] + sval
-        rw_len = (base_addr + align_to(bss_cursor, 64)) - rw_start_va
+    globals_map: dict[str, int] = {}
+    for obj in objs:
+        for (sname, sval, ssize, sinfo, shndx) in obj["syms"]:
+            bind = sinfo >> 4
+            if not sname or bind == 0:
+                continue
+            if shndx == 0xFFF2:
+                if sname not in globals_map:
+                    bss_cursor = align_to(bss_cursor, max(sval, 8))
+                    globals_map[sname] = base_addr + bss_cursor
+                    bss_cursor += ssize
+            elif shndx in obj["sec_vaddr"]:
+                globals_map[sname] = obj["sec_vaddr"][shndx] + sval
+    rw_len = (base_addr + align_to(bss_cursor, 64)) - rw_start_va
 
     for obj in objs:
         for tgt_si, rels in obj["rela_secs"]:
@@ -374,8 +317,7 @@ def main() -> int:
         golden = compute_host_golden(tier)
         rv = build_native_rv64(tier_name, tier)
         a64 = build_elf64_flat_image(f"a64_{tier_name}", "aarch64", [str(SRC)], a64_flags, [f"-DAPP_TIER={tier}"])
-        x64_extra = [f"-DAPP_TIER={tier}"] + (["-ffunction-sections"] if tier >= 1 else [])
-        x64 = build_elf64_flat_image(f"x64_{tier_name}", "x86_64", [str(SRC)], x64_flags, x64_extra, split_x64_stages=(tier >= 1))
+        x64 = build_elf64_flat_image(f"x64_{tier_name}", "x86_64", [str(SRC)], x64_flags, [f"-DAPP_TIER={tier}"])
 
         a64_path = OUT_S1 / f"a64_large_app_{tier_name}.bin"
         x64_path = OUT_S1 / f"x64_large_app_{tier_name}.bin"
