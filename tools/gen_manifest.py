@@ -112,6 +112,7 @@ def render_sv_package(bundle: config_check.Bundle, advertised) -> str:
     add("`ifndef MOSAIC_CFG_PKG_SV_")
     add("`define MOSAIC_CFG_PKG_SV_")
     add("")
+    add("/* verilator lint_off DECLFILENAME */")
     add("package mosaic_cfg_pkg;")
     add("")
     add("  // This package is compiled into every file that includes it, and a warning is")
@@ -369,6 +370,7 @@ def render_sv_package(bundle: config_check.Bundle, advertised) -> str:
     add("  /* verilator lint_on UNUSEDPARAM */")
     add("")
     add("endpackage : mosaic_cfg_pkg")
+    add("/* verilator lint_on DECLFILENAME */")
     add("")
     add("`endif  // MOSAIC_CFG_PKG_SV_")
     add("")
@@ -1410,9 +1412,18 @@ def main() -> int:
         help="config tree to check against (default: the repository config/); "
         "used by sandboxed negative controls",
     )
+    parser.add_argument(
+        "--memory-map",
+        help="optional memory map JSON overriding profile memory_map_file "
+        "(e.g. config/memory/vcu1525_ddr4.json)",
+    )
     args = parser.parse_args()
 
-    bundle = config_check.load(args.profile, config_root=args.config_root)
+    bundle = config_check.load(
+        args.profile,
+        config_root=args.config_root,
+        memory_map_override=args.memory_map,
+    )
     if not bundle.ok:
         for problem in bundle.problems:
             print("ERROR %s" % problem, file=sys.stderr)

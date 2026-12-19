@@ -350,12 +350,23 @@ def build_p2_geometry_from_sku(
     return geom
 
 
-def prepare_config_overlay(overlay_dir: pathlib.Path, geom_dict: dict, profile: str = "p3") -> None:
+def prepare_config_overlay(
+    overlay_dir: pathlib.Path,
+    geom_dict: dict,
+    profile: str = "p3",
+    memory_map_path: str = "",
+) -> None:
     if overlay_dir.exists():
         shutil.rmtree(overlay_dir)
     shutil.copytree(REPO_ROOT / "config", overlay_dir)
     geom_path = overlay_dir / "geometry" / f"{profile}.json"
     geom_path.write_text(json.dumps(geom_dict, indent=2) + "\n", encoding="utf-8")
+    if memory_map_path:
+        src_mm = pathlib.Path(memory_map_path)
+        if not src_mm.is_absolute():
+            src_mm = (REPO_ROOT / src_mm).resolve()
+        dst_mm = overlay_dir / "memory" / f"{profile}.json"
+        shutil.copyfile(src_mm, dst_mm)
 
 
 def main() -> int:
@@ -375,6 +386,11 @@ def main() -> int:
     parser.add_argument("--ras-entries", type=int, default=None)
     parser.add_argument("--l1i-ways", type=int, default=None)
     parser.add_argument("--l1d-ways", type=int, default=None)
+    parser.add_argument(
+        "--memory-map",
+        default="",
+        help="Optional platform memory map JSON override (e.g. config/memory/vcu1525_ddr4.json).",
+    )
     parser.add_argument(
         "--check-cfg-hash",
         default="",
@@ -418,7 +434,7 @@ def _run_locked(args: argparse.Namespace, spec: dict, sku_cfg: dict, out_dir: pa
         )
     with tempfile.TemporaryDirectory(prefix=f"cfg_overlay_{args.sku}_", dir=str(out_dir)) as tmp_dir:
         overlay_dir = pathlib.Path(tmp_dir) / "config"
-        prepare_config_overlay(overlay_dir, geom_dict, profile=profile)
+        prepare_config_overlay(overlay_dir, geom_dict, profile=profile, memory_map_path=args.memory_map)
 
         cmd = [
             sys.executable,

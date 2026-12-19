@@ -529,24 +529,15 @@ static NOINLINE void jit_patch_epoch(uint8_t *code, const JitPatchSites *sites,
   uint32_t opc = load_u32_at(kX64AluOpc, alu_op);
   uint32_t jrl = load_u32_at(kX64JmpRel, h_sel & 1u);
   __asm__ volatile("" : "+r"(opc), "+r"(jrl));
-  // Byte-granular stores with explicit shift barriers (avoids x86 legacy %ah/%ch high-byte regs & unaligned NC stores)
-  uint32_t m0 = mul_v & 0xFFu;
-  uint32_t m1 = (mul_v >> 8) & 0xFFu;
-  uint32_t m2 = (mul_v >> 16) & 0xFFu;
-  uint32_t m3 = (mul_v >> 24) & 0xFFu;
-  uint32_t a0 = add_v & 0xFFu;
-  uint32_t a1 = (add_v >> 8) & 0xFFu;
-  uint32_t a2 = (add_v >> 16) & 0xFFu;
-  uint32_t a3 = (add_v >> 24) & 0xFFu;
-  __asm__ volatile("" : "+r"(m0), "+r"(m1), "+r"(m2), "+r"(m3), "+r"(a0), "+r"(a1), "+r"(a2), "+r"(a3));
-  p_mul[0] = (uint8_t)m0;
-  p_mul[1] = (uint8_t)m1;
-  p_mul[2] = (uint8_t)m2;
-  p_mul[3] = (uint8_t)m3;
-  p_add[0] = (uint8_t)a0;
-  p_add[1] = (uint8_t)a1;
-  p_add[2] = (uint8_t)a2;
-  p_add[3] = (uint8_t)a3;
+  // Byte-granular stores (safe for PBMT=NC JIT buffer; exercises x86 legacy %ah/%ch high-byte regs)
+  p_mul[0] = (uint8_t)mul_v;
+  p_mul[1] = (uint8_t)(mul_v >> 8);
+  p_mul[2] = (uint8_t)(mul_v >> 16);
+  p_mul[3] = (uint8_t)(mul_v >> 24);
+  p_add[0] = (uint8_t)add_v;
+  p_add[1] = (uint8_t)(add_v >> 8);
+  p_add[2] = (uint8_t)(add_v >> 16);
+  p_add[3] = (uint8_t)(add_v >> 24);
   *p_alu = (uint8_t)opc;
   *p_jmp = (uint8_t)jrl;
   __asm__ volatile("" : : : "memory");

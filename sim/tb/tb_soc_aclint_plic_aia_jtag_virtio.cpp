@@ -1286,6 +1286,51 @@ void RunVirtioMmioTest() {
   CheckEq(rd(0x060), 2u, "VirtIO InterruptStatus bit 1 (Config Change) asserted");
   wr(0x064, 2u);
   CheckEq(dut.irq_o, 0, "VirtIO Config Change IRQ cleared");
+
+  // 4. OS-P1: VirtIO v1.2 section 4.2.2 sub-word (8-bit & 16-bit) config-space reads
+  // Preload distinct byte pattern across config words 0 & 1 (0x100..0x107)
+  const uint32_t kCfgW0 = 0xD3C2B1A0u;
+  const uint32_t kCfgW1 = 0x17263544u;
+  dut.cfg_wr_en_i = 1; dut.cfg_wr_idx_i = 0; dut.cfg_wr_data_i = kCfgW0; tick();
+  dut.cfg_wr_en_i = 1; dut.cfg_wr_idx_i = 1; dut.cfg_wr_data_i = kCfgW1; tick();
+  dut.cfg_wr_en_i = 0;
+
+  // Verify exact lane-aligned 32-bit return + w4_cluster_top ({w,w}) & LSU (>> {addr[2:0], 3'b0}) extraction
+  const uint8_t kExpBytes[8] = {0xA0, 0xB1, 0xC2, 0xD3, 0x44, 0x35, 0x26, 0x17};
+  for (uint16_t off = 0; off < 8; ++off) {
+    const uint16_t addr = 0x100u + off;
+    const uint32_t raw_w = rd(addr);
+    CheckEq(raw_w, (off < 4) ? kCfgW0 : kCfgW1, "VirtIO 8-bit cfg read returns lane-aligned word");
+    const uint64_t bus64 = (static_cast<uint64_t>(raw_w) << 32) | static_cast<uint64_t>(raw_w);
+    const uint8_t lsu_b = static_cast<uint8_t>((bus64 >> ((addr & 7u) * 8u)) & 0xFFu);
+    CheckEq(lsu_b, kExpBytes[off], "VirtIO 8-bit cfg read LSU byte-lane extraction exact");
+  }
+  const uint16_t kExpHalfs[4] = {0xB1A0u, 0xD3C2u, 0x3544u, 0x1726u};
+  for (uint16_t idx = 0; idx < 4; ++idx) {
+    const uint16_t addr = 0x100u + idx * 2u;
+    const uint32_t raw_w = rd(addr);
+    const uint64_t bus64 = (static_cast<uint64_t>(raw_w) << 32) | static_cast<uint64_t>(raw_w);
+    const uint16_t lsu_h = static_cast<uint16_t>((bus64 >> ((addr & 7u) * 8u)) & 0xFFFFu);
+    CheckEq(lsu_h, kExpHalfs[idx], "VirtIO 16-bit cfg read LSU halfword-lane extraction exact");
+  }
+
+  // Negative controls: unaligned control-register reads (< 0x100), unaligned writes, and out-of-range reads MUST error
+  auto expect_err = [&](uint16_t addr, bool we, uint32_t wdata, const char* msg) {
+    dut.mmio_req_valid_i = 1; dut.mmio_req_we_i = we ? 1 : 0;
+    dut.mmio_req_addr_i = addr; dut.mmio_req_wdata_i = wdata;
+    tick();
+    dut.mmio_req_valid_i = 0; dut.mmio_req_we_i = 0;
+    Check(dut.mmio_rsp_valid_o == 1 && dut.mmio_rsp_err_o == 1, msg);
+  };
+  expect_err(0x001, false, 0, "VirtIO unaligned read 0x001 (< 0x100) raises error");
+  expect_err(0x002, false, 0, "VirtIO unaligned read 0x002 (< 0x100) raises error");
+  expect_err(0x003, false, 0, "VirtIO unaligned read 0x003 (< 0x100) raises error");
+  expect_err(0x071, false, 0, "VirtIO unaligned read 0x071 (Status+1) raises error");
+  expect_err(0x0FE, false, 0, "VirtIO unaligned read 0x0FE (< 0x100) raises error");
+  expect_err(0x101, true, 0xDEADBEEFu, "VirtIO unaligned write 0x101 rejected cleanly");
+  expect_err(0x140, false, 0, "VirtIO out-of-range read 0x140 raises error");
+  expect_err(0x141, false, 0, "VirtIO out-of-range read 0x141 raises error");
+  CheckEq(rd(0x100), kCfgW0, "VirtIO config word 0 uncorrupted after rejected unaligned write");
 }
 
 }  // namespace
