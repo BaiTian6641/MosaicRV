@@ -2895,7 +2895,8 @@ module mosaic_chimera_v25_fe #(
                                     stack_rat_en_o && use_uc_c && !uoc_s2_squash_i && !native_bypass_o &&
                                     out_ready_i && !nat_s2_hold_c && !filt_sys_hit_c;
     assign uoc_trace_br0_alt_pc_o = (uoc_lk_sp_ovr_i && !uoc_trace_has_br0_o)
-                                  ? {13'd0, iso_ustate_ent_w, {{(5-SP_W){1'b0}}, iso_sp_depth_w},
+                                  ? {9'd0, iso_loop_cont_w, iso_loop_more_w, iso_chain_cont_w, iso_chain_more_w,
+                                     iso_ustate_ent_w, {{(5-SP_W){1'b0}}, iso_sp_depth_w},
                                      base_stack_rat_canon_w, eff_cur_parse_ustate_c,
                                      af_ustate_ext_q, af_sp_exit_q,
                                      (af_tail_kind_q == 3'd1), (af_br_tgt_q <= af_pc_q),

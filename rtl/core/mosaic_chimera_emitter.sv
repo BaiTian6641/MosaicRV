@@ -4861,9 +4861,9 @@ module mosaic_chimera_emitter #(
                               (loop_start_c && !loop_start_v26_c) ||
                               (cf_table_en_i && (wcf_active_q || wcf_wait_redir_q) && (wcf_kind_q >= 3'd5)) ||
                               (wcf_start_c && (p_cf_kind_c[0] >= 3'd5));
-    assign loop_v26_more_o  = (loop_start_c && loop_start_v26_c && loop_more_after_start_c) ||
-                              (eff_loop_active_c && loop_v26_q && !loop_last_iter_c);
-    assign loop_v26_cont_o  = eff_loop_active_c && loop_v26_q;
+    assign loop_v26_more_o  = (loop_start_c && (loop_start_v26_c || loop_start_is_store_c) && loop_more_after_start_c) ||
+                              (eff_loop_active_c && (loop_v26_q || loop_is_store_q) && !loop_last_iter_c);
+    assign loop_v26_cont_o  = eff_loop_active_c && (loop_v26_q || loop_is_store_q);
     assign trap_valid_o     = !native_bypass_c && !flush_i && !rollback_valid_i && !cfg_clear_all_i && trap_any_c;
     assign trap_code_o      = trap_valid_o ? trap_code_c : FAULT_NONE;
     assign trap_pc_o        = trap_valid_o ? trap_pc_c   : 64'd0;

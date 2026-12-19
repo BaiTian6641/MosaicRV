@@ -317,8 +317,11 @@ struct RunOpts {
   bool syscall_sfence = false;
   bool syscall_resume = false;
   bool init_vtype = false;
+  bool slow_dmem_on_write = false;
+  uint64_t entry_va = kFlatCodeVa;
   uint64_t imem_lat = 1;
   uint64_t dmem_lat = 1;
+  uint64_t ptw_lat = 1;
   uint64_t hold_imem_beat_pa = 0;
   uint64_t hold_imem_max_wait = 500;
   uint64_t slow_dmem_pa_lo = 0;
@@ -339,6 +342,10 @@ struct RunRes {
   uint64_t epc = 0;
   uint64_t coh_inv_cnt = 0;
   uint64_t retired = 0;
+  uint64_t pmp_deny_cnt = 0;
+  uint64_t send_flt_cnt = 0;
+  uint64_t hrep_cnt = 0;
+  uint64_t uoc_hit_cnt = 0;
   std::array<uint64_t, 32> reg_dump{};
   bool hit_imem_during_smc = false;
   bool hit_imem_rsp_during_smc = false;
@@ -402,7 +409,7 @@ RunRes RunScenario(FastRam16M* ram, const GenericPackCfg& pack, const RunOpts& o
     s.Li32(10, 3); s.Csrrw(0, CSR_SSYS_INTERCEPT, 10); s.Csrrw(0, CSR_SAUX6, 0);
     if (opt.init_vtype) s.Vsetivli4E32M1();
     s.Li32(10, scfg); s.Csrrw(0, CSR_SCFG_CHIMERA, 10);
-    s.Li64(10, kFlatCodeVa, 11); s.Csrrw(0, CSR_SEPC, 10);
+    s.Li64(10, opt.entry_va, 11); s.Csrrw(0, CSR_SEPC, 10);
     s.Li32(10, 1u << 8); s.Csrrc(0, CSR_SSTATUS, 10);
     for (int r = 0; r < 32; ++r) ram->Write64(kSLaunchPa + 0x800ULL + 8ULL * r, opt.init_x[r]);
     s.Li32(28, uint32_t(kSLaunchPa + 0x800ULL));
@@ -492,6 +499,13 @@ RunRes RunScenario(FastRam16M* ram, const GenericPackCfg& pack, const RunOpts& o
         rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__cvm_uoc_coh_inv_c != 0u;
     uint8_t smc_st =
         rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__cvm_smc_st_q;
+    bool pmpd =
+        rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__cvm_pmp_deny_rsp_c != 0u;
+    bool sflt =
+        rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__cvm_send_fault_c != 0u;
+    bool hrep = rp->w4_chimera_mpu_top__DOT__u_core__DOT__rob_head_replay_c != 0u;
+    bool uoc_h =
+        rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__guest_uc_hit_fire_c != 0u;
 
     if (opt.watch_imem_pa != 0 && im_req && im_a == opt.watch_imem_pa &&
         ((smc_st >= 1 && smc_st <= 12) || coh_inv)) {
@@ -508,6 +522,10 @@ RunRes RunScenario(FastRam16M* ram, const GenericPackCfg& pack, const RunOpts& o
     if (dut->priv_mode_o == 0) {
       if (!seen_u) { seen_u = true; c0 = dut->commit_ctr_o; }
       if (coh_inv) ++res.coh_inv_cnt;
+      if (pmpd)    ++res.pmp_deny_cnt;
+      if (sflt)    ++res.send_flt_cnt;
+      if (hrep)    ++res.hrep_cnt;
+      if (uoc_h)   ++res.uoc_hit_cnt;
     }
     if (im_rsp) im_q.pop_front();
     if (im_req) {
@@ -520,7 +538,8 @@ RunRes RunScenario(FastRam16M* ram, const GenericPackCfg& pack, const RunOpts& o
         b.rdata = w;
         b.len = ((w & 3u) == 3u) ? 4 : 2;
       }
-      b.id = im_id; b.ep = im_ep; b.pa = im_a; b.rdy = cyc + opt.imem_lat;
+      b.id = im_id; b.ep = im_ep; b.pa = im_a;
+      b.rdy = cyc + ((im_a >= kGuestBasePa) ? opt.imem_lat : 1ULL);
       im_q.push_back(b);
     }
     if (dm_rsp) dm_q.pop_front();
@@ -528,10 +547,16 @@ RunRes RunScenario(FastRam16M* ram, const GenericPackCfg& pack, const RunOpts& o
       DmBeat b{};
       if (dm_we) { ram->Write64(dm_a, dm_w, dm_s); b.rdata = 0; }
       else       { b.rdata = ram->Read64(dm_a & ~7ULL); }
-      uint64_t dl = (opt.slow_dmem_pa_hi > opt.slow_dmem_pa_lo &&
-                     !dm_we && dm_a >= opt.slow_dmem_pa_lo && dm_a < opt.slow_dmem_pa_hi)
-                        ? opt.slow_dmem_lat
-                        : opt.dmem_lat;
+      uint64_t dl = 1;
+      if (opt.slow_dmem_pa_hi > opt.slow_dmem_pa_lo &&
+          (opt.slow_dmem_on_write || !dm_we) &&
+          dm_a >= opt.slow_dmem_pa_lo && dm_a < opt.slow_dmem_pa_hi) {
+        dl = opt.slow_dmem_lat;
+      } else if (dm_a >= kPtL3 && dm_a < kPtL0Guest + 0x40000ULL) {
+        dl = opt.ptw_lat;
+      } else if (dm_a >= kGuestBasePa) {
+        dl = opt.dmem_lat;
+      }
       b.rdy = cyc + dl;
       dm_q.push_back(b);
     }
@@ -819,6 +844,287 @@ bool Test_RTL_P0_5(bool do_smc_str) {
   return ok;
 }
 
+void EmitBytes(std::vector<uint8_t>& buf, std::initializer_list<uint8_t> b) {
+  buf.insert(buf.end(), b.begin(), b.end());
+}
+void EmitU32(std::vector<uint8_t>& buf, uint32_t v) {
+  for (int i = 0; i < 4; ++i) buf.push_back(uint8_t((v >> (8 * i)) & 0xFFu));
+}
+
+// 6. R2-P0-1 KILL-1: x86-64 CALL rel32 pushing return addr into OWN CL or TRACKED CL.
+bool Test_R2_P0_1_Call() {
+  auto x64 = MakeX8664Pack();
+  bool all_ok = true;
+  const char* names[3] = {"NO_SMC_CTRL    ", "OWN_CL_CALL    ", "TRACKED_CL_CALL"};
+  for (int kind = 0; kind < 3; ++kind) {
+    FastRam16M ram;
+    const uint8_t ud2[] = {0x0F, 0x0B};
+    ram.WriteBytes(kGuestBasePa + kFlatExitVa, ud2, sizeof(ud2));
+    const uint8_t callee[] = {0x48, 0x83, 0xC0, 0x70, 0xC3};  // addq $0x70,%rax; retq
+    ram.WriteBytes(kGuestBasePa + 0x4000ULL, callee, sizeof(callee));
+    std::vector<uint8_t> code;
+    if (kind == 2) {
+      EmitBytes(code, {0xE8});
+      EmitU32(code, uint32_t(0x4000ULL - (0x1000ULL + code.size() + 4ULL)));
+      EmitBytes(code, {0xBC, 0x38, 0x40, 0x00, 0x00});  // movl $0x4038, %esp
+    } else if (kind == 1) {
+      EmitBytes(code, {0xBC, 0x38, 0x10, 0x00, 0x00});  // movl $0x1038, %esp
+    } else {
+      EmitBytes(code, {0xBC, 0x00, 0x80, 0x0F, 0x00});  // movl $0xF8000, %esp
+    }
+    EmitBytes(code, {0xE8});
+    EmitU32(code, uint32_t(0x4000ULL - (0x1000ULL + code.size() + 4ULL)));
+    EmitBytes(code, {0x48, 0x83, 0xC0, 0x05});        // addq $5, %rax
+    EmitBytes(code, {0x48, 0x89, 0x07});              // movq %rax, (%rdi)
+    EmitBytes(code, {0x48, 0x89, 0x67, 0x08});        // movq %rsp, 8(%rdi)
+    EmitBytes(code, {0xE9});
+    EmitU32(code, uint32_t(kFlatExitVa - (0x1000ULL + code.size() + 4ULL)));
+    ram.WriteBytes(kGuestBasePa + kFlatCodeVa, code.data(), code.size());
+
+    RunOpts opt;
+    opt.is_x64 = true;
+    opt.init_x[8]  = 0x1000ULL;
+    opt.init_x[12] = kFlatStackVa;
+    opt.init_x[15] = kFlatSigOutVa;
+    opt.dump_mem_pa = kGuestBasePa + kFlatSigOutVa + 8ULL;
+    auto r = RunScenario(&ram, x64, opt);
+    uint64_t exp_rax = (kind == 2) ? 0x10E5ULL : 0x1075ULL;
+    uint64_t exp_rsp = (kind == 2) ? 0x4038ULL : (kind == 1 ? 0x1038ULL : 0xF8000ULL);
+    bool ok = r.halted && r.cause == 2 && r.epc == kFlatExitVa &&
+              r.sig == exp_rax && r.dump_mem == exp_rsp &&
+              r.pmp_deny_cnt == 0 && r.send_flt_cnt == 0 &&
+              (kind == 0 ? r.coh_inv_cnt == 0 : r.coh_inv_cnt >= 1);
+    all_ok &= ok;
+    std::printf("[R2-P0-1 KILL-1 %s] halted=%d cyc=%llu coh=%llu rax=0x%llx rsp=0x%llx -> %s\n",
+                names[kind], r.halted, (unsigned long long)r.cycles,
+                (unsigned long long)r.coh_inv_cnt, (unsigned long long)r.sig,
+                (unsigned long long)r.dump_mem, ok ? "PASS" : "FAIL");
+  }
+  return all_ok;
+}
+
+// 7. R2-P0-1 KILL-2: AArch64 post-index STP x2, x3, [x1], #16 to OWN CL / TRACKED CL.
+bool Test_R2_P0_1_Stp() {
+  auto a64 = MakeAArch64Pack();
+  bool all_ok = true;
+  const char* names[3] = {"NO_SMC_CTRL    ", "TRACKED_CL_STP ", "OWN_CL_STP     "};
+  for (int kind = 0; kind < 3; ++kind) {
+    FastRam16M ram;
+    ram.Write32(kGuestBasePa + 0x4000ULL, 0x91000400u);  // add x0, x0, #1
+    ram.Write32(kGuestBasePa + 0x4004ULL, 0xD65F03C0u);  // ret
+    uint64_t pc = kFlatCodeVa;
+    auto W = [&](uint32_t i) { ram.Write32(kGuestBasePa + pc, i); pc += 4; };
+    if (kind == 1) W(EncBL(pc, 0x4000ULL));
+    uint32_t tgt = (kind == 0) ? 0x20000u : (kind == 1 ? 0x4020u : 0x1028u);
+    if (tgt >= 0x10000u) {
+      W(0xD2A00001u | (((tgt >> 16) & 0xFFFFu) << 5));
+      if (tgt & 0xFFFFu) W(0xF2800001u | ((tgt & 0xFFFFu) << 5));
+    } else {
+      W(0xD2800001u | ((tgt & 0xFFFFu) << 5));
+    }
+    W(0xD2802222u);  // movz x2, #0x111
+    W(0xD2804443u);  // movz x3, #0x222
+    W(0xA8810C22u);  // stp x2, x3, [x1], #16
+    W(0xD2A001E4u); W(0xF2980004u); W(0xF9000081u);  // str x1, [0xFC000]
+    W(EncB(pc, kFlatExitVa));
+
+    RunOpts opt;
+    opt.dump_mem_pa = kGuestBasePa + tgt;
+    auto r = RunScenario(&ram, a64, opt);
+    uint64_t exp_x1 = tgt + 16ULL;
+    bool ok = r.halted && r.cause == 2 && r.epc == kFlatExitVa &&
+              r.sig == exp_x1 && r.dump_mem == 0x111ULL &&
+              r.pmp_deny_cnt == 0 && r.send_flt_cnt == 0 &&
+              (kind == 0 ? r.coh_inv_cnt == 0 : r.coh_inv_cnt >= 1);
+    all_ok &= ok;
+    std::printf("[R2-P0-1 KILL-2 %s] halted=%d cyc=%llu coh=%llu x1=0x%llx mem=0x%llx -> %s\n",
+                names[kind], r.halted, (unsigned long long)r.cycles,
+                (unsigned long long)r.coh_inv_cnt, (unsigned long long)r.sig,
+                (unsigned long long)r.dump_mem, ok ? "PASS" : "FAIL");
+  }
+  return all_ok;
+}
+
+// 8. R2-P0-1 / R2-P1-1 KILL-4: AArch64 STP to CL+1 (0x1040) across 48 (imlat, dmlat) pairs
+//    must pass 48/48 with zero spurious mcause=1, pmp_deny==0, send_flt==0.
+bool Test_R2_P1_1_Kill4Sweep() {
+  auto a64 = MakeAArch64Pack();
+  int pass_cnt = 0;
+  uint64_t pmpd_tot = 0, sflt_tot = 0;
+  for (uint64_t imlat = 1; imlat <= 12; ++imlat) {
+    for (uint64_t dmlat = 1; dmlat <= 12; dmlat += 3) {
+      FastRam16M ram;
+      uint64_t pc = kFlatCodeVa;
+      auto W = [&](uint32_t i) { ram.Write32(kGuestBasePa + pc, i); pc += 4; };
+      W(0xD2820801u);  // movz x1, #0x1040
+      W(0xD2802222u);  // movz x2, #0x111
+      W(0xD2804443u);  // movz x3, #0x222
+      for (int i = 0; i < 4; ++i) W(0xD503201Fu);
+      W(0xA8810C22u);  // stp x2, x3, [x1], #16 -> CL+1
+      W(EncB(pc, 0x1060ULL));
+      pc = 0x1060ULL;
+      W(0xD2A001E4u); W(0xF2980004u); W(0xF9000081u);
+      W(EncB(pc, kFlatExitVa));
+
+      RunOpts opt;
+      opt.imem_lat = imlat;
+      opt.dmem_lat = dmlat;
+      opt.max_cycles = 12000;
+      auto r = RunScenario(&ram, a64, opt);
+      pmpd_tot += r.pmp_deny_cnt;
+      sflt_tot += r.send_flt_cnt;
+      if (r.halted && r.cause == 2 && r.epc == kFlatExitVa && r.sig == 0x1050ULL) {
+        ++pass_cnt;
+      }
+    }
+  }
+  bool ok = (pass_cnt == 48) && (pmpd_tot == 0) && (sflt_tot == 0);
+  std::printf("[R2-P1-1 KILL-4 SWEEP         ] pass=%d/48 pmpd=%llu sflt=%llu -> %s\n",
+              pass_cnt, (unsigned long long)pmpd_tot, (unsigned long long)sflt_tot,
+              ok ? "PASS" : "FAIL");
+  return ok;
+}
+
+// 9. R2-P0-2: Single-uop SMC store immediately before glen!=4 branch (cold RET/JE8/JMP32/JE32,
+//    KILL-5 B2B vmovdqu + JE32, AND warm UOC JE8/JE32 superblock hit!).
+bool Test_R2_P0_2_VarLenBranchReplay() {
+  auto x64 = MakeX8664Pack();
+  bool all_ok = true;
+  const char* bnames[4] = {"RET(1B)      ", "JE_REL8(2B)  ", "JMP_REL32(5B)", "JE_REL32(6B) "};
+  for (int bkind = 0; bkind < 4; ++bkind) {
+    FastRam16M ram;
+    const uint8_t ud2[] = {0x0F, 0x0B};
+    ram.WriteBytes(kGuestBasePa + kFlatExitVa, ud2, sizeof(ud2));
+    uint64_t tgt_va = (bkind == 1) ? 0x1020ULL : 0x2000ULL;
+    {
+      std::vector<uint8_t> tgt;
+      EmitBytes(tgt, {0xB8, 0x77, 0x77, 0x00, 0x00, 0x48, 0x89, 0x07, 0xE9});
+      EmitU32(tgt, uint32_t(kFlatExitVa - (tgt_va + tgt.size() + 4ULL)));
+      ram.WriteBytes(kGuestBasePa + tgt_va, tgt.data(), tgt.size());
+    }
+    ram.Write64(kGuestBasePa + kFlatStackVa, 0x2000ULL);
+    std::vector<uint8_t> code;
+    EmitBytes(code, {0xB9, 0x38, 0x10, 0x00, 0x00});  // movl $0x1038, %ecx (own CL)
+    EmitBytes(code, {0x48, 0x39, 0xC0});              // cmpq %rax, %rax (ZF=1)
+    EmitBytes(code, {0x48, 0x89, 0x01});              // movq %rax, (%rcx) (SMC!)
+    uint64_t br_va = 0x1000ULL + code.size();
+    if (bkind == 0)      EmitBytes(code, {0xC3});
+    else if (bkind == 1) EmitBytes(code, {0x74, uint8_t(int8_t(int64_t(tgt_va) - int64_t(br_va + 2)))});
+    else if (bkind == 2) { EmitBytes(code, {0xE9}); EmitU32(code, uint32_t(tgt_va - (br_va + 5))); }
+    else                 { EmitBytes(code, {0x0F, 0x84}); EmitU32(code, uint32_t(tgt_va - (br_va + 6))); }
+    EmitBytes(code, {0x0F, 0x0B});
+    ram.WriteBytes(kGuestBasePa + kFlatCodeVa, code.data(), code.size());
+
+    RunOpts opt;
+    opt.is_x64 = true;
+    opt.init_x[8] = 0x1234ULL; opt.init_x[12] = kFlatStackVa; opt.init_x[15] = kFlatSigOutVa;
+    auto r = RunScenario(&ram, x64, opt);
+    bool ok = r.halted && r.cause == 2 && r.epc == kFlatExitVa && r.sig == 0x7777ULL &&
+              r.coh_inv_cnt >= 1 && r.hrep_cnt >= 1;
+    all_ok &= ok;
+    std::printf("[R2-P0-2 COLD %s  ] halted=%d cyc=%llu coh=%llu hrep=%llu sig=0x%llx -> %s\n",
+                bnames[bkind], r.halted, (unsigned long long)r.cycles,
+                (unsigned long long)r.coh_inv_cnt, (unsigned long long)r.hrep_cnt,
+                (unsigned long long)r.sig, ok ? "PASS" : "FAIL");
+  }
+
+  // KILL-5: Back-to-back vmovdqu own-CL + immediately followed by taken JE_REL32(6B)
+  {
+    FastRam16M ram;
+    const uint8_t ud2[] = {0x0F, 0x0B};
+    ram.WriteBytes(kGuestBasePa + kFlatExitVa, ud2, sizeof(ud2));
+    std::vector<uint8_t> tgt;
+    EmitBytes(tgt, {0xB8, 0x0D, 0x60, 0x00, 0x00, 0x48, 0x89, 0x07, 0xE9});
+    EmitU32(tgt, uint32_t(kFlatExitVa - (0x2000ULL + tgt.size() + 4ULL)));
+    ram.WriteBytes(kGuestBasePa + 0x2000ULL, tgt.data(), tgt.size());
+    std::vector<uint8_t> code;
+    EmitBytes(code, {0xB9, 0x20, 0x10, 0x00, 0x00});
+    EmitBytes(code, {0xBA, 0x30, 0x10, 0x00, 0x00});
+    EmitBytes(code, {0x48, 0x39, 0xC0});
+    EmitBytes(code, {0xC5, 0xFA, 0x7F, 0x01});
+    EmitBytes(code, {0xC5, 0xFA, 0x7F, 0x02});
+    EmitBytes(code, {0x0F, 0x84});
+    EmitU32(code, uint32_t(0x2000ULL - (0x1000ULL + code.size() + 4ULL)));
+    EmitBytes(code, {0xB8, 0xAD, 0xDE, 0x00, 0x00, 0x48, 0x89, 0x07, 0xE9});
+    EmitU32(code, uint32_t(kFlatExitVa - (0x1000ULL + code.size() + 4ULL)));
+    ram.WriteBytes(kGuestBasePa + kFlatCodeVa, code.data(), code.size());
+
+    RunOpts opt;
+    opt.is_x64 = true; opt.init_vtype = true; opt.init_x[15] = kFlatSigOutVa;
+    auto r = RunScenario(&ram, x64, opt);
+    bool ok = r.halted && r.cause == 2 && r.epc == kFlatExitVa && r.sig == 0x600DULL && r.coh_inv_cnt >= 2;
+    all_ok &= ok;
+    std::printf("[R2-P0-2 KILL-5 B2B_VMOVDQU_JE] halted=%d cyc=%llu coh=%llu hrep=%llu sig=0x%llx -> %s\n",
+                r.halted, (unsigned long long)r.cycles, (unsigned long long)r.coh_inv_cnt,
+                (unsigned long long)r.hrep_cnt, (unsigned long long)r.sig, ok ? "PASS" : "FAIL");
+  }
+
+  // Warm UOC glen!=4 branch replay: iter 0 warms UOC at 0x1040 (movq + JE_REL8/JE_REL32),
+  // iter 1 hits Warm UOC and triggers own-CL1 SMC store right before the warm JE!
+  for (int warm_je32 = 0; warm_je32 < 2; ++warm_je32) {
+    FastRam16M ram;
+    const uint8_t ud2[] = {0x0F, 0x0B};
+    ram.WriteBytes(kGuestBasePa + kFlatExitVa, ud2, sizeof(ud2));
+    // Entry at 0x1000: rax=0, rcx=0x20000 (safe on iter 0), cmp rax,rax (ZF=1), jmp 0x1040
+    {
+      std::vector<uint8_t> ent;
+      EmitBytes(ent, {0x31, 0xC0});                    // xorl %eax, %eax
+      EmitBytes(ent, {0xB9, 0x00, 0x00, 0x02, 0x00});  // movl $0x20000, %ecx
+      EmitBytes(ent, {0x48, 0x39, 0xC0});              // cmpq %rax, %rax (ZF=1)
+      EmitBytes(ent, {0xE9});
+      EmitU32(ent, uint32_t(0x1040ULL - (0x1000ULL + ent.size() + 4ULL)));
+      ram.WriteBytes(kGuestBasePa + 0x1000ULL, ent.data(), ent.size());
+    }
+    // Warm UOC block at 0x1040 (CL1: 0x1040..0x107F): movq %rax, (%rcx); je 0x1080; ud2
+    {
+      std::vector<uint8_t> blk;
+      EmitBytes(blk, {0x48, 0x89, 0x01});              // 0x1040: movq %rax, (%rcx) (3B)
+      uint64_t br_va = 0x1040ULL + blk.size();
+      if (!warm_je32) {
+        EmitBytes(blk, {0x74, uint8_t(int8_t(int64_t(0x1080ULL) - int64_t(br_va + 2)))});
+      } else {
+        EmitBytes(blk, {0x0F, 0x84});
+        EmitU32(blk, uint32_t(0x1080ULL - (br_va + 6ULL)));
+      }
+      EmitBytes(blk, {0x0F, 0x0B});
+      ram.WriteBytes(kGuestBasePa + 0x1040ULL, blk.data(), blk.size());
+    }
+    // Dispatcher at 0x1080: rax++; if rax==2 goto 0x10C0; rcx=0x1078 (CL1 SMC!); cmp rax,rax; jmp 0x1040
+    {
+      std::vector<uint8_t> d;
+      EmitBytes(d, {0x48, 0x83, 0xC0, 0x01});          // addq $1, %rax
+      EmitBytes(d, {0x48, 0x83, 0xF8, 0x02});          // cmpq $2, %rax
+      EmitBytes(d, {0x0F, 0x84});                      // je 0x10C0
+      EmitU32(d, uint32_t(0x10C0ULL - (0x1080ULL + d.size() + 4ULL)));
+      EmitBytes(d, {0xB9, 0x78, 0x10, 0x00, 0x00});    // movl $0x1078, %ecx (CL1 own-CL!)
+      EmitBytes(d, {0x48, 0x39, 0xC0});                // cmpq %rax, %rax (ZF=1)
+      EmitBytes(d, {0xE9});
+      EmitU32(d, uint32_t(0x1040ULL - (0x1080ULL + d.size() + 4ULL)));
+      ram.WriteBytes(kGuestBasePa + 0x1080ULL, d.data(), d.size());
+    }
+    // Done at 0x10C0: write 0x7777 -> (%rdi), jmp 0xF00
+    {
+      std::vector<uint8_t> dn;
+      EmitBytes(dn, {0xB8, 0x77, 0x77, 0x00, 0x00, 0x48, 0x89, 0x07, 0xE9});
+      EmitU32(dn, uint32_t(kFlatExitVa - (0x10C0ULL + dn.size() + 4ULL)));
+      ram.WriteBytes(kGuestBasePa + 0x10C0ULL, dn.data(), dn.size());
+    }
+
+    RunOpts opt;
+    opt.is_x64 = true; opt.init_x[15] = kFlatSigOutVa;
+    auto r = RunScenario(&ram, x64, opt);
+    bool ok = r.halted && r.cause == 2 && r.epc == kFlatExitVa && r.sig == 0x7777ULL &&
+              r.uoc_hit_cnt >= 1 && r.coh_inv_cnt >= 1 && r.hrep_cnt >= 1;
+    all_ok &= ok;
+    std::printf("[R2-P0-2 WARM_UOC %s  ] halted=%d cyc=%llu uoc_hit=%llu coh=%llu hrep=%llu sig=0x%llx -> %s\n",
+                warm_je32 ? "JE_REL32(6B)" : "JE_REL8(2B) ", r.halted,
+                (unsigned long long)r.cycles, (unsigned long long)r.uoc_hit_cnt,
+                (unsigned long long)r.coh_inv_cnt, (unsigned long long)r.hrep_cnt,
+                (unsigned long long)r.sig, ok ? "PASS" : "FAIL");
+  }
+  return all_ok;
+}
+
 }  // namespace
 
 int main() {
@@ -835,6 +1141,10 @@ int main() {
 #endif
   ok &= Test_RTL_P0_5(false);
   ok &= Test_RTL_P0_5(true);
+  ok &= Test_R2_P0_1_Call();
+  ok &= Test_R2_P0_1_Stp();
+  ok &= Test_R2_P1_1_Kill4Sweep();
+  ok &= Test_R2_P0_2_VarLenBranchReplay();
   std::printf("=== SUMMARY: %s ===\n", ok ? "ALL_PASS" : "FAIL");
   return ok ? 0 : 1;
 }
