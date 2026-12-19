@@ -81,12 +81,14 @@ constexpr uint64_t kPtL1Guest    = 0x80290000ULL;
 constexpr uint64_t kPtL0Guest    = 0x80294000ULL;
 
 // Flat binary layout within [0x00000000..0x00100000)
-constexpr uint64_t kFlatSigOutVa     = 0x00000800ULL;
+// Dedicated non-code 4 KiB page [0xFC000..0xFD000) for guest signature output
+// so exit-write stores never share page 0x0000 with kFlatExitVa (0x0F00).
+constexpr uint64_t kFlatSigOutVa     = 0x000FC000ULL;
 constexpr uint64_t kFlatMarkerLoVa   = 0x00000880ULL;
 constexpr uint64_t kFlatMarkerHiVa   = 0x00000E00ULL;
 constexpr uint64_t kFlatExitVa       = 0x00000F00ULL;
 constexpr uint64_t kFlatCodeVa       = 0x00001000ULL;
-constexpr uint64_t kFlatStackVa      = 0x000F8000ULL;  // 32 KiB stack below 0xF8000, well clear of code/data
+constexpr uint64_t kFlatStackVa      = 0x000F8000ULL;  // 32 KiB stack below 0xF8000, well clear of code/data/sig
 
 constexpr uint64_t kPteV = 1ULL << 0;
 constexpr uint64_t kPteR = 1ULL << 1;
@@ -673,7 +675,7 @@ void Install2PassRuntime(FastRam16M* ram, const ChimeraGuestSpec& spec) {
     ram->Write32(br_bad_cause_pc, RvAsm::B(static_cast<int32_t>(halt_label_pc - br_bad_cause_pc), 13, 6, 1));
     ram->Write32(br_done_passes_pc, RvAsm::B(static_cast<int32_t>(halt_label_pc - br_done_passes_pc), 15, 14, 7));
 
-    // Flush kRegDumpPa AND kGuestBasePa+0x800..0x900 (sig + extra guest words) to backing RAM
+    // Flush kRegDumpPa AND kGuestBasePa+kFlatSigOutVa (sig + extra guest words) to backing RAM
     mt.Li32(13, static_cast<uint32_t>(kRegDumpPa));
     for (int i = 0; i < 20; ++i) {
       mt.CboFlush(13);
@@ -1206,7 +1208,7 @@ int RunFlatBinHw(const std::string& bin_path, const std::string& isa,
     const uint32_t svc0 = 0xD4000001u;
     ram.Write32(kGuestBasePa + kFlatExitVa, svc0);
     ram.Write32(kBackupBasePa + kFlatExitVa, svc0);
-    spec.init_x[1]  = kFlatSigOutVa;   // guest x0 = out_off (0x800)
+    spec.init_x[1]  = kFlatSigOutVa;   // guest x0 = out_ptr (dedicated page 0xFC000)
     spec.init_x[24] = kFlatStackVa;    // guest SP = 0xF8000
     spec.init_x[31] = kFlatExitVa;     // guest x30 (LR) = 0x0F00
   } else if (isa == "x86_64") {
@@ -1218,7 +1220,7 @@ int RunFlatBinHw(const std::string& bin_path, const std::string& isa,
     const uint64_t rsp_init = kFlatStackVa - 8ULL;
     ram.Write64(kGuestBasePa + rsp_init, kFlatExitVa);
     ram.Write64(kBackupBasePa + rsp_init, kFlatExitVa);
-    spec.init_x[15] = kFlatSigOutVa;   // RDI -> x15
+    spec.init_x[15] = kFlatSigOutVa;   // RDI -> x15 (dedicated page 0xFC000)
     spec.init_x[12] = rsp_init;        // RSP -> x12
   } else {
     std::fprintf(stderr, "ERROR: Unknown --isa %s\n", isa.c_str());

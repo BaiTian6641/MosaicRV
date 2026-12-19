@@ -194,9 +194,9 @@
         }
       },
       "pack_decode": {
-        "pack_hash": "0xec97b828",
-        "crc32": "0xbcb98bba",
-        "sha256": "28b897ec28893e14a6c45a03404ad00fb3d77d22417254222b0e1b01e2da2529",
+        "pack_hash": "0x44c61c0f",
+        "crc32": "0x60346884",
+        "sha256": "0f1cc644124dad56e19c19e6dce736d8dfffc4c15e6766cd1c141461c793bfb7",
         "mode_val": "0x1b",
         "omni_config": {
           "endian_be": false,
@@ -233,20 +233,20 @@
           },
           "cam_used": 0,
           "cam_capacity": 32,
-          "parsevm_used": 1017,
+          "parsevm_used": 1009,
           "parsevm_capacity": 1024,
           "parsevm_entry_points": 37,
           "parsevm_leb128_ops": 0,
           "parsevm_worst_steps": 68,
           "parsevm_step_budget": 128,
-          "templates_used": 463,
+          "templates_used": 466,
           "templates_capacity": 512,
-          "emitter_prog_used": 463,
+          "emitter_prog_used": 466,
           "emitter_prog_capacity": 1024,
           "emitter_worst_uops": 1,
           "short_expansion_max": 8,
           "total_mapped_opcodes": 100,
-          "binary_bytes": 18978
+          "binary_bytes": 18968
         },
         "signature_verified": true,
         "total_stream_bytes": 1104,
@@ -930,9 +930,9 @@
         }
       },
       "pack_decode": {
-        "pack_hash": "0x163326ab",
-        "crc32": "0x8e08f965",
-        "sha256": "ab263316223b0ebbd045d6743a5654c70d6dc1c27f3e7c5b8204523b09b2bfad",
+        "pack_hash": "0xf159b08a",
+        "crc32": "0x9f4b77cc",
+        "sha256": "8ab059f1d1c4bf2218953d13b79f7d3d90967ef16845a4e1e0fa07ebc8cc7d65",
         "mode_val": "0x1a",
         "omni_config": {
           "endian_be": false,
@@ -967,14 +967,14 @@
           "parsevm_leb128_ops": 0,
           "parsevm_worst_steps": 125,
           "parsevm_step_budget": 128,
-          "templates_used": 512,
+          "templates_used": 511,
           "templates_capacity": 512,
-          "emitter_prog_used": 512,
+          "emitter_prog_used": 511,
           "emitter_prog_capacity": 1024,
           "emitter_worst_uops": 1,
           "short_expansion_max": 8,
           "total_mapped_opcodes": 130,
-          "binary_bytes": 19914
+          "binary_bytes": 19896
         },
         "signature_verified": true,
         "total_stream_bytes": 1249,

@@ -5,11 +5,12 @@ from __future__ import annotations
 
 import concurrent.futures
 import json
+import os
 import pathlib
 import subprocess
 import sys
 
-BASE = pathlib.Path("/tmp/w4_largeapp_jit_bench")
+BASE = pathlib.Path(os.environ.get("W4_BENCH_OUT", "/tmp/w4_largeapp_jit_bench"))
 MANIFEST = json.loads((BASE / "suite1_bins/suite1_manifest.json").read_text())
 
 

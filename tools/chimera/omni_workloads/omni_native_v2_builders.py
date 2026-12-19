@@ -300,13 +300,6 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
         alu_tpl(alloc_id(), "T_X64_SHR8_I3", "ALU_OR",  _x64_v26(0, 0, 5, 0), cat="x64_shift")
         return t0
 
-    def _emit_mov64_abs() -> int:
-        t0 = alu_tpl(alloc_id(), "T_X64_MOV64_ABS0", "ALU_PASSB", _x64_v26(5, 7, 7, 6, imm13=3), use_imm=True, cat="x64_mov")
-        alu_tpl(alloc_id(), "T_X64_MOV64_ABS1", "ALU_SLL",    _x64_v26(5, 5, 7, 2, imm13=32), use_imm=True, cat="x64_mov")
-        alu_tpl(alloc_id(), "T_X64_MOV64_ABS2", "ALU_PASSB",  _x64_v26(0, 7, 7, 7, imm13=3), use_imm=True, cat="x64_mov")
-        alu_tpl(alloc_id(), "T_X64_MOV64_ABS3", "ALU_ADD_UW", _x64_v26(0, 0, 5, 0), cat="x64_mov")
-        return t0
-
     def _emit_add8_imm() -> int:
         t0 = alu_tpl(alloc_id(), "T_X64_ALU8_IMM_0_0", "ALU_ADD", _x64_v26(5, 0, 7, 0), use_imm=True, amode=1, wr_aux6=True)
         add_merge_8_or_16("T_X64_ALU8_IMM_0", 1, 0)
@@ -322,7 +315,6 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
         ("call_rm_reg", _emit_call_rm_reg),
         ("div16",       _emit_div16),
         ("shr8_i",      _emit_shr8_i),
-        ("mov64_abs",   _emit_mov64_abs),
         ("add8_imm",    _emit_add8_imm),
         ("add8_rmr",    _emit_add8_rmr),
         ("bswap",       _emit_bswap),
@@ -396,6 +388,11 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
     setcc_reg_f = alu_tpl(alloc_id(), "T_X64_SET_F_R0", "ALU_CMOV_AUX6", _x64_v26(5, 7, 7, 0), amode=7, rd_aux6=True, native_op=(16 | inv_f))
     alu_tpl(alloc_id(), "T_X64_SET_F_R1", "ALU_AND", _x64_v26(0, 0, 7, 2, imm13=(-256 & 0x1FFF)), use_imm=True)
     alu_tpl(alloc_id(), "T_X64_SET_F_R2", "ALU_OR",  _x64_v26(0, 0, 5, 0))
+
+    # Compact 3-uop MOV64_ABS (imm64 -> hi32<<32 | zext32(lo32)), RET (3u) & IDIV64 (3u)
+    mov_r_imm_64_abs = alu_tpl(alloc_id(), "T_X64_MOV64_ABS0", "ALU_PASSB", _x64_v26(0, 7, 7, 6, imm13=3), use_imm=True, cat="x64_mov")
+    alu_tpl(alloc_id(), "T_X64_MOV64_ABS1", "ALU_SLL", _x64_v26(0, 0, 7, 2, imm13=32), use_imm=True, cat="x64_mov")
+    alu_tpl(alloc_id(), "T_X64_MOV64_ABS2", "ALU_OR",  _x64_v26(0, 0, 7, 7, imm13=2), use_imm=True, cat="x64_mov")
 
     # RET (3u) & IDIV64 (3u)
     t_ret = mem_ld_tpl(alloc_id(), "T_X64_RET0", "MEM_LD", "64b", _x64_v26(5, 4, 7, 2, fixed_r=12, imm13=0))
@@ -886,7 +883,6 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
     t_div16         = st["div16"]
     t_shr8_i        = st["shr8_i"]
     t_inc8          = st["add8_imm"]
-    mov_r_imm_64_abs = st["mov64_abs"]
 
     assert len(tpls) <= 512, f"Template count {len(tpls)} exceeds 512!"
 
@@ -2021,7 +2017,7 @@ def build_x86_64_omni_v2_pack() -> Dict[str, Any]:
     emit({"op": "PEEK_LE", "dst": 1, "offset": 0, "width": 4, "cond_mode": 8})
     emit_f3_jump(mov_r_imm_w1_base, 0)
     emit({"label": "_mri_64", "op": "PEEK_LE", "dst": 1, "offset": 0, "width": 8, "cond_mode": 8})
-    emit_f3_jump(mov_r_imm_64_abs, 3)
+    emit_f3_jump(mov_r_imm_64_abs, 2)
 
     mark_lbl("p_nop_90")
     emit_f3_jump(t_nop, 0)
@@ -2840,6 +2836,11 @@ def build_aarch64_omni_v2_pack() -> Dict[str, Any]:
         for st in range(4):
             t_shv[(sf, st)] = alu_tpl(next_tid(), f"T_A64_SHV_{sf}_{st}", s_ops[st], _a64_v26(0, 1, 2, 0), amode=(5 if sf == 0 else None), cat="a64_shift")
 
+    # DP1SRC: REV Wd, Wn (0x5AC00800 -> zero-extended 32b byte-swap) & REV Xd, Xn (0xDAC00C00 -> 64b byte-swap)
+    t_rev_w = alu_tpl(next_tid(), "T_A64_REV_W_0", "ALU_REV8", _a64_v26(5, 1, 7, 0), cat="a64_zbb")
+    alu_tpl(next_tid(), "T_A64_REV_W_1", "ALU_SRL", _a64_v26(0, 5, 7, imm_mode=2, imm13=32), use_imm=True, cat="a64_zbb")
+    t_rev_x = alu_tpl(next_tid(), "T_A64_REV_X", "ALU_REV8", _a64_v26(0, 1, 7, 0), cat="a64_zbb")
+
     # DP3: MADD/MSUB (W & X), SMADDL, UMADDL, SMULH, UMULH
     t_madd_w = add_tpl("T_A64_MADD_W_0", _tpl(next_tid(), "a64_mul", "MD_MULW", uop_class="UOP_MULDIV", width="32b", push_arity=1, op0_extra={"imm32": f"0x{_a64_v26(5, 1, 2, 0):08X}"}, gmin=4, gmax=4))
     alu_tpl(next_tid(), "T_A64_MADD_W_1", "ALU_ADDW", _a64_v26(0, 3, 5, 0), amode=5)
@@ -3019,14 +3020,15 @@ def build_aarch64_omni_v2_pack() -> Dict[str, Any]:
 
     def _emit_table_dispatch(lbl_prefix: str, cases: List[Tuple[int, int, str]]) -> None:
         # cases: [(key_val, f3_imm, ep_target), ...] matching against src=2
+        n_cases = len(cases)
         for idx, (kv, f3_i, ep_t) in enumerate(cases):
+            miss_tgt = f"{lbl_prefix}_{idx + 1}" if (idx + 1 < n_cases) else "_a64_rej"
             pvm.extend([
                 {"label": f"{lbl_prefix}_{idx}", "op": "TEST_MASK", "src": 2, "cond_mode": 3, "imm32": kv},
-                {"op": "BRANCH_FWD", "cond_mode": 2, "target": f"{lbl_prefix}_{idx + 1}"},
+                {"op": "BRANCH_FWD", "cond_mode": 2, "target": miss_tgt},
                 {"op": "SET_FIELD", "dst": 3, "cond_mode": 1, "imm32": f3_i},
                 {"op": "BRANCH_FWD", "cond_mode": 0, "target": ep_t},
             ])
-        pvm.append({"label": f"{lbl_prefix}_{len(cases)}", "op": "REJECT", "aux_imm8": 2})
 
     # 1. AdvSIMD Wave 25 bodies
     def _add_simd_subop(body_lbl: str, checks: List[Tuple[int, int, str]]) -> None:
@@ -3394,17 +3396,17 @@ def build_aarch64_omni_v2_pack() -> Dict[str, Any]:
         for (sf, op_i, opt), (tid_e, ce_e) in sorted(t_addsub_ext.items())
     ])
 
-    # 9. Unified 0x1A / 0x5A / 0x9A / 0xDA (CSEL & DP2)
+    # 9. Unified 0x1A / 0x5A / 0x9A / 0xDA (CSEL, DP2, and DP1SRC REV W/X)
     pvm.extend([
         {"label": "_p_1a_da_body", "op": "PEEK_LE", "dst": 3, "offset": 0, "nbytes": 4, "cond_mode": 5},
         {"op": "BITFIELD_ASM", "dst": 2, "src": 3, "hi": 23, "lo": 21, "shift": 0},
         {"op": "TEST_MASK", "src": 2, "cond_mode": 3, "imm32": 4},
         {"op": "BRANCH_FWD", "cond_mode": 1, "target": "_1a_csel"},
-        # DP2: w[30] must be 0, w[23:21] must be 6
-        {"op": "TEST_MASK", "src": 3, "cond_mode": 0, "imm32": 0x40000000},
-        {"op": "BRANCH_FWD", "cond_mode": 1, "target": "_a64_rej"},
+        # DP2 (w[30]=0) & DP1SRC (w[30]=1) both require w[23:21] == 6
         {"op": "TEST_MASK", "src": 2, "cond_mode": 3, "imm32": 6},
         {"op": "BRANCH_FWD", "cond_mode": 2, "target": "_a64_rej"},
+        {"op": "TEST_MASK", "src": 3, "cond_mode": 0, "imm32": 0x40000000},
+        {"op": "BRANCH_FWD", "cond_mode": 1, "target": "_1a_dp1src"},
         # Check variable shifts w[15:12]==2 via SET_FIELD cm=4!
         {"op": "BITFIELD_ASM", "dst": 2, "src": 3, "hi": 15, "lo": 12, "shift": 0},
         {"op": "TEST_MASK", "src": 2, "cond_mode": 3, "imm32": 2},
@@ -3421,6 +3423,15 @@ def build_aarch64_omni_v2_pack() -> Dict[str, Any]:
         (3,      f3_val(t_sdiv_w, 2), "_a64_f0_xxxx"),
         (64 | 2, f3_val(t_udiv_x, 1), "_a64_f0_xxxx"),
         (64 | 3, f3_val(t_sdiv_x, 1), "_a64_f0_xxxx"),
+    ])
+    pvm.extend([
+        # DP1SRC (w[30]==1, w[23:21]==6): REV Wd, Wn (sf=0, opc2=0, opc=2) & REV Xd, Xn (sf=1, opc2=0, opc=3)
+        {"label": "_1a_dp1src", "op": "BITFIELD_ASM", "dst": 2, "src": 3, "hi": 20, "lo": 10, "shift": 0},
+        {"op": "BITFIELD_ASM", "dst": 2, "src": 3, "hi": 31, "lo": 31, "shift": 11, "or_acc": True},
+    ])
+    _emit_table_dispatch("_dp1_c", [
+        (0x002, f3_val(t_rev_w, 1), "_a64_f0_xxxx"),
+        (0x803, f3_val(t_rev_x, 0), "_a64_f0_xxxx"),
     ])
 
     pvm.extend([

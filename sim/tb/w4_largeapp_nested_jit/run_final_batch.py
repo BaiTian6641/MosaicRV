@@ -5,11 +5,12 @@ from __future__ import annotations
 
 import concurrent.futures
 import json
+import os
 import pathlib
 import subprocess
 import sys
 
-BASE = pathlib.Path("/tmp/w4_largeapp_jit_bench")
+BASE = pathlib.Path(os.environ.get("W4_BENCH_OUT", "/tmp/w4_largeapp_jit_bench"))
 S1 = json.loads((BASE / "suite1_bins/suite1_manifest.json").read_text())
 S2 = json.loads((BASE / "suite2_bins/suite2_manifest.json").read_text())
 SIM_H0 = str(BASE / "sim_largeapp_h0")
@@ -25,7 +26,7 @@ def run_one(job: tuple[str, list[str]]) -> tuple[str, int, str, str]:
 def main() -> int:
     jobs: list[tuple[str, list[str]]] = []
 
-    # 1. Suite 1 x86-64 Tier M & L on H0 (split stage layout bypassing W4-V27-X64PACK-P0-2)
+    # 1. Suite 1 x86-64 Tier M & L on H0 (standard unified layout, W4-V27-X64PACK-P0-2 closed)
     for tier in ("M", "L"):
         t = S1[tier]
         x = t["x86_64"]
@@ -65,32 +66,32 @@ def main() -> int:
         ],
     ))
 
-    # 3. Sim==ASIC (USE_ICS55_HARD_SRAM=1) Parity: Suite 2 AArch64 Nested-JIT & x86-64 Nested-JIT (Ztso=1)
+    # 3. Sim==ASIC (USE_ICS55_HARD_SRAM=1) Parity: Suite 2 AArch64 Nested-JIT & x86-64 Nested-JIT (PBMT=0 default!)
     gs2 = S2["golden_sig"]
     aJ = S2["modes"]["jit"]["aarch64"]
     xJ = S2["modes"]["jit"]["x86_64"]
     rvJ = S2["modes"]["jit"]["rv64"]
 
     jobs.append((
-        "h1_s2_a64_jit_pbmt_nc",
+        "h1_s2_a64_jit_pbmt0",
         [
             SIM_H1, "--flat-bin", aJ["path"], "--isa", "aarch64",
-            "--label", "h1_s2_a64_jit_pbmt_nc", "--sha256", aJ["sha256"],
-            "--exp-sig", gs2, "--jit-pbmt-nc", "0x3000",
+            "--label", "h1_s2_a64_jit_pbmt0", "--sha256", aJ["sha256"],
+            "--exp-sig", gs2,
             "--single-pass", "--dump-markers", "--dump-coh",
         ],
     ))
     jobs.append((
-        "h1_s2_x64_jit_pbmt_nc",
+        "h1_s2_x64_jit_pbmt0",
         [
             SIM_H1, "--flat-bin", xJ["path"], "--isa", "x86_64",
-            "--label", "h1_s2_x64_jit_pbmt_nc", "--sha256", xJ["sha256"],
-            "--exp-sig", gs2, "--jit-pbmt-nc", "0x3000",
+            "--label", "h1_s2_x64_jit_pbmt0", "--sha256", xJ["sha256"],
+            "--exp-sig", gs2,
             "--single-pass", "--dump-markers", "--dump-coh",
         ],
     ))
 
-    # 4. Exact final-manifest sync on H0: Native RV64 JIT + Default cacheable x64_jit (W4-V27-SMC-P0-1 repro)
+    # 4. Exact final-manifest sync on H0: Native RV64 JIT + Default cacheable PBMT=0 x64_jit
     jobs.append((
         "h0_s2_rv64_jit",
         [
@@ -99,10 +100,10 @@ def main() -> int:
         ],
     ))
     jobs.append((
-        "h0_s2_x64_jit_cacheable_repro",
+        "h0_s2_x64_jit_pbmt0",
         [
             SIM_H0, "--flat-bin", xJ["path"], "--isa", "x86_64",
-            "--label", "s2_x64_jit_cacheable_repro", "--sha256", xJ["sha256"],
+            "--label", "s2_x64_jit_pbmt0", "--sha256", xJ["sha256"],
             "--exp-sig", gs2,
             "--single-pass", "--dump-markers", "--dump-coh",
         ],
