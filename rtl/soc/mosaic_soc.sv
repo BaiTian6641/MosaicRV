@@ -269,7 +269,7 @@ module mosaic_soc #(
   localparam logic [63:0] CLINT_BASE = mosaic_cfg_pkg::MOSAIC_CLINT_BASE;
   localparam logic [63:0] CLINT_SIZE = mosaic_cfg_pkg::MOSAIC_CLINT_SIZE;
   localparam logic [63:0] RAM_BASE   = mosaic_cfg_pkg::MOSAIC_RAM_BASE;
-  localparam logic [63:0] RAM_SIZE   = mosaic_cfg_pkg::MOSAIC_RAM_SIZE;
+  localparam logic [63:0] RAM_SIZE   = mosaic_cfg_pkg::MOSAIC_RAM_TOTAL_SIZE;
 
   localparam int unsigned RAM_WORDS = int'(RAM_SIZE / 64'd8);   // 2 MiB / 8
   localparam int unsigned ROM_WORDS = int'(ROM_SIZE / 64'd8);   // 4 KiB / 8
@@ -480,7 +480,7 @@ module mosaic_soc #(
     in_harness = in_region(acc_addr_c, HARN_BASE,  HARN_SIZE);
     in_clint   = in_region(acc_addr_c, CLINT_BASE, CLINT_SIZE);
     in_msip    = HAS_MSIP && in_region(acc_addr_c, MSIP_BASE, 64'd4);
-    in_ram     = in_region(acc_addr_c, RAM_BASE,   RAM_SIZE);
+    in_ram     = mosaic_cfg_pkg::mosaic_pa_is_ram(acc_addr_c);
 
     dec_hit_c = in_rom | in_uart | in_harness | in_clint | in_msip | in_ram;
     if (in_ram)          dec_slv_c = SLV_RAM;
@@ -612,7 +612,7 @@ module mosaic_soc #(
 
     // --- RAM: a registered read; a write acknowledges with zero data.
     sl_rdata_c[SLV_RAM] = (sl_disp_c[SLV_RAM] && !sl_d_we_c[SLV_RAM])
-                          ? ram[sl_d_addr_c[SLV_RAM][3 +: RAM_IDX_W]]
+                          ? ram[RAM_IDX_W'((sl_d_addr_c[SLV_RAM] - RAM_BASE) >> 3)]
                           : 64'd0;
 
     // --- ROM: read-only.
@@ -858,7 +858,7 @@ module mosaic_soc #(
       if (sl_disp_c[SLV_RAM] && sl_d_we_c[SLV_RAM]) begin
         for (int unsigned b = 0; b < 8; b++) begin
           if (STROBE_ALWAYS || sl_d_wstrb_c[SLV_RAM][b]) begin
-            ram[sl_d_addr_c[SLV_RAM][3 +: RAM_IDX_W]][8*b +: 8] <=
+            ram[RAM_IDX_W'((sl_d_addr_c[SLV_RAM] - RAM_BASE) >> 3)][8*b +: 8] <=
                 sl_d_wdata_c[SLV_RAM][8*b +: 8];
           end
         end

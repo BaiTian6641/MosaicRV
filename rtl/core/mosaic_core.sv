@@ -1339,7 +1339,7 @@ module mosaic_core #(
   logic [63:0] cvm_ic_inv_addr_w;
   logic        cvm_im_dclean_hold_w;
   logic        cvm_smc_busy_w, cvm_smc_drain_wcb_w;
-  logic        cvm_smc_replay_pend_w, cvm_smc_replay_redir_w;
+  logic        cvm_smc_replay_pend_w, cvm_smc_replay_redir_w, cvm_smc_pre_ret_hold_w;
   logic        cvm_st0_smc_hit_w;
   logic        dcache_inv_amo_c;
   // Wave 26 (P0-CORE-01): Chimera-VM fetch final-PA PMP/PMA execution auth wires
@@ -5732,7 +5732,7 @@ module mosaic_core #(
                                (!CORE_HAS_PMP || (csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_M)) &&
                                fe_ftq_pf_v_c && !fe_ftq_pf_hit_c &&
                                core_pma_fetch_exec_ok(fe_ftq_pf_pc_c, 2'd0) &&
-                               ((fe_ftq_pf_pc_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                               mosaic_cfg_pkg::mosaic_pa_is_ram(fe_ftq_pf_pc_c) &&
                                mosaic_cfg_pkg::mosaic_pa_cacheable(fe_ftq_pf_pc_c);
 
     fe_lbuf_nxt_pf_want_c    = !fe_q_miss_want_c && !fe_early_misp_pf_want_c &&
@@ -17632,7 +17632,7 @@ module mosaic_core #(
   assign vec_launch = vec_at_head && (vec_state_q == VEC_IDLE) &&
                       !vec_wb_pending_q && !vec_done_q &&
                       !sys_head && !head_exc_trap && !irq_valid && !recovering &&
-                      !redirect_valid &&
+                      !redirect_valid && !cvm_smc_replay_pend_w &&
                       (!vec_is_mem || mem_path_idle) &&
                       vec_desc_alloc_ready;
 
@@ -19960,6 +19960,7 @@ module mosaic_core #(
   assign cfi_ss_head_rdy_c = sys_head && sys_cfi_bus_op_c && !rob_head_complete[0] &&
                              !sys_wb_pending_q && !sys_trap_q && !head_exc_trap &&
                              !irq_valid && !recovering && !redirect_valid &&
+                             !cvm_smc_replay_pend_w &&
                              !wfi_halt && fence_mem_ok;
   // Hold dcache_flush solidly high across the entire dirty-line writeback flush
   // (Contract R4 of mosaic_l1_cache_path; must NOT drop when writebacks raise dmem_ep_inflight_q).
@@ -21269,7 +21270,8 @@ module mosaic_core #(
     if (fe_bpu_en_i) begin
       for (int unsigned l = 0; l < CORE_RET_N; l++) begin
         if (!misp_found_v && fe_head_unrec_misp_c[l] && !redirect_valid && !br_rec_fire_c &&
-            ((l == 0) || (rob_retire_ack[l] && !trap_decision))) begin
+            !rob_head_replay_c && !trap_decision &&
+            ((l == 0) || rob_retire_ack[l])) begin
           misp_found_v = 1'b1;
           misp_tgt_v   = bot_target_q[fe_rob_bot_idx_q[rob_head_index[l]]];
         end
@@ -21817,6 +21819,7 @@ module mosaic_core #(
                                   !(fp_state_off_c && fp_state_dep_mem[rob_head_index[lane]]) &&
                                   !(ztso_replay_eff_v_c && (rob_head_index[lane] == ztso_replay_eff_rob_c)) &&
                                   !head_pending_taken && !head_sys_redirect_pending &&
+                                  !cvm_smc_pre_ret_hold_w &&
                                   !irq_imminent &&
                                   !trap_decision;
     end
@@ -22920,8 +22923,8 @@ module mosaic_core #(
                                (sq_inflight_cmo_q || sq_inflight_cross_q ||
                                 pa_byte_overlap(sq_inflight_pa_q, sq_inflight_size_q,
                                                 uc_l0_pa_c, lq_tx_req.size))) &&
-                             ((uc_l0_pa_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
-                             (((uc_l0_pa_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) + uc_l0_size_bytes_c) <= mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                             mosaic_cfg_pkg::mosaic_pa_is_ram(uc_l0_pa_c) &&
+                             mosaic_cfg_pkg::mosaic_pa_is_ram(uc_l0_pa_c + uc_l0_size_bytes_c - 64'd1) &&
                              mosaic_cfg_pkg::mosaic_pa_cacheable(uc_l0_pa_c) &&
                              mosaic_cfg_pkg::mosaic_pa_normal(uc_l0_pa_c) &&
                              !mosaic_uop_pkg::is_device_addr(uc_l0_pa_c);
@@ -22953,8 +22956,8 @@ module mosaic_core #(
                                (sq_inflight_cmo_q || sq_inflight_cross_q ||
                                 pa_byte_overlap(sq_inflight_pa_q, sq_inflight_size_q,
                                                 uc_l0_pa2_c, lq_req2.size))) &&
-                             ((uc_l0_pa2_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
-                             (((uc_l0_pa2_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) + uc_l0_size2_bytes_c) <= mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                             mosaic_cfg_pkg::mosaic_pa_is_ram(uc_l0_pa2_c) &&
+                             mosaic_cfg_pkg::mosaic_pa_is_ram(uc_l0_pa2_c + uc_l0_size2_bytes_c - 64'd1) &&
                              mosaic_cfg_pkg::mosaic_pa_cacheable(uc_l0_pa2_c) &&
                              mosaic_cfg_pkg::mosaic_pa_normal(uc_l0_pa2_c) &&
                              !mosaic_uop_pkg::is_device_addr(uc_l0_pa2_c);
@@ -22994,8 +22997,8 @@ module mosaic_core #(
                                  !dcache_flush && !dcache_inv_valid &&
                                  (vec_xl_pbmt_c == 2'd0) &&
                                  (vec_mem_req_addr[2:0] == 3'd0) &&
-                                 ((vec_mem_req_addr - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
-                                 (((vec_mem_req_addr - mosaic_cfg_pkg::MOSAIC_RAM_BASE) + 64'd8) <= mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                                 mosaic_cfg_pkg::mosaic_pa_is_ram(vec_mem_req_addr) &&
+                                 mosaic_cfg_pkg::mosaic_pa_is_ram(vec_mem_req_addr + 64'd7) &&
                                  mosaic_cfg_pkg::mosaic_pa_cacheable(vec_mem_req_addr) &&
                                  mosaic_cfg_pkg::mosaic_pa_normal(vec_mem_req_addr) &&
                                  !mosaic_uop_pkg::is_device_addr(vec_mem_req_addr);
@@ -23115,8 +23118,8 @@ module mosaic_core #(
           end
         end
 
-        assign pf_addr_ok_c = ((l1d_pf_req_addr_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
-                              (((l1d_pf_req_addr_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) + 64'd64) <= mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+        assign pf_addr_ok_c = mosaic_cfg_pkg::mosaic_pa_is_ram(l1d_pf_req_addr_c) &&
+                              mosaic_cfg_pkg::mosaic_pa_is_ram(l1d_pf_req_addr_c + 64'd63) &&
                               mosaic_cfg_pkg::mosaic_pa_cacheable(l1d_pf_req_addr_c) &&
                               mosaic_cfg_pkg::mosaic_pa_normal(l1d_pf_req_addr_c) &&
                               !mosaic_uop_pkg::is_device_addr(l1d_pf_req_addr_c);
@@ -23857,12 +23860,10 @@ module mosaic_core #(
         in_region = (((addr - mosaic_cfg_pkg::MOSAIC_CLINT_BASE) + bytes) <=
                      mosaic_cfg_pkg::MOSAIC_CLINT_SIZE);
       end
-      if ((addr - mosaic_cfg_pkg::MOSAIC_RAM_BASE) <
-          mosaic_cfg_pkg::MOSAIC_RAM_SIZE) begin
+      if (mosaic_cfg_pkg::mosaic_pa_is_ram(addr)) begin
         covered   = 1'b1;
         writable  = 1'b1;
-        in_region = (((addr - mosaic_cfg_pkg::MOSAIC_RAM_BASE) + bytes) <=
-                     mosaic_cfg_pkg::MOSAIC_RAM_SIZE);
+        in_region = mosaic_cfg_pkg::mosaic_pa_is_ram(addr + bytes - CORE_XLEN'(1));
       end
 `ifdef MOSAIC_CLUSTER_SOC_MMIO
       // Wave 21-D Cluster SoC MMIO regions (ACLINT 64K, PLIC 64M,
@@ -26203,9 +26204,9 @@ module mosaic_core #(
                                  (wcb_pf_inflight_cnt_q != 4'd0);
 
       assign wcb_st_within_8b_c = ({1'b0, sq_drain_pa_c[2:0]} + (4'd1 << sq_drain_req.size[1:0])) <= 4'd8;
-      assign wcb_st_ram_ok_c    = ((sq_drain_pa_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
-                                  (((sq_drain_pa_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) +
-                                    (64'd1 << sq_drain_req.size[1:0])) <= mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+      assign wcb_st_ram_ok_c    = mosaic_cfg_pkg::mosaic_pa_is_ram(sq_drain_pa_c) &&
+                                  mosaic_cfg_pkg::mosaic_pa_is_ram(sq_drain_pa_c +
+                                    (64'd1 << sq_drain_req.size[1:0]) - 64'd1) &&
                                   mosaic_cfg_pkg::mosaic_pa_cacheable(sq_drain_pa_c) &&
                                   mosaic_cfg_pkg::mosaic_pa_normal(sq_drain_pa_c) &&
                                   !mosaic_uop_pkg::is_device_addr(sq_drain_pa_c);
@@ -26271,8 +26272,8 @@ module mosaic_core #(
                                        (sq_inflight_cmo_q || sq_inflight_cross_q ||
                                         pa_byte_overlap(sq_inflight_pa_q, sq_inflight_size_q,
                                                         uc_l0_pa_c, lq_tx_req.size))) &&
-                                     ((uc_l0_pa_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
-                                     (((uc_l0_pa_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) + uc_l0_size_bytes_c) <= mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                                     mosaic_cfg_pkg::mosaic_pa_is_ram(uc_l0_pa_c) &&
+                                     mosaic_cfg_pkg::mosaic_pa_is_ram(uc_l0_pa_c + uc_l0_size_bytes_c - 64'd1) &&
                                      mosaic_cfg_pkg::mosaic_pa_cacheable(uc_l0_pa_c) &&
                                      mosaic_cfg_pkg::mosaic_pa_normal(uc_l0_pa_c) &&
                                      !mosaic_uop_pkg::is_device_addr(uc_l0_pa_c);
@@ -26301,8 +26302,8 @@ module mosaic_core #(
                                        (sq_inflight_cmo_q || sq_inflight_cross_q ||
                                         pa_byte_overlap(sq_inflight_pa_q, sq_inflight_size_q,
                                                         uc_l0_pa2_c, lq_req2.size))) &&
-                                     ((uc_l0_pa2_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
-                                     (((uc_l0_pa2_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) + uc_l0_size2_bytes_c) <= mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                                     mosaic_cfg_pkg::mosaic_pa_is_ram(uc_l0_pa2_c) &&
+                                     mosaic_cfg_pkg::mosaic_pa_is_ram(uc_l0_pa2_c + uc_l0_size2_bytes_c - 64'd1) &&
                                      mosaic_cfg_pkg::mosaic_pa_cacheable(uc_l0_pa2_c) &&
                                      mosaic_cfg_pkg::mosaic_pa_normal(uc_l0_pa2_c) &&
                                      !mosaic_uop_pkg::is_device_addr(uc_l0_pa2_c);
@@ -29004,24 +29005,32 @@ module mosaic_core #(
   logic [63:0] coh_wr_addr_q;
   logic [3:0]  coh_wr_bytes_q;
   logic        coh_wr_all_q;
+  logic        coh_wr_pre_retire_q;
 
   always_ff @(posedge clk) begin
     if (rst) begin
-      coh_wr_valid_q <= 1'b0;
-      coh_wr_addr_q  <= 64'd0;
-      coh_wr_bytes_q <= 4'd0;
-      coh_wr_all_q   <= 1'b0;
+      coh_wr_valid_q      <= 1'b0;
+      coh_wr_addr_q       <= 64'd0;
+      coh_wr_bytes_q      <= 4'd0;
+      coh_wr_all_q        <= 1'b0;
+      coh_wr_pre_retire_q <= 1'b0;
     end else begin
       // Wave 24 P2-4: Include w22_dmem_wr_fire_c (Svadu PTE A/D & Zicfiss shadow-stack
       // direct dmem writes) in architectural coherent write broadcast so peer cores
       // and cluster dirty trackers observe them without stale L1D/L0 lines.
-      logic sc_coh_v, vc_coh_v, w22_coh_v, wcb_coh_v;
-      sc_coh_v  = ep_mem_req_valid && ep_mem_req_ready &&
-                  (ep_mem_req.we || ep_mem_req.amo || ep_mem_req.size[2]);
-      vc_coh_v  = vec_mem_req_valid && vec_mem_req_ready && vec_mem_req_we;
-      w22_coh_v = w22_dmem_wr_fire_c;
-      wcb_coh_v = wcb_dc_beat_fire_c;
-      coh_wr_valid_q <= sc_coh_v || vc_coh_v || w22_coh_v || wcb_coh_v;
+      logic sc_coh_v, vc_coh_v, w22_coh_v, cfi_coh_v, wcb_coh_v, sc_pre_ret_v;
+      sc_coh_v     = ep_mem_req_valid && ep_mem_req_ready &&
+                     (ep_mem_req.we || ep_mem_req.amo || ep_mem_req.size[2]);
+      vc_coh_v     = vec_mem_req_valid && vec_mem_req_ready && vec_mem_req_we;
+      w22_coh_v    = w22_dmem_wr_fire_c;
+      cfi_coh_v    = cfi_dmem_req_valid_c && cfi_dmem_req_ready_c && cfi_dmem_req_we_c;
+      wcb_coh_v    = wcb_dc_beat_fire_c;
+      // RTL-P0-4: Identify ROB-head writers that fire memory writes BEFORE rob_retire_ack[0]
+      // (vector stores, AMOs, Zacas CAS, SC, and Zicfiss shadow-stack writes).
+      sc_pre_ret_v = sc_coh_v && (cas_mem_req_valid || ep_mem_req.amo ||
+                                  (!sq_inflight && !sq_drain_sel_c));
+      coh_wr_valid_q      <= sc_coh_v || vc_coh_v || w22_coh_v || wcb_coh_v;
+      coh_wr_pre_retire_q <= sc_pre_ret_v || vc_coh_v || cfi_coh_v;
       coh_wr_addr_q  <= sc_coh_v  ? ep_mem_req.addr
                       : (vc_coh_v ? vec_mem_req_addr
                       : (wcb_coh_v ? wcb_drain_beat_pa_c : w22_dmem_wr_pa_next_c));
@@ -30464,8 +30473,8 @@ module mosaic_core #(
                               !lq_req2.aq && !lq_req2.rl && !lq_req2.size[2] &&
                               !fp_state_dep_mem[lq_req2.id.rob_index] &&
                               uc_l0_nat_aligned2_c &&
-                              ((uc_l0_pa2_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
-                              (((uc_l0_pa2_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) + uc_l0_size2_bytes_c) <= mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                              mosaic_cfg_pkg::mosaic_pa_is_ram(uc_l0_pa2_c) &&
+                              mosaic_cfg_pkg::mosaic_pa_is_ram(uc_l0_pa2_c + uc_l0_size2_bytes_c - 64'd1) &&
                               mosaic_cfg_pkg::mosaic_pa_normal(uc_l0_pa2_c) &&
                               !mosaic_uop_pkg::is_device_addr(uc_l0_pa2_c);
 
@@ -30494,8 +30503,8 @@ module mosaic_core #(
                              !(h_load_c || csr_v || csr_v_xl) && (lq_tx_pbmt_c == 2'd0) &&
                              !fp_state_dep_mem[lq_tx_req.id.rob_index] &&
                              uc_l0_nat_aligned_c &&
-                             ((uc_l0_pa_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
-                             (((uc_l0_pa_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) + uc_l0_size_bytes_c) <= mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                             mosaic_cfg_pkg::mosaic_pa_is_ram(uc_l0_pa_c) &&
+                             mosaic_cfg_pkg::mosaic_pa_is_ram(uc_l0_pa_c + uc_l0_size_bytes_c - 64'd1) &&
                              mosaic_cfg_pkg::mosaic_pa_normal(uc_l0_pa_c) &&
                              !mosaic_uop_pkg::is_device_addr(uc_l0_pa_c);
 
@@ -30537,7 +30546,7 @@ module mosaic_core #(
     end
   end
 
-  assign uc_mpp_pma_ok_c = ((uc_mpp_pa_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+  assign uc_mpp_pma_ok_c = mosaic_cfg_pkg::mosaic_pa_is_ram(uc_mpp_pa_c) &&
                            mosaic_cfg_pkg::mosaic_pa_normal(uc_mpp_pa_c) &&
                            (!xlate_active_c || (uc_tlb_probe_pbmt == 2'd0));
   assign uc_mpp_mmio_c   = mosaic_uop_pkg::is_device_addr(uc_mpp_pa_c);
@@ -31805,7 +31814,7 @@ module mosaic_core #(
 
   assign uc_l0_sq_unaligned_c  = (sq_drain_pa_c[2:0] & ((3'd1 << sq_drain_req.size[1:0]) - 3'd1)) != 3'd0;
   assign uc_l0_sq_word_cross_c = ({1'b0, sq_drain_pa_c[2:0]} + (4'd1 << sq_drain_req.size[1:0])) > 4'd8;
-  assign uc_l0_upd_sq_ram_ok_c = ((sq_drain_pa_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+  assign uc_l0_upd_sq_ram_ok_c = mosaic_cfg_pkg::mosaic_pa_is_ram(sq_drain_pa_c) &&
                                  mosaic_cfg_pkg::mosaic_pa_cacheable(sq_drain_pa_c) &&
                                  mosaic_cfg_pkg::mosaic_pa_normal(sq_drain_pa_c) &&
                                  !mosaic_uop_pkg::is_device_addr(sq_drain_pa_c) &&
@@ -32025,7 +32034,7 @@ module mosaic_core #(
                               (CORE_L0_WAVE11B ? dc_fill_p0_ok_c : (dc_fill_p0_ok_c || dc_fill_p1_ok_c)) &&
                               !uc_l0_dc_fill_st_conflict_c &&
                               !uc_l0_inv_all_c && !uc_l0_inv_ctx_c &&
-                              ((dc_fill_sel_pa_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                              mosaic_cfg_pkg::mosaic_pa_is_ram(dc_fill_sel_pa_c) &&
                               mosaic_cfg_pkg::mosaic_pa_normal(dc_fill_sel_pa_c) &&
                               !mosaic_uop_pkg::is_device_addr(dc_fill_sel_pa_c);
 
@@ -32033,7 +32042,7 @@ module mosaic_core #(
                               dc_fill_p1_ok_c &&
                               !uc_l0_dc_fill1_st_conflict_c &&
                               !uc_l0_inv_all_c && !uc_l0_inv_ctx_c &&
-                              ((dc_cpu_rsp2_line_pa - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                              mosaic_cfg_pkg::mosaic_pa_is_ram(dc_cpu_rsp2_line_pa) &&
                               mosaic_cfg_pkg::mosaic_pa_normal(dc_cpu_rsp2_line_pa) &&
                               !mosaic_uop_pkg::is_device_addr(dc_cpu_rsp2_line_pa);
 
@@ -32658,7 +32667,7 @@ module mosaic_core #(
   assign uc_sh_probe_perm_c    = (!xlate_active_c) ? 1'b1
                                                    : (uc_tlb_probe_perm_ok && uc_tlb_probe_a_ok);
   assign uc_sh_probe_mmio_c    = mosaic_uop_pkg::is_device_addr(uc_sh_probe_pa_c) ||
-                                 ((uc_sh_probe_pa_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) >= mosaic_cfg_pkg::MOSAIC_RAM_SIZE) ||
+                                 !mosaic_cfg_pkg::mosaic_pa_is_ram(uc_sh_probe_pa_c) ||
                                  !mosaic_cfg_pkg::mosaic_pa_normal(uc_sh_probe_pa_c) ||
                                  (xlate_active_c && (uc_tlb_probe_pbmt != 2'd0)) ||
                                  !uc_pmp_allow_c;
@@ -33336,8 +33345,8 @@ module mosaic_core #(
                                  !lq_req2.aq && !lq_req2.rl && !lq_req2.size[2] &&
                                  !fp_state_dep_mem[lq_req2.id.rob_index] &&
                                  uc_l0_nat_aligned2_c &&
-                                 ((uc_l0_pa2_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
-                                 (((uc_l0_pa2_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) + uc_l0_size2_bytes_c) <= mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                                 mosaic_cfg_pkg::mosaic_pa_is_ram(uc_l0_pa2_c) &&
+                                 mosaic_cfg_pkg::mosaic_pa_is_ram(uc_l0_pa2_c + uc_l0_size2_bytes_c - 64'd1) &&
                                  mosaic_cfg_pkg::mosaic_pa_cacheable(uc_l0_pa2_c) &&
                                  mosaic_cfg_pkg::mosaic_pa_normal(uc_l0_pa2_c) &&
                                  !mosaic_uop_pkg::is_device_addr(uc_l0_pa2_c);
@@ -33367,8 +33376,8 @@ module mosaic_core #(
                                 !(h_load_c || csr_v || csr_v_xl) && (lq_tx_pbmt_c == 2'd0) &&
                                 !fp_state_dep_mem[lq_tx_req.id.rob_index] &&
                                 uc_l0_nat_aligned_c &&
-                                ((uc_l0_pa_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
-                                (((uc_l0_pa_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) + uc_l0_size_bytes_c) <= mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                                mosaic_cfg_pkg::mosaic_pa_is_ram(uc_l0_pa_c) &&
+                                mosaic_cfg_pkg::mosaic_pa_is_ram(uc_l0_pa_c + uc_l0_size_bytes_c - 64'd1) &&
                                 mosaic_cfg_pkg::mosaic_pa_cacheable(uc_l0_pa_c) &&
                                 mosaic_cfg_pkg::mosaic_pa_normal(uc_l0_pa_c) &&
                                 !mosaic_uop_pkg::is_device_addr(uc_l0_pa_c);
@@ -33385,7 +33394,7 @@ module mosaic_core #(
 
         assign l0_sq_unaligned_c  = (sq_drain_pa_c[2:0] & ((3'd1 << sq_drain_req.size[1:0]) - 3'd1)) != 3'd0;
         assign l0_sq_word_cross_c = ({1'b0, sq_drain_pa_c[2:0]} + (4'd1 << sq_drain_req.size[1:0])) > 4'd8;
-        assign l0_upd_sq_ram_ok_c = ((sq_drain_pa_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+        assign l0_upd_sq_ram_ok_c = mosaic_cfg_pkg::mosaic_pa_is_ram(sq_drain_pa_c) &&
                                     mosaic_cfg_pkg::mosaic_pa_cacheable(sq_drain_pa_c) &&
                                     mosaic_cfg_pkg::mosaic_pa_normal(sq_drain_pa_c) &&
                                     !mosaic_uop_pkg::is_device_addr(sq_drain_pa_c) &&
@@ -33602,13 +33611,13 @@ module mosaic_core #(
         assign l0_fill_v_c  = l0_en_c &&
                               (CORE_L0_WAVE11B ? l0_dc_p0_ok_c : (l0_dc_p0_ok_c || l0_dc_p1_ok_c)) &&
                               !l0_dc_fill_st_conf_c && !l0_inv_all_c && !l0_inv_ctx_c &&
-                              ((l0_dc_sel_pa_c - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                              mosaic_cfg_pkg::mosaic_pa_is_ram(l0_dc_sel_pa_c) &&
                               mosaic_cfg_pkg::mosaic_pa_cacheable(l0_dc_sel_pa_c) &&
                               mosaic_cfg_pkg::mosaic_pa_normal(l0_dc_sel_pa_c) &&
                               !mosaic_uop_pkg::is_device_addr(l0_dc_sel_pa_c);
         assign l0_fill2_v_c = CORE_L0_WAVE11B && l0_en_c && l0_dc_p1_ok_c &&
                               !l0_dc_fill1_st_conf_c && !l0_inv_all_c && !l0_inv_ctx_c &&
-                              ((dc_cpu_rsp2_line_pa - mosaic_cfg_pkg::MOSAIC_RAM_BASE) < mosaic_cfg_pkg::MOSAIC_RAM_SIZE) &&
+                              mosaic_cfg_pkg::mosaic_pa_is_ram(dc_cpu_rsp2_line_pa) &&
                               mosaic_cfg_pkg::mosaic_pa_cacheable(dc_cpu_rsp2_line_pa) &&
                               mosaic_cfg_pkg::mosaic_pa_normal(dc_cpu_rsp2_line_pa) &&
                               !mosaic_uop_pkg::is_device_addr(dc_cpu_rsp2_line_pa);
@@ -34797,6 +34806,7 @@ module mosaic_core #(
       logic [63:0]                                       cvm_smc_inv_addr_c;
       logic                                              cvm_uoc_coh_inv_c;
       logic                                              cvm_smc_hold_fe_c;
+      logic [CORE_ROB_N-1:0]                             rob_cvm_no_irq_q;
 
       assign cvm_active_c      = !chimera_inj_en_i &&
                                  (csr_scfg_chimera[10:3] != 8'd0) &&
@@ -35303,6 +35313,7 @@ module mosaic_core #(
       logic [511:0] dcache_dirty_cl_bloom_q;
       logic [63:0]  dcache_dirty_ppn_bloom_q;
       logic         cvm_smc_replay_pend_q;
+      logic         cvm_smc_replay_after_head_q;
 
       function automatic logic [8:0] cvm_dcl_bloom_idx(input logic [17:0] pa_cl_bits);
         return pa_cl_bits[8:0] ^ pa_cl_bits[17:9];
@@ -35314,7 +35325,8 @@ module mosaic_core #(
 
       logic cvm_smc_any_state_c, cvm_smc_trig_c, cvm_st_draining_c;
       logic cvm_smc_coh_active_c, cvm_smc_im_active_c;
-      logic cvm_im_dirty_hit_c, cvm_im_need_dclean_c;
+      logic cvm_im_dirty_hit_c, cvm_im_need_dclean_c, cvm_im_dirty_race_c;
+      logic cvm_smc_pre_ret_trig_c, cvm_smc_head_ret_last_c;
       logic cvm_st0_valid_c, cvm_st0_cl_cross_c, cvm_st0_pg_cross_c, cvm_st0_smc_hit_c;
       logic [3:0] cvm_st0_bytes_c;
       logic [5:0] cvm_st0_cl0_c, cvm_st0_cl1_c;
@@ -35329,6 +35341,12 @@ module mosaic_core #(
                                      cvm_hi_ppn_pend_q || cvm_ic_ppn_pend_q ||
                                      cvm_win_valid_w || (cvm_st_q != CVM_IDLE);
       assign cvm_smc_trig_c        = cvm_uoc_coh_inv_c && cvm_smc_any_state_c;
+      assign cvm_smc_pre_ret_trig_c = cvm_active_c && cvm_smc_trig_c &&
+                                      !ext_write_valid && coh_wr_pre_retire_q;
+      assign cvm_smc_head_ret_last_c = rob_retire_ack[0] &&
+                                       !((CORE_RET_N > 1) ? (rob_head_valid[1] && rob_cvm_no_irq_q[rob_head_index[1]])
+                                                          : 1'b0);
+      assign cvm_smc_pre_ret_hold_w  = cvm_active_c && (cvm_smc_replay_after_head_q || cvm_smc_pre_ret_trig_c);
       assign cvm_st_draining_c     = sq_drain_valid || sq_inflight ||
                                      (st_fifo_cnt_q != {CORE_SQ_CNT_W{1'b0}}) ||
                                      (CORE_WCB_ACT_EN && wcb_busy_c);
@@ -35336,20 +35354,24 @@ module mosaic_core #(
                                      (cvm_smc_st_q == CSMC_IM_DCLEAN)  ||
                                      (cvm_smc_st_q == CSMC_IM_DCLEAN_W);
       assign cvm_smc_coh_active_c  = (cvm_smc_st_q != CSMC_IDLE) && !cvm_smc_im_active_c;
-      assign cvm_smc_hold_fe_c     = cvm_smc_coh_active_c || cvm_uoc_scrub_busy_w || cvm_smc_pend_q;
-      assign cvm_smc_busy_w        = (cvm_smc_st_q != CSMC_IDLE) || cvm_uoc_scrub_busy_w || cvm_smc_pend_q;
+      assign cvm_smc_hold_fe_c     = cvm_smc_coh_active_c || cvm_uoc_scrub_busy_w || cvm_smc_pend_q ||
+                                     (cvm_active_c && cvm_smc_replay_after_head_q);
+      assign cvm_smc_busy_w        = (cvm_smc_st_q != CSMC_IDLE) || cvm_uoc_scrub_busy_w || cvm_smc_pend_q ||
+                                     (cvm_active_c && cvm_smc_replay_after_head_q);
 
       assign cvm_im_dirty_hit_c    = dcache_dirty_ppn_bloom_q[cvm_dppn_bloom_idx(ic_mem_req_w.addr[23:12])] &&
                                      dcache_dirty_cl_bloom_q[cvm_dcl_bloom_idx(ic_mem_req_w.addr[23:6])];
-      assign cvm_im_need_dclean_c  = cvm_active_c && cache_en_i &&
+      assign cvm_im_need_dclean_c  = (cvm_active_c || (cvm_st_q == CVM_IC_RSP)) && cache_en_i &&
                                      ic_mem_req_valid_w && !ic_mem_req_cpu_w &&
                                      (ic_mem_req_w.addr[5:3] == 3'b000) &&
                                      mosaic_cfg_pkg::mosaic_pa_cacheable(ic_mem_req_w.addr) &&
                                      cvm_im_dirty_hit_c && !cvm_im_dclean_done_q;
-      assign cvm_im_dclean_hold_w  = cvm_active_c && cache_en_i &&
+      assign cvm_im_dclean_hold_w  = (cvm_active_c || (cvm_st_q == CVM_IC_RSP)) && cache_en_i &&
                                      (cvm_smc_im_active_c ||
                                       ((cvm_smc_st_q == CSMC_IDLE) && !cvm_smc_trig_c &&
                                        !cvm_smc_pend_q && cvm_im_need_dclean_c));
+      assign cvm_im_dirty_race_c   = cvm_im_need_dclean_c &&
+                                     (cvm_smc_coh_active_c || cvm_smc_trig_c || cvm_smc_pend_q);
 
       // ROB-head SMC store filter (intercepts adjacent-instruction SMC before I1 can pair-retire or trap)
       assign cvm_st0_valid_c    = cvm_active_c && rob_head_valid[0] && desc_is_store[0] &&
@@ -35432,6 +35454,7 @@ module mosaic_core #(
       assign cvm_smc_replay_ready_c = (st_fifo_cnt_q == {CORE_SQ_CNT_W{1'b0}}) && !sq_inflight &&
                                       (!CORE_WCB_ACT_EN || !wcb_busy_c) && !ep_busy &&
                                       !coh_wr_valid_q && !cvm_uoc_coh_inv_c &&
+                                      !cvm_smc_replay_after_head_q &&
                                       (cvm_smc_st_q == CSMC_IDLE) &&
                                       !cvm_uoc_scrub_busy_w && !cvm_smc_pend_q;
       assign cvm_smc_replay_redir_c = cvm_active_c && cvm_smc_replay_pend_q &&
@@ -35471,9 +35494,10 @@ module mosaic_core #(
           cvm_smc_pend_pa1_q       <= 64'd0;
           cvm_im_pa_q              <= 64'd0;
           cvm_im_dclean_done_q     <= 1'b0;
-          dcache_dirty_cl_bloom_q  <= 512'd0;
-          dcache_dirty_ppn_bloom_q <= 64'd0;
-          cvm_smc_replay_pend_q    <= 1'b0;
+          dcache_dirty_cl_bloom_q     <= 512'd0;
+          dcache_dirty_ppn_bloom_q    <= 64'd0;
+          cvm_smc_replay_pend_q       <= 1'b0;
+          cvm_smc_replay_after_head_q <= 1'b0;
         end else begin
           // Sound 2-level Dirty-L1D Bloom (64b PPN + 512b CL): set on every store/write, cleared only on full L1D flush.
           logic dbloom_any_set_v;
@@ -35525,11 +35549,29 @@ module mosaic_core #(
             end
           end
 
-          // ROB-head adjacent-SMC replay latch
+          // ROB-head adjacent-SMC & pre-retire writer (Vec/AMO/SC/CAS/Zicfiss) replay latches (RTL-P0-3/P0-4)
           if (!cvm_active_c || rob_flush_pulse) begin
-            cvm_smc_replay_pend_q <= 1'b0;
-          end else if ((rob_retire_ack[0] && desc_is_store[0] && cvm_st0_smc_hit_c) ||
-                       (cvm_active_c && cvm_smc_trig_c)) begin
+            cvm_smc_replay_pend_q       <= 1'b0;
+            cvm_smc_replay_after_head_q <= 1'b0;
+          end else if (cvm_smc_replay_after_head_q) begin
+            if (cvm_smc_head_ret_last_c) begin
+              cvm_smc_replay_after_head_q <= 1'b0;
+              cvm_smc_replay_pend_q       <= 1'b1;
+            end
+          end else if (cvm_smc_pre_ret_trig_c && !cvm_smc_replay_pend_q) begin
+            if (cvm_smc_head_ret_last_c) begin
+              cvm_smc_replay_pend_q <= 1'b1;
+            end else begin
+              cvm_smc_replay_after_head_q <= 1'b1;
+            end
+          end else if (rob_retire_ack[0] && desc_is_store[0] && cvm_st0_smc_hit_c) begin
+            if (cvm_smc_head_ret_last_c) begin
+              cvm_smc_replay_pend_q <= 1'b1;
+            end else begin
+              cvm_smc_replay_after_head_q <= 1'b1;
+            end
+          end else if (cvm_active_c &&
+                       ((cvm_smc_trig_c && !cvm_smc_pre_ret_trig_c) || cvm_im_dirty_race_c)) begin
             cvm_smc_replay_pend_q <= 1'b1;
           end else if (cvm_smc_replay_pend_q && cvm_smc_replay_ready_c &&
                        !rob_head_valid[0] &&
@@ -35542,7 +35584,7 @@ module mosaic_core #(
           end
 
           // Clear L1I-miss D-clean done latch once beat 0 fires or aborts
-          if (!cvm_active_c || !cache_en_i || !ic_mem_req_valid_w ||
+          if (!(cvm_active_c || (cvm_st_q == CVM_IC_RSP)) || !cache_en_i || !ic_mem_req_valid_w ||
               (ic_mem_req_valid_w && imem_req_ready && !cvm_im_dclean_hold_w)) begin
             cvm_im_dclean_done_q <= 1'b0;
           end
@@ -35559,7 +35601,22 @@ module mosaic_core #(
                 cvm_smc_pend_has_cl1_q <= cvm_uoc_coh_has_cl1_c;
                 cvm_smc_pend_pa1_q     <= {cvm_smc_inv_addr_c[63:6], 6'd0} + 64'd64;
               end
+            end else if (cvm_smc_st_q == CSMC_WAIT_ST) begin
+              if (cvm_uoc_coh_all_c || cvm_uoc_coh_has_cl1_c ||
+                  ({cvm_smc_inv_addr_c[63:6], 6'd0} != cvm_smc_pa0_q)) begin
+                cvm_smc_all_q <= 1'b1;
+              end
             end else begin
+              cvm_smc_pend_q     <= 1'b1;
+              cvm_smc_pend_all_q <= 1'b1;
+            end
+          end
+
+          // RTL-P0-3: Escalate to full L1D+L1I/UOC flush if a dirty-L1D L1I refill cannot be held
+          if (cvm_im_dirty_race_c) begin
+            if (cvm_smc_st_q == CSMC_WAIT_ST) begin
+              cvm_smc_all_q <= 1'b1;
+            end else if (cvm_smc_st_q != CSMC_IDLE) begin
               cvm_smc_pend_q     <= 1'b1;
               cvm_smc_pend_all_q <= 1'b1;
             end
@@ -35571,7 +35628,7 @@ module mosaic_core #(
                 logic both_v, use_pend_v, nxt_all_v;
                 both_v     = cvm_smc_trig_c && cvm_smc_pend_q;
                 use_pend_v = cvm_smc_pend_q && !cvm_smc_trig_c;
-                nxt_all_v  = both_v ||
+                nxt_all_v  = both_v || cvm_im_dirty_race_c ||
                              (cvm_smc_trig_c && (cvm_uoc_coh_all_c || cvm_tlb_or_all_inv_c || cvm_uoc_scrub_busy_w)) ||
                              (cvm_smc_pend_q && cvm_smc_pend_all_q);
                 cvm_smc_all_q      <= nxt_all_v;
@@ -35587,7 +35644,8 @@ module mosaic_core #(
               end
             end
             CSMC_WAIT_ST: begin
-              if (!cvm_st_draining_c && !ep_busy && !dc_inv_busy_w && !dcache_inv_amo_c && !dcache_flush) begin
+              if (!cvm_smc_replay_after_head_q && !cvm_st_draining_c && !ep_busy &&
+                  !dc_inv_busy_w && !dcache_inv_amo_c && !dcache_flush) begin
                 if (cvm_smc_all_q) begin
                   cvm_smc_st_q <= CSMC_DCLEAN_ALL;
                 end else if (mosaic_cfg_pkg::mosaic_pa_cacheable(cvm_smc_pa0_q)) begin
@@ -35681,7 +35739,7 @@ module mosaic_core #(
               end
             end
             CSMC_IM_WAIT_ST: begin
-              if (!cvm_active_c || !cache_en_i) begin
+              if (!(cvm_active_c || (cvm_st_q == CVM_IC_RSP)) || !cache_en_i) begin
                 cvm_smc_st_q <= CSMC_IDLE;
               end else if (!cvm_st_draining_c && !ep_busy && !dc_inv_busy_w && !dcache_inv_amo_c && !dcache_flush) begin
                 cvm_smc_st_q <= CSMC_IM_DCLEAN;
@@ -36458,209 +36516,226 @@ module mosaic_core #(
             cvm_b_vreg_base_pa_q[cvm_act_bank_c]    <= cvm_staged_vreg_base_pa_q;
           end
 
-          // Fix 1 + W4 v2.7.1: 16-PPN x 64-CL SMC filter + 512b Bloom + L1I-fetch & selective CL scrub maintenance
-          if (cvm_tlb_or_all_inv_c ||
-              (cvm_uoc_coh_inv_c && (cvm_uoc_coh_all_c || cvm_uoc_scrub_busy_w)) ||
-              (cvm_fe_decode_epoch_w != cvm_prev_epoch_q)) begin
-            cvm_uoc_ppn_v_q     <= 16'd0;
-            cvm_uoc_ppn_bloom_q <= 512'd0;
-            cvm_hi_ppn_pend_q   <= 1'b0;
-            cvm_ic_ppn_pend_q   <= 1'b0;
-            cvm_ic_cl_mask_q    <= 64'd0;
-            for (int unsigned pi = 0; pi < 16; pi++) begin
-              cvm_uoc_cline_q[pi] <= 64'd0;
-            end
-          end else if (cvm_uoc_coh_inv_c) begin
-            // Selective 64B-CL scrub: clear ONLY the scrubbed CL bit(s); keep all untouched PPNs/CLs & Bloom intact!
-            for (int unsigned pi = 0; pi < 16; pi++) begin
-              if (cvm_uoc_ppn_v_q[pi] && (cvm_uoc_ppn_q[pi] == coh_wr_addr_q[55:12])) begin
-                logic [63:0] cl_clr_v, cl_rem_v;
-                cl_clr_v = (64'd1 << cvm_coh_cl0_c) |
+          // Fix 1 + W4 v2.7.1 + RTL-P0-1/RTL-P0-2: 16-PPN x 64-CL PIPT L1I/UOC SMC filter + 512b Bloom
+          // RTL-P0-1: Clear PIPT L1I tracker ONLY when PIPT L1I itself completes a full flush
+          // (or caches are disabled). SFENCE.VMA / SATP / PMP / decode_epoch flush UOC/sITLB/window
+          // but leave PIPT L1I intact, so the PIPT L1I tracker MUST remain live!
+          // RTL-P0-2: Capture completed Chimera L1I refills orthogonally even when !cvm_active_c,
+          // cvm_smc_hold_fe_c, or cvm_uoc_coh_inv_c is high so no in-flight refill goes untracked.
+          begin
+            logic        cvm_pipt_l1i_clear_v;
+            logic        cvm_ic_rsp_track_v;
+            logic        cvm_ic_rsp_merged_v;
+            logic        ic_pend_next_v;
+            logic [43:0] ic_ppn_next_v;
+            logic [63:0] ic_mask_next_v;
+
+            cvm_pipt_l1i_clear_v = (icache_flush_done && (icache_flush || cvm_ic_flush_req_w)) ||
+                                   (!cache_en_i &&
+                                    (cvm_tlb_or_all_inv_c ||
+                                     (cvm_uoc_coh_inv_c && (cvm_uoc_coh_all_c || cvm_uoc_scrub_busy_w)) ||
+                                     (cvm_fe_decode_epoch_w != cvm_prev_epoch_q)));
+            cvm_ic_rsp_track_v   = (cvm_st_q == CVM_IC_RSP) && ic_cpu_rsp_valid && !ic_cpu_rsp.fault;
+            cvm_ic_rsp_merged_v  = 1'b0;
+            ic_pend_next_v       = cvm_ic_ppn_pend_q;
+            ic_ppn_next_v        = cvm_ic_ppn_q;
+            ic_mask_next_v       = cvm_ic_cl_mask_q;
+
+            if (cvm_pipt_l1i_clear_v) begin
+              cvm_uoc_ppn_v_q     <= 16'd0;
+              cvm_uoc_ppn_bloom_q <= 512'd0;
+              cvm_hi_ppn_pend_q   <= 1'b0;
+              ic_pend_next_v      = 1'b0;
+              ic_mask_next_v      = 64'd0;
+              for (int unsigned pi = 0; pi < 16; pi++) begin
+                cvm_uoc_cline_q[pi] <= 64'd0;
+              end
+            end else if (cvm_uoc_coh_inv_c && !(cvm_uoc_coh_all_c || cvm_uoc_scrub_busy_w)) begin
+              // Selective 64B-CL scrub: clear ONLY the scrubbed CL bit(s); keep all untouched PPNs/CLs & Bloom intact!
+              for (int unsigned pi = 0; pi < 16; pi++) begin
+                if (cvm_uoc_ppn_v_q[pi] && (cvm_uoc_ppn_q[pi] == coh_wr_addr_q[55:12])) begin
+                  logic [63:0] cl_clr_v, cl_rem_v;
+                  cl_clr_v = (64'd1 << cvm_coh_cl0_c) |
+                             ((cvm_coh_cl_cross_c && !cvm_coh_page_cross_c) ? (64'd1 << cvm_coh_cl1_c) : 64'd0);
+                  cl_rem_v = cvm_uoc_cline_q[pi] & ~cl_clr_v;
+                  cvm_uoc_cline_q[pi] <= cl_rem_v;
+                  if (cl_rem_v == 64'd0) cvm_uoc_ppn_v_q[pi] <= 1'b0;
+                end else if (cvm_uoc_ppn_v_q[pi] && cvm_coh_page_cross_c &&
+                             (cvm_uoc_ppn_q[pi] == (coh_wr_addr_q[55:12] + 44'd1))) begin
+                  logic [63:0] cl_rem_hi_v;
+                  cl_rem_hi_v = cvm_uoc_cline_q[pi] & ~64'd1;
+                  cvm_uoc_cline_q[pi] <= cl_rem_hi_v;
+                  if (cl_rem_hi_v == 64'd0) cvm_uoc_ppn_v_q[pi] <= 1'b0;
+                end
+              end
+              if (cvm_hi_ppn_pend_q &&
+                  (((coh_wr_addr_q[55:12] == cvm_hi_ppn_q) &&
+                    ((cvm_coh_cl0_c == 6'd0) || (!cvm_coh_page_cross_c && (cvm_coh_cl1_c == 6'd0)))) ||
+                   (cvm_coh_page_cross_c && ((coh_wr_addr_q[55:12] + 44'd1) == cvm_hi_ppn_q)))) begin
+                cvm_hi_ppn_pend_q <= 1'b0;
+              end
+              if (ic_pend_next_v && (coh_wr_addr_q[55:12] == ic_ppn_next_v)) begin
+                logic [63:0] ic_clr_v;
+                ic_clr_v = (64'd1 << cvm_coh_cl0_c) |
                            ((cvm_coh_cl_cross_c && !cvm_coh_page_cross_c) ? (64'd1 << cvm_coh_cl1_c) : 64'd0);
-                cl_rem_v = cvm_uoc_cline_q[pi] & ~cl_clr_v;
-                cvm_uoc_cline_q[pi] <= cl_rem_v;
-                if (cl_rem_v == 64'd0) cvm_uoc_ppn_v_q[pi] <= 1'b0;
-              end else if (cvm_uoc_ppn_v_q[pi] && cvm_coh_page_cross_c &&
-                           (cvm_uoc_ppn_q[pi] == (coh_wr_addr_q[55:12] + 44'd1))) begin
-                logic [63:0] cl_rem_hi_v;
-                cl_rem_hi_v = cvm_uoc_cline_q[pi] & ~64'd1;
-                cvm_uoc_cline_q[pi] <= cl_rem_hi_v;
-                if (cl_rem_hi_v == 64'd0) cvm_uoc_ppn_v_q[pi] <= 1'b0;
+                ic_mask_next_v = ic_mask_next_v & ~ic_clr_v;
+                if (ic_mask_next_v == 64'd0) ic_pend_next_v = 1'b0;
+              end else if (ic_pend_next_v && cvm_coh_page_cross_c &&
+                           ((coh_wr_addr_q[55:12] + 44'd1) == ic_ppn_next_v)) begin
+                ic_mask_next_v = ic_mask_next_v & ~64'd1;
+                if (ic_mask_next_v == 64'd0) ic_pend_next_v = 1'b0;
+              end
+            end else if (!cvm_uoc_coh_inv_c) begin
+              if ((cvm_fe_fetch_valid_c && cvm_win_valid_w) ||
+                  (cvm_uoc_auto_rf_fired_w && cvm_win_valid_w) ||
+                  (s2_hit_good_c && cvm_br_emit_ready_w && !cvm_hi_ppn_pend_q && !ic_pend_next_v)) begin
+                logic        seen_ppn_v, placed_ppn_v, has_hi_v;
+                logic [43:0] rec_ppn_v;
+                logic [63:0] rec_cl_mask_v;
+                logic [5:0]  cl_a_v, cl_b_v;
+                has_hi_v = 1'b0;
+                if (s2_hit_good_c && cvm_br_emit_ready_w && !cvm_hi_ppn_pend_q && !ic_pend_next_v) begin
+                  rec_ppn_v     = uoc_s2_from_stream_q ? uoc_s2_ppn_q : cvm_win_phys_page_w;
+                  cl_a_v        = uoc_s2_pc_q[11:6];
+                  cl_b_v        = (s2_end_last_byte_c[63:12] == uoc_s2_pc_q[63:12]) ? s2_end_last_byte_c[11:6] : cl_a_v;
+                  rec_cl_mask_v = (64'd1 << cl_a_v) | (64'd1 << cl_b_v);
+                  has_hi_v      = !uoc_s2_from_stream_q && cvm_win_valid_w && cvm_win_phys_page_hi_valid_w;
+                end else begin
+                  logic win_cl_cross_v;
+                  rec_ppn_v      = cvm_win_phys_page_w;
+                  win_cl_cross_v = (&cvm_win_pc_w[5:4]) && (|cvm_win_pc_w[3:0]);
+                  cl_a_v         = cvm_win_pc_w[11:6];
+                  cl_b_v         = (win_cl_cross_v && (cl_a_v != 6'h3F)) ? (cl_a_v + 6'd1) : cl_a_v;
+                  rec_cl_mask_v  = (64'd1 << cl_a_v) | (64'd1 << cl_b_v);
+                  if (cvm_uoc_auto_rf_fired_w && (cl_a_v != 6'd0)) begin
+                    rec_cl_mask_v = rec_cl_mask_v | (64'd1 << (cl_a_v - 6'd1));
+                  end
+                  has_hi_v       = cvm_win_phys_page_hi_valid_w;
+                end
+                if (ic_pend_next_v && (ic_ppn_next_v == rec_ppn_v)) begin
+                  rec_cl_mask_v  = rec_cl_mask_v | ic_mask_next_v;
+                  ic_pend_next_v = 1'b0;
+                  ic_mask_next_v = 64'd0;
+                end
+                if (cvm_ic_rsp_track_v && (cvm_pa_q[55:12] == rec_ppn_v)) begin
+                  rec_cl_mask_v       = rec_cl_mask_v | (64'd1 << cvm_pa_q[11:6]);
+                  cvm_ic_rsp_merged_v = 1'b1;
+                end
+                seen_ppn_v   = 1'b0;
+                placed_ppn_v = 1'b0;
+                for (int unsigned pi = 0; pi < 16; pi++) begin
+                  if (cvm_uoc_ppn_v_q[pi] && (cvm_uoc_ppn_q[pi] == rec_ppn_v)) begin
+                    seen_ppn_v          = 1'b1;
+                    cvm_uoc_cline_q[pi] <= cvm_uoc_cline_q[pi] | rec_cl_mask_v;
+                  end
+                end
+                if (!seen_ppn_v) begin
+                  for (int unsigned pi = 0; pi < 16; pi++) begin
+                    if (!placed_ppn_v && !cvm_uoc_ppn_v_q[pi]) begin
+                      cvm_uoc_ppn_v_q[pi] <= 1'b1;
+                      cvm_uoc_ppn_q[pi]   <= rec_ppn_v;
+                      cvm_uoc_cline_q[pi] <= rec_cl_mask_v;
+                      placed_ppn_v        = 1'b1;
+                    end
+                  end
+                  if (!placed_ppn_v) begin
+                    cvm_uoc_ppn_bloom_q[cvm_ppn_bloom_idx(rec_ppn_v[17:0])] <= 1'b1;
+                  end
+                end
+                if (has_hi_v) begin
+                  if (cvm_hi_ppn_pend_q && (cvm_hi_ppn_q != cvm_win_phys_page_hi_w)) begin
+                    cvm_uoc_ppn_bloom_q[cvm_ppn_bloom_idx(cvm_hi_ppn_q[17:0])] <= 1'b1;
+                  end
+                  cvm_hi_ppn_pend_q <= 1'b1;
+                  cvm_hi_ppn_q      <= cvm_win_phys_page_hi_w;
+                end
+              end else if (cvm_hi_ppn_pend_q) begin
+                logic seen_hi_v, placed_hi_v;
+                logic [63:0] hi_mask_v;
+                seen_hi_v   = 1'b0;
+                placed_hi_v = 1'b0;
+                hi_mask_v   = 64'd1;
+                if (ic_pend_next_v && (ic_ppn_next_v == cvm_hi_ppn_q)) begin
+                  hi_mask_v      = hi_mask_v | ic_mask_next_v;
+                  ic_pend_next_v = 1'b0;
+                  ic_mask_next_v = 64'd0;
+                end
+                if (cvm_ic_rsp_track_v && (cvm_pa_q[55:12] == cvm_hi_ppn_q)) begin
+                  hi_mask_v           = hi_mask_v | (64'd1 << cvm_pa_q[11:6]);
+                  cvm_ic_rsp_merged_v = 1'b1;
+                end
+                for (int unsigned pi = 0; pi < 16; pi++) begin
+                  if (cvm_uoc_ppn_v_q[pi] && (cvm_uoc_ppn_q[pi] == cvm_hi_ppn_q)) begin
+                    seen_hi_v           = 1'b1;
+                    cvm_uoc_cline_q[pi] <= cvm_uoc_cline_q[pi] | hi_mask_v;
+                  end
+                end
+                if (!seen_hi_v) begin
+                  for (int unsigned pi = 0; pi < 16; pi++) begin
+                    if (!placed_hi_v && !cvm_uoc_ppn_v_q[pi]) begin
+                      cvm_uoc_ppn_v_q[pi] <= 1'b1;
+                      cvm_uoc_ppn_q[pi]   <= cvm_hi_ppn_q;
+                      cvm_uoc_cline_q[pi] <= hi_mask_v;
+                      placed_hi_v         = 1'b1;
+                    end
+                  end
+                  if (!placed_hi_v) begin
+                    cvm_uoc_ppn_bloom_q[cvm_ppn_bloom_idx(cvm_hi_ppn_q[17:0])] <= 1'b1;
+                  end
+                end
+                cvm_hi_ppn_pend_q <= 1'b0;
+              end else if (ic_pend_next_v) begin
+                logic seen_ic_v, placed_ic_v;
+                logic [63:0] ic_mask_v;
+                seen_ic_v      = 1'b0;
+                placed_ic_v    = 1'b0;
+                ic_mask_v      = ic_mask_next_v;
+                ic_pend_next_v = 1'b0;
+                ic_mask_next_v = 64'd0;
+                if (cvm_ic_rsp_track_v && (cvm_pa_q[55:12] == ic_ppn_next_v)) begin
+                  ic_mask_v           = ic_mask_v | (64'd1 << cvm_pa_q[11:6]);
+                  cvm_ic_rsp_merged_v = 1'b1;
+                end
+                for (int unsigned pi = 0; pi < 16; pi++) begin
+                  if (cvm_uoc_ppn_v_q[pi] && (cvm_uoc_ppn_q[pi] == ic_ppn_next_v)) begin
+                    seen_ic_v           = 1'b1;
+                    cvm_uoc_cline_q[pi] <= cvm_uoc_cline_q[pi] | ic_mask_v;
+                  end
+                end
+                if (!seen_ic_v) begin
+                  for (int unsigned pi = 0; pi < 16; pi++) begin
+                    if (!placed_ic_v && !cvm_uoc_ppn_v_q[pi]) begin
+                      cvm_uoc_ppn_v_q[pi] <= 1'b1;
+                      cvm_uoc_ppn_q[pi]   <= ic_ppn_next_v;
+                      cvm_uoc_cline_q[pi] <= ic_mask_v;
+                      placed_ic_v         = 1'b1;
+                    end
+                  end
+                  if (!placed_ic_v) begin
+                    cvm_uoc_ppn_bloom_q[cvm_ppn_bloom_idx(ic_ppn_next_v[17:0])] <= 1'b1;
+                  end
+                end
               end
             end
-            if (cvm_hi_ppn_pend_q &&
-                (((coh_wr_addr_q[55:12] == cvm_hi_ppn_q) &&
-                  ((cvm_coh_cl0_c == 6'd0) || (!cvm_coh_page_cross_c && (cvm_coh_cl1_c == 6'd0)))) ||
-                 (cvm_coh_page_cross_c && ((coh_wr_addr_q[55:12] + 44'd1) == cvm_hi_ppn_q)))) begin
-              cvm_hi_ppn_pend_q <= 1'b0;
-            end
-            if (cvm_ic_ppn_pend_q && (coh_wr_addr_q[55:12] == cvm_ic_ppn_q)) begin
-              logic [63:0] ic_clr_v, ic_rem_v;
-              ic_clr_v = (64'd1 << cvm_coh_cl0_c) |
-                         ((cvm_coh_cl_cross_c && !cvm_coh_page_cross_c) ? (64'd1 << cvm_coh_cl1_c) : 64'd0);
-              ic_rem_v = cvm_ic_cl_mask_q & ~ic_clr_v;
-              cvm_ic_cl_mask_q <= ic_rem_v;
-              if (ic_rem_v == 64'd0) cvm_ic_ppn_pend_q <= 1'b0;
-            end else if (cvm_ic_ppn_pend_q && cvm_coh_page_cross_c &&
-                         ((coh_wr_addr_q[55:12] + 44'd1) == cvm_ic_ppn_q)) begin
-              logic [63:0] ic_rem_hi_v;
-              ic_rem_hi_v = cvm_ic_cl_mask_q & ~64'd1;
-              cvm_ic_cl_mask_q <= ic_rem_hi_v;
-              if (ic_rem_hi_v == 64'd0) cvm_ic_ppn_pend_q <= 1'b0;
-            end
-          end else begin
-            logic cvm_ic_rsp_track_v;
-            logic cvm_ic_pend_drained_v;
-            logic cvm_ic_rsp_merged_v;
-            cvm_ic_rsp_track_v    = cvm_active_c && (cvm_st_q == CVM_IC_RSP) &&
-                                    ic_cpu_rsp_valid && !ic_cpu_rsp.fault && !cvm_smc_hold_fe_c;
-            cvm_ic_pend_drained_v = 1'b0;
-            cvm_ic_rsp_merged_v   = 1'b0;
-            if ((cvm_fe_fetch_valid_c && cvm_win_valid_w) ||
-                (cvm_uoc_auto_rf_fired_w && cvm_win_valid_w) ||
-                (s2_hit_good_c && cvm_br_emit_ready_w && !cvm_hi_ppn_pend_q && !cvm_ic_ppn_pend_q)) begin
-              logic        seen_ppn_v, placed_ppn_v, has_hi_v;
-              logic [43:0] rec_ppn_v;
-              logic [63:0] rec_cl_mask_v;
-              logic [5:0]  cl_a_v, cl_b_v;
-              has_hi_v = 1'b0;
-              if (s2_hit_good_c && cvm_br_emit_ready_w && !cvm_hi_ppn_pend_q && !cvm_ic_ppn_pend_q) begin
-                rec_ppn_v     = uoc_s2_from_stream_q ? uoc_s2_ppn_q : cvm_win_phys_page_w;
-                cl_a_v        = uoc_s2_pc_q[11:6];
-                cl_b_v        = (s2_end_last_byte_c[63:12] == uoc_s2_pc_q[63:12]) ? s2_end_last_byte_c[11:6] : cl_a_v;
-                rec_cl_mask_v = (64'd1 << cl_a_v) | (64'd1 << cl_b_v);
-                has_hi_v      = !uoc_s2_from_stream_q && cvm_win_valid_w && cvm_win_phys_page_hi_valid_w;
+
+            // Orthogonal RTL-P0-2 capture: record completed Chimera L1I refills even across
+            // cvm_smc_hold_fe_c, cvm_uoc_coh_inv_c, or !cvm_active_c trap exits.
+            if (cvm_ic_rsp_track_v && !cvm_ic_rsp_merged_v && !cvm_pipt_l1i_clear_v) begin
+              if (ic_pend_next_v && (ic_ppn_next_v == cvm_pa_q[55:12])) begin
+                ic_mask_next_v = ic_mask_next_v | (64'd1 << cvm_pa_q[11:6]);
               end else begin
-                logic win_cl_cross_v;
-                rec_ppn_v      = cvm_win_phys_page_w;
-                win_cl_cross_v = (&cvm_win_pc_w[5:4]) && (|cvm_win_pc_w[3:0]);
-                cl_a_v         = cvm_win_pc_w[11:6];
-                cl_b_v         = (win_cl_cross_v && (cl_a_v != 6'h3F)) ? (cl_a_v + 6'd1) : cl_a_v;
-                rec_cl_mask_v  = (64'd1 << cl_a_v) | (64'd1 << cl_b_v);
-                if (cvm_uoc_auto_rf_fired_w && (cl_a_v != 6'd0)) begin
-                  rec_cl_mask_v = rec_cl_mask_v | (64'd1 << (cl_a_v - 6'd1));
+                if (ic_pend_next_v) begin
+                  cvm_uoc_ppn_bloom_q[cvm_ppn_bloom_idx(ic_ppn_next_v[17:0])] <= 1'b1;
                 end
-                has_hi_v       = cvm_win_phys_page_hi_valid_w;
-              end
-              if (cvm_ic_ppn_pend_q && (cvm_ic_ppn_q == rec_ppn_v)) begin
-                rec_cl_mask_v         = rec_cl_mask_v | cvm_ic_cl_mask_q;
-                cvm_ic_ppn_pend_q     <= 1'b0;
-                cvm_ic_cl_mask_q      <= 64'd0;
-                cvm_ic_pend_drained_v = 1'b1;
-              end
-              if (cvm_ic_rsp_track_v && (cvm_pa_q[55:12] == rec_ppn_v)) begin
-                rec_cl_mask_v       = rec_cl_mask_v | (64'd1 << cvm_pa_q[11:6]);
-                cvm_ic_rsp_merged_v = 1'b1;
-              end
-              seen_ppn_v   = 1'b0;
-              placed_ppn_v = 1'b0;
-              for (int unsigned pi = 0; pi < 16; pi++) begin
-                if (cvm_uoc_ppn_v_q[pi] && (cvm_uoc_ppn_q[pi] == rec_ppn_v)) begin
-                  seen_ppn_v          = 1'b1;
-                  cvm_uoc_cline_q[pi] <= cvm_uoc_cline_q[pi] | rec_cl_mask_v;
-                end
-              end
-              if (!seen_ppn_v) begin
-                for (int unsigned pi = 0; pi < 16; pi++) begin
-                  if (!placed_ppn_v && !cvm_uoc_ppn_v_q[pi]) begin
-                    cvm_uoc_ppn_v_q[pi] <= 1'b1;
-                    cvm_uoc_ppn_q[pi]   <= rec_ppn_v;
-                    cvm_uoc_cline_q[pi] <= rec_cl_mask_v;
-                    placed_ppn_v        = 1'b1;
-                  end
-                end
-                if (!placed_ppn_v) begin
-                  cvm_uoc_ppn_bloom_q[cvm_ppn_bloom_idx(rec_ppn_v[17:0])] <= 1'b1;
-                end
-              end
-              if (has_hi_v) begin
-                if (cvm_hi_ppn_pend_q && (cvm_hi_ppn_q != cvm_win_phys_page_hi_w)) begin
-                  cvm_uoc_ppn_bloom_q[cvm_ppn_bloom_idx(cvm_hi_ppn_q[17:0])] <= 1'b1;
-                end
-                cvm_hi_ppn_pend_q <= 1'b1;
-                cvm_hi_ppn_q      <= cvm_win_phys_page_hi_w;
-              end
-            end else if (cvm_hi_ppn_pend_q) begin
-              logic seen_hi_v, placed_hi_v;
-              logic [63:0] hi_mask_v;
-              seen_hi_v   = 1'b0;
-              placed_hi_v = 1'b0;
-              hi_mask_v   = 64'd1;
-              if (cvm_ic_ppn_pend_q && (cvm_ic_ppn_q == cvm_hi_ppn_q)) begin
-                hi_mask_v             = hi_mask_v | cvm_ic_cl_mask_q;
-                cvm_ic_ppn_pend_q     <= 1'b0;
-                cvm_ic_cl_mask_q      <= 64'd0;
-                cvm_ic_pend_drained_v = 1'b1;
-              end
-              if (cvm_ic_rsp_track_v && (cvm_pa_q[55:12] == cvm_hi_ppn_q)) begin
-                hi_mask_v           = hi_mask_v | (64'd1 << cvm_pa_q[11:6]);
-                cvm_ic_rsp_merged_v = 1'b1;
-              end
-              for (int unsigned pi = 0; pi < 16; pi++) begin
-                if (cvm_uoc_ppn_v_q[pi] && (cvm_uoc_ppn_q[pi] == cvm_hi_ppn_q)) begin
-                  seen_hi_v           = 1'b1;
-                  cvm_uoc_cline_q[pi] <= cvm_uoc_cline_q[pi] | hi_mask_v;
-                end
-              end
-              if (!seen_hi_v) begin
-                for (int unsigned pi = 0; pi < 16; pi++) begin
-                  if (!placed_hi_v && !cvm_uoc_ppn_v_q[pi]) begin
-                    cvm_uoc_ppn_v_q[pi] <= 1'b1;
-                    cvm_uoc_ppn_q[pi]   <= cvm_hi_ppn_q;
-                    cvm_uoc_cline_q[pi] <= hi_mask_v;
-                    placed_hi_v         = 1'b1;
-                  end
-                end
-                if (!placed_hi_v) begin
-                  cvm_uoc_ppn_bloom_q[cvm_ppn_bloom_idx(cvm_hi_ppn_q[17:0])] <= 1'b1;
-                end
-              end
-              cvm_hi_ppn_pend_q <= 1'b0;
-            end else if (cvm_ic_ppn_pend_q) begin
-              logic seen_ic_v, placed_ic_v;
-              logic [63:0] ic_mask_v;
-              seen_ic_v             = 1'b0;
-              placed_ic_v           = 1'b0;
-              cvm_ic_pend_drained_v = 1'b1;
-              ic_mask_v             = cvm_ic_cl_mask_q;
-              if (cvm_ic_rsp_track_v && (cvm_pa_q[55:12] == cvm_ic_ppn_q)) begin
-                ic_mask_v           = ic_mask_v | (64'd1 << cvm_pa_q[11:6]);
-                cvm_ic_rsp_merged_v = 1'b1;
-              end
-              for (int unsigned pi = 0; pi < 16; pi++) begin
-                if (cvm_uoc_ppn_v_q[pi] && (cvm_uoc_ppn_q[pi] == cvm_ic_ppn_q)) begin
-                  seen_ic_v           = 1'b1;
-                  cvm_uoc_cline_q[pi] <= cvm_uoc_cline_q[pi] | ic_mask_v;
-                end
-              end
-              if (!seen_ic_v) begin
-                for (int unsigned pi = 0; pi < 16; pi++) begin
-                  if (!placed_ic_v && !cvm_uoc_ppn_v_q[pi]) begin
-                    cvm_uoc_ppn_v_q[pi] <= 1'b1;
-                    cvm_uoc_ppn_q[pi]   <= cvm_ic_ppn_q;
-                    cvm_uoc_cline_q[pi] <= ic_mask_v;
-                    placed_ic_v         = 1'b1;
-                  end
-                end
-                if (!placed_ic_v) begin
-                  cvm_uoc_ppn_bloom_q[cvm_ppn_bloom_idx(cvm_ic_ppn_q[17:0])] <= 1'b1;
-                end
-              end
-              cvm_ic_ppn_pend_q <= 1'b0;
-              cvm_ic_cl_mask_q  <= 64'd0;
-            end
-            if (cvm_ic_rsp_track_v && !cvm_ic_rsp_merged_v) begin
-              if (cvm_ic_ppn_pend_q && !cvm_ic_pend_drained_v && (cvm_ic_ppn_q == cvm_pa_q[55:12])) begin
-                cvm_ic_cl_mask_q <= cvm_ic_cl_mask_q | (64'd1 << cvm_pa_q[11:6]);
-              end else begin
-                if (cvm_ic_ppn_pend_q && !cvm_ic_pend_drained_v) begin
-                  cvm_uoc_ppn_bloom_q[cvm_ppn_bloom_idx(cvm_ic_ppn_q[17:0])] <= 1'b1;
-                end
-                cvm_ic_ppn_pend_q <= 1'b1;
-                cvm_ic_ppn_q      <= cvm_pa_q[55:12];
-                cvm_ic_cl_mask_q  <= (64'd1 << cvm_pa_q[11:6]);
+                ic_pend_next_v = 1'b1;
+                ic_ppn_next_v  = cvm_pa_q[55:12];
+                ic_mask_next_v = (64'd1 << cvm_pa_q[11:6]);
               end
             end
+
+            cvm_ic_ppn_pend_q <= ic_pend_next_v;
+            cvm_ic_ppn_q      <= ic_ppn_next_v;
+            cvm_ic_cl_mask_q  <= ic_mask_next_v;
           end
 
           // Fix 5A: 8-Entry Micro-ITLB Streaming Shadow maintenance (invalidated on TLB/PMP/mode/epoch change)
@@ -36689,7 +36764,7 @@ module mosaic_core #(
           end
 
           // Chimera-NBTB invalidation on context/coherence change (NEVER wiped on cross-page jump!)
-          if (!cvm_active_c || cvm_tlb_or_all_inv_c || cvm_uoc_coh_inv_c ||
+          if (!cvm_active_c || cvm_tlb_or_all_inv_c || cvm_uoc_coh_inv_c || cvm_ic_flush_req_w ||
               (cvm_fe_decode_epoch_w != cvm_prev_epoch_q)) begin
             cvm_nbtb_valid_q <= 64'd0;
           end
@@ -37153,7 +37228,7 @@ module mosaic_core #(
           .redirect_pc_i            (cvm_redir_pc_c),
           .bpu_pred_taken_i         (cvm_stream_exit_redir_q),
           .bpu_pred_target_i        (cvm_stream_exit_pc_q),
-          .fence_i_i                (cvm_tlb_or_all_inv_c),
+          .fence_i_i                (cvm_tlb_or_all_inv_c || cvm_ic_flush_req_w),
           .smc_inv_valid_i          (cvm_uoc_coh_inv_c),
           .smc_inv_addr_i           (cvm_smc_inv_addr_c),
           .nat_req_valid_i          (1'b0),
@@ -37256,7 +37331,7 @@ module mosaic_core #(
           .vmid_i                   (csr_hgatp[57:44]),
           .hw_caps_i                (OMNI_EN ? 32'h03FF_FFFF : 32'h000F_FFFF),
           .flush_i                  (cvm_redir_valid_c || rob_flush_pulse || cvm_cold_jal_flush_q ||
-                                     (cvm_cold_jal_rf_q && (cvm_tlb_or_all_inv_c || cvm_uoc_coh_inv_c))),
+                                     (cvm_cold_jal_rf_q && (cvm_tlb_or_all_inv_c || cvm_uoc_coh_inv_c || cvm_ic_flush_req_w))),
           .out_ready_i              (cvm_fe_out_ready_c),
           .omni_cfg_i               (cvm_active_omni_cfg_q),
           .vreg_base_pa_i           (cvm_vreg_base_pa_eff_c),
@@ -37293,8 +37368,8 @@ module mosaic_core #(
           .linmem_cfg_en_i          (csr_scfg_chimera[0]),
           .linmem_base_i            (csr_slinmem_base),
           .linmem_limit_i           (csr_slinmem_limit),
-          .fence_i_i                (cvm_tlb_or_all_inv_c),
-          .uoc_inv_all_i            (cvm_tlb_or_all_inv_c),
+          .fence_i_i                (cvm_tlb_or_all_inv_c || cvm_ic_flush_req_w),
+          .uoc_inv_all_i            (cvm_tlb_or_all_inv_c || cvm_ic_flush_req_w),
           .coh_inv_valid_i          (cvm_uoc_coh_inv_c),
           .coh_inv_addr_i           (cvm_smc_inv_addr_c),
           .coh_inv_all_i            (cvm_uoc_coh_all_c),
@@ -37611,7 +37686,6 @@ module mosaic_core #(
 
       // P1-3 & P0-R2-1: Per-ROB `no_irq` & `mid_macro` (`!mfirst` / Stack-RAT / non-zero ustate) sidebands
       logic [12:0]           cvm_dbuf_ent_meta_c[0:CORE_ALLOC_N-1];
-      logic [CORE_ROB_N-1:0] rob_cvm_no_irq_q;
       logic [CORE_ROB_N-1:0] rob_cvm_mid_macro_q;
       always_ff @(posedge clk) begin : ff_cvm_rob_no_irq
         if (rst || rob_flush_pulse) begin
@@ -38089,13 +38163,14 @@ module mosaic_core #(
       assign cvm_smc_drain_wcb_w       = 1'b0;
       assign cvm_smc_replay_pend_w     = 1'b0;
       assign cvm_smc_replay_redir_w    = 1'b0;
+      assign cvm_smc_pre_ret_hold_w    = 1'b0;
       assign cvm_st0_smc_hit_w         = 1'b0;
       assign o_cvm_beat_ctr_o          = 32'd0;
       /* verilator lint_off UNUSEDPARAM */
       /* verilator lint_off UNUSEDSIGNAL */
       logic _unused_cvm_cfg;
       assign _unused_cvm_cfg = &{1'b0, COLD_SHADOW_BANK_EN,
-                                 dc_inv_busy_w, ic_inv_busy_w,
+                                 dc_inv_busy_w, ic_inv_busy_w, coh_wr_pre_retire_q,
                                  ic_mem_req_valid_w, ic_mem_req_cpu_w, ic_mem_req_w,
                                  chimera_cfg_valid_i, chimera_cfg_op_i, chimera_cfg_idx_i,
                                  chimera_cfg_subword_i, chimera_cfg_data_i,

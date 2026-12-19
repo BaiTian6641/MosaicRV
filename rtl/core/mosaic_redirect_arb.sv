@@ -253,12 +253,11 @@ module mosaic_redirect_arb (
   logic sys_win;
   logic act_win;
 
-  // The system request is older than the cluster winner whenever its offset is
-  // smaller. It is at the head in every legal use, so this is normally decisive
-  // on the first comparison; a cluster request can never tie with it, because
-  // two requests cannot name the same entry with different meanings.
+  // The system request wins whenever its offset is smaller or equal: a head-level
+  // system replay/trap (e.g. rob_head_replay_c or trap_decision at offset 0) MUST
+  // strictly override any cluster redirect at the same ROB head entry (RTL-P0-5).
   always_comb begin
-    sys_win = sys_cand && (!win_found || (sys_off < off[win_i]));
+    sys_win = sys_cand && (!win_found || (sys_off <= off[win_i]));
   end
 
   // The system request acting. `act_now` is the trap's licence to act on a head

@@ -218,7 +218,9 @@ module mosaic_system_top #(
 
   localparam bit          SYS_HAS_MSIP   = (mosaic_cfg_pkg::MOSAIC_PROFILE_INDEX != 0);
   localparam logic [63:0] SYS_MSIP_BASE  = 64'h0000_0000_000C_0000;
-  localparam logic [63:0] SYS_RAM_END    = mosaic_cfg_pkg::MOSAIC_RAM_BASE + mosaic_cfg_pkg::MOSAIC_RAM_SIZE;
+  /* verilator lint_off UNUSEDPARAM */
+  localparam logic [63:0] SYS_RAM_END    = mosaic_cfg_pkg::MOSAIC_RAM_BASE + mosaic_cfg_pkg::MOSAIC_RAM_TOTAL_SIZE;
+  /* verilator lint_on UNUSEDPARAM */
 
   localparam logic [2:0]  COH_OP_GETS    = 3'd0;
   localparam logic [2:0]  COH_OP_GETM    = 3'd1;
@@ -256,7 +258,7 @@ module mosaic_system_top #(
 
   function automatic logic is_ram_addr(input logic [63:0] addr);
     begin
-      is_ram_addr = (addr >= mosaic_cfg_pkg::MOSAIC_RAM_BASE) && (addr < SYS_RAM_END);
+      is_ram_addr = mosaic_cfg_pkg::mosaic_pa_is_ram(addr);
     end
   endfunction
 
