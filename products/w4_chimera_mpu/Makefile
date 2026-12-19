@@ -93,7 +93,9 @@ CORE_RTL     := $(CORE_RTL_DIR)/mosaic_ztso_snoop.sv \
                 $(CORE_RTL_DIR)/mosaic_chimera_cbc.sv \
                 $(CORE_RTL_DIR)/mosaic_chimera_ctrl.sv \
                 $(CORE_RTL_DIR)/mosaic_chimera_emitter.sv \
+                $(CORE_RTL_DIR)/mosaic_chimera_l2_uoc.sv \
                 $(CORE_RTL_DIR)/mosaic_chimera_parsevm.sv \
+                $(CORE_RTL_DIR)/mosaic_chimera_peephole.sv \
                 $(CORE_RTL_DIR)/mosaic_chimera_uop_bridge.sv \
                 $(CORE_RTL_DIR)/mosaic_chimera_uop_cache.sv \
                 $(CORE_RTL_DIR)/mosaic_chimera_v2_fe.sv \

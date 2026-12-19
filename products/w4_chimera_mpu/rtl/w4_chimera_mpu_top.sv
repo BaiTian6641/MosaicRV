@@ -23,6 +23,7 @@ lint_off -rule PINMISSING -file "*" -match "*chimera_xcmd_*"
 lint_off -rule PINMISSING -file "*" -match "*chimera_pack_*"
 lint_off -rule PINMISSING -file "*" -match "*tma_pmu_*"
 lint_off -rule PINMISSING -file "*" -match "*tma_diag_pmu_*"
+lint_off -rule PINMISSING -file "*" -match "*l2uoc_mem_*"
 `verilog
 `endif
 
@@ -243,7 +244,18 @@ module w4_chimera_mpu_top #(
     output logic [31:0]                   chimera_pack_hash_o,
     // Wave 27 (P1-PMU-01): TMA & orthogonal diagnostic PMU exports
     output logic [28*32-1:0]              tma_pmu_flat_o,
-    output logic [24*32-1:0]              tma_diag_pmu_flat_o
+    output logic [24*32-1:0]              tma_diag_pmu_flat_o,
+    // W4 v3.0: Hardware-Secured L2-UOC 512-bit 2-Beat DRAM Master Port (safe defaults)
+    output logic                          l2uoc_mem_req_valid_o,
+    input  logic                          l2uoc_mem_req_ready_i  = 1'b1,
+    output logic                          l2uoc_mem_req_we_o,
+    output logic [63:0]                   l2uoc_mem_req_addr_o,
+    output logic [511:0]                  l2uoc_mem_req_wdata_o,
+    output logic [3:0]                    l2uoc_mem_req_src_id_o,
+    input  logic                          l2uoc_mem_rsp_valid_i  = 1'b0,
+    output logic                          l2uoc_mem_rsp_ready_o,
+    input  logic [511:0]                  l2uoc_mem_rsp_rdata_i  = 512'd0,
+    input  logic                          l2uoc_mem_rsp_err_i    = 1'b0
 );
 
   // ----------------------------------------- Product Identity & Geometry Lock
@@ -910,6 +922,16 @@ module w4_chimera_mpu_top #(
       .chimera_pack_hash_o     (chimera_pack_hash_o),
       .tma_pmu_flat_o          (tma_pmu_flat_o),
       .tma_diag_pmu_flat_o     (tma_diag_pmu_flat_o),
+      .l2uoc_mem_req_valid_o   (l2uoc_mem_req_valid_o),
+      .l2uoc_mem_req_ready_i   (l2uoc_mem_req_ready_i),
+      .l2uoc_mem_req_we_o      (l2uoc_mem_req_we_o),
+      .l2uoc_mem_req_addr_o    (l2uoc_mem_req_addr_o),
+      .l2uoc_mem_req_wdata_o   (l2uoc_mem_req_wdata_o),
+      .l2uoc_mem_req_src_id_o  (l2uoc_mem_req_src_id_o),
+      .l2uoc_mem_rsp_valid_i   (l2uoc_mem_rsp_valid_i),
+      .l2uoc_mem_rsp_ready_o   (l2uoc_mem_rsp_ready_o),
+      .l2uoc_mem_rsp_rdata_i   (l2uoc_mem_rsp_rdata_i),
+      .l2uoc_mem_rsp_err_i     (l2uoc_mem_rsp_err_i),
       .dmem_req_pbmt_o         (dmem_req_pbmt_o),
       .o_coh_cmo_valid         (coh_cmo_valid_o),
       .o_coh_cmo_op            (coh_cmo_op_o),

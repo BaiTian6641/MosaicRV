@@ -31,6 +31,7 @@ lint_off -rule PINMISSING -file "*" -match "*staged_state_o*"
 lint_off -rule PINMISSING -file "*" -match "*uoc_switch_bank_v_o*"
 lint_off -rule PINMISSING -file "*" -match "*emit_guest_len_o*"
 lint_off -rule PINMISSING -file "*" -match "*uoc_scrub_busy_o*"
+lint_off -rule PINMISSING -file "*" -match "*l2uoc_*"
 `verilog
 `endif
 `ifndef VERILATOR
@@ -73,6 +74,9 @@ module mosaic_chimera_v25_fe #(
     parameter bit          COLD_SHADOW_BANK_EN = !CHIMERA_NANO_EN,
     parameter bit          CALL_STACK_EN       = 1'b1,
     parameter bit          UOC_WAY4_HI_XOR_EN  = 1'b0,
+    // W4 v3.0: Refill-time peephole/SP-delta optimizer & hardware-secured L2-UOC
+    parameter bit          PEEP_OPT_EN         = (OMNI_EN && !CHIMERA_NANO_EN && (EMIT_W == 4)),
+    parameter bit          L2_UOC_EN           = (OMNI_EN && !CHIMERA_NANO_EN && !WARM_ONLY_EN && (EMIT_W == 4) && USTATE_TAG_EN),
     localparam int unsigned NBANKS             = COLD_SHADOW_BANK_EN ? 2 : 1,
     localparam int unsigned EFF_UOC_ENTRIES    = CHIMERA_NANO_EN ? 64   : UOC_ENTRIES,
     localparam int unsigned EFF_UOC_WAYS       = CHIMERA_NANO_EN ? 2    : UOC_WAYS,
@@ -262,6 +266,24 @@ module mosaic_chimera_v25_fe #(
     input  logic [7:0]                      uoc_rf_ustate_i             = 8'd0,
     input  logic [7:0]                      uoc_rf_ustate_exit_i        = 8'd0,
     input  logic [1:0]                      cfg_lock_i                  = 2'b00,
+    // W4 v3.0: Pack-supplied SP register ID & hardware-secured L2-UOC ports (all defaulted)
+    input  logic [5:0]                      peep_sp_reg_id_i            = 6'd0,
+    input  logic                            l2uoc_en_i                  = 1'b0,
+    input  logic                            l2uoc_lock_i                = 1'b0,
+    input  logic [63:0]                     l2uoc_base_i                = 64'd0,
+    input  logic [63:0]                     l2uoc_size_mask_i           = 64'd0,
+    input  logic [127:0]                    l2uoc_trng_seed_i           = 128'd0,
+    input  logic                            l2uoc_trng_seed_valid_i     = 1'b0,
+    input  logic                            l2uoc_lk_valid_i            = 1'b0,
+    input  logic [63:0]                     l2uoc_lk_pc_i               = 64'd0,
+    input  logic [43:0]                     l2uoc_lk_ppn_i              = 44'd0,
+    input  logic [4:0]                      l2uoc_lk_sp_i               = 5'd0,
+    input  logic [7:0]                      l2uoc_lk_ustate_i           = 8'd0,
+    input  logic                            l2uoc_lk_abort_i            = 1'b0,
+    input  logic                            l2uoc_mem_req_ready_i       = 1'b1,
+    input  logic                            l2uoc_mem_rsp_valid_i       = 1'b0,
+    input  logic [511:0]                    l2uoc_mem_rsp_rdata_i       = 512'd0,
+    input  logic                            l2uoc_mem_rsp_err_i         = 1'b0,
     /* verilator lint_on UNUSEDSIGNAL */
 
     // Hardware 4-Window Call-Frame Stack Port
@@ -378,7 +400,18 @@ module mosaic_chimera_v25_fe #(
     output logic [2:0]                      staged_state_o,
     output logic                            uoc_switch_bank_v_o,
     output logic [EMIT_W*4-1:0]             emit_guest_len_o,
-    output logic                            uoc_scrub_busy_o
+    output logic                            uoc_scrub_busy_o,
+    // W4 v3.0: Hardware-secured L2-UOC lookup handshake, 512b memory master, & MAC error counter
+    output logic                            l2uoc_lk_ready_o,
+    output logic                            l2uoc_lk_rsp_valid_o,
+    output logic                            l2uoc_lk_rsp_hit_o,
+    output logic                            l2uoc_mem_req_valid_o,
+    output logic                            l2uoc_mem_req_we_o,
+    output logic [63:0]                     l2uoc_mem_req_addr_o,
+    output logic [511:0]                    l2uoc_mem_req_wdata_o,
+    output logic [3:0]                      l2uoc_mem_req_src_id_o,
+    output logic                            l2uoc_mem_rsp_ready_o,
+    output logic [31:0]                     o_l2uoc_mac_err_ctr_o
 );
 
     localparam logic [7:0] FAULT_LINMEM_OOB = 8'd24;
@@ -432,6 +465,7 @@ module mosaic_chimera_v25_fe #(
     logic [1:0]        warm_guest_tail_q;
     logic              warm_act_tail_q;
     logic              warm_clk_en_c;
+    logic              l2_warm_wake_c;
     logic              warm_clk_w;
     logic              cold_guest_active_c;
 
@@ -615,7 +649,7 @@ module mosaic_chimera_v25_fe #(
             warm_act_tail_q   <= cfg_valid_i || xcmd_valid_i || (|cold_cfg_tail_q) ||
                                  base_m2_wbq_busy_w || (pack_state_o == PACK_QUIESCING) ||
                                  fence_i_i || uoc_inv_all_i || coh_inv_valid_i || uoc_scrub_busy_w ||
-                                 linmem_cfg_we_i || uoc_rf_valid_i ||
+                                 linmem_cfg_we_i || uoc_rf_valid_i || l2_warm_wake_c ||
                                  ext_state_sync_we_i || call_push_i || call_pop_i;
         end
     end
@@ -623,7 +657,7 @@ module mosaic_chimera_v25_fe #(
     assign warm_clk_en_c = !rst_n_i || (mode_key_i != 8'd0) || native_uoc_en_i ||
                            (|warm_guest_tail_q) || warm_act_tail_q ||
                            cold_want_c || fence_i_i || uoc_inv_all_i || coh_inv_valid_i || uoc_scrub_busy_w ||
-                           linmem_cfg_we_i || uoc_rf_valid_i ||
+                           linmem_cfg_we_i || uoc_rf_valid_i || l2_warm_wake_c ||
                            ext_state_sync_we_i || call_push_i || call_pop_i ||
                            af_active_q || af_commit_q || uoc_s2_busy_q;
 
@@ -2657,6 +2691,575 @@ module mosaic_chimera_v25_fe #(
         af_uop_no_irq_c   = no_irq_v;
     end
 
+    // W4 v3.0: 2-entry VPN->PPN history for exact cold-refill phys_ppn capture across page crossings
+    logic [1:0]  af_last_vp_v_q;
+    logic [51:0] af_last_vp_q   [0:1];
+    logic [43:0] af_last_ppn_q  [0:1];
+    logic        af_ppn_valid_q;
+    logic [43:0] af_phys_ppn_q;
+
+    always_ff @(posedge warm_clk_w) begin : ff_af_ppn_track
+        if (!rst_n_i || uoc_inv_all_c) begin
+            af_last_vp_v_q   <= 2'b00;
+            af_last_vp_q[0]  <= 52'd0;
+            af_last_vp_q[1]  <= 52'd0;
+            af_last_ppn_q[0] <= 44'd0;
+            af_last_ppn_q[1] <= 44'd0;
+            af_ppn_valid_q   <= 1'b0;
+            af_phys_ppn_q    <= 44'd0;
+        end else begin
+            if ((fetch_valid_i || uoc_lk_valid_i) && fetch_exec_perm_ok_i) begin
+                logic [51:0] cur_vp_v;
+                cur_vp_v = fetch_valid_i ? fetch_pc_i[63:12] : uoc_lk_pc_i[63:12];
+                if (!af_last_vp_v_q[0] || (af_last_vp_q[0] != cur_vp_v)) begin
+                    af_last_vp_v_q[1] <= af_last_vp_v_q[0];
+                    af_last_vp_q[1]   <= af_last_vp_q[0];
+                    af_last_ppn_q[1]  <= af_last_ppn_q[0];
+                    af_last_vp_v_q[0] <= 1'b1;
+                    af_last_vp_q[0]   <= cur_vp_v;
+                    af_last_ppn_q[0]  <= fetch_phys_page_i;
+                end else begin
+                    af_last_ppn_q[0]  <= fetch_phys_page_i;
+                end
+            end
+
+            if (!uoc_auto_rf_en_i || flush_i || rollback_valid_i || fence_i_i || uoc_inv_all_i ||
+                coh_inv_valid_i || uoc_scrub_busy_w || iso_trap_valid_w ||
+                native_uoc_mode_c || !chimera_entered_o || native_bypass_o ||
+                (use_uc_c && !uoc_s2_squash_i)) begin
+                af_ppn_valid_q <= 1'b0;
+            end else if (!af_cold_late_hold_c && (af_c_nxt_active_w || af_c_nxt_commit_w)) begin
+                if (!af_active_q || !af_ppn_valid_q || (af_c_nxt_pc_w[63:12] != af_pc_q[63:12])) begin
+                    if (fetch_valid_i && fetch_exec_perm_ok_i && (fetch_pc_i[63:12] == af_c_nxt_pc_w[63:12])) begin
+                        af_ppn_valid_q <= 1'b1;
+                        af_phys_ppn_q  <= fetch_phys_page_i;
+                    end else if (uoc_lk_valid_i && fetch_exec_perm_ok_i && (uoc_lk_pc_i[63:12] == af_c_nxt_pc_w[63:12])) begin
+                        af_ppn_valid_q <= 1'b1;
+                        af_phys_ppn_q  <= fetch_phys_page_i;
+                    end else if (af_last_vp_v_q[0] && (af_last_vp_q[0] == af_c_nxt_pc_w[63:12])) begin
+                        af_ppn_valid_q <= 1'b1;
+                        af_phys_ppn_q  <= af_last_ppn_q[0];
+                    end else if (af_last_vp_v_q[1] && (af_last_vp_q[1] == af_c_nxt_pc_w[63:12])) begin
+                        af_ppn_valid_q <= 1'b1;
+                        af_phys_ppn_q  <= af_last_ppn_q[1];
+                    end else begin
+                        af_ppn_valid_q <= 1'b0;
+                    end
+                end
+            end
+        end
+    end
+
+    // W4 v3.0: Refill-time 4-uop Peephole + SP-Delta Optimizer (Levers L2 + L3)
+    // Purely combinational on cold autofill path (0 ns warm path impact, 0 extra SRAM, R01 == 0).
+    localparam int unsigned UOC_UOP_W     = 94;
+    localparam int unsigned UOC_HDR_EXT_W = EMIT_W + 93 + (USTATE_TAG_EN ? 8 : 0);
+
+    logic [EMIT_W-1:0]    af_rf_uop_valid_c;
+    logic [EMIT_W*3-1:0]  af_rf_uop_cls_c;
+    logic [EMIT_W*2-1:0]  af_rf_uop_dom_c;
+    logic [EMIT_W*6-1:0]  af_rf_uop_rd_c;
+    logic [EMIT_W*6-1:0]  af_rf_uop_rs1_c;
+    logic [EMIT_W*6-1:0]  af_rf_uop_rs2_c;
+    logic [EMIT_W*6-1:0]  af_rf_uop_rs3_c;
+    logic [EMIT_W*6-1:0]  af_rf_uop_op_c;
+    logic [EMIT_W*3-1:0]  af_rf_uop_msz_c;
+    logic [EMIT_W*3-1:0]  af_rf_uop_aux_c;
+    logic [EMIT_W-1:0]    af_rf_uop_uimm_c;
+    logic [EMIT_W-1:0]    af_rf_uop_amo_c;
+    logic [EMIT_W-1:0]    af_rf_uop_aq_c;
+    logic [EMIT_W-1:0]    af_rf_uop_rl_c;
+    logic [EMIT_W-1:0]    af_rf_uop_linmem_c;
+    logic [EMIT_W-1:0]    af_rf_uop_f0_c;
+    logic [EMIT_W-1:0]    af_rf_uop_f1_c;
+    logic [EMIT_W-1:0]    af_rf_uop_ztso_c;
+    logic [EMIT_W-1:0]    af_rf_uop_waux_c;
+    logic [EMIT_W-1:0]    af_rf_uop_raux_c;
+    logic [EMIT_W-1:0]    af_rf_uop_ext_c;
+    logic [EMIT_W-1:0]    af_rf_uop_sa_c;
+    logic [EMIT_W-1:0]    af_rf_uop_mprev_c;
+    logic [EMIT_W-1:0]    af_rf_uop_mnext_c;
+    logic [EMIT_W-1:0]    af_rf_uop_no_irq_c;
+    logic [EMIT_W*6-1:0]  af_rf_uop_pcoff_c;
+    logic [EMIT_W*64-1:0] af_rf_uop_imm_c;
+    logic [EMIT_W*32-1:0] af_rf_uop_imm32_c;
+    logic [EMIT_W*4-1:0]  af_rf_uop_glen_c;
+    logic                 af_rf_peep_imm_ok_c;
+
+    if (PEEP_OPT_EN && (EMIT_W == 4)) begin : g_peephole
+        logic [EMIT_W-1:0]    af_is_guard49_c;
+        logic [EMIT_W*64-1:0] peep_in_imm64_c;
+        logic [5:0]           peep_sp_reg_eff_c;
+        logic                 peep_run_en_c;
+        logic                 peep_use_out_c;
+
+        logic [EMIT_W-1:0]    peep_out_valid_w;
+        logic [EMIT_W*3-1:0]  peep_out_cls_w;
+        logic [EMIT_W*2-1:0]  peep_out_dom_w;
+        logic [EMIT_W*6-1:0]  peep_out_rd_w;
+        logic [EMIT_W*6-1:0]  peep_out_rs1_w;
+        logic [EMIT_W*6-1:0]  peep_out_rs2_w;
+        logic [EMIT_W*6-1:0]  peep_out_rs3_w;
+        logic [EMIT_W*6-1:0]  peep_out_op_w;
+        logic [EMIT_W*3-1:0]  peep_out_msz_w;
+        logic [EMIT_W*3-1:0]  peep_out_aux_w;
+        logic [EMIT_W-1:0]    peep_out_uimm_w;
+        logic [EMIT_W-1:0]    peep_out_amo_w;
+        logic [EMIT_W-1:0]    peep_out_aq_w;
+        logic [EMIT_W-1:0]    peep_out_rl_w;
+        logic [EMIT_W-1:0]    peep_out_linmem_w;
+        logic [EMIT_W-1:0]    peep_out_f0_w;
+        logic [EMIT_W-1:0]    peep_out_f1_w;
+        logic [EMIT_W-1:0]    peep_out_ztso_w;
+        logic [EMIT_W-1:0]    peep_out_waux_w;
+        logic [EMIT_W-1:0]    peep_out_raux_w;
+        logic [EMIT_W-1:0]    peep_out_ext_w;
+        logic [EMIT_W-1:0]    peep_out_sa_w;
+        logic [EMIT_W-1:0]    peep_out_mprev_w;
+        logic [EMIT_W-1:0]    peep_out_mnext_w;
+        logic [EMIT_W-1:0]    peep_out_no_irq_w;
+        logic [EMIT_W*6-1:0]  peep_out_pcoff_w;
+        logic [EMIT_W*64-1:0] peep_out_imm_w;
+        /* verilator lint_off UNUSEDSIGNAL */
+        logic [2:0]           peep_cnt_mov_w, peep_cnt_mem_w, peep_cnt_shx_w, peep_cnt_sp_w;
+        logic [31:0]          peep_tot_mov_w /* verilator public_flat_rd */;
+        logic [31:0]          peep_tot_mem_w /* verilator public_flat_rd */;
+        logic [31:0]          peep_tot_shx_w /* verilator public_flat_rd */;
+        logic [31:0]          peep_tot_sp_w  /* verilator public_flat_rd */;
+        /* verilator lint_on UNUSEDSIGNAL */
+
+        // Reconstruct true 64-bit signed immediates for normal lanes (preserving 49b guard & 32b linmem)
+        for (genvar gp = 0; gp < EMIT_W; gp = gp + 1) begin : g_peep_in_imm
+            assign af_is_guard49_c[gp] = (af_uop_cls_q[gp*3 +: 3] == 3'd0) &&
+                                         af_uop_ext_q[gp] && af_uop_uimm_q[gp] &&
+                                         (af_uop_op_q[gp*6 +: 6] == 6'd59) &&
+                                         (af_uop_rd_q[gp*6 +: 6] == 6'd0) &&
+                                         (af_uop_rs2_q[gp*6 +: 6] == 6'd0) &&
+                                         (af_uop_rs3_q[gp*6 +: 6] == 6'd0) &&
+                                         !af_uop_linmem_q[gp];
+            assign peep_in_imm64_c[gp*64 +: 64] = af_is_guard49_c[gp]
+                ? {15'd0, af_uop_imm_hi17_q[gp*17 +: 17], af_uop_imm32_q[gp*32 +: 32]}
+                : (af_uop_linmem_q[gp]
+                   ? {32'd0, af_uop_imm32_q[gp*32 +: 32]}
+                   : {{32{af_uop_imm32_q[gp*32 + 31]}}, af_uop_imm32_q[gp*32 +: 32]});
+        end
+
+        // R01-clean SP register ID: software-configured via port or generic omni_cfg_i[21:16]
+        // Gate off for native UOC reuse, Stack-RAT operand-stack guests, or debug bypass bit omni_cfg_i[22].
+        assign peep_sp_reg_eff_c = (peep_sp_reg_id_i != 6'd0) ? peep_sp_reg_id_i : omni_cfg_i[21:16];
+        assign peep_run_en_c     = !native_uoc_mode_c && !stack_rat_en_o && !omni_cfg_i[22];
+
+        mosaic_chimera_peephole #(
+            .EMIT_W (EMIT_W)
+        ) i_peephole (
+            .clk_i                 (warm_clk_w),
+            .rst_n_i               (rst_n_i),
+            .rf_valid_i            (use_af_rf_c && peep_run_en_c),
+            .sp_reg_id_i           (peep_sp_reg_eff_c),
+            .peep_en_i             (peep_run_en_c),
+            .sp_fold_en_i          (peep_run_en_c && (peep_sp_reg_eff_c != 6'd0)),
+            .in_uop_valid_i        (af_uop_valid_q),
+            .in_uop_cls_i          (af_uop_cls_q),
+            .in_uop_dom_i          (af_uop_dom_q),
+            .in_uop_rd_i           (af_uop_rd_q),
+            .in_uop_rs1_i          (af_uop_rs1_q),
+            .in_uop_rs2_i          (af_uop_rs2_q),
+            .in_uop_rs3_i          (af_uop_rs3_q),
+            .in_uop_op_i           (af_uop_op_q),
+            .in_uop_msz_i          (af_uop_msz_q),
+            .in_uop_aux_i          (af_uop_aux_q),
+            .in_uop_use_imm_i      (af_uop_uimm_q),
+            .in_uop_is_amo_i       (af_uop_amo_q),
+            .in_uop_amo_aq_i       (af_uop_aq_q),
+            .in_uop_amo_rl_i       (af_uop_rl_q),
+            .in_uop_is_linmem_i    (af_uop_linmem_q),
+            .in_uop_flag0_i        (af_uop_f0_q),
+            .in_uop_flag1_i        (af_uop_f1_q),
+            .in_uop_ztso_i         (af_uop_ztso_q),
+            .in_uop_wr_aux6_i      (af_uop_waux_opt_c),
+            .in_uop_rd_aux6_i      (af_uop_raux_q),
+            .in_uop_ext_alu_i      (af_uop_ext_q),
+            .in_uop_store_auth_i   (af_uop_sa_q),
+            .in_uop_mcont_prev_i   (af_uop_mprev_q),
+            .in_uop_mcont_next_i   (af_uop_mnext_q),
+            .in_uop_no_irq_i       (af_uop_no_irq_c),
+            .in_uop_pcoff_i        (af_uop_pcoff_q),
+            .in_uop_imm_i          (peep_in_imm64_c),
+            .out_uop_valid_o       (peep_out_valid_w),
+            .out_uop_cls_o         (peep_out_cls_w),
+            .out_uop_dom_o         (peep_out_dom_w),
+            .out_uop_rd_o          (peep_out_rd_w),
+            .out_uop_rs1_o         (peep_out_rs1_w),
+            .out_uop_rs2_o         (peep_out_rs2_w),
+            .out_uop_rs3_o         (peep_out_rs3_w),
+            .out_uop_op_o          (peep_out_op_w),
+            .out_uop_msz_o         (peep_out_msz_w),
+            .out_uop_aux_o         (peep_out_aux_w),
+            .out_uop_use_imm_o     (peep_out_uimm_w),
+            .out_uop_is_amo_o      (peep_out_amo_w),
+            .out_uop_amo_aq_o      (peep_out_aq_w),
+            .out_uop_amo_rl_o      (peep_out_rl_w),
+            .out_uop_is_linmem_o   (peep_out_linmem_w),
+            .out_uop_flag0_o       (peep_out_f0_w),
+            .out_uop_flag1_o       (peep_out_f1_w),
+            .out_uop_ztso_o        (peep_out_ztso_w),
+            .out_uop_wr_aux6_o     (peep_out_waux_w),
+            .out_uop_rd_aux6_o     (peep_out_raux_w),
+            .out_uop_ext_alu_o     (peep_out_ext_w),
+            .out_uop_store_auth_o  (peep_out_sa_w),
+            .out_uop_mcont_prev_o  (peep_out_mprev_w),
+            .out_uop_mcont_next_o  (peep_out_mnext_w),
+            .out_uop_no_irq_o      (peep_out_no_irq_w),
+            .out_uop_pcoff_o       (peep_out_pcoff_w),
+            .out_uop_imm_o         (peep_out_imm_w),
+            .opt_mov_elided_o      (peep_cnt_mov_w),
+            .opt_addi_mem_folded_o (peep_cnt_mem_w),
+            .opt_shxadd_folded_o   (peep_cnt_shx_w),
+            .opt_sp_folded_o       (peep_cnt_sp_w),
+            .o_mov_elided_o        (peep_tot_mov_w),
+            .o_addi_mem_folded_o   (peep_tot_mem_w),
+            .o_shxadd_folded_o     (peep_tot_shx_w),
+            .o_sp_folded_o         (peep_tot_sp_w)
+        );
+
+        // Guard against 0-uop bundle (e.g. solo cancelling SP-delta pair): fall back to unoptimized bundle
+        assign peep_use_out_c = peep_run_en_c && (|peep_out_valid_w);
+
+        assign af_rf_uop_valid_c  = peep_use_out_c ? peep_out_valid_w  : af_uop_valid_q;
+        assign af_rf_uop_cls_c    = peep_use_out_c ? peep_out_cls_w    : af_uop_cls_q;
+        assign af_rf_uop_dom_c    = peep_use_out_c ? peep_out_dom_w    : af_uop_dom_q;
+        assign af_rf_uop_rd_c     = peep_use_out_c ? peep_out_rd_w     : af_uop_rd_q;
+        assign af_rf_uop_rs1_c    = peep_use_out_c ? peep_out_rs1_w    : af_uop_rs1_q;
+        assign af_rf_uop_rs2_c    = peep_use_out_c ? peep_out_rs2_w    : af_uop_rs2_q;
+        assign af_rf_uop_rs3_c    = peep_use_out_c ? peep_out_rs3_w    : af_uop_rs3_q;
+        assign af_rf_uop_op_c     = peep_use_out_c ? peep_out_op_w     : af_uop_op_q;
+        assign af_rf_uop_msz_c    = peep_use_out_c ? peep_out_msz_w    : af_uop_msz_q;
+        assign af_rf_uop_aux_c    = peep_use_out_c ? peep_out_aux_w    : af_uop_aux_q;
+        assign af_rf_uop_uimm_c   = peep_use_out_c ? peep_out_uimm_w   : af_uop_uimm_q;
+        assign af_rf_uop_amo_c    = peep_use_out_c ? peep_out_amo_w    : af_uop_amo_q;
+        assign af_rf_uop_aq_c     = peep_use_out_c ? peep_out_aq_w     : af_uop_aq_q;
+        assign af_rf_uop_rl_c     = peep_use_out_c ? peep_out_rl_w     : af_uop_rl_q;
+        assign af_rf_uop_linmem_c = peep_use_out_c ? peep_out_linmem_w : af_uop_linmem_q;
+        assign af_rf_uop_f0_c     = peep_use_out_c ? peep_out_f0_w     : af_uop_f0_q;
+        assign af_rf_uop_f1_c     = peep_use_out_c ? peep_out_f1_w     : af_uop_f1_q;
+        assign af_rf_uop_ztso_c   = peep_use_out_c ? peep_out_ztso_w   : af_uop_ztso_q;
+        assign af_rf_uop_waux_c   = peep_use_out_c ? peep_out_waux_w   : af_uop_waux_opt_c;
+        assign af_rf_uop_raux_c   = peep_use_out_c ? peep_out_raux_w   : af_uop_raux_q;
+        assign af_rf_uop_ext_c    = peep_use_out_c ? peep_out_ext_w    : af_uop_ext_q;
+        assign af_rf_uop_sa_c     = peep_use_out_c ? peep_out_sa_w     : af_uop_sa_q;
+        assign af_rf_uop_mprev_c  = peep_use_out_c ? peep_out_mprev_w  : af_uop_mprev_q;
+        assign af_rf_uop_mnext_c  = peep_use_out_c ? peep_out_mnext_w  : af_uop_mnext_q;
+        assign af_rf_uop_no_irq_c = peep_use_out_c ? peep_out_no_irq_w : af_uop_no_irq_c;
+        assign af_rf_uop_pcoff_c  = peep_use_out_c ? peep_out_pcoff_w  : af_uop_pcoff_q;
+        assign af_rf_uop_imm_c    = peep_use_out_c ? peep_out_imm_w    : af_rf_imm64_c;
+
+        // Re-check signed-32b immediate bounds on post-peephole lanes and remap per-lane guest_len
+        always_comb begin : comb_peep_post_check
+            logic        ok_v;
+            logic [63:0] imm_v;
+            logic        is_g49_v;
+            logic [3:0]  glen_m_v;
+            ok_v               = 1'b1;
+            imm_v              = 64'd0;
+            is_g49_v           = 1'b0;
+            glen_m_v           = 4'd0;
+            af_rf_uop_imm32_c  = af_uop_imm32_q;
+            af_rf_uop_glen_c   = af_uop_glen_q;
+            if (peep_use_out_c) begin
+                af_rf_uop_glen_c = '0;
+                for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
+                    imm_v = peep_out_imm_w[k*64 +: 64];
+                    af_rf_uop_imm32_c[k*32 +: 32] = imm_v[31:0];
+                    is_g49_v = (peep_out_cls_w[k*3 +: 3] == 3'd0) &&
+                               peep_out_ext_w[k] && peep_out_uimm_w[k] &&
+                               (peep_out_op_w[k*6 +: 6] == 6'd59) &&
+                               (peep_out_rd_w[k*6 +: 6] == 6'd0) &&
+                               (peep_out_rs2_w[k*6 +: 6] == 6'd0) &&
+                               (peep_out_rs3_w[k*6 +: 6] == 6'd0) &&
+                               !peep_out_linmem_w[k];
+                    if (peep_out_valid_w[k]) begin
+                        if (is_g49_v) begin
+                            if (imm_v[63:49] != 15'd0) ok_v = 1'b0;
+                        end else if (!peep_out_linmem_w[k]) begin
+                            if (imm_v[63:31] != {33{imm_v[31]}}) ok_v = 1'b0;
+                        end
+                        glen_m_v = af_uop_glen_q[k*4 +: 4];
+                        for (int unsigned j = 0; j < EMIT_W; j = j + 1) begin
+                            if (af_uop_valid_q[j] && (af_uop_pcoff_q[j*6 +: 6] == peep_out_pcoff_w[k*6 +: 6])) begin
+                                glen_m_v = af_uop_glen_q[j*4 +: 4];
+                            end
+                        end
+                        af_rf_uop_glen_c[k*4 +: 4] = glen_m_v;
+                    end
+                end
+            end
+            af_rf_peep_imm_ok_c = ok_v;
+        end
+    end else begin : g_no_peephole
+        assign af_rf_uop_valid_c   = af_uop_valid_q;
+        assign af_rf_uop_cls_c     = af_uop_cls_q;
+        assign af_rf_uop_dom_c     = af_uop_dom_q;
+        assign af_rf_uop_rd_c      = af_uop_rd_q;
+        assign af_rf_uop_rs1_c     = af_uop_rs1_q;
+        assign af_rf_uop_rs2_c     = af_uop_rs2_q;
+        assign af_rf_uop_rs3_c     = af_uop_rs3_q;
+        assign af_rf_uop_op_c      = af_uop_op_q;
+        assign af_rf_uop_msz_c     = af_uop_msz_q;
+        assign af_rf_uop_aux_c     = af_uop_aux_q;
+        assign af_rf_uop_uimm_c    = af_uop_uimm_q;
+        assign af_rf_uop_amo_c     = af_uop_amo_q;
+        assign af_rf_uop_aq_c      = af_uop_aq_q;
+        assign af_rf_uop_rl_c      = af_uop_rl_q;
+        assign af_rf_uop_linmem_c  = af_uop_linmem_q;
+        assign af_rf_uop_f0_c      = af_uop_f0_q;
+        assign af_rf_uop_f1_c      = af_uop_f1_q;
+        assign af_rf_uop_ztso_c    = af_uop_ztso_q;
+        assign af_rf_uop_waux_c    = af_uop_waux_opt_c;
+        assign af_rf_uop_raux_c    = af_uop_raux_q;
+        assign af_rf_uop_ext_c     = af_uop_ext_q;
+        assign af_rf_uop_sa_c      = af_uop_sa_q;
+        assign af_rf_uop_mprev_c   = af_uop_mprev_q;
+        assign af_rf_uop_mnext_c   = af_uop_mnext_q;
+        assign af_rf_uop_no_irq_c  = af_uop_no_irq_c;
+        assign af_rf_uop_pcoff_c   = af_uop_pcoff_q;
+        assign af_rf_uop_imm_c     = af_rf_imm64_c;
+        assign af_rf_uop_imm32_c   = af_uop_imm32_q;
+        assign af_rf_uop_glen_c    = af_uop_glen_q;
+        assign af_rf_peep_imm_ok_c = 1'b1;
+    end
+
+    // W4 v3.0: Inclusive Hardware-Secured L2-UOC (0 extra L1 SRAM ports, 100% H0 == H1 parity)
+    logic                            uc_rf_commit_valid_w;
+    logic                            uc_rf_commit_written_w;
+    logic [EMIT_W*UOC_UOP_W-1:0]     uc_rf_commit_lanes_w;
+    logic [UOC_HDR_EXT_W-1:0]        uc_rf_commit_hdr_w;
+    logic [2:0]                      uc_rf_commit_cl_meta_w;
+    logic                            l2_rf_fire_c;
+    logic [63:0]                     l2_rf_pc_c;
+    logic [4:0]                      l2_rf_sp_c;
+    logic [7:0]                      l2_rf_ustate_c;
+    logic [EMIT_W*UOC_UOP_W-1:0]     l2_rf_lanes_c;
+    logic [UOC_HDR_EXT_W-1:0]        l2_rf_hdr_c;
+
+    if (L2_UOC_EN && (EMIT_W == 4) && USTATE_TAG_EN) begin : g_l2_uoc
+        logic                        l2_lk_inflight_q;
+        logic                        l2_lk_aborted_q;
+        logic [63:0]                 l2_lk_pc_q;
+        logic [4:0]                  l2_lk_sp_q;
+        logic [7:0]                  l2_lk_ustate_q;
+
+        logic                        l2_lk_ready_w;
+        logic                        l2_lk_rsp_valid_w;
+        logic                        l2_lk_rsp_hit_w;
+        logic                        l2_lk_rsp_ready_c;
+        logic [EMIT_W*UOC_UOP_W-1:0] l2_lk_rsp_lanes_w;
+        logic [UOC_HDR_EXT_W-1:0]    l2_lk_rsp_hdr_w;
+        /* verilator lint_off UNUSEDSIGNAL */
+        logic [2:0]                  l2_lk_rsp_cl_meta_w;
+        logic [15:0]                 l2_code_gen_w;
+        logic [31:0]                 l2_hit_ctr_w      /* verilator public_flat_rd */;
+        logic [31:0]                 l2_miss_ctr_w     /* verilator public_flat_rd */;
+        logic [31:0]                 l2_spill_wr_ctr_w /* verilator public_flat_rd */;
+        logic [31:0]                 l2_sys_drop_ctr_w /* verilator public_flat_rd */;
+        logic [31:0]                 l2_smc_inv_ctr_w  /* verilator public_flat_rd */;
+        logic [31:0]                 l2_key_rot_ctr_w  /* verilator public_flat_rd */;
+        /* verilator lint_on UNUSEDSIGNAL */
+
+        // 1-entry non-blocking inclusive cold-refill spill skid buffer (clocked on un-gated clk_i)
+        logic                        l2_spill_ready_w;
+        logic                        l2sp_pend_q;
+        logic [63:0]                 l2sp_pc_q;
+        logic [43:0]                 l2sp_ppn_q;
+        logic [15:0]                 l2sp_asid_q;
+        logic [VMID_W-1:0]           l2sp_vmid_q;
+        logic [31:0]                 l2sp_pack_hash_q;
+        logic [7:0]                  l2sp_epoch_q;
+        logic [7:0]                  l2sp_ustate_q;
+        logic [4:0]                  l2sp_sp_q;
+        logic [7:0]                  l2sp_mode_key_q;
+        logic [EMIT_W*UOC_UOP_W-1:0] l2sp_lanes_q;
+        logic [UOC_HDR_EXT_W-1:0]    l2sp_hdr_q;
+        logic [2:0]                  l2sp_cl_meta_q;
+
+        logic l2_inv_all_c;
+        logic l2_sp_enq_c;
+        assign l2_inv_all_c  = uoc_inv_all_i || base_uoc_inv_all_w;
+        assign l2_sp_enq_c   = uc_rf_commit_valid_w && use_af_rf_c && !native_uoc_mode_c &&
+                               af_ppn_valid_q && l2uoc_en_i && l2uoc_lock_i &&
+                               !uoc_inv_all_c && !coh_inv_valid_i && !uoc_scrub_busy_w &&
+                               !flush_i && !rollback_valid_i;
+
+        assign l2_lk_rsp_ready_c = l2_lk_aborted_q || l2uoc_lk_abort_i || !l2_lk_rsp_hit_w ||
+                                   (!uoc_rf_valid_i && !use_af_rf_c);
+        assign l2_rf_fire_c      = l2_lk_rsp_valid_w && l2_lk_rsp_hit_w &&
+                                   !l2_lk_aborted_q && !l2uoc_lk_abort_i &&
+                                   !uoc_rf_valid_i && !use_af_rf_c &&
+                                   !uoc_inv_all_c && !coh_inv_valid_i && !uoc_scrub_busy_w &&
+                                   !flush_i && !rollback_valid_i;
+        assign l2_rf_pc_c        = l2_lk_pc_q;
+        assign l2_rf_sp_c        = l2_lk_sp_q;
+        assign l2_rf_ustate_c    = l2_lk_ustate_q;
+        assign l2_rf_lanes_c     = l2_lk_rsp_lanes_w;
+        assign l2_rf_hdr_c       = l2_lk_rsp_hdr_w;
+
+        assign l2_warm_wake_c        = l2uoc_lk_valid_i || l2_lk_inflight_q || l2_lk_rsp_valid_w;
+        assign l2uoc_lk_ready_o      = l2_lk_ready_w && !l2_lk_inflight_q;
+        assign l2uoc_lk_rsp_valid_o  = l2_lk_rsp_valid_w && l2_lk_rsp_ready_c && !l2_lk_aborted_q;
+        assign l2uoc_lk_rsp_hit_o    = l2_rf_fire_c && uc_rf_commit_written_w;
+
+        always_ff @(posedge clk_i) begin : ff_l2uoc_bridge
+            if (!rst_n_i) begin
+                l2_lk_inflight_q <= 1'b0;
+                l2_lk_aborted_q  <= 1'b0;
+                l2_lk_pc_q       <= 64'd0;
+                l2_lk_sp_q       <= 5'd0;
+                l2_lk_ustate_q   <= 8'd0;
+                l2sp_pend_q      <= 1'b0;
+                l2sp_pc_q        <= 64'd0;
+                l2sp_ppn_q       <= 44'd0;
+                l2sp_asid_q      <= 16'd0;
+                l2sp_vmid_q      <= {VMID_W{1'b0}};
+                l2sp_pack_hash_q <= 32'd0;
+                l2sp_epoch_q     <= 8'd0;
+                l2sp_ustate_q    <= 8'd0;
+                l2sp_sp_q        <= 5'd0;
+                l2sp_mode_key_q  <= 8'd0;
+                l2sp_lanes_q     <= '0;
+                l2sp_hdr_q       <= '0;
+                l2sp_cl_meta_q   <= 3'd0;
+            end else begin
+                // Track in-flight lookup and abort flag cleanly on un-gated clk_i
+                if (l2_lk_rsp_valid_w && l2_lk_rsp_ready_c) begin
+                    l2_lk_inflight_q <= 1'b0;
+                    l2_lk_aborted_q  <= 1'b0;
+                end else if (l2uoc_lk_valid_i && l2_lk_ready_w && !l2_lk_inflight_q && !l2uoc_lk_abort_i) begin
+                    l2_lk_inflight_q <= 1'b1;
+                    l2_lk_aborted_q  <= 1'b0;
+                    l2_lk_pc_q       <= l2uoc_lk_pc_i;
+                    l2_lk_sp_q       <= l2uoc_lk_sp_i;
+                    l2_lk_ustate_q   <= l2uoc_lk_ustate_i;
+                end else if (l2_lk_inflight_q &&
+                             (l2uoc_lk_abort_i || flush_i || rollback_valid_i ||
+                              uoc_inv_all_c || coh_inv_valid_i || uoc_scrub_busy_w)) begin
+                    l2_lk_aborted_q  <= 1'b1;
+                end
+
+                // Inclusive cold-refill spill skid buffer (flushed immediately on any SMC/inv_all)
+                if (!l2uoc_en_i || !l2uoc_lock_i || uoc_inv_all_c || coh_inv_valid_i || uoc_scrub_busy_w) begin
+                    l2sp_pend_q <= 1'b0;
+                end else begin
+                    if (l2sp_pend_q && l2_spill_ready_w) begin
+                        l2sp_pend_q <= 1'b0;
+                    end
+                    if (l2_sp_enq_c && (!l2sp_pend_q || l2_spill_ready_w)) begin
+                        l2sp_pend_q      <= 1'b1;
+                        l2sp_pc_q        <= af_pc_q;
+                        l2sp_ppn_q       <= af_phys_ppn_q;
+                        l2sp_asid_q      <= fetch_asid_i;
+                        l2sp_vmid_q      <= vmid_i;
+                        l2sp_pack_hash_q <= pack_hash_o;
+                        l2sp_epoch_q     <= decode_epoch_o;
+                        l2sp_ustate_q    <= af_ustate_ent_q;
+                        l2sp_sp_q        <= stack_rat_en_o ? af_sp_entry_q : 5'd0;
+                        l2sp_mode_key_q  <= mode_key_i;
+                        l2sp_lanes_q     <= uc_rf_commit_lanes_w;
+                        l2sp_hdr_q       <= uc_rf_commit_hdr_w;
+                        l2sp_cl_meta_q   <= uc_rf_commit_cl_meta_w;
+                    end
+                end
+            end
+        end
+
+        mosaic_chimera_l2_uoc #(
+            .EMIT_W    (EMIT_W),
+            .UOP_W     (UOC_UOP_W),
+            .HDR_EXT_W (UOC_HDR_EXT_W),
+            .VMID_W    (VMID_W),
+            .SRC_ID_W  (4)
+        ) i_l2_uoc (
+            .clk_i                  (clk_i),
+            .rst_n_i                (rst_n_i),
+            .l2uoc_en_i             (l2uoc_en_i),
+            .l2uoc_lock_i           (l2uoc_lock_i),
+            .l2uoc_base_i           (l2uoc_base_i),
+            .l2uoc_size_mask_i      (l2uoc_size_mask_i),
+            .exec_perm_ok_i         (fetch_exec_perm_ok_i),
+            .trng_seed_i            (l2uoc_trng_seed_i),
+            .trng_seed_valid_i      (l2uoc_trng_seed_valid_i),
+            .coh_inv_valid_i        (coh_inv_valid_i),
+            .fence_i_i              (fence_i_i),
+            .inv_all_i              (l2_inv_all_c),
+            .code_gen_o             (l2_code_gen_w),
+            .lk_req_valid_i         (l2uoc_lk_valid_i && !l2_lk_inflight_q && !l2uoc_lk_abort_i),
+            .lk_req_ready_o         (l2_lk_ready_w),
+            .lk_req_guest_pc_i      (l2uoc_lk_pc_i),
+            .lk_req_phys_ppn_i      (l2uoc_lk_ppn_i),
+            .lk_req_asid_i          (fetch_asid_i),
+            .lk_req_vmid_i          (vmid_i),
+            .lk_req_pack_hash_i     (pack_hash_o),
+            .lk_req_decode_epoch_i  (decode_epoch_o),
+            .lk_req_ustate_entry_i  (l2uoc_lk_ustate_i),
+            .lk_req_sp_entry_i      (stack_rat_en_o ? l2uoc_lk_sp_i : 5'd0),
+            .lk_req_mode_key_i      (mode_key_i),
+            .lk_rsp_valid_o         (l2_lk_rsp_valid_w),
+            .lk_rsp_ready_i         (l2_lk_rsp_ready_c),
+            .lk_rsp_hit_o           (l2_lk_rsp_hit_w),
+            .lk_rsp_lanes_o         (l2_lk_rsp_lanes_w),
+            .lk_rsp_hdr_o           (l2_lk_rsp_hdr_w),
+            .lk_rsp_cl_meta_o       (l2_lk_rsp_cl_meta_w),
+            .spill_valid_i          (l2sp_pend_q && !uoc_inv_all_c && !coh_inv_valid_i),
+            .spill_ready_o          (l2_spill_ready_w),
+            .spill_guest_pc_i       (l2sp_pc_q),
+            .spill_phys_ppn_i       (l2sp_ppn_q),
+            .spill_asid_i           (l2sp_asid_q),
+            .spill_vmid_i           (l2sp_vmid_q),
+            .spill_pack_hash_i      (l2sp_pack_hash_q),
+            .spill_decode_epoch_i   (l2sp_epoch_q),
+            .spill_ustate_entry_i   (l2sp_ustate_q),
+            .spill_sp_entry_i       (l2sp_sp_q),
+            .spill_mode_key_i       (l2sp_mode_key_q),
+            .spill_lanes_i          (l2sp_lanes_q),
+            .spill_hdr_i            (l2sp_hdr_q),
+            .spill_cl_meta_i        (l2sp_cl_meta_q),
+            .spill_has_trap_i       (1'b0),
+            .mem_req_valid_o        (l2uoc_mem_req_valid_o),
+            .mem_req_ready_i        (l2uoc_mem_req_ready_i),
+            .mem_req_we_o           (l2uoc_mem_req_we_o),
+            .mem_req_addr_o         (l2uoc_mem_req_addr_o),
+            .mem_req_wdata_o        (l2uoc_mem_req_wdata_o),
+            .mem_req_src_id_o       (l2uoc_mem_req_src_id_o),
+            .mem_rsp_valid_i        (l2uoc_mem_rsp_valid_i),
+            .mem_rsp_ready_o        (l2uoc_mem_rsp_ready_o),
+            .mem_rsp_rdata_i        (l2uoc_mem_rsp_rdata_i),
+            .mem_rsp_err_i          (l2uoc_mem_rsp_err_i),
+            .o_lk_hit_ctr_o         (l2_hit_ctr_w),
+            .o_lk_miss_ctr_o        (l2_miss_ctr_w),
+            .o_spill_wr_ctr_o       (l2_spill_wr_ctr_w),
+            .o_mac_err_ctr_o        (o_l2uoc_mac_err_ctr_o),
+            .o_sys_spill_drop_ctr_o (l2_sys_drop_ctr_w),
+            .o_smc_inv_ctr_o        (l2_smc_inv_ctr_w),
+            .o_key_rot_ctr_o        (l2_key_rot_ctr_w)
+        );
+    end else begin : g_no_l2_uoc
+        assign l2_rf_fire_c          = 1'b0;
+        assign l2_rf_pc_c            = 64'd0;
+        assign l2_rf_sp_c            = 5'd0;
+        assign l2_rf_ustate_c        = 8'd0;
+        assign l2_rf_lanes_c         = '0;
+        assign l2_rf_hdr_c           = '0;
+        assign l2_warm_wake_c        = 1'b0;
+        assign l2uoc_lk_ready_o      = 1'b0;
+        assign l2uoc_lk_rsp_valid_o  = 1'b0;
+        assign l2uoc_lk_rsp_hit_o    = 1'b0;
+        assign l2uoc_mem_req_valid_o = 1'b0;
+        assign l2uoc_mem_req_we_o    = 1'b0;
+        assign l2uoc_mem_req_addr_o  = 64'd0;
+        assign l2uoc_mem_req_wdata_o = 512'd0;
+        assign l2uoc_mem_req_src_id_o= 4'd0;
+        assign l2uoc_mem_rsp_ready_o = 1'b1;
+        assign o_l2uoc_mac_err_ctr_o = 32'd0;
+    end
+
     mosaic_chimera_uop_cache #(
         .ENTRIES             (EFF_UOC_ENTRIES),
         .WAYS                (EFF_UOC_WAYS),
@@ -2762,11 +3365,11 @@ module mosaic_chimera_v25_fe #(
         .lk_ustate_exit_o    (uoc_ustate_exit_w),
         .lk_uop_is_guard_o   (uc_is_guard_unused_w),
         .lk_uop_is_fold_csum_o(uc_is_fold_csum_unused_w),
-        .rf_valid_i          (uoc_rf_valid_i || use_af_rf_c),
-        .rf_pc_i             (use_af_data_c ? af_pc_q         : uoc_rf_pc_i),
-        .rf_sp_entry_i       (use_af_data_c ? af_sp_entry_q   : uoc_rf_sp_entry_i),
+        .rf_valid_i          (uoc_rf_valid_i || use_af_rf_c || l2_rf_fire_c),
+        .rf_pc_i             (l2_rf_fire_c ? l2_rf_pc_c          : (use_af_data_c ? af_pc_q         : uoc_rf_pc_i)),
+        .rf_sp_entry_i       (l2_rf_fire_c ? l2_rf_sp_c          : (use_af_data_c ? af_sp_entry_q   : uoc_rf_sp_entry_i)),
         .rf_sp_exit_i        (use_af_data_c ? af_sp_exit_q    : uoc_rf_sp_exit_i),
-        .rf_guest_bytes_i    (use_af_data_c ? af_gbytes_q     : uoc_rf_guest_bytes_i),
+        .rf_guest_bytes_i    (l2_rf_fire_c ? l2_rf_hdr_c[50:44]  : (use_af_data_c ? af_gbytes_q     : uoc_rf_guest_bytes_i)),
         .rf_guest_ops_i      (use_af_data_c ? af_gops_q       : uoc_rf_guest_ops_i),
         .rf_tail_kind_i      (use_af_data_c ? af_tail_kind_q  : uoc_rf_tail_kind_i),
         .rf_branch_tgt_pc_i  (use_af_data_c ? af_br_tgt_q     : uoc_rf_branch_tgt_pc_i),
@@ -2776,39 +3379,48 @@ module mosaic_chimera_v25_fe #(
         .rf_trace_br0_pred_taken_i (use_af_data_c ? 1'b0      : uoc_rf_trace_br0_pred_taken_i),
         .rf_trace_br0_alt_pc_i (use_af_data_c ? 64'd0         : uoc_rf_trace_br0_alt_pc_i),
         .rf_trace_br0_alt_sp_i (use_af_data_c ? 5'd0          : uoc_rf_trace_br0_alt_sp_i),
-        .rf_uop_valid_i      (use_af_data_c ? af_uop_valid_q  : uoc_rf_uop_valid_i),
-        .rf_uop_cls_i        (use_af_data_c ? af_uop_cls_q    : uoc_rf_uop_cls_i),
-        .rf_uop_dom_i        (use_af_data_c ? af_uop_dom_q    : uoc_rf_uop_dom_i),
-        .rf_uop_rd_i         (use_af_data_c ? af_uop_rd_q     : uoc_rf_uop_rd_i),
-        .rf_uop_rs1_i        (use_af_data_c ? af_uop_rs1_q    : uoc_rf_uop_rs1_i),
-        .rf_uop_rs2_i        (use_af_data_c ? af_uop_rs2_q    : uoc_rf_uop_rs2_i),
-        .rf_uop_rs3_i        (use_af_data_c ? af_uop_rs3_q    : uoc_rf_uop_rs3_i),
-        .rf_uop_op_i         (use_af_data_c ? af_uop_op_q     : uoc_rf_uop_op_i),
-        .rf_uop_msz_i        (use_af_data_c ? af_uop_msz_q    : uoc_rf_uop_msz_i),
-        .rf_uop_aux_i        (use_af_data_c ? af_uop_aux_q    : uoc_rf_uop_aux_i),
-        .rf_uop_use_imm_i    (use_af_data_c ? af_uop_uimm_q   : uoc_rf_uop_use_imm_i),
-        .rf_uop_is_amo_i     (use_af_data_c ? af_uop_amo_q    : uoc_rf_uop_is_amo_i),
-        .rf_uop_amo_aq_i     (use_af_data_c ? af_uop_aq_q     : uoc_rf_uop_amo_aq_i),
-        .rf_uop_amo_rl_i     (use_af_data_c ? af_uop_rl_q     : uoc_rf_uop_amo_rl_i),
-        .rf_uop_is_linmem_i  (native_uoc_mode_c ? '0 : (use_af_data_c ? af_uop_linmem_q : uoc_rf_uop_is_linmem_i)),
-        .rf_uop_flag0_i      (use_af_data_c ? af_uop_f0_q     : uoc_rf_uop_flag0_i),
-        .rf_uop_flag1_i      (use_af_data_c ? af_uop_f1_q     : uoc_rf_uop_flag1_i),
-        .rf_uop_ztso_i       (use_af_data_c ? af_uop_ztso_q     : uoc_rf_uop_ztso_i),
-        .rf_uop_wr_aux6_i    (use_af_data_c ? af_uop_waux_opt_c : uoc_rf_uop_wr_aux6_i),
-        .rf_uop_rd_aux6_i    (use_af_data_c ? af_uop_raux_q     : uoc_rf_uop_rd_aux6_i),
-        .rf_uop_ext_alu_i    (use_af_data_c ? af_uop_ext_q    : uoc_rf_uop_ext_alu_i),
-        .rf_uop_store_auth_i (use_af_data_c ? af_uop_sa_q     : uoc_rf_uop_store_auth_i),
-        .rf_uop_macro_cont_prev_i (use_af_data_c ? af_uop_mprev_q : uoc_rf_uop_macro_cont_prev_i),
-        .rf_uop_macro_cont_next_i (use_af_data_c ? af_uop_mnext_q : uoc_rf_uop_macro_cont_next_i),
-        .rf_uop_no_irq_i          (use_af_data_c ? af_uop_no_irq_c : '0),
-        .rf_uop_pcoff_i           (use_af_data_c ? af_uop_pcoff_q  : uoc_rf_uop_pcoff_i),
-        .rf_uop_imm_i        (use_af_data_c ? af_rf_imm64_c   : uoc_rf_uop_imm_i),
-        .rf_imm_prechecked_i (use_af_data_c),
-        .rf_imm_pre_ok_i     (af_imm_ok_q && (native_uoc_mode_c || (fe_linmem_base_w == af_linmem_base_q))),
-        .rf_imm_pre_packed_i (af_uop_imm32_q),
+        .rf_uop_valid_i      (use_af_data_c ? af_rf_uop_valid_c  : uoc_rf_uop_valid_i),
+        .rf_uop_cls_i        (use_af_data_c ? af_rf_uop_cls_c    : uoc_rf_uop_cls_i),
+        .rf_uop_dom_i        (use_af_data_c ? af_rf_uop_dom_c    : uoc_rf_uop_dom_i),
+        .rf_uop_rd_i         (use_af_data_c ? af_rf_uop_rd_c     : uoc_rf_uop_rd_i),
+        .rf_uop_rs1_i        (use_af_data_c ? af_rf_uop_rs1_c    : uoc_rf_uop_rs1_i),
+        .rf_uop_rs2_i        (use_af_data_c ? af_rf_uop_rs2_c    : uoc_rf_uop_rs2_i),
+        .rf_uop_rs3_i        (use_af_data_c ? af_rf_uop_rs3_c    : uoc_rf_uop_rs3_i),
+        .rf_uop_op_i         (use_af_data_c ? af_rf_uop_op_c     : uoc_rf_uop_op_i),
+        .rf_uop_msz_i        (use_af_data_c ? af_rf_uop_msz_c    : uoc_rf_uop_msz_i),
+        .rf_uop_aux_i        (use_af_data_c ? af_rf_uop_aux_c    : uoc_rf_uop_aux_i),
+        .rf_uop_use_imm_i    (use_af_data_c ? af_rf_uop_uimm_c   : uoc_rf_uop_use_imm_i),
+        .rf_uop_is_amo_i     (use_af_data_c ? af_rf_uop_amo_c    : uoc_rf_uop_is_amo_i),
+        .rf_uop_amo_aq_i     (use_af_data_c ? af_rf_uop_aq_c     : uoc_rf_uop_amo_aq_i),
+        .rf_uop_amo_rl_i     (use_af_data_c ? af_rf_uop_rl_c     : uoc_rf_uop_amo_rl_i),
+        .rf_uop_is_linmem_i  (native_uoc_mode_c ? '0 : (use_af_data_c ? af_rf_uop_linmem_c : uoc_rf_uop_is_linmem_i)),
+        .rf_uop_flag0_i      (use_af_data_c ? af_rf_uop_f0_c     : uoc_rf_uop_flag0_i),
+        .rf_uop_flag1_i      (use_af_data_c ? af_rf_uop_f1_c     : uoc_rf_uop_flag1_i),
+        .rf_uop_ztso_i       (use_af_data_c ? af_rf_uop_ztso_c   : uoc_rf_uop_ztso_i),
+        .rf_uop_wr_aux6_i    (use_af_data_c ? af_rf_uop_waux_c   : uoc_rf_uop_wr_aux6_i),
+        .rf_uop_rd_aux6_i    (use_af_data_c ? af_rf_uop_raux_c   : uoc_rf_uop_rd_aux6_i),
+        .rf_uop_ext_alu_i    (use_af_data_c ? af_rf_uop_ext_c    : uoc_rf_uop_ext_alu_i),
+        .rf_uop_store_auth_i (use_af_data_c ? af_rf_uop_sa_c     : uoc_rf_uop_store_auth_i),
+        .rf_uop_macro_cont_prev_i (use_af_data_c ? af_rf_uop_mprev_c : uoc_rf_uop_macro_cont_prev_i),
+        .rf_uop_macro_cont_next_i (use_af_data_c ? af_rf_uop_mnext_c : uoc_rf_uop_macro_cont_next_i),
+        .rf_uop_no_irq_i          (use_af_data_c ? af_rf_uop_no_irq_c : '0),
+        .rf_uop_pcoff_i           (use_af_data_c ? af_rf_uop_pcoff_c  : uoc_rf_uop_pcoff_i),
+        .rf_uop_imm_i        (use_af_data_c ? af_rf_uop_imm_c    : uoc_rf_uop_imm_i),
+        .rf_imm_prechecked_i (!l2_rf_fire_c && use_af_data_c),
+        .rf_imm_pre_ok_i     (af_imm_ok_q && af_rf_peep_imm_ok_c &&
+                              (native_uoc_mode_c || (fe_linmem_base_w == af_linmem_base_q))),
+        .rf_imm_pre_packed_i (af_rf_uop_imm32_c),
         .rf_exec_perm_ok_i   (af_exec_ok_q),
-        .rf_ustate_i         (use_af_data_c ? af_ustate_ent_q : uoc_rf_ustate_i),
+        .rf_ustate_i         (l2_rf_fire_c ? l2_rf_ustate_c      : (use_af_data_c ? af_ustate_ent_q : uoc_rf_ustate_i)),
         .rf_ustate_exit_i    (use_af_data_c ? af_ustate_ext_q : uoc_rf_ustate_exit_i),
+        .rf_raw_en_i         (l2_rf_fire_c),
+        .rf_raw_lanes_i      (l2_rf_lanes_c),
+        .rf_raw_hdr_i        (l2_rf_hdr_c),
+        .rf_commit_valid_o   (uc_rf_commit_valid_w),
+        .rf_commit_written_o (uc_rf_commit_written_w),
+        .rf_commit_lanes_o   (uc_rf_commit_lanes_w),
+        .rf_commit_hdr_o     (uc_rf_commit_hdr_w),
+        .rf_commit_cl_meta_o (uc_rf_commit_cl_meta_w),
         .call_push_i         (call_push_i),
         .call_pop_i          (call_pop_i),
         .call_ret_pc_i       (call_ret_pc_i),
@@ -2934,9 +3546,11 @@ module mosaic_chimera_v25_fe #(
             uoc_glen_tab_q <= '0;
         end else if (uoc_inv_all_c || coh_inv_valid_i || base_uoc_bank_scrub_v_w) begin
             uoc_glen_tab_q <= '0;
+        end else if (l2_rf_fire_c) begin
+            uoc_glen_tab_q[l2_rf_pc_c[3:0]] <= '0;
         end else if (uoc_rf_valid_i || use_af_rf_c) begin
             if (use_af_data_c) begin
-                uoc_glen_tab_q[af_pc_q[3:0]] <= af_uop_glen_q;
+                uoc_glen_tab_q[af_pc_q[3:0]] <= af_rf_uop_glen_c;
             end else if (uoc_rf_uop_guest_len_i != '0) begin
                 uoc_glen_tab_q[uoc_rf_pc_i[3:0]] <= uoc_rf_uop_guest_len_i;
             end else begin

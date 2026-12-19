@@ -968,10 +968,14 @@ def main() -> int:
             if mode_tag == "uoc_on":
                 w = res["warm"]
                 assert w["sig"] == hex(g_p02) and w["trap_epc"] == "0xf00"
-                assert c["retired_uops"] == w["retired_uops"], f"Cold!=Warm uops: {c['retired_uops']} vs {w['retired_uops']}"
+                peep_cnt = sum(c.get(k, 0) for k in ("peep_mov", "peep_mem", "peep_shx", "peep_sp"))
+                if peep_cnt == 0:
+                    assert c["retired_uops"] == w["retired_uops"], f"Cold!=Warm uops: {c['retired_uops']} vs {w['retired_uops']}"
+                else:
+                    assert 0 < w["retired_uops"] <= c["retired_uops"], f"Warm>Cold uops with peephole: {c['retired_uops']} vs {w['retired_uops']}"
                 print(
                     f"[PASS] P0-2 disp32 (+/-48 KiB, +{gt32k_pos}/-{gt32k_neg} RIP-rel >32KiB) UOC-ON: "
-                    f"sig={c['sig']} cold={c['cycles']}c warm={w['cycles']}c ret={c['retired_uops']} uoc_hit={w['uoc_hit_pct']}%"
+                    f"sig={c['sig']} cold={c['cycles']}c warm={w['cycles']}c ret={c['retired_uops']}->{w['retired_uops']} (peep={peep_cnt}) uoc_hit={w['uoc_hit_pct']}%"
                 )
             else:
                 print(
@@ -998,10 +1002,14 @@ def main() -> int:
             if mode_tag == "uoc_on":
                 w = res["warm"]
                 assert w["sig"] == hex(g_p11) and w["trap_epc"] == "0xf00"
-                assert c["retired_uops"] == w["retired_uops"]
+                peep_cnt = sum(c.get(k, 0) for k in ("peep_mov", "peep_mem", "peep_shx", "peep_sp"))
+                if peep_cnt == 0:
+                    assert c["retired_uops"] == w["retired_uops"]
+                else:
+                    assert 0 < w["retired_uops"] <= c["retired_uops"]
                 print(
                     f"[PASS] P1-1 hi8 vs REX ({hi_cnt} %ah..%bh, {rex_cnt} %spl..%dil) UOC-ON: "
-                    f"sig={c['sig']} cold={c['cycles']}c warm={w['cycles']}c ret={c['retired_uops']} uoc_hit={w['uoc_hit_pct']}%"
+                    f"sig={c['sig']} cold={c['cycles']}c warm={w['cycles']}c ret={c['retired_uops']}->{w['retired_uops']} (peep={peep_cnt}) uoc_hit={w['uoc_hit_pct']}%"
                 )
             else:
                 print(
@@ -1024,10 +1032,14 @@ def main() -> int:
             if mode_tag == "uoc_on":
                 w = res["warm"]
                 assert w["sig"] == hex(g_rt) and w["trap_epc"] == "0xf00"
-                assert c["retired_uops"] == w["retired_uops"]
+                peep_cnt = sum(c.get(k, 0) for k in ("peep_mov", "peep_mem", "peep_shx", "peep_sp"))
+                if peep_cnt == 0:
+                    assert c["retired_uops"] == w["retired_uops"]
+                else:
+                    assert 0 < w["retired_uops"] <= c["retired_uops"]
                 print(
                     f"[PASS] PACK-P1-1/P1-2 (shlb mem + REX.W movsbq/movswq reg+mem) UOC-ON: "
-                    f"sig={c['sig']} cold={c['cycles']}c warm={w['cycles']}c ret={c['retired_uops']} uoc_hit={w['uoc_hit_pct']}%"
+                    f"sig={c['sig']} cold={c['cycles']}c warm={w['cycles']}c ret={c['retired_uops']}->{w['retired_uops']} (peep={peep_cnt}) uoc_hit={w['uoc_hit_pct']}%"
                 )
             else:
                 print(
@@ -1050,11 +1062,15 @@ def main() -> int:
             if mode_tag == "uoc_on":
                 w = res["warm"]
                 assert w["sig"] == hex(g_m64) and w["trap_epc"] == "0xf00"
-                assert c["retired_uops"] == w["retired_uops"]
+                peep_cnt = sum(c.get(k, 0) for k in ("peep_mov", "peep_mem", "peep_shx", "peep_sp"))
+                if peep_cnt == 0:
+                    assert c["retired_uops"] == w["retired_uops"]
+                else:
+                    assert 0 < w["retired_uops"] <= c["retired_uops"]
                 assert w["uoc_fills"] == 0 and w["uoc_misses"] <= 1, f"PACK-P2-1 movabsq failed UOC caching! warm={w}"
                 print(
                     f"[PASS] PACK-P2-1 movabsq (lo32[31]==1, 16x6 loop) UOC-ON: "
-                    f"sig={c['sig']} cold={c['cycles']}c warm={w['cycles']}c warm_misses={w['uoc_misses']} warm_fills={w['uoc_fills']} uoc_hit={w['uoc_hit_pct']}%"
+                    f"sig={c['sig']} cold={c['cycles']}c warm={w['cycles']}c ret={c['retired_uops']}->{w['retired_uops']} (peep={peep_cnt}) warm_misses={w['uoc_misses']} warm_fills={w['uoc_fills']} uoc_hit={w['uoc_hit_pct']}%"
                 )
             else:
                 print(

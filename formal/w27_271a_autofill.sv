@@ -136,6 +136,7 @@ module mosaic_chimera_v2_fe #(
     input  logic [63:0]                     cstack_cmd_end_pc_i,
     input  logic                            cstack_br_fence_en_i     = 1'b0,
     input  logic                            cstack_br_pend_i         = 1'b0,
+    input  logic                            wcf_br_pend_i            = 1'b0,
     output logic [EMIT_W-1:0]               emit_valid_o,
     output logic [EMIT_W*3-1:0]             emit_class_o,
     output logic [EMIT_W*2-1:0]             emit_domain_o,

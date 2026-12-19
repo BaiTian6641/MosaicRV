@@ -349,7 +349,10 @@ module mosaic_tlb #(
 
     input  logic        probe_v_i              = 1'b0,
     input  logic [13:0] probe_vmid_i           = 14'd0,
-    input  logic        probe_tid_i            = 1'b0
+    input  logic        probe_tid_i            = 1'b0,
+    // W4 v3.0: Dual-Format Hardware PTW guest page-table format (hptw_guest_fmt 0x6C1)
+    // 2'b00 = RV Sv39/Sv48, 2'b01 = ARMv8 4K 4-level, 2'b10 = x86-64 PML4 4-level, 2'b11 = reserved
+    input  logic [1:0]  hptw_guest_fmt_i       = 2'b00
 `ifdef MOSAIC_FORMAL_OBS
     ,
     input  logic [((TLB_SETS*TLB_WAYS)<=1 ? 1 : $clog2(TLB_SETS*TLB_WAYS))-1:0] f_obs_idx_i,
@@ -499,6 +502,8 @@ module mosaic_tlb #(
   logic [43:0] vs_ppn_q, hg_ppn_q;
   logic        vs_sum_q, vs_mxr_q;
   logic        pbmte_q, vs_pbmte_q;
+  logic [1:0]  hptw_guest_fmt_q;
+  logic [1:0]  hptw_guest_fmt_prev_q;
 
   // ------------------------------------------------------------ the response
   logic        rsp_valid_q;
@@ -551,8 +556,14 @@ module mosaic_tlb #(
   logic [31:0] ptw_cancel_ctr;
 
   logic hs_pg16k_eff_c, vs_pg16k_eff_c, g_pg16k_eff_c;
-  assign hs_pg16k_eff_c = ENABLE_PG16K && (pg16k_split_en_i ? hs_pg16k_en_i : pg16k_en_i);
-  assign vs_pg16k_eff_c = ENABLE_PG16K && (pg16k_split_en_i ? vs_pg16k_en_i : pg16k_en_i);
+  logic hptw_fmt_is_4level_c, hptw_fmt_rsvd_c, hptw_guest_fmt_chg_c;
+  assign hptw_fmt_is_4level_c = (hptw_guest_fmt_i == 2'b01) || (hptw_guest_fmt_i == 2'b10);
+  assign hptw_fmt_rsvd_c      = (hptw_guest_fmt_i == 2'b11);
+  assign hptw_guest_fmt_chg_c = (hptw_guest_fmt_i != hptw_guest_fmt_prev_q);
+  assign hs_pg16k_eff_c = ENABLE_PG16K && (hptw_guest_fmt_i == 2'b00) &&
+                          (pg16k_split_en_i ? hs_pg16k_en_i : pg16k_en_i);
+  assign vs_pg16k_eff_c = ENABLE_PG16K && (hptw_guest_fmt_i == 2'b00) &&
+                          (pg16k_split_en_i ? vs_pg16k_en_i : pg16k_en_i);
   assign g_pg16k_eff_c  = ENABLE_PG16K && (pg16k_split_en_i ? g_pg16k_en_i  : pg16k_en_i);
 
   function automatic logic [IDX_W-1:0] tlb_slot_idx(
@@ -754,13 +765,13 @@ module mosaic_tlb #(
   assign invalidate_any_c = (sfence_valid_i && sfence_effective_c) ||
                             (hfence_vvma_valid_i && hf_vvma_effective_c) ||
                             (hfence_gvma_valid_i && hf_gvma_effective_c) ||
-                            tid_flush_eff_c ||
+                            tid_flush_eff_c || hptw_guest_fmt_chg_c ||
                             (PMP_IN_TLB_EN && pmp_csr_flush_i);
 `else
   assign invalidate_any_c = (sfence_valid_i && sfence_effective_c) ||
                             (hfence_vvma_valid_i && hf_vvma_effective_c) ||
                             (hfence_gvma_valid_i && hf_gvma_effective_c) ||
-                            tid_flush_eff_c || satp_write_i ||
+                            tid_flush_eff_c || satp_write_i || hptw_guest_fmt_chg_c ||
                             (PMP_IN_TLB_EN && pmp_csr_flush_i);
 `endif
 
@@ -810,11 +821,11 @@ module mosaic_tlb #(
 
   always_comb begin : req_va_canon
     if (!xl_v_i) begin
-      va_canon_c = req_is_sv48_c
+      va_canon_c = (req_is_sv48_c || hptw_fmt_is_4level_c)
                    ? (xl_va_i[63:48] == {16{xl_va_i[47]}})
                    : (xl_va_i[63:39] == {25{xl_va_i[38]}});
     end else if (req_vs_paged_c) begin
-      va_canon_c = req_vs_sv48_c
+      va_canon_c = (req_vs_sv48_c || hptw_fmt_is_4level_c)
                    ? (xl_va_i[63:48] == {16{xl_va_i[47]}})
                    : (xl_va_i[63:39] == {25{xl_va_i[38]}});
     end else begin
@@ -952,10 +963,10 @@ module mosaic_tlb #(
   assign use_sel_c  = any_tag_c && vs_perm_ok_c && g_perm_ok_c && a_ok_c && d_ok_sel_c;
 `endif
 
-  assign hit_c      = !bypass_c && !invalidate_any_c && use_sel_c;
+  assign hit_c      = !bypass_c && !invalidate_any_c && !hptw_fmt_rsvd_c && use_sel_c;
   // On a V=1 G-stage permission mismatch (`vs_perm_ok_c && !g_perm_ok_c`), miss
   // to the walker so `mosaic_ptw2` reports exact guest-page-fault `htval`.
-  assign perm_bad_c = !bypass_c && !invalidate_any_c && !hit_c &&
+  assign perm_bad_c = !bypass_c && !invalidate_any_c && !hptw_fmt_rsvd_c && !hit_c &&
                       (any_tag_c && !vs_perm_ok_c);
 
   assign hit_pmp_known_c = !PMP_IN_TLB_EN ? 1'b1 : ent_pmp_valid_q[hit_idx_c];
@@ -997,7 +1008,7 @@ module mosaic_tlb #(
   logic             probe_vs_pg16k_c;
   assign probe_is_sv48_c    = (probe_satp_mode_i == SATP_MODE_SV48);
   assign probe_mode_paged_c = (probe_satp_mode_i == SATP_MODE_SV39) || probe_is_sv48_c;
-  assign probe_va_canon_c   = probe_is_sv48_c
+  assign probe_va_canon_c   = (probe_is_sv48_c || hptw_fmt_is_4level_c)
                               ? (probe_va_i[63:48] == {16{probe_va_i[47]}})
                               : (probe_va_i[63:39] == {25{probe_va_i[38]}});
   assign probe_vs_pg16k_c   = probe_v_i ? vs_pg16k_eff_c : hs_pg16k_eff_c;
@@ -1186,6 +1197,7 @@ module mosaic_tlb #(
       .sse_en_i        (sse_en_q),
       .vs_sse_en_i     (vs_sse_en_q),
       .xl_ss_op_i      (xl_ss_op_q),
+      .hptw_guest_fmt_i(hptw_guest_fmt_q),
       .xl_cancel_i     (ptw_xl_cancel),
       .xl_rsp_valid_o  (ptw_xl_rsp_valid),
       .xl_rsp_ready_i  (1'b1),
@@ -1377,6 +1389,8 @@ module mosaic_tlb #(
       vs_mxr_q      <= 1'b0;
       pbmte_q       <= 1'b0;
       vs_pbmte_q    <= 1'b0;
+      hptw_guest_fmt_q      <= 2'b00;
+      hptw_guest_fmt_prev_q <= 2'b00;
       bypass_q      <= 1'b0;
       walk_gen_q    <= 16'd0;
       rsp_valid_q   <= 1'b0;
@@ -1404,6 +1418,7 @@ module mosaic_tlb #(
     end else begin
       // The response leaves when the requester takes it.
       if (rsp_valid_q && xl_rsp_ready_i) rsp_valid_q <= 1'b0;
+      hptw_guest_fmt_prev_q <= hptw_guest_fmt_i;
 
       // ------------------------------------------------------- invalidation
       if (invalidate_any_c) begin
@@ -1415,6 +1430,9 @@ module mosaic_tlb #(
         if (PMP_IN_TLB_EN && pmp_csr_flush_i) begin
           ent_valid_q     <= {TLB_ENTRIES{1'b0}};
           ent_pmp_valid_q <= {TLB_ENTRIES{1'b0}};
+        end
+        if (hptw_guest_fmt_chg_c) begin
+          ent_valid_q <= {TLB_ENTRIES{1'b0}};
         end
 `ifndef MOSAIC_TLB_MUTANT_SATP_NO_FLUSH
         if (satp_write_i) begin
@@ -1566,6 +1584,7 @@ module mosaic_tlb #(
             vs_mxr_q      <= xl_vs_mxr_i;
             pbmte_q       <= xl_pbmte_i;
             vs_pbmte_q    <= xl_vs_pbmte_i;
+            hptw_guest_fmt_q <= hptw_guest_fmt_i;
             bypass_q      <= bypass_c;
             if (!bypass_c && !invalidate_any_c && hit_c) begin
               rsp_pa_q    <= hit_pa_c;

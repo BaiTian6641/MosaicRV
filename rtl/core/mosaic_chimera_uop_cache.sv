@@ -32,6 +32,7 @@
 `ifdef VERILATOR
 `verilator_config
 lint_off -rule PINMISSING -file "*" -match "*uoc_scrub_busy_o*"
+lint_off -rule PINMISSING -file "*" -match "*rf_commit_*"
 `verilog
 `endif
 
@@ -211,6 +212,16 @@ module mosaic_chimera_uop_cache #(
     input  logic [7:0]                      rf_ustate_i              = 8'd0,
     input  logic [7:0]                      rf_ustate_exit_i         = 8'd0,
     /* verilator lint_on UNUSEDSIGNAL */
+    // W4 v3.0: Pre-packed raw L2-to-L1 refill bypass & committed-refill export
+    // (0 extra SRAM ports, 100% H0 == H1 parity, defaulted for legacy callers)
+    input  logic                            rf_raw_en_i              = 1'b0,
+    input  logic [EMIT_W*94-1:0]            rf_raw_lanes_i           = '0,
+    input  logic [EMIT_W+93+(USTATE_TAG_EN ? 8 : 0)-1:0] rf_raw_hdr_i = '0,
+    output logic                            rf_commit_valid_o,
+    output logic                            rf_commit_written_o,
+    output logic [EMIT_W*94-1:0]            rf_commit_lanes_o,
+    output logic [EMIT_W+93+(USTATE_TAG_EN ? 8 : 0)-1:0] rf_commit_hdr_o,
+    output logic [2:0]                      rf_commit_cl_meta_o,
 
     // Hardware 4-Window Call-Frame Stack & SRAS Acceleration Port
     input  logic                            call_push_i,
@@ -507,9 +518,10 @@ module mosaic_chimera_uop_cache #(
                 end
             end
         end
-        rf_imm_s32_ok_c = ok_v &&
-                          (!rf_has_br_tgt_c || (rf_branch_tgt_pc_i[63:32] == rf_pc_i[63:32])) &&
-                          (!rf_trace_has_br0_i || (rf_trace_br0_alt_pc_i[63:32] == rf_pc_i[63:32]));
+        rf_imm_s32_ok_c = rf_raw_en_i ? 1'b1
+                          : (ok_v &&
+                             (!rf_has_br_tgt_c || (rf_branch_tgt_pc_i[63:32] == rf_pc_i[63:32])) &&
+                             (!rf_trace_has_br0_i || (rf_trace_br0_alt_pc_i[63:32] == rf_pc_i[63:32])));
     end
 
     // Chimera-RT Way-Lock Mask & Power #7 Explicit Tag SRAM Read-Enable Gate
@@ -1123,34 +1135,38 @@ module mosaic_chimera_uop_cache #(
                     pk_rd_v  = rf_uop_rd_i[k*6 +: 6];
                     pk_rs2_v = rf_uop_rs2_i[k*6 +: 6];
                 end
-                rf_lane_w_c[k] = {
-                    rf_uop_pcoff_i[k*6 +: 6],
-                    rf_uop_no_irq_i[k],
-                    rf_uop_macro_cont_next_i[k],
-                    rf_uop_macro_cont_prev_i[k],
-                    rf_uop_store_auth_i[k],
-                    rf_uop_amo_rl_i[k],
-                    rf_uop_amo_aq_i[k],
-                    rf_uop_is_amo_i[k],
-                    pk_rs3_v,
-                    rf_uop_cls_i[k*3 +: 3],
-                    rf_uop_dom_i[k*2 +: 2],
-                    pk_rd_v,
-                    rf_uop_rs1_i[k*6 +: 6],
-                    pk_rs2_v,
-                    rf_uop_op_i[k*6 +: 6],
-                    rf_uop_msz_i[k*3 +: 3],
-                    rf_uop_aux_i[k*3 +: 3],
-                    rf_uop_use_imm_i[k],
-                    rf_uop_is_linmem_i[k],
-                    rf_uop_flag0_i[k],
-                    rf_uop_flag1_i[k],
-                    rf_uop_ztso_i[k],
-                    rf_uop_wr_aux6_i[k],
-                    rf_uop_rd_aux6_i[k],
-                    rf_uop_ext_alu_i[k],
-                    rf_imm_packed_c[k*32 +: 32]
-                };
+                if (rf_raw_en_i) begin
+                    rf_lane_w_c[k] = rf_raw_lanes_i[k*UOP_W +: UOP_W];
+                end else begin
+                    rf_lane_w_c[k] = {
+                        rf_uop_pcoff_i[k*6 +: 6],
+                        rf_uop_no_irq_i[k],
+                        rf_uop_macro_cont_next_i[k],
+                        rf_uop_macro_cont_prev_i[k],
+                        rf_uop_store_auth_i[k],
+                        rf_uop_amo_rl_i[k],
+                        rf_uop_amo_aq_i[k],
+                        rf_uop_is_amo_i[k],
+                        pk_rs3_v,
+                        rf_uop_cls_i[k*3 +: 3],
+                        rf_uop_dom_i[k*2 +: 2],
+                        pk_rd_v,
+                        rf_uop_rs1_i[k*6 +: 6],
+                        pk_rs2_v,
+                        rf_uop_op_i[k*6 +: 6],
+                        rf_uop_msz_i[k*3 +: 3],
+                        rf_uop_aux_i[k*3 +: 3],
+                        rf_uop_use_imm_i[k],
+                        rf_uop_is_linmem_i[k],
+                        rf_uop_flag0_i[k],
+                        rf_uop_flag1_i[k],
+                        rf_uop_ztso_i[k],
+                        rf_uop_wr_aux6_i[k],
+                        rf_uop_rd_aux6_i[k],
+                        rf_uop_ext_alu_i[k],
+                        rf_imm_packed_c[k*32 +: 32]
+                    };
+                end
             end else begin
                 rf_lane_w_c[k] = '0;
             end
@@ -1173,9 +1189,18 @@ module mosaic_chimera_uop_cache #(
         rf_branch_tgt_pc_i[31:0]
     };
     if (USTATE_TAG_EN) begin : g_rf_hdr_ustate
-        assign rf_hdr_c = {rf_ustate_exit_i, rf_hdr_base_c};
+        assign rf_hdr_c = rf_raw_en_i ? rf_raw_hdr_i : {rf_ustate_exit_i, rf_hdr_base_c};
     end else begin : g_rf_hdr_no_ustate
-        assign rf_hdr_c = rf_hdr_base_c;
+        assign rf_hdr_c = rf_raw_en_i ? rf_raw_hdr_i : rf_hdr_base_c;
+    end
+
+    // Export committed cold-refill payload (packed identical to SRAM banks) for inclusive L2-UOC spill
+    assign rf_commit_valid_o   = do_rf_we_c && !rf_raw_en_i;
+    assign rf_commit_written_o = do_rf_we_c;
+    assign rf_commit_hdr_o     = rf_hdr_c;
+    assign rf_commit_cl_meta_o = 3'(rf_cl_meta_c);
+    for (genvar gcl = 0; gcl < EMIT_W; gcl = gcl + 1) begin : g_rf_commit_lanes
+        assign rf_commit_lanes_o[gcl*UOP_W +: UOP_W] = rf_lane_w_c[gcl];
     end
 
     // -------------------------------------------------------------------------

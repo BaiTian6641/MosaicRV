@@ -22,15 +22,17 @@ smtbmc z3
 import os
 output("plugin -i " + os.environ.get("YOSYS_SLANG_SO", "slang"))
 --pycode-end--
-bmc_w8: read_slang --single-unit -I. -G EMIT_W=8 -G COLD_EMIT_W=4 --top w27_271a_autofill mosaic_icg.sv mosaic_chimera_uop_cache.sv mosaic_chimera_v25_fe.sv w27_271a_autofill.sv
-cover_w8: read_slang --single-unit -I. -G EMIT_W=8 -G COLD_EMIT_W=4 --top w27_271a_autofill mosaic_icg.sv mosaic_chimera_uop_cache.sv mosaic_chimera_v25_fe.sv w27_271a_autofill.sv
-bmc_w4: read_slang --single-unit -I. -G EMIT_W=4 -G COLD_EMIT_W=4 --top w27_271a_autofill mosaic_icg.sv mosaic_chimera_uop_cache.sv mosaic_chimera_v25_fe.sv w27_271a_autofill.sv
-cover_w4: read_slang --single-unit -I. -G EMIT_W=4 -G COLD_EMIT_W=4 --top w27_271a_autofill mosaic_icg.sv mosaic_chimera_uop_cache.sv mosaic_chimera_v25_fe.sv w27_271a_autofill.sv
+bmc_w8: read_slang --single-unit -I. -G EMIT_W=8 -G COLD_EMIT_W=4 --top w27_271a_autofill mosaic_icg.sv mosaic_chimera_uop_cache.sv mosaic_chimera_peephole.sv mosaic_chimera_l2_uoc.sv mosaic_chimera_v25_fe.sv w27_271a_autofill.sv
+cover_w8: read_slang --single-unit -I. -G EMIT_W=8 -G COLD_EMIT_W=4 --top w27_271a_autofill mosaic_icg.sv mosaic_chimera_uop_cache.sv mosaic_chimera_peephole.sv mosaic_chimera_l2_uoc.sv mosaic_chimera_v25_fe.sv w27_271a_autofill.sv
+bmc_w4: read_slang --single-unit -I. -G EMIT_W=4 -G COLD_EMIT_W=4 --top w27_271a_autofill mosaic_icg.sv mosaic_chimera_uop_cache.sv mosaic_chimera_peephole.sv mosaic_chimera_l2_uoc.sv mosaic_chimera_v25_fe.sv w27_271a_autofill.sv
+cover_w4: read_slang --single-unit -I. -G EMIT_W=4 -G COLD_EMIT_W=4 --top w27_271a_autofill mosaic_icg.sv mosaic_chimera_uop_cache.sv mosaic_chimera_peephole.sv mosaic_chimera_l2_uoc.sv mosaic_chimera_v25_fe.sv w27_271a_autofill.sv
 prep -flatten -top w27_271a_autofill
 
 [files]
 rtl/common/mosaic_icg.sv
 rtl/core/mosaic_chimera_emit_policy.svh
 rtl/core/mosaic_chimera_uop_cache.sv
+rtl/core/mosaic_chimera_peephole.sv
+rtl/core/mosaic_chimera_l2_uoc.sv
 rtl/core/mosaic_chimera_v25_fe.sv
 formal/w27_271a_autofill.sv

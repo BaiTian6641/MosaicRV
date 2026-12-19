@@ -121,6 +121,15 @@ constexpr uint16_t CSR_SLINMEM_LIMIT  = 0x5C3;
 constexpr uint16_t CSR_SSYS_INTERCEPT = 0x5C4;
 constexpr uint16_t CSR_MCFG_ZTSO      = 0x7C1;
 constexpr uint16_t CSR_MCFG_MMU       = 0x7C2;
+constexpr uint16_t CSR_ML2UOC_CFG     = 0x7C4;
+constexpr uint16_t CSR_ML2UOC_BASE    = 0x7C5;
+constexpr uint16_t CSR_ML2UOC_MASK    = 0x7C6;
+constexpr uint16_t CSR_ML2UOC_MAC_ERR = 0xFC0;
+
+// Hardware-secured L2-UOC DRAM carve-out: 1 MiB = 8192 x 128B paired-line entries
+constexpr uint64_t kL2UocBasePa       = 0x81000000ULL;
+constexpr uint64_t kL2UocSizeBytes    = 0x00100000ULL;
+constexpr uint64_t kL2UocSizeMask     = kL2UocSizeBytes - 1ULL;
 
 constexpr uint64_t MakePte(uint64_t pa, uint64_t flags) {
   return ((pa >> 12) << 10) | flags;
@@ -285,6 +294,11 @@ void ResetDut(Vw4_chimera_mpu_top* dut) {
   dut->chimera_inj_valid_i = 0;
   dut->chimera_cfg_valid_i = 0;
   dut->chimera_xcmd_valid_i = 0;
+  dut->entropy_seed_i = 0xA55Au;
+  dut->l2uoc_mem_req_ready_i = 1;
+  dut->l2uoc_mem_rsp_valid_i = 0;
+  dut->l2uoc_mem_rsp_err_i = 0;
+  for (int i = 0; i < 16; ++i) dut->l2uoc_mem_rsp_rdata_i[i] = 0u;
   for (int i = 0; i < 6; ++i) RawTick();
   dut->rst_ni = 1;
   for (int i = 0; i < 16 && dut->rst_sync_o != 0; ++i) RawTick();
@@ -537,6 +551,16 @@ struct PassMetrics {
   uint64_t sitlb_evictions = 0;
   uint64_t stream_exits = 0;
   uint32_t ztso_en_seen = 0;
+  uint64_t l2_hits = 0;
+  uint64_t l2_misses = 0;
+  uint64_t l2_spills = 0;
+  uint64_t l2_mac_err = 0;
+  uint64_t l2_csr_mac_err = 0;
+  uint64_t l2_tampers = 0;
+  uint64_t peep_mov = 0;
+  uint64_t peep_mem = 0;
+  uint64_t peep_shx = 0;
+  uint64_t peep_sp = 0;
   uint64_t trap_cause = 0;
   uint64_t trap_epc = 0;
   uint64_t trap_tval = 0;
@@ -553,6 +577,10 @@ struct ChimeraGuestSpec {
   bool enable_ztso = false;
   bool uoc_dis = false;
   bool cache_en = true;
+  bool l2_uoc_en = false;
+  uint64_t l2_uoc_bytes = kL2UocSizeBytes;
+  uint64_t l2_uoc_lat = 14ULL;
+  uint64_t l2_uoc_tamper_stride = 0ULL;
   uint64_t pbmt_nc_va = 0ULL;
   bool dump_markers = false;
   bool dump_coh = false;
@@ -625,6 +653,8 @@ void Install2PassRuntime(FastRam16M* ram, const ChimeraGuestSpec& spec) {
     mt.Ld(11, 9, 0x28);   // sig_pa
     mt.Ld(12, 11, 0);
     mt.Sd(12, 28, 0x118);
+    mt.Csrrs(12, CSR_ML2UOC_MAC_ERR, 0);
+    mt.Sd(12, 28, 0x120);
 
     // Disable Chimera while in M/S launcher
     mt.Csrrw(0, CSR_SCFG_CHIMERA, 0);
@@ -744,6 +774,15 @@ void Install2PassRuntime(FastRam16M* ram, const ChimeraGuestSpec& spec) {
     m.Addi(10, 0, spec.enable_ztso ? 1 : 0);
     m.Csrrw(0, CSR_MCFG_ZTSO, 10);
     m.Csrrw(0, CSR_MCFG_MMU, 0);
+    if (spec.l2_uoc_en) {
+      // Configure & lock hardware-secured L2-UOC DRAM carve-out in M-mode before entering S/U!
+      m.Li64(10, kL2UocBasePa, 11);
+      m.Csrrw(0, CSR_ML2UOC_BASE, 10);
+      m.Li64(10, spec.l2_uoc_bytes - 1ULL, 11);
+      m.Csrrw(0, CSR_ML2UOC_MASK, 10);
+      m.Addi(10, 0, 3);  // en=1, lock=1
+      m.Csrrw(0, CSR_ML2UOC_CFG, 10);
+    }
     m.Csrrw(0, CSR_SENVCFG, 0);
     if (spec.pbmt_nc_va != 0ULL) {
       m.Li64(10, 1ULL << 62, 11);  // MENVCFG.PBMTE = 1
@@ -850,15 +889,23 @@ int Execute2PassChimera(FastRam16M* ram, const ChimeraGuestSpec& spec, const std
 
   struct ImBeat { uint64_t rdata; uint8_t id; uint8_t ep; uint8_t len; uint64_t rdy; };
   struct DmBeat { uint64_t rdata; uint64_t rdy; };
+  struct L2Beat { std::array<uint32_t, 16> data{}; bool err = false; uint64_t rdy = 0; };
   std::deque<ImBeat> im_q;
   std::deque<DmBeat> dm_q;
+  std::deque<L2Beat> l2_q;
+  std::vector<uint8_t> l2_dram(spec.l2_uoc_en ? static_cast<size_t>(spec.l2_uoc_bytes) : 64u, 0u);
+  uint64_t l2_rd_beat0_cnt = 0;
+  uint64_t l2_tamper_total = 0;
 
   std::array<PassMetrics, 2> pm{};
   int cur_u_pass = -1;
   bool in_u_mode = false;
   uint32_t commit_enter = 0;
   uint32_t gop_enter = 0;
-  uint8_t prev_sitlb_repl = 0;
+  uint32_t sitlb_ev_enter = 0;
+  uint32_t l2_hit_enter = 0, l2_miss_enter = 0, l2_spill_enter = 0, l2_mac_enter = 0;
+  uint64_t l2_tamp_enter = 0;
+  uint32_t peep_mov_enter = 0, peep_mem_enter = 0, peep_shx_enter = 0, peep_sp_enter = 0;
   int drain = 0;
   bool halted = false;
 
@@ -887,7 +934,26 @@ int Execute2PassChimera(FastRam16M* ram, const ChimeraGuestSpec& spec, const std
     } else {
       dut->dmem_rsp_valid_i = 0;
     }
+    dut->l2uoc_mem_req_ready_i = (l2_q.size() < 4u) ? 1 : 0;
+    if (!l2_q.empty() && l2_q.front().rdy <= cyc) {
+      dut->l2uoc_mem_rsp_valid_i = 1;
+      dut->l2uoc_mem_rsp_err_i   = l2_q.front().err ? 1 : 0;
+      for (int wi = 0; wi < 16; ++wi) dut->l2uoc_mem_rsp_rdata_i[wi] = l2_q.front().data[wi];
+    } else {
+      dut->l2uoc_mem_rsp_valid_i = 0;
+      dut->l2uoc_mem_rsp_err_i   = 0;
+    }
     dut->eval();
+
+    const bool l2_req = dut->l2uoc_mem_req_valid_o && dut->l2uoc_mem_req_ready_i;
+    const bool l2_we  = dut->l2uoc_mem_req_we_o != 0;
+    const uint64_t l2_a = dut->l2uoc_mem_req_addr_o;
+    const uint8_t  l2_src = dut->l2uoc_mem_req_src_id_o;
+    std::array<uint32_t, 16> l2_wdata{};
+    if (l2_req && l2_we) {
+      for (int wi = 0; wi < 16; ++wi) l2_wdata[wi] = dut->l2uoc_mem_req_wdata_o[wi];
+    }
+    const bool l2_rsp = dut->l2uoc_mem_rsp_valid_i && dut->l2uoc_mem_rsp_ready_o;
 
     const bool im_req = dut->imem_req_valid_o && dut->imem_req_ready_i;
     const uint64_t im_a = dut->imem_req_addr_o;
@@ -941,7 +1007,16 @@ int Execute2PassChimera(FastRam16M* ram, const ChimeraGuestSpec& spec, const std
         if (cur_u_pass < 1) ++cur_u_pass;
         commit_enter = dut->commit_ctr_o;
         gop_enter = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_emit__DOT__guest_op_ctr_q;
-        prev_sitlb_repl = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__cvm_sitlb_repl_q;
+        sitlb_ev_enter = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__cvm_sitlb_evict_ctr_q;
+        l2_hit_enter   = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__g_l2_uoc__DOT__l2_hit_ctr_w;
+        l2_miss_enter  = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__g_l2_uoc__DOT__l2_miss_ctr_w;
+        l2_spill_enter = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__g_l2_uoc__DOT__l2_spill_wr_ctr_w;
+        l2_mac_enter   = rp->w4_chimera_mpu_top__DOT__u_core__DOT__cvm_l2uoc_mac_err_ctr_w;
+        l2_tamp_enter  = l2_tamper_total;
+        peep_mov_enter = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__g_peephole__DOT__peep_tot_mov_w;
+        peep_mem_enter = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__g_peephole__DOT__peep_tot_mem_w;
+        peep_shx_enter = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__g_peephole__DOT__peep_tot_shx_w;
+        peep_sp_enter  = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__g_peephole__DOT__peep_tot_sp_w;
       }
       auto& p = pm[cur_u_pass];
       ++p.guest_cycles;
@@ -951,12 +1026,8 @@ int Execute2PassChimera(FastRam16M* ram, const ChimeraGuestSpec& spec, const std
       if (stream_exit_pulse) ++p.stream_exits;
       if (rp->w4_chimera_mpu_top__DOT__u_core__DOT__u_csr__DOT__ztso_en_q) p.ztso_en_seen = 1u;
 
-      const uint8_t cur_sitlb_repl =
-          rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__cvm_sitlb_repl_q;
-      if (cur_sitlb_repl != prev_sitlb_repl) {
-        ++p.sitlb_evictions;
-        prev_sitlb_repl = cur_sitlb_repl;
-      }
+      p.sitlb_evictions = uint64_t(uint32_t(
+          rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__cvm_sitlb_evict_ctr_q - sitlb_ev_enter));
 
       const uint32_t post_ppn_exact =
           Popcount16(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__cvm_uoc_ppn_v_q);
@@ -1006,6 +1077,15 @@ int Execute2PassChimera(FastRam16M* ram, const ChimeraGuestSpec& spec, const std
       const uint32_t g_exit = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_emit__DOT__guest_op_ctr_q;
       p.retired_uops = uint64_t(uint32_t(c_exit - commit_enter));
       p.guest_ops    = uint64_t(uint32_t(g_exit - gop_enter));
+      p.l2_hits      = uint64_t(uint32_t(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__g_l2_uoc__DOT__l2_hit_ctr_w - l2_hit_enter));
+      p.l2_misses    = uint64_t(uint32_t(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__g_l2_uoc__DOT__l2_miss_ctr_w - l2_miss_enter));
+      p.l2_spills    = uint64_t(uint32_t(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__g_l2_uoc__DOT__l2_spill_wr_ctr_w - l2_spill_enter));
+      p.l2_mac_err   = uint64_t(uint32_t(rp->w4_chimera_mpu_top__DOT__u_core__DOT__cvm_l2uoc_mac_err_ctr_w - l2_mac_enter));
+      p.l2_tampers   = l2_tamper_total - l2_tamp_enter;
+      p.peep_mov     = uint64_t(uint32_t(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__g_peephole__DOT__peep_tot_mov_w - peep_mov_enter));
+      p.peep_mem     = uint64_t(uint32_t(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__g_peephole__DOT__peep_tot_mem_w - peep_mem_enter));
+      p.peep_shx     = uint64_t(uint32_t(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__g_peephole__DOT__peep_tot_shx_w - peep_shx_enter));
+      p.peep_sp      = uint64_t(uint32_t(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__g_peephole__DOT__peep_tot_sp_w - peep_sp_enter));
     }
 
     if (im_rsp) im_q.pop_front();
@@ -1034,6 +1114,38 @@ int Execute2PassChimera(FastRam16M* ram, const ChimeraGuestSpec& spec, const std
       b.rdy = cyc + 1ULL;
       dm_q.push_back(b);
     }
+    if (l2_rsp) l2_q.pop_front();
+    if (l2_req) {
+      const bool in_range = spec.l2_uoc_en && (l2_src == 0xEu) &&
+                            (l2_a >= kL2UocBasePa) &&
+                            ((l2_a - kL2UocBasePa) + 64ULL <= spec.l2_uoc_bytes) &&
+                            ((l2_a & 63ULL) == 0ULL);
+      if (l2_we) {
+        if (in_range) {
+          const size_t off = static_cast<size_t>(l2_a - kL2UocBasePa);
+          std::memcpy(l2_dram.data() + off, l2_wdata.data(), 64u);
+        }
+      } else {
+        L2Beat b{};
+        b.rdy = cyc + spec.l2_uoc_lat;
+        if (in_range) {
+          const size_t off = static_cast<size_t>(l2_a - kL2UocBasePa);
+          std::memcpy(b.data.data(), l2_dram.data() + off, 64u);
+          b.err = false;
+          // Live tamper attack injector: flip 1 bit in Beat 0 every N L2 reads!
+          if (spec.l2_uoc_tamper_stride > 0ULL && ((off & 64u) == 0u)) {
+            ++l2_rd_beat0_cnt;
+            if ((l2_rd_beat0_cnt % spec.l2_uoc_tamper_stride) == 0ULL) {
+              b.data[0] ^= 0x00000001u;
+              ++l2_tamper_total;
+            }
+          }
+        } else {
+          b.err = true;
+        }
+        l2_q.push_back(b);
+      }
+    }
 
     if (ram->Read64(kTohostPa) != 0ULL && ++drain >= 16) {
       halted = true;
@@ -1050,6 +1162,7 @@ int Execute2PassChimera(FastRam16M* ram, const ChimeraGuestSpec& spec, const std
     pm[pass].trap_tval  = ram->Read64(base + 0x108ULL);
     pm[pass].trap_epc   = ram->Read64(base + 0x110ULL);
     pm[pass].sig        = ram->Read64(base + 0x118ULL);
+    pm[pass].l2_csr_mac_err = ram->Read64(base + 0x120ULL);
   }
 
   const bool ok0 = halted && (pm[0].trap_cause == 8ULL || pm[0].trap_cause == 22ULL) &&
@@ -1068,6 +1181,9 @@ int Execute2PassChimera(FastRam16M* ram, const ChimeraGuestSpec& spec, const std
         "\"ipc\":%.4f,\"uoc_hits\":%llu,\"uoc_misses\":%llu,\"uoc_fills\":%llu,\"uoc_hit_pct\":%.2f,"
         "\"coh_inv\":%llu,\"ppn_exact_peak\":%u,\"ppn_bloom_peak\":%u,"
         "\"sitlb_evictions\":%llu,\"stream_exits\":%llu,\"ztso_en\":%u,"
+        "\"l2_hits\":%llu,\"l2_misses\":%llu,\"l2_spills\":%llu,\"l2_mac_err\":%llu,"
+        "\"l2_csr_mac_err\":%llu,\"l2_tampers\":%llu,"
+        "\"peep_mov\":%llu,\"peep_mem\":%llu,\"peep_shx\":%llu,\"peep_sp\":%llu,"
         "\"trap_cause\":%llu,\"trap_epc\":\"0x%llx\",\"trap_tval\":\"0x%llx\"",
         key,
         static_cast<unsigned long long>(p.sig),
@@ -1085,6 +1201,16 @@ int Execute2PassChimera(FastRam16M* ram, const ChimeraGuestSpec& spec, const std
         static_cast<unsigned long long>(p.sitlb_evictions),
         static_cast<unsigned long long>(p.stream_exits),
         p.ztso_en_seen,
+        static_cast<unsigned long long>(p.l2_hits),
+        static_cast<unsigned long long>(p.l2_misses),
+        static_cast<unsigned long long>(p.l2_spills),
+        static_cast<unsigned long long>(p.l2_mac_err),
+        static_cast<unsigned long long>(p.l2_csr_mac_err),
+        static_cast<unsigned long long>(p.l2_tampers),
+        static_cast<unsigned long long>(p.peep_mov),
+        static_cast<unsigned long long>(p.peep_mem),
+        static_cast<unsigned long long>(p.peep_shx),
+        static_cast<unsigned long long>(p.peep_sp),
         static_cast<unsigned long long>(p.trap_cause),
         static_cast<unsigned long long>(p.trap_epc),
         static_cast<unsigned long long>(p.trap_tval));
@@ -1170,7 +1296,9 @@ int RunFlatBinHw(const std::string& bin_path, const std::string& isa,
                  uint64_t max_cycles, uint64_t num_passes,
                  bool uoc_dis, bool cache_en, uint64_t pbmt_nc_va,
                  bool dump_markers, bool dump_coh,
-                 uint64_t copy_off, uint64_t copy_len) {
+                 uint64_t copy_off, uint64_t copy_len,
+                 bool l2_uoc_en, uint64_t l2_uoc_bytes, uint64_t l2_uoc_lat, uint64_t l2_uoc_tamper_stride,
+                 bool no_peephole, bool no_sp_fold) {
   std::ifstream f(bin_path, std::ios::binary);
   if (!f) {
     std::fprintf(stderr, "ERROR: Cannot open binary %s\n", bin_path.c_str());
@@ -1194,6 +1322,10 @@ int RunFlatBinHw(const std::string& bin_path, const std::string& isa,
   spec.enable_aux6 = true;
   spec.uoc_dis = uoc_dis;
   spec.cache_en = cache_en;
+  spec.l2_uoc_en = l2_uoc_en;
+  spec.l2_uoc_bytes = l2_uoc_bytes;
+  spec.l2_uoc_lat = l2_uoc_lat;
+  spec.l2_uoc_tamper_stride = l2_uoc_tamper_stride;
   spec.pbmt_nc_va = pbmt_nc_va;
   spec.dump_markers = dump_markers;
   spec.dump_coh = dump_coh;
@@ -1205,6 +1337,8 @@ int RunFlatBinHw(const std::string& bin_path, const std::string& isa,
 
   if (isa == "aarch64") {
     spec.pack = LOAD_HW_HEADER_PACK(chimera_v2_hw_aarch64_omni_v2, "aarch64_omni_v2");
+    if (!no_sp_fold) spec.pack.omni_cfg |= (24u << 16);
+    if (no_peephole) spec.pack.omni_cfg |= (1u << 22);
     const uint32_t svc0 = 0xD4000001u;
     ram.Write32(kGuestBasePa + kFlatExitVa, svc0);
     ram.Write32(kBackupBasePa + kFlatExitVa, svc0);
@@ -1213,6 +1347,8 @@ int RunFlatBinHw(const std::string& bin_path, const std::string& isa,
     spec.init_x[31] = kFlatExitVa;     // guest x30 (LR) = 0x0F00
   } else if (isa == "x86_64") {
     spec.pack = LOAD_HW_HEADER_PACK(chimera_v2_hw_x86_64_omni_v2, "x86_64_omni_v2");
+    if (!no_sp_fold) spec.pack.omni_cfg |= (12u << 16);
+    if (no_peephole) spec.pack.omni_cfg |= (1u << 22);
     spec.enable_ztso = true;
     const uint8_t sysc[2] = {0x0Fu, 0x05u};
     ram.WriteBytes(kGuestBasePa + kFlatExitVa, sysc, 2);
@@ -1246,6 +1382,12 @@ int main(int argc, char** argv) {
   uint64_t num_passes = 2ULL;
   uint64_t copy_off = 0x00000ULL;
   uint64_t copy_len = 0x40000ULL;
+  bool l2_uoc_en = false;
+  uint64_t l2_uoc_bytes = kL2UocSizeBytes;
+  uint64_t l2_uoc_lat = 14ULL;
+  uint64_t l2_uoc_tamper_stride = 0ULL;
+  bool no_peephole = false;
+  bool no_sp_fold = false;
 
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
@@ -1259,6 +1401,15 @@ int main(int argc, char** argv) {
     else if (a == "--copy-off" && i + 1 < argc) copy_off = std::strtoull(argv[++i], nullptr, 0);
     else if (a == "--copy-len" && i + 1 < argc) copy_len = std::strtoull(argv[++i], nullptr, 0);
     else if (a == "--jit-pbmt-nc" && i + 1 < argc) pbmt_nc_va = std::strtoull(argv[++i], nullptr, 0);
+    else if (a == "--l2-uoc-en") l2_uoc_en = true;
+    else if (a == "--l2-uoc-mb" && i + 1 < argc) {
+      const uint64_t mb = std::strtoull(argv[++i], nullptr, 0);
+      if (mb >= 1ULL && mb <= 64ULL && ((mb & (mb - 1ULL)) == 0ULL)) l2_uoc_bytes = mb << 20;
+    }
+    else if (a == "--l2-uoc-lat" && i + 1 < argc) l2_uoc_lat = std::strtoull(argv[++i], nullptr, 0);
+    else if (a == "--l2-uoc-tamper-stride" && i + 1 < argc) l2_uoc_tamper_stride = std::strtoull(argv[++i], nullptr, 0);
+    else if (a == "--no-peephole") no_peephole = true;
+    else if (a == "--no-sp-fold") no_sp_fold = true;
     else if (a == "--nocache") cache_en = false;
     else if (a == "--single-pass") num_passes = 1ULL;
     else if (a == "--nouoc") uoc_dis = true;
@@ -1267,7 +1418,7 @@ int main(int argc, char** argv) {
   }
 
   if (!elf_path.empty()) return RunElfBench(elf_path, label, has_exp_sig, exp_sig, max_cycles);
-  if (!flat_bin.empty()) return RunFlatBinHw(flat_bin, isa, label, sha256, has_exp_sig, exp_sig, max_cycles, num_passes, uoc_dis, cache_en, pbmt_nc_va, dump_markers, dump_coh, copy_off, copy_len);
+  if (!flat_bin.empty()) return RunFlatBinHw(flat_bin, isa, label, sha256, has_exp_sig, exp_sig, max_cycles, num_passes, uoc_dis, cache_en, pbmt_nc_va, dump_markers, dump_coh, copy_off, copy_len, l2_uoc_en, l2_uoc_bytes, l2_uoc_lat, l2_uoc_tamper_stride, no_peephole, no_sp_fold);
   std::fprintf(stderr, "Usage: sim_largeapp [--elf <path> | --flat-bin <path> --isa <aarch64|x86_64>]\n");
   return 1;
 }
