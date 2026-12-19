@@ -367,6 +367,34 @@ def render_sv_package(bundle: config_check.Bundle, advertised) -> str:
     add("    mosaic_pa_normal = mosaic_pa_idempotent(pa) && !mosaic_pa_device(pa);")
     add("  endfunction")
     add("")
+    # Contiguous RAM span and full-map RAM predicate: covers multi-region NAPOT
+    # DDR4 maps (e.g., 4 GiB = 2 GiB @ 0x8000_0000 + 2 GiB @ 0x1_0000_0000) so
+    # vector-scalar L1D eligibility, H-ext guest stores, NB-L1D/WCB/Tile-L0, and
+    # SoC RAM decode never silently drop upper RAM regions beyond MOSAIC_RAM_SIZE.
+    ram_regions = sorted(
+        [r for r in bundle.memory["regions"] if r.get("kind") == "ram"],
+        key=lambda r: r["base"],
+    )
+    ram_base = ram_regions[0]["base"] if ram_regions else 0
+    ram_contig_end = ram_base
+    for rr in ram_regions:
+        if rr["base"] == ram_contig_end:
+            ram_contig_end = rr["base"] + rr["size"]
+    ram_total_size = ram_contig_end - ram_base
+    add("  localparam logic [63:0] %-34s = %s;" % (
+        "MOSAIC_RAM_TOTAL_SIZE", _hex64(ram_total_size)))
+    add("")
+    add("  function automatic logic mosaic_pa_is_ram(input logic [63:0] pa);")
+    add("    mosaic_pa_is_ram = 1'b0;")
+    for rr in ram_regions:
+        end = rr["base"] + rr["size"]
+        if rr["base"] == 0:
+            add("    if (pa < %s)" % _hex64(end))
+        else:
+            add("    if ((pa >= %s) && (pa < %s))" % (_hex64(rr["base"]), _hex64(end)))
+        add("      mosaic_pa_is_ram = 1'b1;")
+    add("  endfunction")
+    add("")
     add("  /* verilator lint_on UNUSEDPARAM */")
     add("")
     add("endpackage : mosaic_cfg_pkg")

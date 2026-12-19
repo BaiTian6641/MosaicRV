@@ -276,6 +276,16 @@ package mosaic_cfg_pkg;
     mosaic_pa_normal = mosaic_pa_idempotent(pa) && !mosaic_pa_device(pa);
   endfunction
 
+  localparam logic [63:0] MOSAIC_RAM_TOTAL_SIZE              = 64'h0000000100000000;
+
+  function automatic logic mosaic_pa_is_ram(input logic [63:0] pa);
+    mosaic_pa_is_ram = 1'b0;
+    if ((pa >= 64'h0000000080000000) && (pa < 64'h0000000100000000))
+      mosaic_pa_is_ram = 1'b1;
+    if ((pa >= 64'h0000000100000000) && (pa < 64'h0000000180000000))
+      mosaic_pa_is_ram = 1'b1;
+  endfunction
+
   /* verilator lint_on UNUSEDPARAM */
 
 endpackage : mosaic_cfg_pkg
