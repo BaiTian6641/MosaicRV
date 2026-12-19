@@ -63,6 +63,7 @@
 lint_off -rule PINMISSING -file "*" -match "*o_st_wr_all*"
 lint_off -rule PINMISSING -file "*" -match "*mem_req_pbmt_o*"
 lint_off -rule PINMISSING -file "*" -match "*o_coh_cmo_*"
+lint_off -rule PINMISSING -file "*" -match "*o_inv_busy_o*"
 `verilog
 `endif
 
@@ -262,7 +263,9 @@ module mosaic_l1_cache_path #(
   output logic                          o_coh_cmo_valid,
   output logic [1:0]                    o_coh_cmo_op,
   output logic [ADDR_WIDTH-1:0]         o_coh_cmo_pa,
-  input  logic                          coh_cmo_ready_i = 1'b1
+  input  logic                          coh_cmo_ready_i = 1'b1,
+  // W4 v2.7.1: Single-line inv_valid_i busy handshake (covers pending + S_INV + writeback drain)
+  output logic                          o_inv_busy_o
 );
 
   localparam int LINE_BITS = LINE_BYTES * 8;
@@ -475,6 +478,8 @@ module mosaic_l1_cache_path #(
       logic [ADDR_WIDTH-1:0]     mshr_rd_addr_q;
       logic                      mshr_flush_ready;
       logic                      mshr_flush_done;
+      logic                      mshr_inv_ready;
+      logic                      mshr_inv_done;
 
       assign cache_cpu_req_ready       = mshr_req_ready;
       assign cache_cpu_resp_valid      = mshr_rsp_valid;
@@ -522,22 +527,13 @@ module mosaic_l1_cache_path #(
 
       assign cache_flush_ready    = mshr_flush_ready;
       assign cache_flush_done     = mshr_flush_done;
-      // The instruction cache is read-only: a bypassed atomic cannot touch it,
-      // and its own invalidate is the FENCE.I flush.
-      /* verilator lint_off UNUSEDSIGNAL */
-      logic unused_inv;
-      assign unused_inv = inv_valid_i ^ (^inv_pa_i);
-      /* verilator lint_on UNUSEDSIGNAL */
-      // Zicbom/Zicboz cannot reach the instruction side: CBO instructions are
-      // store-class macros, and only the data side of this wrapper is on their
-      // path. The port is nevertheless driven rather than left floating so the
-      // handshake is answerable if it ever is offered one, and the unused
-      // request is consumed so `-Wall` sees the same signal set on both sides.
-      assign cache_cbo_ready      = 1'b1;
-      assign cache_cbo_done       = 1'b1;
+      // W4 v2.7.1: Single-line L1I invalidation routes through S_INV -> u_mshr.inv_valid_i.
+      // Zicbom/Zicboz CBO ops never reach the instruction side (cbo_req_c gated by !IS_FETCH).
+      assign cache_cbo_ready      = mshr_inv_ready;
+      assign cache_cbo_done       = mshr_inv_done;
       /* verilator lint_off UNUSEDSIGNAL */
       logic unused_cbo;
-      assign unused_cbo = cache_cbo_valid ^ (^cache_cbo_op) ^ (^cache_cbo_addr) ^ coh_cmo_ready_i;
+      assign unused_cbo = (^cache_cbo_op) ^ coh_cmo_ready_i;
       /* verilator lint_on UNUSEDSIGNAL */
       // A read-only cache never writes back, and an instruction cache has no
       // store path: nothing drives these here.
@@ -581,6 +577,10 @@ module mosaic_l1_cache_path #(
         .flush_ready    (mshr_flush_ready),
         .flush_done     (mshr_flush_done),
         .flush_busy     (),
+        .inv_valid_i    (cache_cbo_valid && (state == S_INV)),
+        .inv_addr_i     (cache_cbo_addr),
+        .inv_ready_o    (mshr_inv_ready),
+        .inv_done_o     (mshr_inv_done),
         .dbg_index      (dbg_index_i),
         .dbg_way        ({WAY_BITS{1'b0}}),
         .dbg_valid      (dbg_valid_o),
@@ -1126,14 +1126,14 @@ module mosaic_l1_cache_path #(
                        !cpu_req_i.amo && (cpu_req_pbmt_i == 2'b00) && !fetch_cross_line_c;
 `endif
   assign req_block_c = kill_c || inv_pending_q || snoop_inv_pending_q || snoop_flush_all_q ||
-                       (!IS_FETCH && inv_valid_i);
+                       inv_valid_i;
   assign flush_pending_c = flush_requested_q || (flush_i && !flush_ack_r);
 
   // A cache-block operation is classified before cacheability: it is not a
   // memory access whose region decides where it goes, it is an operation on the
   // block that contains the address, and it must reach the cache's own CBO port
   // whether or not the L1 is enabled.
-  assign cbo_req_c   = cpu_req_valid_i && cpu_req_i.size[2];
+  assign cbo_req_c   = !IS_FETCH && cpu_req_valid_i && cpu_req_i.size[2];
   assign cbo_op_c    = (cpu_req_i.size[2:0] == 3'd4) ? CBO_INVAL
                      : (cpu_req_i.size[2:0] == 3'd5) ? CBO_CLEAN
                      : (cpu_req_i.size[2:0] == 3'd6) ? CBO_FLUSH
@@ -1461,7 +1461,7 @@ module mosaic_l1_cache_path #(
                                !((state == S_INV) && cbo_ack_q && !bridge_mem_busy && inv_src_snoop_q);
       if (!flush_i) flush_ack_r <= 1'b0;
       if (flush_i && !flush_ack_r) flush_requested_q <= 1'b1;
-      if (!IS_FETCH && inv_valid_i && !inv_pending_q) begin
+      if (inv_valid_i && !inv_pending_q) begin
         inv_pending_q <= 1'b1;
         inv_addr_q <= inv_pa_i;
       end
@@ -1722,6 +1722,7 @@ module mosaic_l1_cache_path #(
   assign o_snoop_busy_o = (!IS_FETCH) && (snoop_inv_pending_q || snoop_flush_all_q ||
                           ((state == S_INV) && inv_src_snoop_q) ||
                           ((state == S_FLUSH) && flush_src_snoop_q));
+  assign o_inv_busy_o   = inv_pending_q || ((state == S_INV) && !inv_src_snoop_q);
 
 endmodule
 

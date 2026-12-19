@@ -1,0 +1,32 @@
+[tasks]
+bmc
+prove
+cover
+mutant_skip_spans_next_cl
+
+[options]
+bmc: mode bmc
+bmc: depth 14
+prove: mode prove
+prove: depth 6
+cover: mode cover
+cover: depth 14
+mutant_skip_spans_next_cl: mode bmc
+mutant_skip_spans_next_cl: depth 12
+mutant_skip_spans_next_cl: expect fail
+
+[engines]
+smtbmc --nopresat z3
+
+[script]
+bmc: read -formal -sv -I. mosaic_chimera_uop_cache.sv w4_v271_uoc_selective_scrub_harness.sv
+prove: read -formal -sv -DFORMAL_PROVE -I. mosaic_chimera_uop_cache.sv w4_v271_uoc_selective_scrub_harness.sv
+cover: read -formal -sv -DFORMAL_COVER -I. mosaic_chimera_uop_cache.sv w4_v271_uoc_selective_scrub_harness.sv
+mutant_skip_spans_next_cl: read -formal -sv -DMOSAIC_UOC_MUTANT_SKIP_SPANS_NEXT_CL -I. mosaic_chimera_uop_cache.sv w4_v271_uoc_selective_scrub_harness.sv
+prep -flatten -top w4_v271_uoc_selective_scrub_harness
+memory_map
+opt -full
+
+[files]
+rtl/core/mosaic_chimera_uop_cache.sv
+formal/w4_v271_uoc_selective_scrub_harness.sv

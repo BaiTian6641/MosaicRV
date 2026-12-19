@@ -30,6 +30,7 @@ lint_off -rule PINMISSING -file "*" -match "*active_bank_o*"
 lint_off -rule PINMISSING -file "*" -match "*staged_state_o*"
 lint_off -rule PINMISSING -file "*" -match "*uoc_switch_bank_v_o*"
 lint_off -rule PINMISSING -file "*" -match "*emit_guest_len_o*"
+lint_off -rule PINMISSING -file "*" -match "*uoc_scrub_busy_o*"
 `verilog
 `endif
 `ifndef VERILATOR
@@ -132,6 +133,9 @@ module mosaic_chimera_v25_fe #(
     input  logic                            uoc_inv_all_i               = 1'b0,
     input  logic                            coh_inv_valid_i,
     input  logic [63:0]                     coh_inv_addr_i,
+    input  logic                            coh_inv_all_i               = 1'b1,
+    input  logic                            coh_inv_has_cl1_i           = 1'b0,
+    input  logic [5:0]                      coh_inv_cl1_i               = 6'd0,
 
     // Unified O(1) Checkpoint, Commit & Rollback Port
     input  logic                            ckpt_save_i,
@@ -373,7 +377,8 @@ module mosaic_chimera_v25_fe #(
     output logic                            active_bank_o,
     output logic [2:0]                      staged_state_o,
     output logic                            uoc_switch_bank_v_o,
-    output logic [EMIT_W*4-1:0]             emit_guest_len_o
+    output logic [EMIT_W*4-1:0]             emit_guest_len_o,
+    output logic                            uoc_scrub_busy_o
 );
 
     localparam logic [7:0] FAULT_LINMEM_OOB = 8'd24;
@@ -398,6 +403,8 @@ module mosaic_chimera_v25_fe #(
     logic [63:0]       fe_linmem_limit_w;
     logic              fe_linmem_guard_en_w;
     logic              use_uc_c;
+    logic              uoc_scrub_busy_w;
+    assign uoc_scrub_busy_o = uoc_scrub_busy_w;
     logic              uc_raw_hit_w;
     logic              uc_fast_tag_hit_w;
     logic              uc_any_oob_w;
@@ -607,7 +614,7 @@ module mosaic_chimera_v25_fe #(
             warm_guest_tail_q <= {warm_guest_tail_q[0], ((mode_key_i != 8'd0) || native_uoc_en_i)};
             warm_act_tail_q   <= cfg_valid_i || xcmd_valid_i || (|cold_cfg_tail_q) ||
                                  base_m2_wbq_busy_w || (pack_state_o == PACK_QUIESCING) ||
-                                 fence_i_i || uoc_inv_all_i || coh_inv_valid_i ||
+                                 fence_i_i || uoc_inv_all_i || coh_inv_valid_i || uoc_scrub_busy_w ||
                                  linmem_cfg_we_i || uoc_rf_valid_i ||
                                  ext_state_sync_we_i || call_push_i || call_pop_i;
         end
@@ -615,7 +622,7 @@ module mosaic_chimera_v25_fe #(
 
     assign warm_clk_en_c = !rst_n_i || (mode_key_i != 8'd0) || native_uoc_en_i ||
                            (|warm_guest_tail_q) || warm_act_tail_q ||
-                           cold_want_c || fence_i_i || uoc_inv_all_i || coh_inv_valid_i ||
+                           cold_want_c || fence_i_i || uoc_inv_all_i || coh_inv_valid_i || uoc_scrub_busy_w ||
                            linmem_cfg_we_i || uoc_rf_valid_i ||
                            ext_state_sync_we_i || call_push_i || call_pop_i ||
                            af_active_q || af_commit_q || uoc_s2_busy_q;
@@ -2312,7 +2319,7 @@ module mosaic_chimera_v25_fe #(
         end else begin
             af_commit_q <= 1'b0;
             if (!uoc_auto_rf_en_i || flush_i || rollback_valid_i || fence_i_i || uoc_inv_all_i ||
-                coh_inv_valid_i || iso_trap_valid_w ||
+                coh_inv_valid_i || uoc_scrub_busy_w || iso_trap_valid_w ||
                 (!stack_rat_en_o && ext_state_sync_we_i && (af_uop_cnt_q == '0) && (af_gbytes_q == 7'd0))) begin
                 af_active_q     <= 1'b0;
                 af_open_macro_q <= 1'b0;
@@ -2571,13 +2578,14 @@ module mosaic_chimera_v25_fe #(
     assign uoc_inv_all_c       = fence_i_i || uoc_inv_all_i || base_uoc_inv_all_w ||
                                  (!COLD_SHADOW_BANK_EN && !native_uoc_mode_c &&
                                   (!chimera_entered_o || (pack_state_o == PACK_QUIESCING)));
-    assign eff_uoc_lk_valid_c  = uoc_lk_valid_i ||
-                                 (native_uoc_mode_c && native_valid_i[0] && !uoc_rf_valid_i && !use_af_rf_c);
+    assign eff_uoc_lk_valid_c  = !uoc_scrub_busy_w &&
+                                 (uoc_lk_valid_i ||
+                                  (native_uoc_mode_c && native_valid_i[0] && !uoc_rf_valid_i && !use_af_rf_c));
     assign eff_uoc_lk_pc_c     = uoc_lk_valid_i ? uoc_lk_pc_i : native_pc_i[0 +: 64];
 
     if (SYNC_UOC_RD && EFF_COLD_MCP2_EN) begin : g_cold_uoc_s2_iso
         always_ff @(posedge warm_clk_w) begin : ff_uoc_s2_busy
-            if (!rst_n_i || flush_i || rollback_valid_i || uoc_inv_all_c || coh_inv_valid_i) begin
+            if (!rst_n_i || flush_i || rollback_valid_i || uoc_inv_all_c || coh_inv_valid_i || uoc_scrub_busy_w) begin
                 uoc_s2_busy_q <= 1'b0;
             end else if (!nat_s2_hold_c) begin
                 uoc_s2_busy_q <= uoc_active_en_c && eff_uoc_lk_valid_c;
@@ -2689,6 +2697,10 @@ module mosaic_chimera_v25_fe #(
         .inv_all_i           (uoc_inv_all_c),
         .coh_inv_valid_i     (coh_inv_valid_i),
         .coh_inv_pc_i        (coh_inv_addr_i),
+        .coh_inv_all_i       (coh_inv_all_i),
+        .coh_inv_has_cl1_i   (coh_inv_has_cl1_i),
+        .coh_inv_cl1_i       (coh_inv_cl1_i),
+        .uoc_scrub_busy_o    (uoc_scrub_busy_w),
         .lk_valid_i          (eff_uoc_lk_valid_c),
         .lk_pc_i             (eff_uoc_lk_pc_c),
         .lk_sp_i             (native_uoc_mode_c ? 5'd0

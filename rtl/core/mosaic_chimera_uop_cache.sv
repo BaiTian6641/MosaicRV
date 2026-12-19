@@ -29,6 +29,12 @@
 //       nesting exceeds `FRAME_WIN` so real Tile-L0 spill/fill latency applies.
 // ============================================================================
 
+`ifdef VERILATOR
+`verilator_config
+lint_off -rule PINMISSING -file "*" -match "*uoc_scrub_busy_o*"
+`verilog
+`endif
+
 module mosaic_chimera_uop_cache #(
     parameter int unsigned ENTRIES             = 256,
     parameter int unsigned WAYS                = 2,
@@ -78,11 +84,17 @@ module mosaic_chimera_uop_cache #(
     input  logic [63:0]                     linmem_limit_i,
 
     // Coherent Invalidation (SMC / KVM VM-Exit / FENCE.I)
+    // W4 v2.7.1: coh_inv_all_i defaults to 1'b1 (1-cycle full wipe) for legacy callers/harnesses;
+    // driving coh_inv_all_i=1'b0 runs the 0-extra-SRAM 256-cycle selective 64B-CL scrub FSM!
     input  logic                            inv_all_i,
     input  logic                            coh_inv_valid_i,
     /* verilator lint_off UNUSEDSIGNAL */
     input  logic [63:0]                     coh_inv_pc_i,
     /* verilator lint_on UNUSEDSIGNAL */
+    input  logic                            coh_inv_all_i        = 1'b1,
+    input  logic                            coh_inv_has_cl1_i    = 1'b0,
+    input  logic [5:0]                      coh_inv_cl1_i        = 6'd0,
+    output logic                            uoc_scrub_busy_o,
 
     // Lookup Port (Combinational 1-cycle or 2-stage SYNC_UOC_RD tag+data match)
     input  logic                            lk_valid_i,
@@ -247,6 +259,11 @@ module mosaic_chimera_uop_cache #(
     localparam int unsigned TAG_PC_W   = 32 - TAG_PC_LO;
     // Tag: {[ustate_entry[7:0]], va_pc[31:SET_W], sp_entry[4:0]}
     localparam int unsigned TAG_W      = TAG_PC_W + 5 + (USTATE_TAG_EN ? 8 : 0);
+    // W4 v2.7.1: Sideband CL scrub metadata {va_pc[min(SET_W,12)-1:6] (when SET_W>6), rf_spans_next_cl}
+    // stored alongside way_tag_mem_q (3 bits/entry for SETS=256; read ONLY during scrub_active_q ->
+    // 0 extra ICS55 hard SRAM macros and 0 extra lookup comparator fanout!).
+    localparam int unsigned CL_LO_W      = (TAG_PC_LO > 6) ? ((TAG_PC_LO >= 12) ? 6 : (TAG_PC_LO - 6)) : 0;
+    localparam int unsigned CL_META_W    = CL_LO_W + 1;
     // Header: {[ustate_exit[7:0]], canon_rat[1], trace_has_br0[1], br0_slot[2],
     //          br0_pred_taken[1], br0_alt_sp[5], br0_alt_pc_lo[32], uop_valid[EMIT_W-1:0],
     //          guest_bytes[6:0], guest_ops[3:0], sp_exit[4:0], tail_kind[2:0], branch_tgt[31:0]}
@@ -277,6 +294,11 @@ module mosaic_chimera_uop_cache #(
     localparam bit MUT_SKIP_WAY_LOCK = 1'b1;
 `else
     localparam bit MUT_SKIP_WAY_LOCK = 1'b0;
+`endif
+`ifdef MOSAIC_UOC_MUTANT_SKIP_SPANS_NEXT_CL
+    localparam bit MUT_SKIP_SPANS_NEXT_CL = 1'b1;
+`else
+    localparam bit MUT_SKIP_SPANS_NEXT_CL = 1'b0;
 `endif
 `ifdef MOSAIC_UOC_WAY4_HI_XOR_EN_OVERRIDE
     localparam bit EFF_WAY4_HI_XOR_EN = `MOSAIC_UOC_WAY4_HI_XOR_EN_OVERRIDE;
@@ -317,6 +339,14 @@ module mosaic_chimera_uop_cache #(
     logic [EFF_WAYS*SETS-1:0] line_bank_q;
     logic [SETS*WAY_W-1:0]    rr_way_q;
 
+    // W4 v2.7.1: Zero-Extra-SRAM Selective 64B-CL SMC Scrub FSM state
+    logic                     scrub_active_q;
+    logic [SET_W-1:0]         scrub_set_q;
+    logic [5:0]               scrub_cl0_q;
+    logic                     scrub_has_cl1_q;
+    logic [5:0]               scrub_cl1_q;
+    assign uoc_scrub_busy_o = scrub_active_q;
+
     // -------------------------------------------------------------------------
     // Context & Tag Match Logic (1R1W Per-Way Skewed-XOR Tag Banks)
     // -------------------------------------------------------------------------
@@ -353,9 +383,14 @@ module mosaic_chimera_uop_cache #(
     logic [SET_W-1:0]    rf_way_set_c [0:EFF_WAYS-1];
     logic [SET_W-1:0]    tag_rd_set_w [0:EFF_WAYS-1];
     logic                tag_rd_conflict_c;
-    logic [TAG_W-1:0]    lk_tag_c;
-    logic [TAG_W-1:0]    rf_tag_c;
-    logic [TAG_W-1:0]    way_tag_rd_w [0:EFF_WAYS-1];
+    logic [TAG_W-1:0]        lk_tag_c;
+    logic [TAG_W-1:0]        rf_tag_c;
+    logic                    rf_spans_next_cl_c;
+    logic [CL_META_W-1:0]    rf_cl_meta_c;
+    logic [TAG_W-1:0]        way_tag_rd_w      [0:EFF_WAYS-1];
+    logic [CL_META_W-1:0]    way_cl_meta_rd_w  [0:EFF_WAYS-1];
+    logic [5:0]              way_scrub_cl_w    [0:EFF_WAYS-1];
+    logic                    way_scrub_spans_w [0:EFF_WAYS-1];
     logic                ctx_match_lk_c;
     logic                ctx_match_rf_c;
     logic                rf_imm_s32_ok_c;
@@ -372,7 +407,8 @@ module mosaic_chimera_uop_cache #(
     for (genvar gs = 0; gs < EFF_WAYS; gs = gs + 1) begin : g_way_sets
         assign lk_way_set_c[gs] = skewed_set_hash(lk_pc_i[31:0], gs);
         assign rf_way_set_c[gs] = skewed_set_hash(rf_pc_i[31:0], gs);
-        assign tag_rd_set_w[gs] = rf_valid_i ? rf_way_set_c[gs] : lk_way_set_c[gs];
+        assign tag_rd_set_w[gs] = scrub_active_q ? scrub_set_q
+                                                 : (rf_valid_i ? rf_way_set_c[gs] : lk_way_set_c[gs]);
     end
     assign tag_rd_conflict_c = rf_valid_i && ((rf_set_c != lk_set_c) ||
                                (SKEWED_XOR_WAYS && (rf_pc_i[31:TAG_PC_LO] != lk_pc_i[31:TAG_PC_LO])));
@@ -382,6 +418,15 @@ module mosaic_chimera_uop_cache #(
     end else begin : g_no_ustate_tag
         assign lk_tag_c = {lk_pc_i[31:TAG_PC_LO], (stack_rat_en_i ? lk_sp_i : 5'd0)};
         assign rf_tag_c = {rf_pc_i[31:TAG_PC_LO], (stack_rat_en_i ? rf_sp_entry_i : 5'd0)};
+    end
+    // Superblock starting at rf_pc_i[5:0] with length rf_guest_bytes_i crosses into CL+1 iff off + len > 64.
+    assign rf_spans_next_cl_c = (({2'b00, rf_pc_i[5:0]} + {1'b0, rf_guest_bytes_i}) > 8'd64);
+    if (TAG_PC_LO <= 6) begin : g_pack_cl_lo0
+        assign rf_cl_meta_c = rf_spans_next_cl_c;
+    end else if (TAG_PC_LO < 12) begin : g_pack_cl_lo_part
+        assign rf_cl_meta_c = {rf_pc_i[TAG_PC_LO-1:6], rf_spans_next_cl_c};
+    end else begin : g_pack_cl_lo_full
+        assign rf_cl_meta_c = {rf_pc_i[11:6], rf_spans_next_cl_c};
     end
 
     logic [7:0] eff_ctx_epoch_c;
@@ -476,7 +521,7 @@ module mosaic_chimera_uop_cache #(
 
     assign eff_way_lock_c        = MUT_SKIP_WAY_LOCK ? {EFF_WAYS{1'b0}} : uoc_way_lock_mask_i[EFF_WAYS-1:0];
     assign rf_has_unlocked_way_c = |(~eff_way_lock_c);
-    assign tag_sram_re_c         = en_i && (lk_valid_i || rf_valid_i);
+    assign tag_sram_re_c         = scrub_active_q || (en_i && (lk_valid_i || rf_valid_i));
 
     always_comb begin : comb_locked_valid_any
         locked_valid_any_c = 1'b0;
@@ -496,14 +541,15 @@ module mosaic_chimera_uop_cache #(
     assign do_rf_we_c = en_i && (rf_imm_prechecked_i ? rf_exec_perm_ok_i : exec_perm_ok_i) &&
                         rf_valid_i && rf_imm_s32_ok_c &&
                         !(SYNC_UOC_RD && lk_hold_i) &&
-                        !inv_all_i && !coh_inv_valid_i &&
+                        !inv_all_i && !coh_inv_valid_i && !scrub_active_q &&
                         rf_has_unlocked_way_c && !rf_locked_tag_hit_c &&
                         !(!ctx_match_rf_c && locked_valid_any_c);
 
     // Physically realizable per-way 1R1W Tag SRAM banks with explicit Power #7 RE gate
-    // (`way_tag_re_c = en_i && (lk_valid_i || rf_valid_i)` -> 0% SRAM activity when disabled/idle!)
+    // (`way_tag_re_c = scrub_active_q || (en_i && (lk_valid_i || rf_valid_i))` -> 0% idle SRAM activity!)
     for (genvar gw = 0; gw < EFF_WAYS; gw = gw + 1) begin : g_uoc_tag_way
-        (* ram_style = "block" *) logic [TAG_W-1:0] way_tag_mem_q [0:SETS-1];
+        (* ram_style = "block" *) logic [TAG_W-1:0]     way_tag_mem_q     [0:SETS-1];
+        (* ram_style = "block" *) logic [CL_META_W-1:0] way_cl_meta_mem_q [0:SETS-1];
         logic             way_we_c;
         logic             way_tag_re_c;
         logic [SET_W-1:0] way_tag_raddr_c;
@@ -514,11 +560,22 @@ module mosaic_chimera_uop_cache #(
 
         always_ff @(posedge clk_i) begin : ff_way_tag_sram
             if (way_we_c) begin
-                way_tag_mem_q[rf_way_set_c[gw]] <= rf_tag_c;
+                way_tag_mem_q[rf_way_set_c[gw]]     <= rf_tag_c;
+                way_cl_meta_mem_q[rf_way_set_c[gw]] <= rf_cl_meta_c;
             end
         end
 
-        assign way_tag_rd_w[gw] = way_tag_re_c ? way_tag_mem_q[way_tag_raddr_c] : {TAG_W{1'b0}};
+        assign way_tag_rd_w[gw]      = way_tag_re_c ? way_tag_mem_q[way_tag_raddr_c] : {TAG_W{1'b0}};
+        assign way_cl_meta_rd_w[gw]  = scrub_active_q ? way_cl_meta_mem_q[scrub_set_q] : {CL_META_W{1'b0}};
+        assign way_scrub_spans_w[gw] = way_cl_meta_rd_w[gw][0];
+        if (TAG_PC_LO <= 6) begin : g_ext_cl_lo0
+            assign way_scrub_cl_w[gw] = way_tag_rd_w[gw][(5 + (6 - TAG_PC_LO)) +: 6];
+        end else if (TAG_PC_LO < 12) begin : g_ext_cl_lo_part
+            assign way_scrub_cl_w[gw] = {way_tag_rd_w[gw][5 +: (12 - TAG_PC_LO)],
+                                         way_cl_meta_rd_w[gw][1 +: CL_LO_W]};
+        end else begin : g_ext_cl_lo_full
+            assign way_scrub_cl_w[gw] = way_cl_meta_rd_w[gw][1 +: 6];
+        end
     end
 
     // Parallel Way Hit Probe (strict I10 exec_perm + I13/I15 coh_inv + O1 canonical RAT gating!)
@@ -532,7 +589,7 @@ module mosaic_chimera_uop_cache #(
         for (int unsigned w = 0; w < EFF_WAYS; w = w + 1) begin
             s_idx_v = SLOT_W'(w * SETS) + SLOT_W'(lk_way_set_c[w]);
             if (en_i && exec_perm_ok_i && lk_valid_i && ctx_match_lk_c && canon_lk_ok_c &&
-                !inv_all_i && !coh_inv_valid_i && !tag_rd_conflict_c &&
+                !inv_all_i && !coh_inv_valid_i && !scrub_active_q && !tag_rd_conflict_c &&
                 !(COLD_SHADOW_BANK_EN && bank_scrub_v_i && (bank_scrub_id_i == active_bank_i)) &&
                 valid_q[s_idx_v] &&
                 (!COLD_SHADOW_BANK_EN || (line_bank_q[s_idx_v] == active_bank_i)) &&
@@ -689,7 +746,7 @@ module mosaic_chimera_uop_cache #(
                     s2_pc_hi_p1_q <= 57'd0;
                     s2_sp_q       <= 5'd0;
                     s2_ustate_q   <= 8'd0;
-                end else if (inv_all_i || coh_inv_valid_i || !en_i || !exec_perm_ok_i) begin
+                end else if (inv_all_i || coh_inv_valid_i || scrub_active_q || !en_i || !exec_perm_ok_i) begin
                     s2_hit_q      <= 1'b0;
                     s2_lk_v_q     <= 1'b0;
                 end else if (!lk_hold_i) begin
@@ -710,7 +767,7 @@ module mosaic_chimera_uop_cache #(
                     s2_l3_q  <= same_addr_rw_c ? rf_lane_w_c[3]  : lane3_mem_q[hit_slot_c];
                 end
             end
-            assign eff_hit_c         = s2_hit_q && en_i && exec_perm_ok_i && !inv_all_i && !coh_inv_valid_i;
+            assign eff_hit_c         = s2_hit_q && en_i && exec_perm_ok_i && !inv_all_i && !coh_inv_valid_i && !scrub_active_q;
             assign eff_lk_pc_c       = s2_pc_q;
             assign eff_lk_pc_hi_p1_c = s2_pc_hi_p1_q;
             assign eff_lk_sp_c       = s2_sp_q;
@@ -785,7 +842,7 @@ module mosaic_chimera_uop_cache #(
                 s2_pc_hi_p1_q <= 57'd0;
                 s2_sp_q       <= 5'd0;
                 s2_ustate_q   <= 8'd0;
-            end else if (inv_all_i || coh_inv_valid_i || !en_i || !exec_perm_ok_i) begin
+            end else if (inv_all_i || coh_inv_valid_i || scrub_active_q || !en_i || !exec_perm_ok_i) begin
                 s2_hit_q      <= 1'b0;
                 s2_lk_v_q     <= 1'b0;
             end else if (!lk_hold_i) begin
@@ -798,7 +855,7 @@ module mosaic_chimera_uop_cache #(
             end
         end
 
-        assign eff_hit_c         = s2_hit_q && en_i && exec_perm_ok_i && !inv_all_i && !coh_inv_valid_i;
+        assign eff_hit_c         = s2_hit_q && en_i && exec_perm_ok_i && !inv_all_i && !coh_inv_valid_i && !scrub_active_q;
         assign eff_lk_pc_c       = s2_pc_q;
         assign eff_lk_pc_hi_p1_c = s2_pc_hi_p1_q;
         assign eff_lk_sp_c       = s2_sp_q;
@@ -1209,6 +1266,11 @@ module mosaic_chimera_uop_cache #(
             valid_q            <= {(EFF_WAYS*SETS){1'b0}};
             line_bank_q        <= {(EFF_WAYS*SETS){1'b0}};
             rr_way_q           <= {(SETS*WAY_W){1'b0}};
+            scrub_active_q     <= 1'b0;
+            scrub_set_q        <= {SET_W{1'b0}};
+            scrub_cl0_q        <= 6'd0;
+            scrub_has_cl1_q    <= 1'b0;
+            scrub_cl1_q        <= 6'd0;
             hit_ctr_q          <= 32'd0;
             miss_ctr_q         <= 32'd0;
             fill_ctr_q         <= 32'd0;
@@ -1220,10 +1282,29 @@ module mosaic_chimera_uop_cache #(
                 ctx_decode_epoch_q[sw_b_c] <= switch_new_epoch_i;
             end
 
-            if (inv_all_i || coh_inv_valid_i) begin
-                // Strict I13/I15: 1-cycle flash-invalidate covers intra-superblock & 4KB-page SMC + epoch wrap!
-                valid_q   <= {(EFF_WAYS*SETS){1'b0}};
+            if (inv_all_i || (coh_inv_valid_i && (coh_inv_all_i || scrub_active_q))) begin
+                // Strict I13/I15: 1-cycle flash-invalidate on inv_all, coh_inv_all, or nested SMC during scrub!
+                valid_q        <= {(EFF_WAYS*SETS){1'b0}};
+                scrub_active_q <= 1'b0;
+                inv_ctr_q      <= inv_ctr_q + 32'd1;
+            end else if (coh_inv_valid_i && !coh_inv_all_i && !scrub_active_q) begin
+                // W4 v2.7.1: Launch 0-extra-SRAM 256-cycle parallel 4-way selective 64B-CL scrub
+                // (0 cycles if UOC has zero valid entries!).
+                logic [EFF_WAYS*SETS-1:0] sel_start_valid_v;
+                sel_start_valid_v = valid_q;
+                if (COLD_SHADOW_BANK_EN && bank_scrub_v_i) begin
+                    sel_start_valid_v      = sel_start_valid_v & ({(EFF_WAYS*SETS){bank_scrub_id_i}} ^ line_bank_q);
+                    ctx_valid_q[scrub_b_c] <= 1'b0;
+                end
+                valid_q   <= sel_start_valid_v;
                 inv_ctr_q <= inv_ctr_q + 32'd1;
+                if (|sel_start_valid_v) begin
+                    scrub_active_q  <= 1'b1;
+                    scrub_set_q     <= {SET_W{1'b0}};
+                    scrub_cl0_q     <= coh_inv_pc_i[11:6];
+                    scrub_has_cl1_q <= coh_inv_has_cl1_i;
+                    scrub_cl1_q     <= coh_inv_cl1_i;
+                end
             end else begin
                 logic [EFF_WAYS*SETS-1:0] next_valid_v;
                 next_valid_v = valid_q;
@@ -1232,7 +1313,28 @@ module mosaic_chimera_uop_cache #(
                     next_valid_v           = next_valid_v & ({(EFF_WAYS*SETS){bank_scrub_id_i}} ^ line_bank_q);
                     ctx_valid_q[scrub_b_c] <= 1'b0;
                 end
-                if (do_rf_we_c) begin
+                if (scrub_active_q) begin
+                    for (int unsigned sw = 0; sw < EFF_WAYS; sw = sw + 1) begin
+                        logic [5:0] scl_v, scl_p1_v;
+                        logic       ssp_v, m0_v, m1_v;
+                        scl_v    = way_scrub_cl_w[sw];
+                        scl_p1_v = scl_v + 6'd1;
+                        ssp_v    = way_scrub_spans_w[sw];
+                        m0_v     = (scl_v == scrub_cl0_q) ||
+                                   (!MUT_SKIP_SPANS_NEXT_CL && ssp_v && (scl_p1_v == scrub_cl0_q));
+                        m1_v     = scrub_has_cl1_q &&
+                                   ((scl_v == scrub_cl1_q) ||
+                                    (!MUT_SKIP_SPANS_NEXT_CL && ssp_v && (scl_p1_v == scrub_cl1_q)));
+                        if (m0_v || m1_v) begin
+                            next_valid_v[SLOT_W'(sw * SETS) + SLOT_W'(scrub_set_q)] = 1'b0;
+                        end
+                    end
+                    if (scrub_set_q == SET_W'(SETS - 1)) begin
+                        scrub_active_q <= 1'b0;
+                    end else begin
+                        scrub_set_q <= scrub_set_q + SET_W'(1);
+                    end
+                end else if (do_rf_we_c) begin
                     if (!ctx_match_rf_c) begin
                         if (COLD_SHADOW_BANK_EN) begin
                             next_valid_v = next_valid_v & ({(EFF_WAYS*SETS){active_bank_i}} ^ line_bank_q);

@@ -17,6 +17,13 @@
 //     unit checks while still using synchronous 1RW `way_data_q` SRAM reads.
 // ============================================================================
 
+`ifdef VERILATOR
+`verilator_config
+lint_off -rule PINMISSING -file "*" -match "*inv_ready_o*"
+lint_off -rule PINMISSING -file "*" -match "*inv_done_o*"
+`verilog
+`endif
+
 `default_nettype none
 `resetall
 
@@ -74,6 +81,14 @@ module mosaic_mshr #(
   output logic                        flush_ready,
   output logic                        flush_done,
   output logic                        flush_busy,
+
+  // ------------------------------------------------------ single-line invalidate
+  input  logic                        inv_valid_i = 1'b0,
+  /* verilator lint_off UNUSEDSIGNAL */
+  input  logic [ADDR_WIDTH-1:0]       inv_addr_i  = {ADDR_WIDTH{1'b0}},
+  /* verilator lint_on UNUSEDSIGNAL */
+  output logic                        inv_ready_o,
+  output logic                        inv_done_o,
 
   // ----------------------------------------------------------- memory port
   output logic                        mem_req_valid,
@@ -175,6 +190,17 @@ module mosaic_mshr #(
 
   logic                      flushing_q;
   logic                      flush_done_r;
+  logic                      inv_busy_q;
+  logic                      inv_done_r;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [INDEX_BITS-1:0]     inv_set_q;
+  logic [TAG_WIDTH-1:0]      inv_tag_q;
+  /* verilator lint_on UNUSEDSIGNAL */
+  logic [INDEX_BITS-1:0]     inv_req_set_c;
+  logic [TAG_WIDTH-1:0]      inv_req_tag_c;
+  logic                      inv_accept_c;
+  assign inv_req_set_c = inv_addr_i[OFFSET_BITS + INDEX_BITS - 1 : OFFSET_BITS];
+  assign inv_req_tag_c = inv_addr_i[ADDR_WIDTH - 1 : OFFSET_BITS + INDEX_BITS];
 
   // --------------------------------------------------------- S0 request decode
   logic [INDEX_BITS-1:0]    req_index;
@@ -543,7 +569,7 @@ module mosaic_mshr #(
       assign s0_s1_hazard_c    = s1_valid_q &&
                                  ((s1_id_q == req_id) || (!COALESCE_EN && s0_same_s1_line_c));
       assign req_ready         = s0_room_c && !install_now && !s0_s1_hazard_c &&
-                                 !flush_valid && !flushing_q;
+                                 !flush_valid && !flushing_q && !inv_valid_i && !inv_busy_q;
     end else begin : g_rdy_comb
       // Block S0 during single-cycle refill install so `way_data_q` is strictly 1RW!
       logic comb_install_pend_c;
@@ -557,14 +583,19 @@ module mosaic_mshr #(
       assign req_ready = (hit_c || alloc_dup_use_c || alloc_free_found_c) &&
                          !comb_install_pend_c &&
                          !(L1_REG_DOUT_EN && hit_resp_valid_r) &&
-                         !flush_valid && !flushing_q;
+                         !flush_valid && !flushing_q && !inv_valid_i && !inv_busy_q;
     end
   endgenerate
 
-  assign s0_accept_c = req_valid && req_ready;
-  assign flush_ready = !flushing_q && !s1_valid_q && !hit_resp_valid_r;
-  assign flush_busy  = flushing_q;
-  assign flush_done  = flush_done_r;
+  assign s0_accept_c  = req_valid && req_ready;
+  assign flush_ready  = !flushing_q && !inv_busy_q && !s1_valid_q && !hit_resp_valid_r;
+  assign flush_busy   = flushing_q;
+  assign flush_done   = flush_done_r;
+  assign inv_ready_o  = !flushing_q && !flush_valid && !inv_busy_q && !s1_valid_q &&
+                        !hit_resp_valid_r && !install_now &&
+                        (outstanding_count == {ENT_CNT_BITS{1'b0}});
+  assign inv_accept_c = inv_valid_i && inv_ready_o;
+  assign inv_done_o   = inv_done_r;
 
   // Same-64B-line sequential fetch suppression (`Power #5`): when S1 already read
   // the exact same cache line (`rtag_q` and `rdata_q` hold Set `req_index` with
@@ -572,10 +603,15 @@ module mosaic_mshr #(
   logic                  sram_same_line_skip_c;
   logic                  sram_re_c;
   logic [INDEX_BITS-1:0] sram_set_c;
+  logic                  tag_sram_re_c;
+  logic [INDEX_BITS-1:0] tag_sram_set_c;
   assign sram_same_line_skip_c = SYNC_TAG_EN && s1_valid_q && (s1_line_q == req_line);
   assign sram_re_c             = SYNC_TAG_EN ? (s0_accept_c && !sram_same_line_skip_c)
                                              : (s0_accept_c && hit_c);
   assign sram_set_c            = install_now ? install_set : req_index;
+  assign tag_sram_re_c         = sram_re_c || (SYNC_TAG_EN && inv_accept_c);
+  assign tag_sram_set_c        = install_now ? install_set
+                                             : ((SYNC_TAG_EN && inv_accept_c) ? inv_req_set_c : req_index);
 
   // ------------------------------------------------ 1D per-way synchronous 1RW SRAMs
   // Default `USE_ICS55_HARD_SRAM=0` keeps bit-exact behavioral 1RW `$mem_v2` arrays;
@@ -633,10 +669,10 @@ module mosaic_mshr #(
           .USE_HARD_SRAM (1'b1)
         ) u_tag_256x64 (
           .clk_i   (clk),
-          .ce_i    (way_we_c || sram_re_c),
+          .ce_i    (way_we_c || tag_sram_re_c),
           .we_i    (way_we_c),
           .wmask_i (8'hFF),
-          .addr_i  (sram_set_c),
+          .addr_i  (tag_sram_set_c),
           .wdata_i (tag_wdata_pad_c),
           .rdata_o (tag_rdata_pad_w)
         );
@@ -647,9 +683,9 @@ module mosaic_mshr #(
 
         always_ff @(posedge clk) begin : g_tag_sram
           if (way_we_c) begin
-            way_tag_q[sram_set_c] <= install_tag_c;
-          end else if (sram_re_c) begin
-            rtag_q <= way_tag_q[sram_set_c];
+            way_tag_q[tag_sram_set_c] <= install_tag_c;
+          end else if (tag_sram_re_c) begin
+            rtag_q <= way_tag_q[tag_sram_set_c];
           end
         end
         assign sram_rtag_w[w] = rtag_q;
@@ -661,7 +697,7 @@ module mosaic_mshr #(
           way_tag_ff[install_set] <= install_tag_c;
         end
       end
-      assign sram_rtag_w[w] = way_tag_ff[req_index];
+      assign sram_rtag_w[w] = way_tag_ff[inv_accept_c ? inv_req_set_c : req_index];
     end
   end
 
@@ -717,6 +753,10 @@ module mosaic_mshr #(
       rr               <= '0;
       flushing_q       <= 1'b0;
       flush_done_r     <= 1'b0;
+      inv_busy_q       <= 1'b0;
+      inv_done_r       <= 1'b0;
+      inv_set_q        <= '0;
+      inv_tag_q        <= '0;
       hit_resp_valid_r <= 1'b0;
       hit_resp_id_r    <= '0;
       hit_resp_way_r   <= '0;
@@ -813,11 +853,13 @@ module mosaic_mshr #(
         end
       end
 
-      // Flush
+      // Flush & Single-Line Invalidate
       flush_done_r <= 1'b0;
+      inv_done_r   <= 1'b0;
       if (flush_valid && flush_ready) begin
         flushing_q       <= 1'b1;
         flush_done_r     <= 1'b1;
+        inv_busy_q       <= 1'b0;
         valid            <= '0;
         rr               <= '0;
         s1_valid_q       <= 1'b0;
@@ -825,8 +867,32 @@ module mosaic_mshr #(
         for (int unsigned i = 0; i < MSHR_ENTRIES; i++) begin
           e_valid[i] <= 1'b0;
         end
-      end else if (!flush_valid) begin
-        flushing_q <= 1'b0;
+      end else begin
+        if (!flush_valid) begin
+          flushing_q <= 1'b0;
+        end
+        if (SYNC_TAG_EN) begin
+          if (inv_busy_q) begin
+            for (int unsigned w = 0; w < WAYS; w++) begin
+              if (valid[inv_set_q][w] && (sram_rtag_w[w] == inv_tag_q)) begin
+                valid[inv_set_q][w] <= 1'b0;
+              end
+            end
+            inv_busy_q <= 1'b0;
+            inv_done_r <= 1'b1;
+          end else if (inv_accept_c) begin
+            inv_busy_q <= 1'b1;
+            inv_set_q  <= inv_req_set_c;
+            inv_tag_q  <= inv_req_tag_c;
+          end
+        end else if (inv_accept_c) begin
+          for (int unsigned w = 0; w < WAYS; w++) begin
+            if (valid[inv_req_set_c][w] && (sram_rtag_w[w] == inv_req_tag_c)) begin
+              valid[inv_req_set_c][w] <= 1'b0;
+            end
+          end
+          inv_done_r <= 1'b1;
+        end
       end
     end
   end
