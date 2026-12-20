@@ -166,6 +166,13 @@
 //                                         ST_READ jumps directly to ST_IDLE
 //                                         without draining an offered or
 //                                         in-flight PTE beat.
+//   MOSAIC_PTW_MUTANT_X64_AD_ON_FAULT     NEGATIVE CONTROL (W4 v4.0 x86-64):
+//                                         issues atomic x86-64 A/D PTE writeback
+//                                         on a permission-faulting leaf walk.
+//   MOSAIC_PTW_MUTANT_ARM_DBM_ON_RO       NEGATIVE CONTROL (W4 v4.0 ARMv8):
+//                                         ignores APTable[1] hierarchical RO
+//                                         when DBM=1 & adue_q=1, promoting an
+//                                         RO page to writable.
 // ============================================================================
 
 `ifndef MOSAIC_PTW_SV_
@@ -367,6 +374,20 @@ module mosaic_ptw #(
   logic        x64_rw_acc_q;
   logic        x64_us_acc_q;
   logic        x64_nx_acc_q;
+  // Deferred x86-64 non-leaf Accessed (A = pte[5]) CAS tracker (used only when
+  // guest_fmt_q == FMT_X86_64_PML4 && adue_q == 1'b1). Non-leaf A updates are
+  // deferred until AFTER the leaf passes all validity, permission, and alignment
+  // checks so a faulting walk NEVER issues any PTE write.
+  //   bit [2] -> level 3 (PML4E, table PPN = root_ppn_q)
+  //   bit [1] -> level 2 (PDPTE, table PPN = x64_nl_ppn1_q)
+  //   bit [0] -> level 1 (PDE,   table PPN = x64_nl_ppn0_q)
+  logic [2:0]  x64_nl_need_q;
+  logic        x64_nl_upd_q;
+  logic [43:0] x64_nl_ppn1_q;
+  logic [43:0] x64_nl_ppn0_q;
+  logic [63:0] x64_nl_pte2_q;
+  logic [63:0] x64_nl_pte1_q;
+  logic [63:0] x64_nl_pte0_q;
   // The walker reads the PTE's flag bits (7:0), the reserved/PBMT/N high bits
   // (63:54) and -- through `pte_ppn_q`, which is latched from the same read --
   // the PPN. The PPN is a separate latch because the pointer descent and the
@@ -509,7 +530,7 @@ module mosaic_ptw #(
   logic        rv_reserved_c;
   logic        arm_leaf_c;
   logic        arm_reserved_c;
-  logic        arm_r_c, arm_w_c, arm_u_c, arm_uxn_c, arm_pxn_c, arm_x_c;
+  logic        arm_r_c, arm_w_c, arm_dirty_c, arm_u_c, arm_uxn_c, arm_pxn_c, arm_x_c;
   logic [3:0]  arm_perms_c;
   logic [2:0]  arm_attr_c;
   logic [1:0]  arm_pbmt_c;
@@ -579,7 +600,19 @@ module mosaic_ptw #(
   assign arm_reserved_c = ((level_q == 2'd3) && (pte_q[1:0] == 2'b01)) ||
                           ((level_q == 2'd0) && (pte_q[1:0] == 2'b01));
   assign arm_r_c        = 1'b1;
-  assign arm_w_c        = !pte_q[7] && !arm_aptable_q[1];
+`ifdef MOSAIC_PTW_MUTANT_ARM_DBM_ON_RO
+  // NEGATIVE CONTROL (W4 v4.0 ARMv8 DBM): ignores APTable[1] (hierarchical RO)
+  // when DBM (pte[51]) == 1 and adue_q == 1, illegally promoting a hierarchically
+  // read-only page to writable.
+  assign arm_w_c        = (!pte_q[7] && !arm_aptable_q[1]) || (adue_q && pte_q[51]);
+`else
+  // ARMv8.1-TTHM Hardware Dirty Bit Modifier (DBM = pte[51]):
+  // When adue_q == 1 and APTable[1] == 0, a clean leaf with AP[2]=1 and DBM=1
+  // is architecturally writable (promoted to AP[2]=0 atomically on store).
+  // When APTable[1] == 1 (hierarchically RO) or DBM == 0, AP[2]=1 stays RO.
+  assign arm_w_c        = (!pte_q[7] || (adue_q && pte_q[51])) && !arm_aptable_q[1];
+`endif
+  assign arm_dirty_c    = !pte_q[7] && !arm_aptable_q[1];
   assign arm_u_c        =  pte_q[6] && !arm_aptable_q[0];
 `ifdef MOSAIC_PTW_MUTANT_ARM_IGNORE_UXN
   // NEGATIVE CONTROL (W4 v3.0 ARMv8): UXN and UXNTable are ignored.
@@ -590,7 +623,7 @@ module mosaic_ptw #(
   assign arm_pxn_c      = pte_q[53] | arm_pxntable_q | (arm_u_c & arm_w_c);
   assign arm_x_c        = arm_u_c ? !arm_uxn_c : !arm_pxn_c;
   assign arm_perms_c    = {arm_x_c, arm_w_c, arm_r_c, arm_u_c};
-  assign arm_attr_c     = {!pte_q[11], pte_q[10], arm_w_c};
+  assign arm_attr_c     = {!pte_q[11], pte_q[10], arm_dirty_c};
   always_comb begin
     case (pte_q[4:2])
       3'd0:    arm_pbmt_c = 2'b00; // PMA
@@ -599,7 +632,8 @@ module mosaic_ptw #(
       default: arm_pbmt_c = 2'b00; // PMA
     endcase
   end
-  assign arm_ad_fault_c = (pte_q[10] == 1'b0);
+  assign arm_ad_fault_c = (pte_q[10] == 1'b0) ||
+                          ((perm_kind_q == KIND_STORE) && !arm_dirty_c);
 
   // x86-64 PML4-4K descriptor decode:
   //   - Present: pte[0] == 1 (0 -> page fault at any level)
@@ -746,15 +780,69 @@ module mosaic_ptw #(
 
   // Reads are offered while `ST_READ` still needs its beat; under Svadu
   // (`adue_en_i=1`), `ST_AD_CMP` issues an atomic compare-read (`we=0`,
-  // `wstrb=8'hFF`, `wdata=pte_q`) and on exact match `ST_AD_UPD` issues the
-  // lock-held atomic 8-byte PTE A/D writeback (`we=1`, `wstrb=8'hFF`).
+  // `wstrb=8'hFF`, `wdata=expected_pte`) and on exact match `ST_AD_UPD` issues
+  // the lock-held atomic 8-byte PTE A/D (or ARMv8 AF/DBM) writeback (`we=1`,
+  // `wstrb=8'hFF`). For x86-64 PML4-4K, any pending non-leaf A=0 entries are
+  // atomically updated strictly after leaf validation passes.
+  logic [2:0]  x64_nl_rem_c;
+  logic [10:0] x64_nl_vpn_c;
+  logic [43:0] x64_nl_ppn_c;
+  logic [63:0] x64_nl_pte_c;
+  logic [63:0] x64_nl_addr_c;
+  logic        x64_nl_any_c;
+  always_comb begin
+    if (x64_nl_need_q[2]) begin
+      x64_nl_rem_c = x64_nl_need_q & 3'b011;
+      x64_nl_vpn_c = {2'b0, va_q[47:39]};
+      x64_nl_ppn_c = root_ppn_q;
+      x64_nl_pte_c = x64_nl_pte2_q;
+    end else if (x64_nl_need_q[1]) begin
+      x64_nl_rem_c = x64_nl_need_q & 3'b101;
+      x64_nl_vpn_c = {2'b0, va_q[38:30]};
+      x64_nl_ppn_c = x64_nl_ppn1_q;
+      x64_nl_pte_c = x64_nl_pte1_q;
+    end else begin
+      x64_nl_rem_c = x64_nl_need_q & 3'b110;
+      x64_nl_vpn_c = {2'b0, va_q[29:21]};
+      x64_nl_ppn_c = x64_nl_ppn0_q;
+      x64_nl_pte_c = x64_nl_pte0_q;
+    end
+  end
+  assign x64_nl_addr_c = {8'd0, x64_nl_ppn_c, 12'd0} | {50'd0, x64_nl_vpn_c, 3'd0};
+  assign x64_nl_any_c  = (guest_fmt_q == FMT_X86_64_PML4) && adue_q && (|x64_nl_need_q);
+
+  logic        x64_nl_upd_eff_c;
   logic        pte_is_ad_cmp_c;
   logic        pte_is_ad_wr_c;
+  logic [63:0] pte_ad_leaf_wdata_c;
   logic [63:0] pte_ad_wdata_c;
-  assign pte_is_ad_cmp_c = (state_q == ST_AD_CMP);
-  assign pte_is_ad_wr_c  = (state_q == ST_AD_UPD);
-  assign pte_ad_wdata_c  = pte_q | 64'h0000_0000_0000_0040 |
-                           ((perm_kind_q == KIND_STORE) ? 64'h0000_0000_0000_0080 : 64'd0);
+  logic [63:0] pte_ad_cmp_exp_c;
+  assign x64_nl_upd_eff_c = (guest_fmt_q == FMT_X86_64_PML4) && adue_q && x64_nl_upd_q;
+  assign pte_is_ad_cmp_c  = (state_q == ST_AD_CMP);
+  assign pte_is_ad_wr_c   = (state_q == ST_AD_UPD);
+  always_comb begin
+    case (guest_fmt_q)
+      FMT_ARMV8_VMSA4K: begin
+        // ARMv8.1-TTHM: set AF (bit 10); on store clear AP[2] (bit 7) for DBM dirty state.
+        pte_ad_leaf_wdata_c = (pte_q | 64'h0000_0000_0000_0400) &
+                              ((perm_kind_q == KIND_STORE) ? ~64'h0000_0000_0000_0080
+                                                           :  64'hFFFF_FFFF_FFFF_FFFF);
+      end
+      FMT_X86_64_PML4: begin
+        // x86-64: set A (bit 5), and on store set D (bit 6).
+        pte_ad_leaf_wdata_c = pte_q | 64'h0000_0000_0000_0020 |
+                              ((perm_kind_q == KIND_STORE) ? 64'h0000_0000_0000_0040 : 64'd0);
+      end
+      default: begin
+        // Native RISC-V Svadu: set A (bit 6), and on store set D (bit 7).
+        pte_ad_leaf_wdata_c = pte_q | 64'h0000_0000_0000_0040 |
+                              ((perm_kind_q == KIND_STORE) ? 64'h0000_0000_0000_0080 : 64'd0);
+      end
+    endcase
+  end
+  assign pte_ad_wdata_c   = x64_nl_upd_eff_c ? (x64_nl_pte_c | 64'h0000_0000_0000_0020)
+                                             : pte_ad_leaf_wdata_c;
+  assign pte_ad_cmp_exp_c = x64_nl_upd_eff_c ? x64_nl_pte_c : pte_q;
 
 `ifdef MOSAIC_PTW_MUTANT_CANCEL_DROP
   assign pte_req_valid_o = !cancel_pending_q & !beat_sent_q &
@@ -764,9 +852,10 @@ module mosaic_ptw #(
                            ((state_q == ST_READ) || pte_is_ad_cmp_c || pte_is_ad_wr_c);
 `endif
   assign pte_req_we_o    = pte_is_ad_wr_c;
-  assign pte_req_addr_o  = pte_addr_c;
+  assign pte_req_addr_o  = ((pte_is_ad_cmp_c || pte_is_ad_wr_c) && x64_nl_upd_eff_c)
+                           ? x64_nl_addr_c : pte_addr_c;
   assign pte_req_wdata_o = pte_is_ad_wr_c  ? pte_ad_wdata_c :
-                           (pte_is_ad_cmp_c ? pte_q          : 64'd0);
+                           (pte_is_ad_cmp_c ? pte_ad_cmp_exp_c : 64'd0);
   assign pte_req_wstrb_o = (pte_is_ad_wr_c || pte_is_ad_cmp_c) ? 8'hFF : 8'h00;
 
   // The response is always taken: the walker owns the single outstanding beat
@@ -830,6 +919,13 @@ module mosaic_ptw #(
       x64_rw_acc_q     <= 1'b1;
       x64_us_acc_q     <= 1'b1;
       x64_nx_acc_q     <= 1'b0;
+      x64_nl_need_q    <= 3'd0;
+      x64_nl_upd_q     <= 1'b0;
+      x64_nl_ppn1_q    <= 44'd0;
+      x64_nl_ppn0_q    <= 44'd0;
+      x64_nl_pte2_q    <= 64'd0;
+      x64_nl_pte1_q    <= 64'd0;
+      x64_nl_pte0_q    <= 64'd0;
       priv_q           <= 2'b01;
       sum_q            <= 1'b0;
       mxr_q            <= 1'b0;
@@ -865,7 +961,7 @@ module mosaic_ptw #(
             gstage_q     <= xl_gstage_i;
             sv48_q       <= req_is_4level_c;
             pg16k_q      <= req_pg16k_c;
-            adue_q       <= req_is_rv_c ? adue_en_i : 1'b0;
+            adue_q       <= (req_guest_fmt_c != FMT_RESERVED) ? adue_en_i : 1'b0;
             sse_en_q     <= req_is_rv_c ? sse_en_i  : 1'b0;
             xl_ss_op_q   <= xl_ss_op_i;
             svvptc_q     <= svvptc_en_i;
@@ -879,6 +975,8 @@ module mosaic_ptw #(
             x64_rw_acc_q   <= 1'b1;
             x64_us_acc_q   <= 1'b1;
             x64_nx_acc_q   <= 1'b0;
+            x64_nl_need_q  <= 3'd0;
+            x64_nl_upd_q   <= 1'b0;
             priv_q       <= xl_priv_i;
             sum_q        <= xl_sum_i;
             mxr_q        <= xl_mxr_i;
@@ -1057,6 +1155,16 @@ module mosaic_ptw #(
 `endif
           end else if (leaf_c) begin
             leaf_ctr_q <= leaf_ctr_q + 32'd1;
+`ifdef MOSAIC_PTW_MUTANT_X64_AD_ON_FAULT
+            // NEGATIVE CONTROL (W4 v4.0 x86-64 Svadu): issues atomic A/D CAS
+            // writeback on a permission-faulting x86-64 leaf walk BEFORE checking
+            // permissions!
+            if ((guest_fmt_q == FMT_X86_64_PML4) && adue_q && ad_fault_c && perm_fail_c) begin
+              x64_nl_upd_q <= 1'b0;
+              beat_sent_q  <= 1'b0;
+              state_q      <= ST_AD_CMP;
+            end else
+`endif
             if (perm_fail_c) begin
               // Step 5.
               pa_q        <= 64'd0;
@@ -1087,24 +1195,26 @@ module mosaic_ptw #(
               last_fault_tval_q  <= va_q;
               state_q     <= ST_DONE;
 `endif
-            end else if (ad_fault_c) begin
+            end else if (ad_fault_c || x64_nl_any_c) begin
               // Never allow Svadu to set D=1 on a faulting ordinary store to a shadow-stack page.
               if (adue_q && !(pte_is_ss_c && (perm_kind_q == KIND_STORE) && !xl_ss_op_q)) begin
 `ifdef MOSAIC_PTW_MUTANT_SVADU_NO_WRITE
                 // NEGATIVE CONTROL (Svadu): skips atomic PTE writeback to memory!
-                pte_q   <= pte_ad_wdata_c;
+                pte_q   <= pte_ad_leaf_wdata_c;
                 state_q <= ST_COMPOSE;
 `elsif MOSAIC_PTW_MUTANT_SVADU_NONATOMIC
                 // NEGATIVE CONTROL (Svadu P1-CORE-03a): skips atomic compare-read
                 // and issues a blind non-atomic PTE write that clobbers concurrent
                 // peer PTE updates.
-                beat_sent_q <= 1'b0;
-                state_q     <= ST_AD_UPD;
+                x64_nl_upd_q <= x64_nl_any_c;
+                beat_sent_q  <= 1'b0;
+                state_q      <= ST_AD_UPD;
 `else
                 // Svadu step 9: perform coherent atomic CAS (compare-read then
                 // lock-held conditional writeback) over the PTE port.
-                beat_sent_q <= 1'b0;
-                state_q     <= ST_AD_CMP;
+                x64_nl_upd_q <= x64_nl_any_c;
+                beat_sent_q  <= 1'b0;
+                state_q      <= ST_AD_CMP;
 `endif
               end else begin
                 // Svade step 9: A=0, or a store with D=0, is a page fault of the
@@ -1145,21 +1255,42 @@ module mosaic_ptw #(
               x64_rw_acc_q <= x64_rw_acc_q & pte_q[1];
               x64_us_acc_q <= x64_us_acc_q & pte_q[2];
               x64_nx_acc_q <= x64_nx_acc_q | pte_q[63];
+              if (adue_q && !pte_q[5]) begin
+                case (level_q)
+                  2'd3: begin
+                    x64_nl_need_q[2] <= 1'b1;
+                    x64_nl_pte2_q    <= pte_q;
+                  end
+                  2'd2: begin
+                    x64_nl_need_q[1] <= 1'b1;
+                    x64_nl_ppn1_q    <= table_ppn_q;
+                    x64_nl_pte1_q    <= pte_q;
+                  end
+                  2'd1: begin
+                    x64_nl_need_q[0] <= 1'b1;
+                    x64_nl_ppn0_q    <= table_ppn_q;
+                    x64_nl_pte0_q    <= pte_q;
+                  end
+                  default: ;
+                endcase
+              end
             end
             state_q     <= ST_READ;
           end
         end
 
         // ------------------------------------------------------------------
-        // Step 7a (Svadu): atomic compare-read (CAS Phase 1) on the leaf PTE.
-        // If current memory matches `pte_q`, proceed under held atomic lock to
-        // ST_AD_UPD; on mismatch (concurrent peer PTE update), issue ZERO
-        // write and restart walk from Step 2 (root table).
+        // Step 7a (Svadu): atomic compare-read (CAS Phase 1) on the target PTE.
+        // If current memory matches `pte_ad_cmp_exp_c`, proceed under held atomic
+        // lock to ST_AD_UPD; on mismatch (concurrent peer PTE update), issue ZERO
+        // write and restart walk cleanly from Step 2 (root table).
         ST_AD_CMP: begin
           if (beat_sent_q && pte_rsp_valid_i) begin
             beat_sent_q <= 1'b0;
             if (cancel_pending_q || xl_cancel_i) begin
               cancel_pending_q <= 1'b0;
+              x64_nl_need_q    <= 3'd0;
+              x64_nl_upd_q     <= 1'b0;
               rsp_valid_q      <= 1'b0;
               cancel_ctr_q     <= cancel_ctr_q + 32'd1;
               state_q          <= ST_IDLE;
@@ -1168,17 +1299,27 @@ module mosaic_ptw #(
               fault_q            <= 1'b1;
               cause_q            <= access_cause_c;
               bare_q             <= 1'b0;
+              x64_nl_need_q      <= 3'd0;
+              x64_nl_upd_q       <= 1'b0;
               rsp_valid_q        <= 1'b1;
               fault_ctr_q        <= fault_ctr_q + 32'd1;
               last_fault_cause_q <= {60'd0, access_cause_c};
               last_fault_tval_q  <= va_q;
               state_q            <= ST_DONE;
-            end else if (pte_rsp_rdata_i == pte_q) begin
+            end else if (pte_rsp_rdata_i == pte_ad_cmp_exp_c) begin
               state_q <= ST_AD_UPD;
             end else begin
-              level_q     <= sv48_q ? 2'd3 : 2'd2;
-              table_ppn_q <= root_ppn_q;
-              state_q     <= ST_READ;
+              level_q        <= sv48_q ? 2'd3 : 2'd2;
+              table_ppn_q    <= root_ppn_q;
+              arm_aptable_q  <= 2'b00;
+              arm_uxntable_q <= 1'b0;
+              arm_pxntable_q <= 1'b0;
+              x64_rw_acc_q   <= 1'b1;
+              x64_us_acc_q   <= 1'b1;
+              x64_nx_acc_q   <= 1'b0;
+              x64_nl_need_q  <= 3'd0;
+              x64_nl_upd_q   <= 1'b0;
+              state_q        <= ST_READ;
             end
           end else begin
             if (xl_cancel_i) begin
@@ -1197,6 +1338,8 @@ module mosaic_ptw #(
             beat_sent_q <= 1'b0;
             if (cancel_pending_q || xl_cancel_i) begin
               cancel_pending_q <= 1'b0;
+              x64_nl_need_q    <= 3'd0;
+              x64_nl_upd_q     <= 1'b0;
               rsp_valid_q      <= 1'b0;
               cancel_ctr_q     <= cancel_ctr_q + 32'd1;
               state_q          <= ST_IDLE;
@@ -1205,13 +1348,27 @@ module mosaic_ptw #(
               fault_q            <= 1'b1;
               cause_q            <= access_cause_c;
               bare_q             <= 1'b0;
+              x64_nl_need_q      <= 3'd0;
+              x64_nl_upd_q       <= 1'b0;
               rsp_valid_q        <= 1'b1;
               fault_ctr_q        <= fault_ctr_q + 32'd1;
               last_fault_cause_q <= {60'd0, access_cause_c};
               last_fault_tval_q  <= va_q;
               state_q            <= ST_DONE;
+            end else if (x64_nl_upd_eff_c) begin
+              x64_nl_need_q <= x64_nl_rem_c;
+              if (x64_nl_rem_c != 3'd0) begin
+                x64_nl_upd_q <= 1'b1;
+                state_q      <= ST_AD_CMP;
+              end else if (ad_fault_c) begin
+                x64_nl_upd_q <= 1'b0;
+                state_q      <= ST_AD_CMP;
+              end else begin
+                x64_nl_upd_q <= 1'b0;
+                state_q      <= ST_COMPOSE;
+              end
             end else begin
-              pte_q   <= pte_ad_wdata_c;
+              pte_q   <= pte_ad_leaf_wdata_c;
               state_q <= ST_COMPOSE;
             end
           end else begin

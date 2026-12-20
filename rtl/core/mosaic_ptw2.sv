@@ -454,12 +454,19 @@ module mosaic_ptw2 #(
   assign vs_pte_rsp_fault = v ? c_vs_pte_rsp_fault  : pte_rsp_fault_i;
 
   // -------------------------------------------------------------- u_g drive
+  // Any implicit VS-stage Svadu CAS beat (`vpte_we_q` or compare-read with
+  // `vpte_wstrb_q == 8'hFF`) requires G-stage write permission (`W=1, D=1` on
+  // the guest PTE page) BEFORE acquiring a bus lock or modifying the guest PTE;
+  // a host-enforced RO guest PTE page raises a clean Guest Store Page Fault
+  // (`cause=23`, `htinst=0x3020`).
+  logic vpte_ad_upd_c;
+  assign vpte_ad_upd_c = vpte_we_q || (vpte_wstrb_q == 8'hFF);
   assign g_stage_sel   = (state_q == S_VPTE_G) || (state_q == S_VPTE_GW);
   assign g_req_valid   = v && !c_cancel &&
                          ((state_q == S_VPTE_G) || (state_q == S_G_DATA));
   assign g_va          = g_stage_sel ? vpte_gpa_q : gpa_q;
-  assign g_kind        = kind_q;
-  assign g_perm_kind   = g_stage_sel ? (vpte_we_q ? KIND_STORE : KIND_LOAD) : perm_kind_q;
+  assign g_kind        = (g_stage_sel && vpte_ad_upd_c) ? KIND_STORE : kind_q;
+  assign g_perm_kind   = g_stage_sel ? (vpte_ad_upd_c ? KIND_STORE : KIND_LOAD) : perm_kind_q;
   assign g_priv        = 2'b00;             // G-stage is always a U-mode access
   assign g_gstage      = 1'b1;
   assign g_mode        = hg_mode_q;
@@ -820,6 +827,7 @@ module mosaic_ptw2 #(
             vs_attr_q  <= 3'b011;
             vs_pbmt_q  <= 2'd0;
             vpte_we_q  <= 1'b0;
+            vpte_wstrb_q <= 8'd0;
             rsp_tval_q <= xl_va_i;
             rsp_perms_q<= 4'd0;
             rsp_attr_q <= 3'd0;
@@ -969,15 +977,15 @@ module mosaic_ptw2 #(
               // fault (page class) or an access fault (refused G-stage PTE
               // read), with htval the implicit access's guest physical address.
               if ((g_cause == 4'd12) || (g_cause == 4'd13) || (g_cause == 4'd15)) begin
-                rsp_cause_q <= gcause(kind_q);
+                rsp_cause_q <= gcause(vpte_ad_upd_c ? KIND_STORE : kind_q);
                 rsp_guest_q <= GUEST_ON;
                 rsp_htval_q <= htval_g(vpte_gpa_q, hg_mode_q == 4'd9);
                 // An implicit VS-stage access that guest-page-faults with a
                 // nonzero htval reports pseudoinstruction 0x3000 (64-bit read)
                 // or 0x3020 (64-bit Svadu PTE write).
                 rsp_htinst_q <= (htval_g(vpte_gpa_q, hg_mode_q == 4'd9) != 64'd0)
-                                ? (vpte_we_q ? 64'h0000_0000_0000_3020
-                                             : 64'h0000_0000_0000_3000)
+                                ? (vpte_ad_upd_c ? 64'h0000_0000_0000_3020
+                                                 : 64'h0000_0000_0000_3000)
                                 : 64'd0;
                 guest_fault_ctr_q <= guest_fault_ctr_q + 32'd1;
               end else begin

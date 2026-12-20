@@ -70,6 +70,7 @@ constexpr uint64_t ARM_AP_SRO   = 2ull << 6; // 10: S-RO
 constexpr uint64_t ARM_AP_USRO  = 3ull << 6; // 11: U/S-RO
 constexpr uint64_t ARM_AF       = 1ull << 10;
 constexpr uint64_t ARM_NG       = 1ull << 11;
+constexpr uint64_t ARM_DBM      = 1ull << 51; // ARMv8.1-TTHM Hardware Dirty Bit Modifier
 constexpr uint64_t ARM_PXN      = 1ull << 53;
 constexpr uint64_t ARM_UXN      = 1ull << 54;
 constexpr uint64_t ARM_PXN_TBL  = 1ull << 59;
@@ -133,6 +134,9 @@ struct WalkReq {
   bool     sum = false;
   bool     mxr = false;
   bool     pbmte = true;
+  bool     adue = false;
+  bool     vs_adue = false;
+  bool     pg16k = false;
 };
 
 int g_pass = 0;
@@ -228,6 +232,9 @@ class PtwHarness {
     dut.xl_vs_mxr_i      = req.mxr ? 1 : 0;
     dut.xl_pbmte_i       = req.pbmte ? 1 : 0;
     dut.xl_vs_pbmte_i    = req.pbmte ? 1 : 0;
+    dut.pg16k_en_i       = req.pg16k ? 1 : 0;
+    dut.adue_en_i        = req.adue ? 1 : 0;
+    dut.vs_adue_en_i     = req.vs_adue ? 1 : 0;
     dut.hptw_guest_fmt_i = req.fmt;
     dut.xl_rsp_ready_i   = 1;
     dut.pte_req_ready_i  = 1;
@@ -849,6 +856,418 @@ void RunReservedFormatSuite(PtwHarness& h) {
         "Reserved format 2'b11 Bare mode still passes through");
 }
 
+void RunDualFormatSvaduSuite(PtwHarness& h) {
+  // =========================================================================
+  // Part A: x86-64 PML4-4K Hardware Atomic Svadu A/D (leaf A/D + non-leaf A)
+  // =========================================================================
+  h.ram.clear();
+  const uint64_t pml4 = 0x400000ull;
+  const uint64_t pdpt = 0x401000ull;
+  const uint64_t pd   = 0x402000ull;
+  const uint64_t pt   = 0x403000ull;
+
+  const uint64_t base_va = (1ull << 39) | (2ull << 30) | (3ull << 21);
+  // Non-leaf entries initially have A=0!
+  h.Write64(pml4 + 1 * 8, MakeX64Entry(pdpt, X64_P | X64_RW | X64_US));
+  h.Write64(pdpt + 2 * 8, MakeX64Entry(pd,   X64_P | X64_RW | X64_US));
+  h.Write64(pd   + 3 * 8, MakeX64Entry(pt,   X64_P | X64_RW | X64_US));
+
+  // PT leaves (all initially A=0, D=0):
+  // idx 0: full RWX U/S page
+  h.Write64(pt + 0 * 8, MakeX64Entry(0x61010000ull, X64_P | X64_RW | X64_US));
+  // idx 1: fresh RWX U/S page for direct store (A=0, D=0 -> A=1, D=1)
+  h.Write64(pt + 1 * 8, MakeX64Entry(0x61011000ull, X64_P | X64_RW | X64_US));
+  // idx 2: fresh RX U/S page (RW=0, A=0, D=0)
+  h.Write64(pt + 2 * 8, MakeX64Entry(0x61012000ull, X64_P | X64_US));
+  // idx 3: NX=1 page (A=0, D=0)
+  h.Write64(pt + 3 * 8, MakeX64Entry(0x61013000ull, X64_P | X64_RW | X64_US | X64_NX));
+  // idx 4: supervisor-only U/S=0 page (A=0, D=0)
+  h.Write64(pt + 4 * 8, MakeX64Entry(0x61014000ull, X64_P | X64_RW));
+  // idx 5: Svade control leaf (A=0, D=0)
+  h.Write64(pt + 5 * 8, MakeX64Entry(0x61015000ull, X64_P | X64_RW | X64_US));
+
+  // 2 MiB large page (aligned at pd[4], misaligned at pd[5]), A=0, D=0
+  h.Write64(pd + 4 * 8, MakeX64Entry(0x71200000ull, X64_P | X64_RW | X64_US | X64_PS));
+  h.Write64(pd + 5 * 8, MakeX64Entry(0x71201000ull, X64_P | X64_RW | X64_US | X64_PS));
+
+  // Separate faulting branch with A=0 non-leaf entries to prove faulting walk
+  // NEVER touches non-leaf A or leaf A/D!
+  const uint64_t pdpt_f = 0x404000ull;
+  const uint64_t pd_f   = 0x405000ull;
+  const uint64_t pt_f   = 0x406000ull;
+  h.Write64(pml4   + 2 * 8, MakeX64Entry(pdpt_f, X64_P | X64_US)); // hier RW=0, A=0
+  h.Write64(pdpt_f + 0 * 8, MakeX64Entry(pd_f,   X64_P | X64_RW | X64_US | X64_NX)); // hier NX=1, A=0
+  h.Write64(pd_f   + 0 * 8, MakeX64Entry(pt_f,   X64_P | X64_RW | X64_US)); // A=0
+  h.Write64(pt_f   + 0 * 8, MakeX64Entry(0x61020000ull, X64_P | X64_RW | X64_US)); // A=0, D=0
+  h.Write64(pt_f   + 1 * 8, MakeX64Entry(0x61021000ull, X64_RW | X64_US)); // P=0!
+
+  WalkReq r;
+  r.fmt = FMT_X64; r.satp_mode = MODE_SV48; r.satp_root_pa = pml4;
+  r.priv = PRIV_U; r.adue = true;
+
+  // 1. Faulting branch FIRST: store (hier RW=0), fetch (hier NX=1), load (P=0)
+  //    MUST all fault with 0 writes and leave ALL non-leaf A=0 and leaf A/D=0!
+  r.va = (2ull << 39) | 0x100ull; r.kind = KIND_STORE;
+  auto res = h.Walk(r);
+  Check(res.ok && res.fault && res.cause == 15 && res.pte_writes == 0 &&
+        (h.Read64(pml4 + 2 * 8) & X64_A) == 0 && (h.Read64(pt_f + 0 * 8) & (X64_A | X64_D)) == 0,
+        "x86-64 Svadu store fault (hier RW=0) emits 0 PTE writes (non-leaf & leaf untouched)");
+
+  r.kind = KIND_FETCH;
+  res = h.Walk(r);
+  Check(res.ok && res.fault && res.cause == 12 && res.pte_writes == 0 &&
+        (h.Read64(pdpt_f + 0 * 8) & X64_A) == 0 && (h.Read64(pt_f + 0 * 8) & X64_A) == 0,
+        "x86-64 Svadu fetch fault (hier NX=1) emits 0 PTE writes");
+
+  r.va = (2ull << 39) | (1ull << 12) | 0x010ull; r.kind = KIND_LOAD;
+  res = h.Walk(r);
+  Check(res.ok && res.fault && res.cause == 13 && res.pte_writes == 0 &&
+        (h.Read64(pml4 + 2 * 8) & X64_A) == 0 && (h.Read64(pd_f + 0 * 8) & X64_A) == 0,
+        "x86-64 Svadu P=0 leaf fault emits 0 PTE writes (non-leaf A remains 0)");
+
+  // 2. Authorized x86-64 load (adue=1) sets A=1 on PML4E, PDPTE, PDE, AND leaf (D stays 0!)
+  r.va = base_va | (0ull << 12) | 0x123ull; r.kind = KIND_LOAD;
+  res = h.Walk(r);
+  Check(res.ok && !res.fault && res.pa == 0x61010123ull && res.pte_writes == 4 &&
+        (h.Read64(pml4 + 1 * 8) & (X64_A | X64_D)) == X64_A &&
+        (h.Read64(pdpt + 2 * 8) & (X64_A | X64_D)) == X64_A &&
+        (h.Read64(pd   + 3 * 8) & (X64_A | X64_D)) == X64_A &&
+        (h.Read64(pt   + 0 * 8) & (X64_A | X64_D)) == X64_A &&
+        (res.attr & 3) == 0x2,
+        "x86-64 Svadu load atomically sets A=1 on PML4/PDPT/PD/PT (D=0 everywhere)");
+
+  // 3. Subsequent store on idx 0: non-leafs already A=1 -> only 1 CAS write setting leaf D=1!
+  r.kind = KIND_STORE;
+  res = h.Walk(r);
+  Check(res.ok && !res.fault && res.pa == 0x61010123ull && res.pte_writes == 1 &&
+        (h.Read64(pt + 0 * 8) & (X64_A | X64_D)) == (X64_A | X64_D) &&
+        (res.attr & 3) == 0x3,
+        "x86-64 Svadu store sets leaf D=1 in 1 CAS write (non-leafs already A=1)");
+
+  // 4. Direct store on fresh idx 1 (A=0, D=0) -> sets BOTH A=1 and D=1 in 1 CAS write!
+  r.va = base_va | (1ull << 12) | 0x456ull; r.kind = KIND_STORE;
+  res = h.Walk(r);
+  Check(res.ok && !res.fault && res.pa == 0x61011456ull && res.pte_writes == 1 &&
+        (h.Read64(pt + 1 * 8) & (X64_A | X64_D)) == (X64_A | X64_D),
+        "x86-64 Svadu direct store sets A=1 & D=1 atomically");
+
+  // 5. Leaf fault checks on authorized non-leafs: RW=0 store, NX=1 fetch, U/S=0 U-load, misaligned 2M
+  r.va = base_va | (2ull << 12) | 0x020ull; r.kind = KIND_STORE;
+  res = h.Walk(r);
+  Check(res.ok && res.fault && res.cause == 15 && res.pte_writes == 0 &&
+        (h.Read64(pt + 2 * 8) & (X64_A | X64_D)) == 0,
+        "x86-64 Svadu store to RW=0 leaf faults with 0 writes");
+
+  r.kind = KIND_FETCH; // Authorized fetch on idx 2 (RW=0, NX=0) sets A=1, keeps D=0
+  res = h.Walk(r);
+  Check(res.ok && !res.fault && res.pa == 0x61012020ull && res.pte_writes == 1 &&
+        (h.Read64(pt + 2 * 8) & (X64_A | X64_D)) == X64_A,
+        "x86-64 Svadu fetch sets A=1 and keeps D=0");
+
+  r.va = base_va | (3ull << 12) | 0x030ull; r.kind = KIND_FETCH;
+  res = h.Walk(r);
+  Check(res.ok && res.fault && res.cause == 12 && res.pte_writes == 0 &&
+        (h.Read64(pt + 3 * 8) & X64_A) == 0,
+        "x86-64 Svadu fetch on NX=1 leaf faults with 0 writes");
+
+  r.va = base_va | (4ull << 12) | 0x040ull; r.priv = PRIV_U; r.kind = KIND_LOAD;
+  res = h.Walk(r);
+  Check(res.ok && res.fault && res.cause == 13 && res.pte_writes == 0 &&
+        (h.Read64(pt + 4 * 8) & X64_A) == 0,
+        "x86-64 Svadu U-mode load on U/S=0 leaf faults with 0 writes");
+
+  // 6. 2 MiB aligned store sets A/D; misaligned 2 MiB store faults with 0 writes
+  r.va = (1ull << 39) | (2ull << 30) | (4ull << 21) | 0x10055ull; r.kind = KIND_STORE;
+  res = h.Walk(r);
+  Check(res.ok && !res.fault && res.pa == 0x71210055ull && res.level == 1 && res.pte_writes == 1 &&
+        (h.Read64(pd + 4 * 8) & (X64_A | X64_D)) == (X64_A | X64_D),
+        "x86-64 Svadu 2 MiB large page store sets A=1 & D=1");
+
+  r.va = (1ull << 39) | (2ull << 30) | (5ull << 21) | 0x100ull; r.kind = KIND_STORE;
+  res = h.Walk(r);
+  Check(res.ok && res.fault && res.cause == 15 && res.pte_writes == 0 &&
+        (h.Read64(pd + 5 * 8) & (X64_A | X64_D)) == 0,
+        "x86-64 Svadu misaligned 2 MiB page faults with 0 writes");
+
+  // 7. Svade (adue=0) still faults with 0 writes on idx 5
+  r.adue = false; r.va = base_va | (5ull << 12); r.kind = KIND_LOAD;
+  res = h.Walk(r);
+  Check(res.ok && res.fault && res.cause == 13 && res.pte_writes == 0 &&
+        (h.Read64(pt + 5 * 8) & X64_A) == 0,
+        "x86-64 Svade (adue=0) preserves page fault with 0 writes");
+
+  // 8. PG16K disabled cleanly for x86-64 4K guest format even when pg16k_en_i=1!
+  r.adue = true; r.pg16k = true;
+  r.va = base_va | (5ull << 12) | 0x789ull; r.kind = KIND_STORE;
+  res = h.Walk(r);
+  Check(res.ok && !res.fault && res.pa == 0x61015789ull && res.pte_writes == 1 &&
+        (h.Read64(pt + 5 * 8) & (X64_A | X64_D)) == (X64_A | X64_D),
+        "x86-64 Svadu 4K walk ignores pg16k_en_i=1 cleanly");
+  r.pg16k = false;
+
+  // =========================================================================
+  // Part B: ARMv8 VMSAv8-4K Hardware AF (pte[10]) & DBM (pte[51] -> AP[2]=0)
+  // =========================================================================
+  h.ram.clear();
+  const uint64_t l0 = 0x500000ull;
+  const uint64_t l1 = 0x501000ull;
+  const uint64_t l2 = 0x502000ull;
+  const uint64_t l3 = 0x503000ull;
+  const uint64_t arm_va = (2ull << 39) | (3ull << 30) | (4ull << 21);
+
+  h.Write64(l0 + 2 * 8, MakeArmTable(l1));
+  h.Write64(l1 + 3 * 8, MakeArmTable(l2));
+  h.Write64(l2 + 4 * 8, MakeArmTable(l3));
+
+  // idx 0: AP=01 (U/S-RW), AF=0 -> load sets AF=1
+  h.Write64(l3 + 0 * 8, MakeArmLeaf(0x41010000ull, false, ARM_AP_USRW, 0, 0));
+  // idx 1: AP=11 (U/S-RO), AF=0, DBM=0 -> load sets AF=1 (keeps AP[2]=1); store faults!
+  h.Write64(l3 + 1 * 8, MakeArmLeaf(0x41011000ull, false, ARM_AP_USRO, 0, 0));
+  // idx 2: AP=11 (U/S-RO), AF=1, DBM=1 -> load leaves AP[2]=1; store clears AP[2]=0!
+  h.Write64(l3 + 2 * 8, MakeArmLeaf(0x41012000ull, false, ARM_AP_USRO, 0, ARM_AF | ARM_DBM));
+  // idx 3: AP=11 (U/S-RO), AF=0, DBM=1 -> direct store sets AF=1 AND clears AP[2]=0!
+  h.Write64(l3 + 3 * 8, MakeArmLeaf(0x41013000ull, false, ARM_AP_USRO, 0, ARM_DBM));
+  // idx 4: AP=10 (S-RO), AF=0, DBM=1 -> U-mode store faults (0 writes); S-mode store promotes!
+  h.Write64(l3 + 4 * 8, MakeArmLeaf(0x41014000ull, false, ARM_AP_SRO,  0, ARM_DBM));
+  // idx 5: AP=11 (U/S-RO), AF=0, DBM=1 -> fetch sets ONLY AF=1 (MUST keep AP[2]=1!)
+  h.Write64(l3 + 5 * 8, MakeArmLeaf(0x41015000ull, false, ARM_AP_USRO, 0, ARM_DBM));
+  // idx 6: AP=01 (U/S-RW), AF=0, UXN=1 -> U-fetch faults with 0 writes!
+  h.Write64(l3 + 6 * 8, MakeArmLeaf(0x41016000ull, false, ARM_AP_USRW, 0, ARM_UXN));
+  // idx 7: Svade (adue=0) control on AP=11, AF=1, DBM=1
+  h.Write64(l3 + 7 * 8, MakeArmLeaf(0x41017000ull, false, ARM_AP_USRO, 0, ARM_AF | ARM_DBM));
+
+  // Hierarchical APTable[1]=1 (forced RO) branch with DBM=1 leaf!
+  const uint64_t l1_ro = 0x504000ull;
+  const uint64_t l2_ro = 0x505000ull;
+  const uint64_t l3_ro = 0x506000ull;
+  h.Write64(l0    + 5 * 8, MakeArmTable(l1_ro, ARM_APT_RO)); // APTable[1] = 1!
+  h.Write64(l1_ro + 0 * 8, MakeArmTable(l2_ro));
+  h.Write64(l2_ro + 0 * 8, MakeArmTable(l3_ro));
+  h.Write64(l3_ro + 0 * 8, MakeArmLeaf(0x41020000ull, false, ARM_AP_USRO, 0, ARM_DBM)); // AF=0, AP[2]=1, DBM=1!
+
+  // Misaligned 2 MiB block with AP=11, DBM=1
+  h.Write64(l2 + 5 * 8, MakeArmLeaf(0x51201000ull, true, ARM_AP_USRO, 0, ARM_AF | ARM_DBM));
+
+  WalkReq ar;
+  ar.fmt = FMT_ARM8; ar.satp_mode = MODE_SV48; ar.satp_root_pa = l0;
+  ar.priv = PRIV_U; ar.adue = true;
+
+  // 1. Hardware AF update on AP=01 (RW) load
+  ar.va = arm_va | (0ull << 12) | 0x111ull; ar.kind = KIND_LOAD;
+  res = h.Walk(ar);
+  Check(res.ok && !res.fault && res.pa == 0x41010111ull && res.pte_writes == 1 &&
+        (h.Read64(l3 + 0 * 8) & ARM_AF) == ARM_AF,
+        "ARMv8 adue=1 load sets AF=1 atomically");
+
+  // 2. Truly RO page (DBM=0): store faults with 0 writes (AF stays 0); load sets AF=1 keeping AP[2]=1
+  ar.va = arm_va | (1ull << 12) | 0x222ull; ar.kind = KIND_STORE;
+  res = h.Walk(ar);
+  Check(res.ok && res.fault && res.cause == 15 && res.pte_writes == 0 &&
+        (h.Read64(l3 + 1 * 8) & ARM_AF) == 0 && ((h.Read64(l3 + 1 * 8) >> 7) & 1) == 1,
+        "ARMv8 adue=1 store on AP[2]=1, DBM=0 faults (cause 15, 0 writes)");
+
+  ar.kind = KIND_LOAD;
+  res = h.Walk(ar);
+  Check(res.ok && !res.fault && res.pa == 0x41011222ull && res.pte_writes == 1 &&
+        (h.Read64(l3 + 1 * 8) & ARM_AF) == ARM_AF && ((h.Read64(l3 + 1 * 8) >> 7) & 1) == 1,
+        "ARMv8 adue=1 load on RO (DBM=0) sets AF=1 and preserves AP[2]=1");
+
+  // 3. Clean DBM=1 page (idx 2, AF=1, AP[2]=1):
+  //    Load -> 0 writes, AP[2] stays 1, perms.W=1, attr.D=0!
+  //    S-mode store with SUM=0 -> faults with 0 writes, AP[2] stays 1!
+  //    U-mode store -> 1 CAS write clearing AP[2]->0, perms.W=1, attr.D=1!
+  ar.va = arm_va | (2ull << 12) | 0x333ull; ar.priv = PRIV_U; ar.kind = KIND_LOAD;
+  res = h.Walk(ar);
+  Check(res.ok && !res.fault && res.pa == 0x41012333ull && res.pte_writes == 0 &&
+        ((h.Read64(l3 + 2 * 8) >> 7) & 1) == 1 && (res.perms & 4) != 0 && (res.attr & 1) == 0,
+        "ARMv8 adue=1 load on clean DBM=1 keeps AP[2]=1 (W=1, D=0, 0 writes)");
+
+  ar.priv = PRIV_S; ar.sum = false; ar.kind = KIND_STORE;
+  res = h.Walk(ar);
+  Check(res.ok && res.fault && res.cause == 15 && res.pte_writes == 0 &&
+        ((h.Read64(l3 + 2 * 8) >> 7) & 1) == 1,
+        "ARMv8 adue=1 S-mode store on U-page DBM=1 with SUM=0 faults (0 writes)");
+
+  ar.priv = PRIV_U; ar.kind = KIND_STORE;
+  res = h.Walk(ar);
+  Check(res.ok && !res.fault && res.pa == 0x41012333ull && res.pte_writes == 1 &&
+        ((h.Read64(l3 + 2 * 8) >> 7) & 1) == 0 && (h.Read64(l3 + 2 * 8) & ARM_AF) == ARM_AF &&
+        (res.perms & 4) != 0 && (res.attr & 1) == 1,
+        "ARMv8 adue=1 store on DBM=1 atomically clears AP[2]=0 (dirty promoted)");
+
+  // 4. Direct store on AF=0, AP[2]=1, DBM=1 (idx 3) sets AF=1 AND clears AP[2]=0 in 1 CAS!
+  ar.va = arm_va | (3ull << 12) | 0x444ull; ar.priv = PRIV_U; ar.kind = KIND_STORE;
+  ar.pg16k = true; // also verify PG16K disabled for ARMv8 4K!
+  res = h.Walk(ar);
+  Check(res.ok && !res.fault && res.pa == 0x41013444ull && res.pte_writes == 1 &&
+        (h.Read64(l3 + 3 * 8) & ARM_AF) == ARM_AF && ((h.Read64(l3 + 3 * 8) >> 7) & 1) == 0,
+        "ARMv8 adue=1 direct store sets AF=1 + clears AP[2]=0 in 1 CAS (with pg16k_en=1)");
+  ar.pg16k = false;
+
+  // 5. S-RO + DBM=1 (idx 4): U-mode store faults (0 writes); S-mode store promotes!
+  ar.va = arm_va | (4ull << 12) | 0x555ull; ar.priv = PRIV_U; ar.kind = KIND_STORE;
+  res = h.Walk(ar);
+  Check(res.ok && res.fault && res.cause == 15 && res.pte_writes == 0 &&
+        ((h.Read64(l3 + 4 * 8) >> 7) & 1) == 1 && (h.Read64(l3 + 4 * 8) & ARM_AF) == 0,
+        "ARMv8 adue=1 U-mode store on S-RO DBM=1 faults (0 writes)");
+
+  ar.priv = PRIV_S; ar.kind = KIND_STORE;
+  res = h.Walk(ar);
+  Check(res.ok && !res.fault && res.pa == 0x41014555ull && res.pte_writes == 1 &&
+        (h.Read64(l3 + 4 * 8) & ARM_AF) == ARM_AF && ((h.Read64(l3 + 4 * 8) >> 7) & 1) == 0,
+        "ARMv8 adue=1 S-mode store on S-RO DBM=1 promotes AP[2]->0 & AF->1");
+
+  // 6. Fetch on AF=0, AP[2]=1, DBM=1 (idx 5) sets ONLY AF=1 (AP[2] remains 1!)
+  ar.va = arm_va | (5ull << 12) | 0x666ull; ar.priv = PRIV_U; ar.kind = KIND_FETCH;
+  res = h.Walk(ar);
+  Check(res.ok && !res.fault && res.pa == 0x41015666ull && res.pte_writes == 1 &&
+        (h.Read64(l3 + 5 * 8) & ARM_AF) == ARM_AF && ((h.Read64(l3 + 5 * 8) >> 7) & 1) == 1,
+        "ARMv8 adue=1 fetch on DBM=1 sets ONLY AF=1 and preserves AP[2]=1");
+
+  // 7. UXN=1 fetch fault (idx 6) leaves AF=0 with 0 writes
+  ar.va = arm_va | (6ull << 12) | 0x777ull; ar.priv = PRIV_U; ar.kind = KIND_FETCH;
+  res = h.Walk(ar);
+  Check(res.ok && res.fault && res.cause == 12 && res.pte_writes == 0 &&
+        (h.Read64(l3 + 6 * 8) & ARM_AF) == 0,
+        "ARMv8 adue=1 UXN=1 fetch fault emits 0 writes (AF stays 0)");
+
+  // 8. CRITICAL: Hierarchical APTable[1]=1 (RO) MUST REFUSE DBM=1 store promotion!
+  ar.va = (5ull << 39) | 0x099ull; ar.priv = PRIV_U; ar.kind = KIND_STORE;
+  res = h.Walk(ar);
+  Check(res.ok && res.fault && res.cause == 15 && res.pte_writes == 0 &&
+        (h.Read64(l3_ro + 0 * 8) & ARM_AF) == 0 && ((h.Read64(l3_ro + 0 * 8) >> 7) & 1) == 1,
+        "ARMv8 adue=1 hierarchical APTable[1]=1 REFUSES DBM=1 store promotion (cause 15, 0 writes)");
+
+  // 9. Misaligned 2 MiB block with DBM=1 faults with 0 writes
+  ar.va = (2ull << 39) | (3ull << 30) | (5ull << 21) | 0x100ull; ar.priv = PRIV_U; ar.kind = KIND_STORE;
+  res = h.Walk(ar);
+  Check(res.ok && res.fault && res.cause == 15 && res.pte_writes == 0 &&
+        ((h.Read64(l2 + 5 * 8) >> 7) & 1) == 1,
+        "ARMv8 adue=1 misaligned 2 MiB DBM=1 block faults with 0 writes");
+
+  // 10. Svade (adue=0) control on AP[2]=1, DBM=1 -> store faults with 0 writes
+  ar.adue = false; ar.va = arm_va | (7ull << 12); ar.priv = PRIV_U; ar.kind = KIND_STORE;
+  res = h.Walk(ar);
+  Check(res.ok && res.fault && res.cause == 15 && res.pte_writes == 0 &&
+        ((h.Read64(l3 + 7 * 8) >> 7) & 1) == 1,
+        "ARMv8 Svade (adue=0) store on DBM=1 faults with 0 writes");
+
+  // =========================================================================
+  // Part C: Nested G-Stage (V=1, hgatp Sv39x4) + Dual-Format Svadu/DBM
+  //         including RO / Clean Host Guest-PTE Page -> Guest Store Fault 23!
+  // =========================================================================
+  h.ram.clear();
+  const uint64_t g_root = 0x00A00000ull; // 16 KiB aligned
+  const uint64_t g_l1   = 0x00A04000ull;
+  // GPA 0x0020_0000 -> HPA 0x0120_0000 (RW, A=1, D=1: writable guest PT pages)
+  MapGStage2M(h, g_root, g_l1, 0x00200000ull, 0x01200000ull, RV_V | RV_R | RV_W | RV_U | RV_A | RV_D);
+  // GPA 0x0040_0000 -> HPA 0x0140_0000 (RO: W=0! read-only guest PT pages!)
+  MapGStage2M(h, g_root, g_l1, 0x00400000ull, 0x01400000ull, RV_V | RV_R | RV_U | RV_A);
+  // GPA 0x0060_0000 -> HPA 0x0160_0000 (RW clean: W=1, D=0!)
+  MapGStage2M(h, g_root, g_l1, 0x00600000ull, 0x01600000ull, RV_V | RV_R | RV_W | RV_U | RV_A);
+  // GPA 0x0080_0000 -> HPA 0x0880_0000 (guest data region RWX, A=1, D=1)
+  MapGStage2M(h, g_root, g_l1, 0x00800000ull, 0x08800000ull, RV_V | RV_R | RV_W | RV_X | RV_U | RV_A | RV_D);
+
+  // x86-64 guest tables in RW GPA 0x0020_0000 (HPA 0x0120_0000)
+  const uint64_t g_pml4 = 0x00200000ull;
+  const uint64_t g_pdpt = 0x00201000ull;
+  const uint64_t g_pd   = 0x00202000ull;
+  const uint64_t g_pt_rw = 0x00203000ull; // inside RW G-stage page (HPA 0x0120_3000)
+  const uint64_t g_pt_ro = 0x00403000ull; // inside RO G-stage page (HPA 0x0140_3000)
+  const uint64_t g_pt_cl = 0x00603000ull; // inside D=0 G-stage page (HPA 0x0160_3000)
+  h.Write64(0x01200000ull + 1 * 8, MakeX64Entry(g_pdpt, X64_P | X64_RW | X64_US | X64_A));
+  h.Write64(0x01201000ull + 2 * 8, MakeX64Entry(g_pd,   X64_P | X64_RW | X64_US | X64_A));
+  h.Write64(0x01202000ull + 3 * 8, MakeX64Entry(g_pt_rw, X64_P | X64_RW | X64_US | X64_A));
+  h.Write64(0x01202000ull + 4 * 8, MakeX64Entry(g_pt_ro, X64_P | X64_RW | X64_US | X64_A));
+  h.Write64(0x01202000ull + 5 * 8, MakeX64Entry(g_pt_cl, X64_P | X64_RW | X64_US | X64_A));
+
+  // RW guest PT leaf: A=0, D=0
+  h.Write64(0x01203000ull + 0 * 8, MakeX64Entry(0x00810000ull, X64_P | X64_RW | X64_US));
+  // RO guest PT leaves: idx 0 has A=0, D=0; idx 1 has A=1, D=0
+  h.Write64(0x01403000ull + 0 * 8, MakeX64Entry(0x00811000ull, X64_P | X64_RW | X64_US));
+  h.Write64(0x01403000ull + 1 * 8, MakeX64Entry(0x00812000ull, X64_P | X64_RW | X64_US | X64_A));
+  // Clean (G-stage D=0) guest PT leaf: A=0, D=0
+  h.Write64(0x01603000ull + 0 * 8, MakeX64Entry(0x00813000ull, X64_P | X64_RW | X64_US));
+
+  WalkReq gr;
+  gr.v = true; gr.fmt = FMT_X64; gr.satp_mode = MODE_SV48; gr.satp_root_pa = g_pml4;
+  gr.hgatp_mode = MODE_SV39; gr.hgatp_root_pa = g_root;
+  gr.priv = PRIV_U; gr.vs_adue = true; gr.adue = false;
+
+  // 1. Nested x86-64 Svadu in RW guest PT page: load sets A=1, store sets D=1!
+  gr.va = (1ull << 39) | (2ull << 30) | (3ull << 21) | (0ull << 12) | 0x321ull;
+  gr.kind = KIND_LOAD;
+  res = h.Walk(gr);
+  Check(res.ok && !res.fault && res.pa == 0x08810321ull && res.pte_writes == 1 &&
+        (h.Read64(0x01203000ull + 0 * 8) & (X64_A | X64_D)) == X64_A,
+        "Nested G-stage x86-64 Svadu load sets guest A=1 in RW PT page");
+
+  gr.kind = KIND_STORE;
+  res = h.Walk(gr);
+  Check(res.ok && !res.fault && res.pa == 0x08810321ull && res.pte_writes == 1 &&
+        (h.Read64(0x01203000ull + 0 * 8) & (X64_A | X64_D)) == (X64_A | X64_D),
+        "Nested G-stage x86-64 Svadu store sets guest D=1 in RW PT page");
+
+  // 2. Nested x86-64 Svadu in G-stage READ-ONLY guest PT page:
+  //    Guest LOAD on A=0 -> MUST raise Guest Store Page Fault (cause=23, htinst=0x3020, 0 writes)!
+  gr.va = (1ull << 39) | (2ull << 30) | (4ull << 21) | (0ull << 12) | 0x100ull;
+  gr.kind = KIND_LOAD;
+  res = h.Walk(gr);
+  Check(res.ok && res.fault && res.guest && res.cause == 23 &&
+        res.htval == (g_pt_ro >> 2) && res.htinst == 0x3020ull && res.pte_writes == 0 &&
+        (h.Read64(0x01403000ull + 0 * 8) & X64_A) == 0,
+        "Nested G-stage RO PT page on x86-64 guest load (A=0) raises Guest Store Fault 23 + htinst=0x3020");
+
+  //    Guest LOAD on A=1 (already accessed) in same RO PT page -> SUCCEEDS (0 writes)!
+  gr.va = (1ull << 39) | (2ull << 30) | (4ull << 21) | (1ull << 12) | 0x200ull;
+  gr.kind = KIND_LOAD;
+  res = h.Walk(gr);
+  Check(res.ok && !res.fault && res.pa == 0x08812200ull && res.pte_writes == 0,
+        "Nested G-stage RO PT page allows x86-64 guest load when guest A=1 already set");
+
+  //    Guest STORE on A=1, D=0 in same RO PT page -> Guest Store Page Fault 23 + htinst=0x3020!
+  gr.kind = KIND_STORE;
+  res = h.Walk(gr);
+  Check(res.ok && res.fault && res.guest && res.cause == 23 &&
+        res.htval == ((g_pt_ro + 8) >> 2) && res.htinst == 0x3020ull && res.pte_writes == 0 &&
+        (h.Read64(0x01403000ull + 1 * 8) & X64_D) == 0,
+        "Nested G-stage RO PT page on x86-64 guest store (D=0) raises Guest Store Fault 23");
+
+  // 3. Nested x86-64 Svadu in G-stage CLEAN (W=1, D=0) guest PT page:
+  //    Host adue=0 -> Guest Store Page Fault 23 (0 writes)!
+  //    Host adue=1 -> Host sets G-stage D=1 AND guest sets A=1 -> SUCCEEDS!
+  gr.va = (1ull << 39) | (2ull << 30) | (5ull << 21) | (0ull << 12) | 0x300ull;
+  gr.kind = KIND_LOAD; gr.adue = false;
+  res = h.Walk(gr);
+  Check(res.ok && res.fault && res.guest && res.cause == 23 &&
+        res.htval == (g_pt_cl >> 2) && res.htinst == 0x3020ull && res.pte_writes == 0,
+        "Nested G-stage D=0 PT page (host adue=0) raises Guest Store Fault 23");
+
+  gr.adue = true;
+  res = h.Walk(gr);
+  Check(res.ok && !res.fault && res.pa == 0x08813300ull && res.pte_writes == 2 &&
+        (h.Read64(0x01603000ull + 0 * 8) & X64_A) == X64_A,
+        "Nested G-stage D=0 PT page (host adue=1) atomically updates G-stage D=1 + guest A=1");
+
+  // 4. Nested ARMv8 DBM in G-stage RO guest PT page -> Guest Store Page Fault 23!
+  const uint64_t g_arm_l0 = 0x00208000ull;
+  const uint64_t g_arm_l1 = 0x00209000ull;
+  const uint64_t g_arm_l2 = 0x0020A000ull;
+  const uint64_t g_arm_l3_ro = 0x00408000ull; // inside G-stage RO page (HPA 0x0140_8000)!
+  h.Write64(0x01208000ull + 0 * 8, MakeArmTable(g_arm_l1));
+  h.Write64(0x01209000ull + 0 * 8, MakeArmTable(g_arm_l2));
+  h.Write64(0x0120A000ull + 0 * 8, MakeArmTable(g_arm_l3_ro));
+  h.Write64(0x01408000ull + 0 * 8, MakeArmLeaf(0x00814000ull, false, ARM_AP_USRO, 0, ARM_AF | ARM_DBM));
+
+  gr.fmt = FMT_ARM8; gr.satp_root_pa = g_arm_l0; gr.adue = false; gr.vs_adue = true;
+  gr.va = 0x0000000000000444ull; gr.kind = KIND_STORE;
+  res = h.Walk(gr);
+  Check(res.ok && res.fault && res.guest && res.cause == 23 &&
+        res.htval == (g_arm_l3_ro >> 2) && res.htinst == 0x3020ull && res.pte_writes == 0 &&
+        ((h.Read64(0x01408000ull + 0 * 8) >> 7) & 1) == 1,
+        "Nested G-stage RO PT page on ARMv8 DBM store raises Guest Store Fault 23 + htinst=0x3020");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -860,6 +1279,7 @@ int main(int argc, char** argv) {
   RunArmv8Suite(h);
   RunX86_64Suite(h);
   RunReservedFormatSuite(h);
+  RunDualFormatSvaduSuite(h);
 
   std::printf("tb_w4_v30_dual_ptw: %d PASS, %d FAIL\n", g_pass, g_fail);
   return (g_fail == 0) ? 0 : 1;

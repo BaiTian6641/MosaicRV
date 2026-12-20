@@ -42,6 +42,9 @@ constexpr uint16_t CSR_ML2UOC_CFG       = 0x7C4;
 constexpr uint16_t CSR_ML2UOC_BASE      = 0x7C5;
 constexpr uint16_t CSR_ML2UOC_MASK      = 0x7C6;
 constexpr uint16_t CSR_ML2UOC_MAC_ERR   = 0xFC0;
+constexpr uint16_t CSR_UCHIMERA_HANDLER   = 0x800;
+constexpr uint16_t CSR_UCHIMERA_EXIT_PC   = 0x801;
+constexpr uint16_t CSR_UCHIMERA_EXIT_INFO = 0x802;
 
 constexpr uint8_t CSR_RW = 1u;
 constexpr uint8_t CSR_RS = 2u;
@@ -109,6 +112,9 @@ class CsrHarness {
     dut.cfi_elp_i           = 0;
     dut.aux6_rdata_i        = 0;
     dut.l2uoc_mac_err_ctr_i = 0;
+    dut.uexit_commit_i      = 0;
+    dut.uexit_pc_i          = 0;
+    dut.uexit_info_i        = 0;
   }
 
   void Tick() {
@@ -400,6 +406,148 @@ void TestHptwAndSguestBaseCsrs(CsrHarness& h) {
   Check(!h.WriteCsr(CSR_SGUEST_BASE0, 0ull), "U-mode write sguest_base0 illegal");
 }
 
+void TestUchimeraUexitAndFsVsExports(CsrHarness& h) {
+  h.Reset();
+
+  // 1. Reset values & M-mode readback
+  CheckEq(h.dut.o_uchimera_handler_o,   0ull, "uchimera_handler resets to 0");
+  CheckEq(h.dut.o_uchimera_exit_pc_o,   0ull, "uchimera_exit_pc resets to 0");
+  CheckEq(h.dut.o_uchimera_exit_info_o, 0ull, "uchimera_exit_info resets to 0");
+  {
+    auto r0 = h.ReadCsr(CSR_UCHIMERA_HANDLER);
+    auto r1 = h.ReadCsr(CSR_UCHIMERA_EXIT_PC);
+    auto r2 = h.ReadCsr(CSR_UCHIMERA_EXIT_INFO);
+    Check(!r0.illegal && r0.data == 0ull, "M-mode read uchimera_handler == 0");
+    Check(!r1.illegal && r1.data == 0ull, "M-mode read uchimera_exit_pc == 0");
+    Check(!r2.illegal && r2.data == 0ull, "M-mode read uchimera_exit_info == 0");
+  }
+
+  // 2. U/S/HS/VS/VU/M R/W across all privilege modes (including odd-VA bit[0] preservation!)
+  const struct {
+    uint8_t priv;
+    bool    v;
+    const char* name;
+    uint64_t val_h;
+    uint64_t val_pc;
+    uint64_t val_info;
+  } modes[5] = {
+      {PRIV_M, false, "M",  0x0000000080010000ull, 0x0000000000001005ull, 0x1122334404010201ull},
+      {PRIV_S, false, "HS", 0x0000000080020000ull, 0x00007FFF00002007ull, 0x5566778803020401ull},
+      {PRIV_U, false, "U",  0x0000000000402000ull, 0x0000555512345679ull, 0xAABBCCDD06030901ull},
+      {PRIV_S, true,  "VS", 0x0000000080030000ull, 0xFFFFFFFF80003003ull, 0xCAFEBABE02040A01ull},
+      {PRIV_U, true,  "VU", 0x0000000000504000ull, 0x0000444498765431ull, 0xDEADBEEF05050B01ull},
+  };
+  for (const auto& m : modes) {
+    h.EnterMode(m.priv, m.v);
+    Check(h.WriteCsr(CSR_UCHIMERA_HANDLER,   m.val_h),
+          std::string("Write uchimera_handler in ") + m.name);
+    Check(h.WriteCsr(CSR_UCHIMERA_EXIT_PC,   m.val_pc),
+          std::string("Write uchimera_exit_pc (odd VA) in ") + m.name);
+    Check(h.WriteCsr(CSR_UCHIMERA_EXIT_INFO, m.val_info),
+          std::string("Write uchimera_exit_info in ") + m.name);
+
+    auto rh = h.ReadCsr(CSR_UCHIMERA_HANDLER);
+    auto rp = h.ReadCsr(CSR_UCHIMERA_EXIT_PC);
+    auto ri = h.ReadCsr(CSR_UCHIMERA_EXIT_INFO);
+    Check(!rh.illegal && !rh.virtual_insn && rh.data == m.val_h,
+          std::string("Read uchimera_handler matches in ") + m.name);
+    Check(!rp.illegal && !rp.virtual_insn && rp.data == m.val_pc && (rp.data & 1ull) == 1ull,
+          std::string("Read uchimera_exit_pc preserves odd bit[0] in ") + m.name);
+    Check(!ri.illegal && !ri.virtual_insn && ri.data == m.val_info,
+          std::string("Read uchimera_exit_info matches in ") + m.name);
+    CheckEq(h.dut.o_uchimera_handler_o,   m.val_h,    std::string("o_uchimera_handler_o in ") + m.name);
+    CheckEq(h.dut.o_uchimera_exit_pc_o,   m.val_pc,   std::string("o_uchimera_exit_pc_o in ") + m.name);
+    CheckEq(h.dut.o_uchimera_exit_info_o, m.val_info, std::string("o_uchimera_exit_info_o in ") + m.name);
+  }
+
+  // Test CSR_RS and CSR_RC in U-mode on uchimera_exit_info
+  h.EnterMode(PRIV_U, false);
+  Check(h.WriteCsr(CSR_UCHIMERA_EXIT_INFO, 0x01ull, CSR_RC), "U-mode CSRRC clears uexit_valid[0]");
+  CheckEq(h.ReadCsr(CSR_UCHIMERA_EXIT_INFO).data & 0xFFull, 0x00ull, "uexit_valid[0] cleared via CSRRC");
+  Check(h.WriteCsr(CSR_UCHIMERA_EXIT_INFO, 0x01ull, CSR_RS), "U-mode CSRRS sets uexit_valid[0]");
+  CheckEq(h.ReadCsr(CSR_UCHIMERA_EXIT_INFO).data & 0xFFull, 0x01ull, "uexit_valid[0] set via CSRRS");
+
+  // 3. Atomic hardware CHIMERA.UEXIT commit in U-mode (ZERO kernel trap!):
+  //    Program scfg_chimera = 0x85D (bit[11]=1, mode_key[10:3]=0x0B, low[2:0]=3'b101)
+  h.EnterMode(PRIV_M, false);
+  const uint64_t scfg_init = (1ull << 11) | (0x0Bull << 3) | 0x5ull;
+  Check(h.WriteCsr(CSR_SCFG_CHIMERA, scfg_init), "Program scfg_chimera with active mode_key=0x0B");
+  CheckEq(h.dut.o_scfg_chimera_o, scfg_init, "o_scfg_chimera_o == 0x85D before uexit");
+  Check(h.WriteCsr(CSR_UCHIMERA_HANDLER, 0x0000000000408000ull), "Set uchimera_handler=0x408000");
+
+  h.EnterMode(PRIV_U, false);
+  const uint32_t trap_ctr_before = h.dut.o_trap_ctr;
+  const uint64_t mepc_before     = h.dut.o_mepc_o;
+  const uint64_t sepc_before     = h.dut.o_sepc_o;
+  const uint64_t uexit_pc        = 0x00007FFF00123457ull; // odd byte-aligned guest PC!
+  const uint64_t uexit_info      = (0x9090C30Full << 32) | (0x03ull << 24) |
+                                   (0x02ull << 16) | (0x0Bull << 8) | 0x01ull;
+
+  h.dut.uexit_commit_i = 1;
+  h.dut.uexit_pc_i     = uexit_pc;
+  h.dut.uexit_info_i   = uexit_info;
+  h.Tick();
+  h.dut.uexit_commit_i = 0;
+  h.dut.uexit_pc_i     = 0;
+  h.dut.uexit_info_i   = 0;
+  h.dut.eval();
+
+  CheckEq(h.dut.o_priv_o, PRIV_U, "uexit_commit keeps privilege in U-mode (0 kernel trap)");
+  CheckEq(h.dut.o_v_o, 0u, "uexit_commit preserves V=0");
+  CheckEq(h.dut.o_trap_ctr, trap_ctr_before, "uexit_commit does NOT increment trap counter");
+  CheckEq(h.dut.o_mepc_o, mepc_before, "uexit_commit does NOT touch mepc");
+  CheckEq(h.dut.o_sepc_o, sepc_before, "uexit_commit does NOT touch sepc");
+  CheckEq(h.dut.o_uchimera_handler_o, 0x0000000000408000ull, "uexit_commit preserves uchimera_handler");
+  CheckEq(h.dut.o_uchimera_exit_pc_o, uexit_pc, "uexit_commit latched exact odd guest PC");
+  CheckEq(h.dut.o_uchimera_exit_info_o, uexit_info, "uexit_commit latched exact exit descriptor");
+  CheckEq(h.ReadCsr(CSR_UCHIMERA_EXIT_PC).data, uexit_pc, "U-mode readback of latched uchimera_exit_pc");
+  CheckEq(h.ReadCsr(CSR_UCHIMERA_EXIT_INFO).data, uexit_info, "U-mode readback of latched uchimera_exit_info");
+  // scfg_chimera[10:3] cleared to 0, while [11] and [2:0] preserved!
+  const uint64_t scfg_exp = (1ull << 11) | 0x5ull;
+  CheckEq(h.dut.o_scfg_chimera_o, scfg_exp,
+          "uexit_commit atomically cleared scfg_chimera[10:3]->0 and preserved [11],[2:0]");
+
+  // 4. Trap outranks simultaneous uexit_commit_i (precise trap priority)
+  h.EnterMode(PRIV_M, false);
+  Check(h.WriteCsr(CSR_SCFG_CHIMERA, scfg_init), "Re-arm scfg_chimera mode_key=0x0B");
+  h.dut.trap_valid_i   = 1;
+  h.dut.trap_cause_i   = 11;
+  h.dut.trap_epc_i     = 0x2005;
+  h.dut.uexit_commit_i = 1;
+  h.dut.uexit_pc_i     = 0xBAD0BAD1ull;
+  h.dut.uexit_info_i   = 0xDEAD0001ull;
+  h.Tick();
+  h.dut.trap_valid_i   = 0;
+  h.dut.uexit_commit_i = 0;
+  h.dut.eval();
+  CheckEq(h.dut.o_scfg_chimera_o, scfg_init, "Simultaneous trap suppresses uexit mode_key clear");
+  CheckEq(h.dut.o_uchimera_exit_pc_o, uexit_pc, "Simultaneous trap suppresses uexit_pc latch");
+  CheckEq(h.dut.o_mepc_o, 0x2005ull, "Simultaneous trap preserves odd mepc while mode_key!=0");
+
+  // 5. o_mstatus_fs_o[1:0] and o_mstatus_vs_o[1:0] exports across software writes + HW dirty
+  h.EnterMode(PRIV_M, false);
+  uint64_t ms = h.ReadCsr(CSR_MSTATUS).data;
+  ms &= ~((3ull << 13) | (3ull << 9)); // Clear FS & VS -> 00 (Off)
+  Check(h.WriteCsr(CSR_MSTATUS, ms), "Write mstatus FS=00, VS=00");
+  CheckEq(h.dut.o_mstatus_fs_o, 0u, "o_mstatus_fs_o == 00 (Off)");
+  CheckEq(h.dut.o_mstatus_vs_o, 0u, "o_mstatus_vs_o == 00 (Off)");
+
+  ms |= (1ull << 13) | (2ull << 9); // FS=01 (Initial), VS=10 (Clean)
+  Check(h.WriteCsr(CSR_MSTATUS, ms), "Write mstatus FS=01, VS=10");
+  CheckEq(h.dut.o_mstatus_fs_o, 1u, "o_mstatus_fs_o == 01 (Initial)");
+  CheckEq(h.dut.o_mstatus_vs_o, 2u, "o_mstatus_vs_o == 10 (Clean)");
+
+  // Hardware dirty pulses promote FS -> 11 and VS -> 11
+  h.dut.fp_fs_dirty_i  = 1;
+  h.dut.vec_vs_dirty_i = 1;
+  h.Tick();
+  h.dut.fp_fs_dirty_i  = 0;
+  h.dut.vec_vs_dirty_i = 0;
+  h.dut.eval();
+  CheckEq(h.dut.o_mstatus_fs_o, 3u, "o_mstatus_fs_o == 11 (Dirty) after fp_fs_dirty_i");
+  CheckEq(h.dut.o_mstatus_vs_o, 3u, "o_mstatus_vs_o == 11 (Dirty) after vec_vs_dirty_i");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -409,6 +557,7 @@ int main(int argc, char** argv) {
   TestOddVaPreemptionFix(h);
   TestMl2uocCsrsAndLock(h);
   TestHptwAndSguestBaseCsrs(h);
+  TestUchimeraUexitAndFsVsExports(h);
 
   std::printf("tb_w4_v30_os_csrs: %d PASS, %d FAIL\n", g_pass, g_fail);
   return (g_fail == 0) ? 0 : 1;
