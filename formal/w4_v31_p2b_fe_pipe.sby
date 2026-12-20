@@ -39,11 +39,11 @@ mutant_d1d2_bad_mbound: depth 11
 mutant_d1d2_bad_mbound: expect fail
 
 bmc_hook_top: mode bmc
-bmc_hook_top: depth 11
+bmc_hook_top: depth 14
 cover_hook_top: mode cover
-cover_hook_top: depth 11
+cover_hook_top: depth 14
 mutant_fev31_hook_lost: mode bmc
-mutant_fev31_hook_lost: depth 11
+mutant_fev31_hook_lost: depth 14
 mutant_fev31_hook_lost: expect fail
 
 [engines]
@@ -86,7 +86,7 @@ cover_hook_top: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_COV
 mutant_fev31_hook_lost: read_slang --single-unit --std 1800-2017 -D FORMAL -D SEL_HOOK_TOP -D MOSAIC_FEV31_MUTANT_HOOK_LOST -I. --top w4_v31_p2b_fe_pipe_formal mosaic_slot0_hook_cam.sv mosaic_chimera_bndry_predec.sv mosaic_chimera_d0_slicer.sv mosaic_chimera_microstate.sv mosaic_chimera_d1_d2_pipe.sv mosaic_chimera_d3_fuser.sv mosaic_chimera_v31_fe_top.sv w4_v31_p2b_fe_pipe.sv
 
 prep -flatten -top w4_v31_p2b_fe_pipe_formal
-opt -fast
+opt -full
 
 [files]
 rtl/core/mosaic_slot0_hook_cam.sv

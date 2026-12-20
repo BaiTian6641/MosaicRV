@@ -50,6 +50,9 @@ module mosaic_chimera_v31_fe_top #(
     input  logic                    clk_i,
     input  logic                    rst_n_i,
     input  logic                    flush_i,
+    // Independent per-track flush controls (P0-2: OR'd with backward-compatible global flush_i)
+    input  logic                    s0_flush_i               = 1'b0,
+    input  logic                    tb_flush_i               = 1'b0,
 
     // Operating mode & shared D3 controls
     input  logic                    smt_coexec_en_i          = 1'b0,
@@ -389,6 +392,25 @@ module mosaic_chimera_v31_fe_top #(
   endfunction
 
   // -------------------------------------------------------------------------
+  // 0. Per-Track Flush Isolation & Slot-0 Hook Order Fence Control (P0-1/P0-2)
+  // -------------------------------------------------------------------------
+  logic s0_eff_flush_c;
+  logic tb_eff_flush_c;
+  logic s0_hook_inflight_q;
+  logic d1d2_busy_w;
+  logic s0_hook_fence_c;
+  logic d1d2_eff_flush_c;
+  logic d3_valid_q;
+  logic d3_owner_tb_q;
+  logic d3_eff_flush_c;
+
+  assign s0_eff_flush_c   = flush_i || s0_flush_i;
+  assign tb_eff_flush_c   = flush_i || tb_flush_i;
+  assign s0_hook_fence_c  = s0_hook_inflight_q && d1d2_busy_w;
+  assign d1d2_eff_flush_c = flush_i || (s0_hook_fence_c ? s0_flush_i : tb_flush_i);
+  assign d3_eff_flush_c   = flush_i || (d3_valid_q && (d3_owner_tb_q ? tb_flush_i : s0_flush_i));
+
+  // -------------------------------------------------------------------------
   // 1. Certified Phase 2A: `mosaic_slot0_hook_cam`
   // -------------------------------------------------------------------------
   logic [3:0]      hk_hit_w;
@@ -584,8 +606,8 @@ module mosaic_chimera_v31_fe_top #(
         bndry_cur_bits_q <= rep_drive_bits_c;
       end
 
-      // Trap-2 repair retry latch
-      if (flush_i || bp_flush_all_i || bp_slot_switch_i) begin
+      // Trap-2 repair retry latch (Track B isolated flush)
+      if (tb_eff_flush_c || bp_flush_all_i || bp_slot_switch_i) begin
         rep_pend_v_q <= 1'b0;
       end else if (rep_pend_v_q) begin
         if (bp_repair_ready_w) begin
@@ -646,7 +668,7 @@ module mosaic_chimera_v31_fe_top #(
       .rst_n_i               (rst_n_i),
       .req_valid_i           (tb_req_valid_i),
       .resp_ready_i          (d0_resp_ready_c),
-      .flush_i               (flush_i),
+      .flush_i               (tb_eff_flush_c),
       .busy_o                (d0_busy_w),
       .resp_valid_o          (d0_resp_valid_w),
       .line_data_i           (tb_line_data_i),
@@ -690,7 +712,7 @@ module mosaic_chimera_v31_fe_top #(
       d0_meta_slot_q     <= 3'd1;
       d0_meta_epoch_q    <= 8'd0;
       d0_meta_strad_pc_q <= 64'd0;
-    end else if (!flush_i && tb_req_valid_i && !d0_busy_w) begin
+    end else if (!tb_eff_flush_c && tb_req_valid_i && !d0_busy_w) begin
       d0_meta_line_q     <= tb_line_idx_i;
       d0_meta_pc_q       <= tb_line_pc_i;
       d0_meta_slot_q     <= tb_slot_id_i;
@@ -750,7 +772,7 @@ module mosaic_chimera_v31_fe_top #(
       .clk_i                 (clk_i),
       .rst_n_i               (rst_n_i),
       .advance_i             (ms_advance_c),
-      .flush_i               (flush_i),
+      .flush_i               (tb_eff_flush_c),
       .out_accept_cnt_i      (3'd4),
       .ckpt_save_i           (ms_ckpt_save_i),
       .ckpt_save_id_i        (ms_ckpt_save_id_i),
@@ -838,7 +860,7 @@ module mosaic_chimera_v31_fe_top #(
                                      : decode_slot0_native(s0_insn_i[l], s0_len_i[l]);
     end
 
-    if (|s0_rem_v_c) begin
+    if ((|s0_rem_v_c) && !s0_hook_fence_c && !s0_eff_flush_c) begin
       if (s0_rem_hit_c == 4'b0000) begin
         // 1-cycle native Slot-0 fast path (zero hook hits!)
         s0_send_native_c = 1'b1;
@@ -891,32 +913,49 @@ module mosaic_chimera_v31_fe_top #(
   logic [3:0] s0_step_mask_c;
   logic s0_bundle_done_c;
 
+  // P0-1/P0-2: Drain u_d1_d2 before injecting a Slot-0 hook so Track B uops never
+  // interleave with T0 hook uops (critical in SMT mode) and T0 younger lanes never overtake!
 `ifdef MOSAIC_FEV31_MUTANT_HOOK_LOST
   // NEGATIVE CONTROL: drops hooked Slot-0 instructions without redirecting into u_d1_d2
-  assign s0_hook_redirect_o = 1'b0;
-  assign s0_step_accepted_c = (s0_send_native_c && d3_accept_s0_c) || s0_send_hook_c;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic s0_hook_can_inject_c;
+  /* verilator lint_on UNUSEDSIGNAL */
+  assign s0_hook_can_inject_c = d1d2_in_ready_w && !d1d2_busy_w;
+  assign s0_hook_redirect_o   = 1'b0;
+  assign s0_step_accepted_c   = (s0_send_native_c && d3_accept_s0_c) || s0_send_hook_c;
 `else
-  assign s0_hook_redirect_o = s0_send_hook_c && d1d2_in_ready_w && !flush_i;
-  assign s0_step_accepted_c = (s0_send_native_c && d3_accept_s0_c) ||
-                              (s0_send_hook_c && d1d2_in_ready_w);
+  logic s0_hook_can_inject_c;
+  assign s0_hook_can_inject_c = d1d2_in_ready_w && !d1d2_busy_w;
+  assign s0_hook_redirect_o   = s0_send_hook_c && s0_hook_can_inject_c && !s0_eff_flush_c;
+  assign s0_step_accepted_c   = (s0_send_native_c && d3_accept_s0_c) ||
+                                (s0_send_hook_c && s0_hook_can_inject_c);
 `endif
 
   assign s0_step_mask_c   = s0_send_native_c ? s0_native_mask_c :
                             (s0_send_hook_c  ? s0_hook_mask_c   : 4'b0000);
   assign s0_bundle_done_c = ((s0_rem_v_c & ~s0_step_mask_c) == 4'b0000);
-  assign s0_ready_o       = !flush_i && ((s0_valid_i == 4'b0000) ||
-                                         (s0_step_accepted_c && s0_bundle_done_c));
+  assign s0_ready_o       = !s0_eff_flush_c && !s0_hook_fence_c &&
+                            ((s0_valid_i == 4'b0000) || (s0_step_accepted_c && s0_bundle_done_c));
 
   always_ff @(posedge clk_i) begin : ff_s0_hook_done
     if (!rst_n_i) begin
-      s0_done_q <= 4'b0000;
-    end else if (flush_i) begin
-      s0_done_q <= 4'b0000;
-    end else if (s0_step_accepted_c) begin
-      if (s0_bundle_done_c) begin
-        s0_done_q <= 4'b0000;
-      end else begin
-        s0_done_q <= s0_done_q | s0_step_mask_c;
+      s0_done_q          <= 4'b0000;
+      s0_hook_inflight_q <= 1'b0;
+    end else if (s0_eff_flush_c) begin
+      s0_done_q          <= 4'b0000;
+      s0_hook_inflight_q <= 1'b0;
+    end else begin
+      if (s0_hook_redirect_o) begin
+        s0_hook_inflight_q <= 1'b1;
+      end else if (!d1d2_busy_w) begin
+        s0_hook_inflight_q <= 1'b0;
+      end
+      if (s0_step_accepted_c) begin
+        if (s0_bundle_done_c) begin
+          s0_done_q <= 4'b0000;
+        end else begin
+          s0_done_q <= s0_done_q | s0_step_mask_c;
+        end
       end
     end
   end
@@ -947,19 +986,18 @@ module mosaic_chimera_v31_fe_top #(
   logic [3:0]         d1d2_out_mlast_w;
   logic [2:0]         d1d2_out_slot_id_w;
   logic [3:0]         d1d2_out_trap_w;
-  logic               d1d2_busy_w;
 
 `ifdef MOSAIC_FEV31_MUTANT_HOOK_LOST
   assign d1d2_take_hook_c = 1'b0;
 `else
-  assign d1d2_take_hook_c = s0_send_hook_c;
+  assign d1d2_take_hook_c = s0_send_hook_c && !d1d2_busy_w;
 `endif
-  assign d1d2_accept_tb_c = d1d2_in_ready_w && !d1d2_take_hook_c;
+  assign d1d2_accept_tb_c = d1d2_in_ready_w && !s0_send_hook_c && !s0_hook_fence_c && !tb_eff_flush_c;
 
-  // Microstate & D0 backpressure wiring
-  assign ms_advance_c    = !flush_i && ((ms_out_valid_w == 4'b0000) || d1d2_accept_tb_c) &&
+  // Microstate & D0 backpressure wiring (Track B isolated flush)
+  assign ms_advance_c    = !tb_eff_flush_c && ((ms_out_valid_w == 4'b0000) || d1d2_accept_tb_c) &&
                            ((|d0_feed_v_c) || (|ms_out_valid_w));
-  assign d0_resp_ready_c = !flush_i && (!d0_resp_valid_w ||
+  assign d0_resp_ready_c = !tb_eff_flush_c && (!d0_resp_valid_w ||
                            (d0_feed_v_c == 4'b0000) ||
                            (ms_advance_c && ((d0_feed_v_c & ~ms_consumed_mask_w) == 4'b0000)));
 
@@ -967,7 +1005,7 @@ module mosaic_chimera_v31_fe_top #(
     if (!rst_n_i) begin
       d0_cons_q    <= 4'b0000;
       ms_s1_slot_q <= 3'd1;
-    end else if (flush_i) begin
+    end else if (tb_eff_flush_c) begin
       d0_cons_q    <= 4'b0000;
       ms_s1_slot_q <= 3'd1;
     end else begin
@@ -1001,7 +1039,8 @@ module mosaic_chimera_v31_fe_top #(
       d1d2_in_srat_dst_c  = '0;
       d1d2_in_bd_slot_c   = 4'b0000;
     end else begin
-      d1d2_in_valid_c     = ms_out_valid_w;
+      d1d2_in_valid_c     = (!s0_send_hook_c && !s0_hook_fence_c && !tb_eff_flush_c)
+                            ? ms_out_valid_w : 4'b0000;
       d1d2_in_pc_c        = ms_out_pc_w;
       for (int l = 0; l < 4; l = l + 1) begin
         d1d2_in_bytes_c[l] = ms_out_payload_w[l][127:0];
@@ -1024,7 +1063,7 @@ module mosaic_chimera_v31_fe_top #(
   ) u_d1_d2 (
       .clk_i               (clk_i),
       .rst_n_i             (rst_n_i),
-      .flush_i             (flush_i),
+      .flush_i             (d1d2_eff_flush_c),
       .slot_cfg_we_i       (d1_slot_cfg_we_i),
       .slot_cfg_id_i       (d1_slot_cfg_id_i),
       .slot_cfg_byte_sel_i (d1_slot_cfg_byte_sel_i),
@@ -1091,10 +1130,15 @@ module mosaic_chimera_v31_fe_top #(
   logic tb_wants_d3_c;
 
   assign s0_wants_d3_c = s0_send_native_c;
-  assign tb_wants_d3_c = !smt_coexec_en_i && (|d1d2_out_valid_w);
+  assign tb_wants_d3_c = (s0_hook_fence_c || !smt_coexec_en_i) && (|d1d2_out_valid_w);
 
   always_comb begin : comb_d3_arb
-    if (smt_coexec_en_i) begin
+    if (s0_hook_fence_c) begin
+      // P0-1/P0-2: Thread 0 owns u_d1_d2 for its redirected hook -> route exclusively to T0 u_d3_fuser!
+      d3_sel_tb_c      = 1'b1;
+      d3_accept_s0_c   = 1'b0;
+      d1d2_out_ready_c = d3_in_ready_w;
+    end else if (smt_coexec_en_i) begin
       // Dual-track concurrent mode: Track A owns u_d3_fuser, Track B streams on smt_t1_out_*
       d3_sel_tb_c      = 1'b0;
       d3_accept_s0_c   = d3_in_ready_w;
@@ -1132,17 +1176,29 @@ module mosaic_chimera_v31_fe_top #(
   always_ff @(posedge clk_i) begin : ff_d3_arb_rr
     if (!rst_n_i) begin
       arb_tb_prio_q <= 1'b0;
-    end else if (flush_i) begin
-      arb_tb_prio_q <= 1'b0;
-    end else if (!smt_coexec_en_i && s0_wants_d3_c && tb_wants_d3_c && d3_in_ready_w) begin
-      arb_tb_prio_q <= ~arb_tb_prio_q;
+      d3_valid_q    <= 1'b0;
+      d3_owner_tb_q <= 1'b0;
+    end else begin
+      if (flush_i) begin
+        arb_tb_prio_q <= 1'b0;
+      end else if (!smt_coexec_en_i && !s0_hook_fence_c && s0_wants_d3_c && tb_wants_d3_c && d3_in_ready_w) begin
+        arb_tb_prio_q <= ~arb_tb_prio_q;
+      end
+
+      if (d3_eff_flush_c) begin
+        d3_valid_q    <= 1'b0;
+        d3_owner_tb_q <= 1'b0;
+      end else if (d3_in_ready_w) begin
+        d3_valid_q    <= |d3_in_valid_c;
+        d3_owner_tb_q <= (|d3_in_valid_c) && d3_sel_tb_c && !s0_hook_fence_c;
+      end
     end
   end
 
   mosaic_chimera_d3_fuser u_d3_fuser (
       .clk_i              (clk_i),
       .rst_n_i            (rst_n_i),
-      .flush_i            (flush_i),
+      .flush_i            (d3_eff_flush_c),
       .fuse_en_i          (d3_fuse_en_i),
       .sp_reg_id_i        (d3_sp_reg_id_i),
       .in_valid_i         (d3_in_valid_c),
@@ -1167,17 +1223,20 @@ module mosaic_chimera_v31_fe_top #(
       .elided_cnt_o       (out_elided_cnt_o)
   );
 
-  // Secondary SMT Thread-1 direct output (active when smt_coexec_en_i == 1'b1)
-  assign smt_t1_out_valid_o   = smt_coexec_en_i ? d1d2_out_valid_w   : 4'b0000;
-  assign smt_t1_out_uop_o     = smt_coexec_en_i ? d1d2_out_uop_w     : '0;
-  assign smt_t1_out_pc_o      = smt_coexec_en_i ? d1d2_out_pc_w      : '0;
-  assign smt_t1_out_mfirst_o  = smt_coexec_en_i ? d1d2_out_mfirst_w  : 4'b0000;
-  assign smt_t1_out_mlast_o   = smt_coexec_en_i ? d1d2_out_mlast_w   : 4'b0000;
-  assign smt_t1_out_slot_id_o = smt_coexec_en_i ? d1d2_out_slot_id_w : 3'd0;
-  assign smt_t1_out_trap_o    = smt_coexec_en_i ? d1d2_out_trap_w    : 4'b0000;
+  // Secondary SMT Thread-1 direct output (active ONLY when smt_coexec_en_i && !s0_hook_fence_c!)
+  logic smt_t1_en_c;
+  assign smt_t1_en_c          = smt_coexec_en_i && !s0_hook_fence_c;
+  assign smt_t1_out_valid_o   = smt_t1_en_c ? d1d2_out_valid_w   : 4'b0000;
+  assign smt_t1_out_uop_o     = smt_t1_en_c ? d1d2_out_uop_w     : '0;
+  assign smt_t1_out_pc_o      = smt_t1_en_c ? d1d2_out_pc_w      : '0;
+  assign smt_t1_out_mfirst_o  = smt_t1_en_c ? d1d2_out_mfirst_w  : 4'b0000;
+  assign smt_t1_out_mlast_o   = smt_t1_en_c ? d1d2_out_mlast_w   : 4'b0000;
+  assign smt_t1_out_slot_id_o = smt_t1_en_c ? d1d2_out_slot_id_w : 3'd0;
+  assign smt_t1_out_trap_o    = smt_t1_en_c ? d1d2_out_trap_w    : 4'b0000;
 
   assign pipe_busy_o = d0_busy_w || d0_resp_valid_w || (|ms_out_valid_w) ||
-                       d1d2_busy_w || (|out_valid_o) || rep_pend_v_q || (|s0_done_q);
+                       d1d2_busy_w || (|out_valid_o) || rep_pend_v_q || (|s0_done_q) ||
+                       s0_hook_inflight_q;
 
 endmodule : mosaic_chimera_v31_fe_top
 

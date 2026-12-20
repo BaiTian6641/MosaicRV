@@ -139,14 +139,11 @@ module mosaic_chimera_d1_d2_pipe #(
   localparam int unsigned L0_W1_IDX = (L0_WAYS > 1) ? 1 : 0;
 
   /* verilator lint_off UNUSEDSIGNAL */
-  logic [LANES-1:0][95:0] unused_in_bytes_hi;
-  logic [10:0]            unused_fmt_hi;
+  logic [LANES-1:0][7:0] unused_in_bytes_hi;
   always_comb begin : comb_unused
     for (int l = 0; l < int'(LANES); l = l + 1) begin
-      unused_in_bytes_hi[l] = in_bytes_i[l][127:32];
+      unused_in_bytes_hi[l] = in_bytes_i[l][127:120];
     end
-    unused_fmt_hi = {fmt_cfg_idx_i, fmt_cfg_data_i[35:32], fmt_cfg_data_i[25],
-                     fmt_cfg_data_i[15], fmt_cfg_data_i[5]};
   end
   /* verilator lint_on UNUSEDSIGNAL */
 
@@ -157,10 +154,10 @@ module mosaic_chimera_d1_d2_pipe #(
   logic [NUM_SLOTS-1:0][2:0] slot_shift_q;
   logic [NUM_SLOTS-1:0][7:0] slot_mask_q;
 
-  // 4-Way Banked 256-entry L1 table (4 banks x 64 x 3b -> compact 64:1 muxes, -4.5 kGE!)
+  // 4-Way Banked 256-entry L1 table (P1-2: per-entry 3b tpl_page eliminates group clobbering!)
   logic [3:0][63:0]          l1_bk_valid_q;
   logic [3:0][63:0][1:0]     l1_bk_cm1_q;
-  logic [7:0][2:0]           l1_grp_page_q;
+  logic [3:0][63:0][2:0]     l1_bk_page_q;
 
   logic [CAM_ENTRIES-1:0]                 cam_valid_q;
   logic [CAM_ENTRIES-1:0][31:0]           cam_mask_q;
@@ -168,30 +165,28 @@ module mosaic_chimera_d1_d2_pipe #(
   logic [CAM_ENTRIES-1:0][TPL_ADDR_W-1:0] cam_desc_idx_q;
   logic [CAM_ENTRIES-1:0][2:0]            cam_uop_cnt_q;
 
-  logic [FMT_ENTRIES-1:0][33:0]           fmt_desc_q;
+  // P1-1: Full 41-bit format descriptors (6b reg pos, 4b imm_boff, 3b imm_bitoff, 3b wc, 1b sext)
+  logic [FMT_ENTRIES-1:0][40:0]           fmt_desc_q;
 
   logic [3:0][63:0]       l1_wr_oh_c;
-  logic [7:0]             l1_wr_grp_c;
   logic                   l1_wr_v_c;
   logic [1:0]             l1_wr_cnt_m1_c;
   logic [CAM_ENTRIES-1:0] cam_wr_oh_c;
   logic [FMT_ENTRIES-1:0] fmt_wr_oh_c;
-  logic [33:0]            fmt_pack_wdata_c;
 
   always_comb begin : comb_cfg_dec
     l1_wr_oh_c  = '0;
-    l1_wr_grp_c = 8'd0;
     cam_wr_oh_c = '0;
     fmt_wr_oh_c = '0;
 
     if (l1_cfg_we_i) begin
       l1_wr_oh_c[l1_cfg_addr_i[1:0]][l1_cfg_addr_i[7:2]] = 1'b1;
-      l1_wr_grp_c[l1_cfg_addr_i[7:5]]                    = 1'b1;
     end
     if (cam_cfg_we_i) begin
       cam_wr_oh_c[cam_cfg_idx_i] = 1'b1;
     end
-    if (fmt_cfg_we_i) begin
+    // P2-2: Guard fmt_cfg_idx_i upper bits so indices >= FMT_ENTRIES never alias 0..3
+    if (fmt_cfg_we_i && (fmt_cfg_idx_i[3:FMT_IDX_W] == '0)) begin
       fmt_wr_oh_c[fmt_cfg_idx_i[FMT_IDX_W-1:0]] = 1'b1;
     end
 
@@ -203,27 +198,15 @@ module mosaic_chimera_d1_d2_pipe #(
     end else begin
       l1_wr_cnt_m1_c = 2'(l1_cfg_uop_cnt_i - 3'd1);
     end
-
-    fmt_pack_wdata_c = {
-      fmt_cfg_data_i[40:36], fmt_cfg_data_i[31:30],
-      fmt_cfg_data_i[29:26], fmt_cfg_data_i[24:20],
-      fmt_cfg_data_i[19:16], fmt_cfg_data_i[14:10],
-      fmt_cfg_data_i[9:6],   fmt_cfg_data_i[4:0]
-    };
   end
 
   always_ff @(posedge clk_i) begin : ff_cfg_data
     for (int b = 0; b < 4; b = b + 1) begin
       for (int r = 0; r < 64; r = r + 1) begin
         if (l1_wr_oh_c[b][r]) begin
-          l1_bk_cm1_q[b][r] <= l1_wr_cnt_m1_c;
+          l1_bk_cm1_q[b][r]  <= l1_wr_cnt_m1_c;
+          l1_bk_page_q[b][r] <= l1_cfg_tpl_page_i;
         end
-      end
-    end
-
-    for (int g = 0; g < 8; g = g + 1) begin
-      if (l1_wr_grp_c[g]) begin
-        l1_grp_page_q[g] <= l1_cfg_tpl_page_i;
       end
     end
 
@@ -238,7 +221,7 @@ module mosaic_chimera_d1_d2_pipe #(
 
     for (int f = 0; f < int'(FMT_ENTRIES); f = f + 1) begin
       if (fmt_wr_oh_c[f]) begin
-        fmt_desc_q[f] <= fmt_pack_wdata_c;
+        fmt_desc_q[f] <= fmt_cfg_data_i;
       end
     end
   end
@@ -295,8 +278,9 @@ module mosaic_chimera_d1_d2_pipe #(
   logic [LANES-1:0][3:0]              d1k_bk_oh_q;
   logic [LANES-1:0]                   d1k_cam_may_q;
   logic [1:0]                         d1k_cam_lane_q;
-  logic [LANES-1:0][31:0]             d1k_bytes_q;
-  logic [51:0]                        d1k_pc_hi_q;
+  logic [LANES-1:0][119:0]            d1k_bytes_q;
+  logic [51:0]                        d1k_pc_hi_a_q;
+  logic [51:0]                        d1k_pc_hi_b_q;
   logic [LANES-1:0][12:0]             d1k_pc_lo_q;
   logic [LANES-1:0][3:0]              d1k_len_q;
   logic [LANES-1:0]                   d1k_pred_en_q;
@@ -315,16 +299,19 @@ module mosaic_chimera_d1_d2_pipe #(
   logic [LANES-1:0][7:0]              d1b_key_q;
   logic [LANES-1:0]                   d1b_l1_v_q;
   logic [LANES-1:0][1:0]              d1b_l1_cm1_q;
+  logic [LANES-1:0][2:0]              d1b_l1_page_q;
   logic [LANES-1:0]                   d1b_cam_pend_q;
   logic                               d1b_cam_any_q;
   logic [LANES-1:0]                   d1b_l1_pend_q;
+  logic                               d1b_l1_any_q;
   logic [LANES-1:0]                   d1b_l0_hit_q;
   logic [LANES-1:0][L0_PTR_W-1:0]     d1b_l0_way_q;
   logic [LANES-1:0]                   d1b_cam_hit_q;
   logic [TPL_ADDR_W-1:0]              d1b_cam_base_q;
   logic [2:0]                         d1b_cam_cnt_q;
-  logic [LANES-1:0][31:0]             d1b_bytes_q;
-  logic [51:0]                        d1b_pc_hi_q;
+  logic [LANES-1:0][119:0]            d1b_bytes_q;
+  logic [51:0]                        d1b_pc_hi_a_q;
+  logic [51:0]                        d1b_pc_hi_b_q;
   logic [LANES-1:0][12:0]             d1b_pc_lo_q;
   logic [LANES-1:0][3:0]              d1b_len_q;
   logic [LANES-1:0]                   d1b_pred_en_q;
@@ -335,8 +322,10 @@ module mosaic_chimera_d1_d2_pipe #(
   logic [LANES-1:0][2:0]              d1b_srat_dst_q;
   logic [LANES-1:0]                   d1b_bd_slot_q;
 
-  // Stage S2 register (aligned alongside 1-cycle hard SRAM read)
+  // Stage S2 register (aligned alongside 1-cycle hard SRAM read + P0-4 write-through hold reg)
   logic                               s2_v_q;
+  logic                               s2_sram_hold_v_q;
+  logic [3:0][63:0]                   s2_sram_hold_data_q;
   logic [2:0]                         s2_slot_q;
   logic [LANES-1:0]                   s2_out_v_q;
   logic [LANES-1:0][1:0]              s2_bk_q;
@@ -347,8 +336,9 @@ module mosaic_chimera_d1_d2_pipe #(
   logic [LANES-1:0][L0_PTR_W-1:0]     s2_l0_way_q;
   logic [3:0]                         s2_l0_fill_v_q;
   logic [3:0][5:0]                    s2_l0_fill_tag_q;
-  logic [LANES-1:0][31:0]             s2_bytes_q;
-  logic [51:0]                        s2_pc_hi_q;
+  logic [LANES-1:0][119:0]            s2_bytes_q;
+  logic [51:0]                        s2_pc_hi_a_q;
+  logic [51:0]                        s2_pc_hi_b_q;
   logic [LANES-1:0][12:0]             s2_pc_lo_q;
   logic [LANES-1:0][3:0]              s2_len_q;
   logic [LANES-1:0]                   s2_pred_en_q;
@@ -367,10 +357,10 @@ module mosaic_chimera_d1_d2_pipe #(
   logic [LANES-1:0]                   d2_mlast_q;
   logic [LANES-1:0]                   d2_trap_q;
   logic [LANES-1:0][63:0]             d2_tpl_q;
-  logic [LANES-1:0][6:0]              d2_imm_fd_q;
-  logic [LANES-1:0][31:0]             d2_bytes_q;
-  logic [51:0]                        d2_pc_hi_q;
-  logic [51:0]                        d2_pc_hi_p1_q;
+  logic [LANES-1:0][10:0]             d2_imm_fd_q;
+  logic [LANES-1:0][119:0]            d2_bytes_q;
+  logic [51:0]                        d2_pc_hi_a_q;
+  logic [51:0]                        d2_pc_hi_b_q;
   logic [LANES-1:0][12:0]             d2_pc_lo_q;
   logic [LANES-1:0][3:0]              d2_len_q;
   logic [LANES-1:0]                   d2_pred_en_q;
@@ -397,7 +387,9 @@ module mosaic_chimera_d1_d2_pipe #(
   logic       d1k_can_accept_c;
   logic       in_accept_c;
 
-  assign cfg_block_c      = tpl_cfg_we_i || l1_cfg_clear_i || l1_cfg_we_i || cam_cfg_we_i || slot_cfg_we_i;
+  // P2-2: Include fmt_cfg_we_i in cfg_block_c so pack format updates never race live pipeline
+  assign cfg_block_c      = tpl_cfg_we_i || l1_cfg_clear_i || l1_cfg_we_i ||
+                            cam_cfg_we_i || slot_cfg_we_i || fmt_cfg_we_i;
   assign d2_can_accept_c  = !d2_v_q || out_ready_i;
   assign s2_advancing_c   = s2_v_q && d2_can_accept_c;
   assign s2_can_accept_c  = !s2_v_q || d2_can_accept_c;
@@ -416,7 +408,7 @@ module mosaic_chimera_d1_d2_pipe #(
   end
 
   assign d1b_cam_resolving_c = !flush_i && !cfg_block_c && d1b_v_q && (|d1b_rem_c) && d1b_cam_pend_q[d1b_first_l_c];
-  assign d1b_l1_bg_en_c      = !flush_i && !cfg_block_c && d1b_v_q && (|(d1b_rem_c & d1b_l1_pend_q));
+  assign d1b_l1_bg_en_c      = !flush_i && !cfg_block_c && d1b_l1_any_q;
   assign d1b_active_c        = d1b_v_q && !d1b_cam_pend_q[d1b_first_l_c] && !d1b_l1_pend_q[d1b_first_l_c];
   assign d1b_can_accept_c    = !d1b_v_q || (d1b_active_c && d1b_all_done_c && s2_can_accept_c);
   assign d1k_advancing_c     = !flush_i && !cfg_block_c && d1k_v_q && d1b_can_accept_c;
@@ -483,17 +475,29 @@ module mosaic_chimera_d1_d2_pipe #(
     end
   end
 
-  // Shared 4 KiB page-base PC capture (100% exact across page straddles!)
-  logic [51:0] in_base_pc_hi_c;
+  // P0-5: Exact 2-entry 4 KiB page table per bundle (exact for ANY 2 distinct 4 KiB pages,
+  // including delay-slot {P+1, P} boundary reorder and arbitrary page straddles, 0 adders!)
+  logic [51:0] in_pc_hi_a_c;
+  logic [51:0] in_pc_hi_b_c;
   always_comb begin : comb_base_pc
     if (in_valid_i[0]) begin
-      in_base_pc_hi_c = in_pc_i[0][63:12];
+      in_pc_hi_a_c = in_pc_i[0][63:12];
     end else if (in_valid_i[1]) begin
-      in_base_pc_hi_c = in_pc_i[1][63:12];
+      in_pc_hi_a_c = in_pc_i[1][63:12];
     end else if (in_valid_i[2]) begin
-      in_base_pc_hi_c = in_pc_i[2][63:12];
+      in_pc_hi_a_c = in_pc_i[2][63:12];
     end else begin
-      in_base_pc_hi_c = in_pc_i[3][63:12];
+      in_pc_hi_a_c = in_pc_i[3][63:12];
+    end
+
+    if (in_valid_i[1] && (in_pc_i[1][63:12] != in_pc_hi_a_c)) begin
+      in_pc_hi_b_c = in_pc_i[1][63:12];
+    end else if (in_valid_i[2] && (in_pc_i[2][63:12] != in_pc_hi_a_c)) begin
+      in_pc_hi_b_c = in_pc_i[2][63:12];
+    end else if (in_valid_i[3] && (in_pc_i[3][63:12] != in_pc_hi_a_c)) begin
+      in_pc_hi_b_c = in_pc_i[3][63:12];
+    end else begin
+      in_pc_hi_b_c = in_pc_hi_a_c;
     end
   end
 
@@ -506,9 +510,11 @@ module mosaic_chimera_d1_d2_pipe #(
   logic [3:0][5:0]                l1_rd_row_c;
   logic [3:0]                     l1_bk_rd_v_c;
   logic [3:0][1:0]                l1_bk_rd_cm1_c;
+  logic [3:0][2:0]                l1_bk_rd_page_c;
   logic [LANES-1:0]               d1l_l1_conf_c;
   logic [LANES-1:0]               d1l_l1_v_c;
   logic [LANES-1:0][1:0]          d1l_l1_cm1_c;
+  logic [LANES-1:0][2:0]          d1l_l1_page_c;
   logic [LANES-1:0]               d1b_l1_bg_hit_c;
 
   always_comb begin : comb_d1l_banked_l1
@@ -516,7 +522,7 @@ module mosaic_chimera_d1_d2_pipe #(
     logic [1:0]       kbk, bbk;
     logic [5:0]       krow;
     logic [3:0]       w0_m, w1_m;
-    bg_pend_c = d1b_rem_c & d1b_l1_pend_q;
+    bg_pend_c = d1b_l1_pend_q;
     kbk       = 2'd0;
     bbk       = 2'd0;
     krow      = 6'd0;
@@ -540,7 +546,7 @@ module mosaic_chimera_d1_d2_pipe #(
     end
 
     for (int b = 0; b < 4; b = b + 1) begin
-      if (d1b_l1_bg_en_c) begin
+      if (d1b_l1_any_q) begin
         if (bg_pend_c[0] && (d1b_key_q[0][1:0] == 2'(b))) begin
           l1_rd_row_c[b] = d1b_key_q[0][7:2];
         end else if (bg_pend_c[1] && (d1b_key_q[1][1:0] == 2'(b))) begin
@@ -562,8 +568,9 @@ module mosaic_chimera_d1_d2_pipe #(
         end
       end
 
-      l1_bk_rd_v_c[b]   = l1_bk_valid_q[b][l1_rd_row_c[b]];
-      l1_bk_rd_cm1_c[b] = l1_bk_cm1_q[b][l1_rd_row_c[b]];
+      l1_bk_rd_v_c[b]    = l1_bk_valid_q[b][l1_rd_row_c[b]];
+      l1_bk_rd_cm1_c[b]  = l1_bk_cm1_q[b][l1_rd_row_c[b]];
+      l1_bk_rd_page_c[b] = l1_bk_page_q[b][l1_rd_row_c[b]];
     end
 
     for (int l = 0; l < int'(LANES); l = l + 1) begin
@@ -573,6 +580,7 @@ module mosaic_chimera_d1_d2_pipe #(
       d1l_l1_conf_c[l]   = d1l_need_l1_c[l] && (d1k_key_q[l][7:2] != l1_rd_row_c[kbk]);
       d1l_l1_v_c[l]      = l1_bk_rd_v_c[kbk];
       d1l_l1_cm1_c[l]    = l1_bk_rd_cm1_c[kbk];
+      d1l_l1_page_c[l]   = l1_bk_rd_page_c[kbk];
     end
   end
 
@@ -597,7 +605,7 @@ module mosaic_chimera_d1_d2_pipe #(
     end else begin
       d1b_cam_pend_l_c = 2'd3;
     end
-    cam_probe_b32_c = d1b_cam_any_q ? d1b_bytes_q[d1b_cam_pend_l_c] : d1k_bytes_q[d1k_cam_lane_q];
+    cam_probe_b32_c = d1b_cam_any_q ? d1b_bytes_q[d1b_cam_pend_l_c][31:0] : d1k_bytes_q[d1k_cam_lane_q][31:0];
     for (int e = 0; e < int'(CAM_ENTRIES); e = e + 1) begin
       cam_full_vec_c[e] = cam_valid_q[e] &&
                           (((cam_probe_b32_c ^ cam_match_q[e]) & cam_mask_q[e]) == 32'd0);
@@ -728,9 +736,9 @@ module mosaic_chimera_d1_d2_pipe #(
     src_l       = 2'd0;
     mu_addr     = '0;
 
-    // Compact L1 tpl_base reconstruction & registered D1l L0 hit/way (0 tag-CAM delay in D1b!)
+    // Compact L1 tpl_base reconstruction (P1-2 per-entry page!) & registered D1l L0 hit/way
     for (int l = 0; l < int'(LANES); l = l + 1) begin
-      page_l           = l1_grp_page_q[d1b_key_q[l][7:5]];
+      page_l           = d1b_l1_page_q[l];
       l1_v_eff_c[l]    = d1b_l0_hit_q[l] || d1b_l1_v_q[l];
       l1_cm1_eff_c[l]  = d1b_l0_hit_q[l] ? 2'd0 : d1b_l1_cm1_q[l];
       l1_is_multi_c[l] = l1_v_eff_c[l] && (l1_cm1_eff_c[l] != 2'd0);
@@ -917,26 +925,49 @@ module mosaic_chimera_d1_d2_pipe #(
   end
 
   // -------------------------------------------------------------------------
-  // 7. Stage D1b-rd: Per-Lane L0 + 4:1 SRAM Mux -> Registered `d2_tpl_q`
+  // 7. Stage D1b-rd: Per-Lane L0 + 4:1 SRAM/Hold Mux -> Registered `d2_tpl_q`
   // -------------------------------------------------------------------------
   logic [LANES-1:0][63:0] s2_resolved_tpl_c;
+  logic [3:0][63:0]       s2_eff_bank_rdata_c;
 
   always_comb begin : comb_s2_tpl_mux
+    logic [63:0] raw_sram_sel_c;
+    logic [63:0] hold_sram_sel_c;
     logic [63:0] sram_sel_c;
     logic [63:0] l0_sel_c;
     logic [1:0]  bk;
-    sram_sel_c = 64'd0;
-    l0_sel_c   = 64'd0;
-    bk         = 2'd0;
+    raw_sram_sel_c  = 64'd0;
+    hold_sram_sel_c = 64'd0;
+    sram_sel_c      = 64'd0;
+    l0_sel_c        = 64'd0;
+    bk              = 2'd0;
+
+    // P0-4: S2 SRAM output hold register shields stalled read from H1 hard-SRAM write-through!
+    for (int b = 0; b < 4; b = b + 1) begin
+      s2_eff_bank_rdata_c[b] = s2_sram_hold_v_q ? s2_sram_hold_data_q[b] : bank_rdata_w[b];
+    end
 
     for (int k = 0; k < int'(LANES); k = k + 1) begin
       bk = s2_bk_q[k];
       case (bk)
-        2'd0:    sram_sel_c = bank_rdata_w[0];
-        2'd1:    sram_sel_c = bank_rdata_w[1];
-        2'd2:    sram_sel_c = bank_rdata_w[2];
-        default: sram_sel_c = bank_rdata_w[3];
+        2'd0: begin
+          raw_sram_sel_c  = bank_rdata_w[0];
+          hold_sram_sel_c = s2_sram_hold_data_q[0];
+        end
+        2'd1: begin
+          raw_sram_sel_c  = bank_rdata_w[1];
+          hold_sram_sel_c = s2_sram_hold_data_q[1];
+        end
+        2'd2: begin
+          raw_sram_sel_c  = bank_rdata_w[2];
+          hold_sram_sel_c = s2_sram_hold_data_q[2];
+        end
+        default: begin
+          raw_sram_sel_c  = bank_rdata_w[3];
+          hold_sram_sel_c = s2_sram_hold_data_q[3];
+        end
       endcase
+      sram_sel_c           = s2_sram_hold_v_q ? hold_sram_sel_c : raw_sram_sel_c;
       l0_sel_c             = l0_data_q[bk][s2_l0_way_q[k]];
       s2_resolved_tpl_c[k] = s2_l0_hit_q[k] ? l0_sel_c : sram_sel_c;
     end
@@ -963,17 +994,18 @@ module mosaic_chimera_d1_d2_pipe #(
   // 8. Sequential Pipeline & L0 Updates
   // -------------------------------------------------------------------------
   always_ff @(posedge clk_i) begin : ff_pipe_data
-    // Stage D1k capture (from primary inputs)
+    // Stage D1k capture (from primary inputs; P0-5 2-entry page table + P1-1 full 15B bytes!)
     if (in_accept_c) begin
       d1k_slot_q     <= slot_id_i;
       d1k_key_q      <= d1k_key_c;
       d1k_bk_oh_q    <= d1k_bk_oh_c;
       d1k_cam_may_q  <= d1k_cam_may_c;
       d1k_cam_lane_q <= d1k_cam_lane_c;
-      d1k_pc_hi_q    <= in_base_pc_hi_c;
+      d1k_pc_hi_a_q  <= in_pc_hi_a_c;
+      d1k_pc_hi_b_q  <= in_pc_hi_b_c;
       for (int l = 0; l < int'(LANES); l = l + 1) begin
-        d1k_bytes_q[l]     <= in_bytes_i[l][31:0];
-        d1k_pc_lo_q[l]     <= {(in_pc_i[l][63:12] != in_base_pc_hi_c), in_pc_i[l][11:0]};
+        d1k_bytes_q[l]     <= in_bytes_i[l][119:0];
+        d1k_pc_lo_q[l]     <= {(in_pc_i[l][63:12] != in_pc_hi_a_c), in_pc_i[l][11:0]};
         d1k_len_q[l]       <= in_len_i[l];
         d1k_pred_en_q[l]   <= in_pred_en_i[l];
         d1k_pred_cond_q[l] <= in_pred_cond_i[l];
@@ -983,6 +1015,11 @@ module mosaic_chimera_d1_d2_pipe #(
         d1k_srat_dst_q[l]  <= in_srat_dst_phys_i[l];
         d1k_bd_slot_q[l]   <= in_bd_slot_i[l];
       end
+    end else if (cam_cfg_we_i && d1k_v_q) begin
+      // Force full CAM re-check for in-flight D1k bundle after mid-stream CAM update
+      d1k_cam_may_q  <= d1k_valid_q;
+      d1k_cam_lane_q <= d1k_valid_q[0] ? 2'd0 :
+                        (d1k_valid_q[1] ? 2'd1 : (d1k_valid_q[2] ? 2'd2 : 2'd3));
     end
 
     // Stage D1l -> D1b capture OR D1b background L1 + pending CAM resolution
@@ -991,11 +1028,13 @@ module mosaic_chimera_d1_d2_pipe #(
       d1b_key_q       <= d1k_key_q;
       d1b_l1_v_q      <= d1l_l1_v_c;
       d1b_l1_cm1_q    <= d1l_l1_cm1_c;
+      d1b_l1_page_q   <= d1l_l1_page_c;
       d1b_l0_way_q    <= d1l_l0_way_c;
       d1b_cam_hit_q   <= d1l_cam_hit_c;
       d1b_cam_base_q  <= cam_one_base_c;
       d1b_cam_cnt_q   <= cam_one_cnt_c;
-      d1b_pc_hi_q     <= d1k_pc_hi_q;
+      d1b_pc_hi_a_q   <= d1k_pc_hi_a_q;
+      d1b_pc_hi_b_q   <= d1k_pc_hi_b_q;
       d1b_bytes_q     <= d1k_bytes_q;
       d1b_pc_lo_q     <= d1k_pc_lo_q;
       d1b_len_q       <= d1k_len_q;
@@ -1007,12 +1046,16 @@ module mosaic_chimera_d1_d2_pipe #(
       d1b_srat_dst_q  <= d1k_srat_dst_q;
       d1b_bd_slot_q   <= d1k_bd_slot_q;
     end else begin
+      if (cam_cfg_we_i || l1_cfg_clear_i) begin
+        d1b_cam_hit_q <= 4'b0000;
+      end
       for (int l = 0; l < int'(LANES); l = l + 1) begin
         if (d1b_l1_bg_hit_c[l]) begin
           logic [1:0] bbk;
           bbk = d1b_key_q[l][1:0];
-          d1b_l1_v_q[l]   <= l1_bk_rd_v_c[bbk];
-          d1b_l1_cm1_q[l] <= l1_bk_rd_cm1_c[bbk];
+          d1b_l1_v_q[l]    <= l1_bk_rd_v_c[bbk];
+          d1b_l1_cm1_q[l]  <= l1_bk_rd_cm1_c[bbk];
+          d1b_l1_page_q[l] <= l1_bk_rd_page_c[bbk];
         end
       end
       if (d1b_cam_resolving_c) begin
@@ -1037,7 +1080,8 @@ module mosaic_chimera_d1_d2_pipe #(
       s2_l0_hit_q      <= launch_l0_hit_c;
       s2_l0_way_q      <= launch_l0_way_c;
       s2_l0_fill_tag_q <= l0_fill_tag_c;
-      s2_pc_hi_q       <= d1b_pc_hi_q;
+      s2_pc_hi_a_q     <= d1b_pc_hi_a_q;
+      s2_pc_hi_b_q     <= d1b_pc_hi_b_q;
       for (int k = 0; k < int'(LANES); k = k + 1) begin
         logic [1:0] sl;
         sl = launch_is_multi_c ? launch_first_l_c : (launch_first_l_c + 2'(k));
@@ -1054,7 +1098,12 @@ module mosaic_chimera_d1_d2_pipe #(
       end
     end
 
-    // Stage S2 -> D2 capture (direct wire copy + resolved 64b template + pre-incremented pc_hi!)
+    // P0-4: Capture SRAM read outputs on first stalled cycle of S2 (100% H0 == H1 parity!)
+    if (!flush_i && s2_v_q && !d2_can_accept_c && !s2_sram_hold_v_q) begin
+      s2_sram_hold_data_q <= bank_rdata_w;
+    end
+
+    // Stage S2 -> D2 capture (direct wire copy + resolved 64b template + pre-muxed 11b imm_fd!)
     if (s2_advancing_c && !flush_i) begin
       d2_slot_q      <= s2_slot_q;
       d2_out_v_q     <= s2_out_v_q;
@@ -1063,11 +1112,11 @@ module mosaic_chimera_d1_d2_pipe #(
       d2_trap_q      <= s2_trap_q;
       d2_tpl_q       <= s2_resolved_tpl_c;
       for (int k = 0; k < int'(LANES); k = k + 1) begin
-        d2_imm_fd_q[k] <= fmt_desc_q[s2_resolved_tpl_c[k][34 +: FMT_IDX_W]][33:27];
+        d2_imm_fd_q[k] <= fmt_desc_q[s2_resolved_tpl_c[k][34 +: FMT_IDX_W]][40:30];
       end
       d2_bytes_q     <= s2_bytes_q;
-      d2_pc_hi_q     <= s2_pc_hi_q;
-      d2_pc_hi_p1_q  <= s2_pc_hi_q + 52'd1;
+      d2_pc_hi_a_q   <= s2_pc_hi_a_q;
+      d2_pc_hi_b_q   <= s2_pc_hi_b_q;
       d2_pc_lo_q     <= s2_pc_lo_q;
       d2_len_q       <= s2_len_q;
       d2_pred_en_q   <= s2_pred_en_q;
@@ -1079,16 +1128,16 @@ module mosaic_chimera_d1_d2_pipe #(
       d2_bd_slot_q   <= s2_bd_slot_q;
     end
 
-    // Fill-until-full L0 data & tag writes (flat 1-level!)
+    // Fill-until-full L0 data & tag writes (uses P0-4 held SRAM data when stalled!)
     for (int b = 0; b < 4; b = b + 1) begin
       if (l0_fill_w0_c[b]) begin
         l0_tag_q[b][0]  <= s2_l0_fill_tag_q[b];
-        l0_data_q[b][0] <= bank_rdata_w[b];
+        l0_data_q[b][0] <= s2_eff_bank_rdata_c[b];
       end
       if (L0_WAYS > 1) begin
         if (l0_fill_w1_c[b]) begin
           l0_tag_q[b][L0_W1_IDX]  <= s2_l0_fill_tag_q[b];
-          l0_data_q[b][L0_W1_IDX] <= bank_rdata_w[b];
+          l0_data_q[b][L0_W1_IDX] <= s2_eff_bank_rdata_c[b];
         end
       end
     end
@@ -1096,21 +1145,24 @@ module mosaic_chimera_d1_d2_pipe #(
 
   always_ff @(posedge clk_i) begin : ff_pipe_ctrl
     if (!rst_n_i) begin
-      d1k_v_q        <= 1'b0;
-      d1k_valid_q    <= 4'b0000;
-      d1b_v_q        <= 1'b0;
-      d1b_valid_q    <= 4'b0000;
-      d1b_done_q     <= 4'b0000;
-      d1b_cam_pend_q <= 4'b0000;
-      d1b_cam_any_q  <= 1'b0;
-      d1b_l1_pend_q  <= 4'b0000;
-      d1b_l0_hit_q   <= 4'b0000;
-      s2_v_q         <= 1'b0;
-      s2_l0_fill_v_q <= 4'b0000;
-      d2_v_q         <= 1'b0;
-      l0_valid_q     <= '0;
+      d1k_v_q          <= 1'b0;
+      d1k_valid_q      <= 4'b0000;
+      d1b_v_q          <= 1'b0;
+      d1b_valid_q      <= 4'b0000;
+      d1b_done_q       <= 4'b0000;
+      d1b_cam_pend_q   <= 4'b0000;
+      d1b_cam_any_q    <= 1'b0;
+      d1b_l1_pend_q    <= 4'b0000;
+      d1b_l1_any_q     <= 1'b0;
+      d1b_l0_hit_q     <= 4'b0000;
+      s2_v_q           <= 1'b0;
+      s2_sram_hold_v_q <= 1'b0;
+      s2_l0_fill_v_q   <= 4'b0000;
+      d2_v_q           <= 1'b0;
+      l0_valid_q       <= '0;
     end else begin
-      if (l1_cfg_clear_i || l1_cfg_we_i || cam_cfg_we_i || slot_cfg_we_i) begin
+      // P0-3: Invalidate L0 on ANY pack/template/format reconfig
+      if (l1_cfg_clear_i || l1_cfg_we_i || cam_cfg_we_i || slot_cfg_we_i || fmt_cfg_we_i) begin
         l0_valid_q <= '0;
       end else if (tpl_cfg_we_i) begin
         l0_valid_q[tpl_cfg_addr_i[1:0]] <= '0;
@@ -1128,18 +1180,20 @@ module mosaic_chimera_d1_d2_pipe #(
       end
 
       if (flush_i) begin
-        d1k_v_q        <= 1'b0;
-        d1k_valid_q    <= 4'b0000;
-        d1b_v_q        <= 1'b0;
-        d1b_valid_q    <= 4'b0000;
-        d1b_done_q     <= 4'b0000;
-        d1b_cam_pend_q <= 4'b0000;
-        d1b_cam_any_q  <= 1'b0;
-        d1b_l1_pend_q  <= 4'b0000;
-        d1b_l0_hit_q   <= 4'b0000;
-        s2_v_q         <= 1'b0;
-        s2_l0_fill_v_q <= 4'b0000;
-        d2_v_q         <= 1'b0;
+        d1k_v_q          <= 1'b0;
+        d1k_valid_q      <= 4'b0000;
+        d1b_v_q          <= 1'b0;
+        d1b_valid_q      <= 4'b0000;
+        d1b_done_q       <= 4'b0000;
+        d1b_cam_pend_q   <= 4'b0000;
+        d1b_cam_any_q    <= 1'b0;
+        d1b_l1_pend_q    <= 4'b0000;
+        d1b_l1_any_q     <= 1'b0;
+        d1b_l0_hit_q     <= 4'b0000;
+        s2_v_q           <= 1'b0;
+        s2_sram_hold_v_q <= 1'b0;
+        s2_l0_fill_v_q   <= 4'b0000;
+        d2_v_q           <= 1'b0;
       end else begin
         // D1k control transitions
         if (in_accept_c) begin
@@ -1150,7 +1204,7 @@ module mosaic_chimera_d1_d2_pipe #(
           d1k_valid_q <= 4'b0000;
         end
 
-        // D1b control transitions (background L1 resolve runs concurrently with launch!)
+        // D1b control transitions (P0-3: re-lookup in-flight D1b entries after pack/tpl reconfig!)
         if (d1k_advancing_c) begin
           d1b_v_q        <= 1'b1;
           d1b_valid_q    <= d1k_valid_q;
@@ -1158,37 +1212,78 @@ module mosaic_chimera_d1_d2_pipe #(
           d1b_cam_pend_q <= d1l_cam_conf_c;
           d1b_cam_any_q  <= |d1l_cam_conf_c;
           d1b_l1_pend_q  <= d1l_l1_conf_c;
+          d1b_l1_any_q   <= |d1l_l1_conf_c;
           d1b_l0_hit_q   <= d1l_l0_hit_c;
         end else begin
-          if (d1b_l1_bg_en_c) begin
-            d1b_l1_pend_q <= d1b_l1_pend_q & ~d1b_l1_bg_hit_c;
-          end
-          if (d1b_cam_resolving_c) begin
-            logic [LANES-1:0] next_cam_pend_c;
-            next_cam_pend_c = d1b_cam_pend_q & ~(4'b0001 << d1b_first_l_c);
-            d1b_cam_pend_q <= next_cam_pend_c;
-            d1b_cam_any_q  <= |next_cam_pend_c;
-          end
-          if (launch_v_c) begin
-            if (d1b_all_done_c) begin
-              d1b_v_q        <= 1'b0;
-              d1b_done_q     <= 4'b0000;
+          if (d1b_v_q && (l1_cfg_clear_i || l1_cfg_we_i)) begin
+            d1b_l0_hit_q  <= 4'b0000;
+            d1b_l1_pend_q <= d1b_rem_c;
+            d1b_l1_any_q  <= |d1b_rem_c;
+            if (l1_cfg_clear_i) begin
               d1b_cam_pend_q <= 4'b0000;
               d1b_cam_any_q  <= 1'b0;
-              d1b_l1_pend_q  <= 4'b0000;
-              d1b_l0_hit_q   <= 4'b0000;
-            end else begin
-              d1b_done_q     <= d1b_done_next_c;
+            end
+          end else if (d1b_v_q && cam_cfg_we_i) begin
+            logic [LANES-1:0] next_l1_pend_c;
+            next_l1_pend_c = d1b_l1_pend_q | (d1b_rem_c & d1b_l0_hit_q);
+            d1b_l0_hit_q   <= 4'b0000;
+            d1b_l1_pend_q  <= next_l1_pend_c;
+            d1b_l1_any_q   <= |next_l1_pend_c;
+            d1b_cam_pend_q <= d1b_rem_c;
+            d1b_cam_any_q  <= |d1b_rem_c;
+          end else if (d1b_v_q && (tpl_cfg_we_i || slot_cfg_we_i || fmt_cfg_we_i)) begin
+            logic [LANES-1:0] next_l1_pend_c;
+            next_l1_pend_c = d1b_l1_pend_q | (d1b_rem_c & d1b_l0_hit_q);
+            d1b_l0_hit_q   <= 4'b0000;
+            d1b_l1_pend_q  <= next_l1_pend_c;
+            d1b_l1_any_q   <= |next_l1_pend_c;
+          end else begin
+            if (d1b_l1_bg_en_c) begin
+              logic [LANES-1:0] next_l1_pend_c;
+              next_l1_pend_c = d1b_l1_pend_q & ~d1b_l1_bg_hit_c;
+              d1b_l1_pend_q <= next_l1_pend_c;
+              d1b_l1_any_q  <= |next_l1_pend_c;
+            end
+            if (d1b_cam_resolving_c) begin
+              logic [LANES-1:0] next_cam_pend_c;
+              next_cam_pend_c = d1b_cam_pend_q & ~(4'b0001 << d1b_first_l_c);
+              d1b_cam_pend_q <= next_cam_pend_c;
+              d1b_cam_any_q  <= |next_cam_pend_c;
+            end
+            if (launch_v_c) begin
+              if (d1b_all_done_c) begin
+                d1b_v_q        <= 1'b0;
+                d1b_done_q     <= 4'b0000;
+                d1b_cam_pend_q <= 4'b0000;
+                d1b_cam_any_q  <= 1'b0;
+                d1b_l1_pend_q  <= 4'b0000;
+                d1b_l1_any_q   <= 1'b0;
+                d1b_l0_hit_q   <= 4'b0000;
+              end else begin
+                d1b_done_q     <= d1b_done_next_c;
+              end
             end
           end
         end
 
-        // S2 control transitions
+        // S2 control transitions (P0-3: squash zombie L0 fills on ANY config write; P0-4 hold latch!)
         if (launch_v_c) begin
-          s2_v_q         <= 1'b1;
+          s2_v_q           <= 1'b1;
+          s2_sram_hold_v_q <= 1'b0;
+        end else if (s2_advancing_c) begin
+          s2_v_q           <= 1'b0;
+          s2_sram_hold_v_q <= 1'b0;
+        end else if (s2_v_q && !d2_can_accept_c) begin
+          s2_sram_hold_v_q <= 1'b1;
+        end
+
+        if (l1_cfg_clear_i || l1_cfg_we_i || cam_cfg_we_i || slot_cfg_we_i || fmt_cfg_we_i) begin
+          s2_l0_fill_v_q <= 4'b0000;
+        end else if (tpl_cfg_we_i) begin
+          s2_l0_fill_v_q[tpl_cfg_addr_i[1:0]] <= 1'b0;
+        end else if (launch_v_c) begin
           s2_l0_fill_v_q <= l0_fill_v_c;
         end else if (s2_advancing_c) begin
-          s2_v_q         <= 1'b0;
           s2_l0_fill_v_q <= 4'b0000;
         end
 
@@ -1203,15 +1298,16 @@ module mosaic_chimera_d1_d2_pipe #(
   end
 
   // -------------------------------------------------------------------------
-  // 9. Stage D2: Compact Narrowing Field Extractors & 112-Bit Uop Emitter
+  // 9. Stage D2: Full 15-Byte Field Extractors & 112-Bit Uop Emitter (P1-1)
   // -------------------------------------------------------------------------
-  function automatic logic [5:0] extract_reg6_32(
-      input logic [31:0] raw32,
-      input logic [4:0]  pos,
+  function automatic logic [5:0] extract_reg6_64(
+      input logic [63:0] raw64,
+      input logic [5:0]  pos,
       input logic [1:0]  w_code,
       input logic [1:0]  base_mode,
       input logic        ns_e_override
   );
+    logic [36:0] s5;
     logic [20:0] s4;
     logic [12:0] s3;
     logic [8:0]  s2;
@@ -1220,7 +1316,8 @@ module mosaic_chimera_d1_d2_pipe #(
     logic [4:0]  masked;
     logic [5:0]  reg_out;
 
-    s4 = pos[4] ? {5'd0, raw32[31:16]} : raw32[20:0];
+    s5 = pos[5] ? {5'd0, raw64[63:32]} : raw64[36:0];
+    s4 = pos[4] ? s5[36:16] : s5[20:0];
     s3 = pos[3] ? s4[20:8]  : s4[12:0];
     s2 = pos[2] ? s3[12:4]  : s3[8:0];
     s1 = pos[1] ? s2[8:2]   : s2[6:0];
@@ -1244,28 +1341,39 @@ module mosaic_chimera_d1_d2_pipe #(
     return reg_out;
   endfunction
 
-  function automatic logic [31:0] extract_imm32_32(
-      input logic [31:0] raw32_in,
-      input logic [1:0]  byte_off,
-      input logic        nibble_hi,
-      input logic [2:0]  w_code,
-      input logic        do_sext
+  function automatic logic [31:0] extract_imm32_120(
+      input logic [119:0] raw120_in,
+      input logic [3:0]   byte_off,
+      input logic [2:0]   bit_off,
+      input logic [2:0]   w_code,
+      input logic         do_sext
   );
+    logic [62:0] b8_win;
+    logic [38:0] b1_win;
+    logic [34:0] bs2;
+    logic [32:0] bs1;
     logic [31:0] raw32;
     logic [31:0] out32;
     logic        sign_b;
 
-    // Flat 8-way nibble-aligned shift (eliminates 3-stage serial shifter on out_uop_o!)
-    case ({byte_off, nibble_hi})
-      3'd0:    raw32 = raw32_in;
-      3'd1:    raw32 = {4'd0,  raw32_in[31:4]};
-      3'd2:    raw32 = {8'd0,  raw32_in[31:8]};
-      3'd3:    raw32 = {12'd0, raw32_in[31:12]};
-      3'd4:    raw32 = {16'd0, raw32_in[31:16]};
-      3'd5:    raw32 = {20'd0, raw32_in[31:20]};
-      3'd6:    raw32 = {24'd0, raw32_in[31:24]};
-      default: raw32 = {28'd0, raw32_in[31:28]};
+    // P1-1: Compact 2-level 4:1 byte-aligned window over full 15-byte guest insn + 3b bit shift
+    case (byte_off[3:2])
+      2'd0:    b8_win = raw120_in[62:0];
+      2'd1:    b8_win = raw120_in[94:32];
+      2'd2:    b8_win = {7'd0,  raw120_in[119:64]};
+      default: b8_win = {39'd0, raw120_in[119:96]};
     endcase
+
+    case (byte_off[1:0])
+      2'd0:    b1_win = b8_win[38:0];
+      2'd1:    b1_win = b8_win[46:8];
+      2'd2:    b1_win = b8_win[54:16];
+      default: b1_win = b8_win[62:24];
+    endcase
+
+    bs2   = bit_off[2] ? b1_win[38:4] : b1_win[34:0];
+    bs1   = bit_off[1] ? bs2[34:2]    : bs2[32:0];
+    raw32 = bit_off[0] ? bs1[32:1]    : bs1[31:0];
 
     case (w_code)
       3'd0:    sign_b = do_sext && raw32[3];
@@ -1294,10 +1402,10 @@ module mosaic_chimera_d1_d2_pipe #(
 
   for (genvar k = 0; k < int'(LANES); k = k + 1) begin : g_d2_lane
     always_comb begin : comb_d2_emit
-      logic [31:0]  raw_b;
+      logic [119:0] raw_b;
       logic [63:0]  tpl;
       logic [3:0]   ffmt;
-      logic [26:0]  fd;
+      logic [29:0]  fd;
       logic [5:0]   f_rd, f_rs1, f_rs2;
       logic [31:0]  f_imm;
       logic [5:0]   u_rd, u_rs1, u_rs2;
@@ -1309,15 +1417,16 @@ module mosaic_chimera_d1_d2_pipe #(
       raw_b    = d2_bytes_q[k];
       tpl      = d2_tpl_q[k];
       ffmt     = tpl[37:34];
-      fd       = fmt_desc_q[ffmt[FMT_IDX_W-1:0]][26:0];
+      fd       = fmt_desc_q[ffmt[FMT_IDX_W-1:0]][29:0];
       fix_a    = tpl[45:40];
       fix_b    = tpl[51:46];
       fix_imm8 = tpl[59:52];
 
-      f_rd  = extract_reg6_32(raw_b, fd[4:0],   fd[6:5],   fd[8:7],   ffmt[3]);
-      f_rs1 = extract_reg6_32(raw_b, fd[13:9],  fd[15:14], fd[17:16], ffmt[3]);
-      f_rs2 = extract_reg6_32(raw_b, fd[22:18], fd[24:23], fd[26:25], ffmt[3]);
-      f_imm = extract_imm32_32(raw_b, d2_imm_fd_q[k][1:0], d2_imm_fd_q[k][2], d2_imm_fd_q[k][5:3], d2_imm_fd_q[k][6] ^ ffmt[2]);
+      f_rd  = extract_reg6_64(raw_b[63:0], fd[5:0],   fd[7:6],   fd[9:8],   ffmt[3]);
+      f_rs1 = extract_reg6_64(raw_b[63:0], fd[15:10], fd[17:16], fd[19:18], ffmt[3]);
+      f_rs2 = extract_reg6_64(raw_b[63:0], fd[25:20], fd[27:26], fd[29:28], ffmt[3]);
+      f_imm = extract_imm32_120(raw_b, d2_imm_fd_q[k][3:0], d2_imm_fd_q[k][6:4],
+                                d2_imm_fd_q[k][9:7], d2_imm_fd_q[k][10] ^ ffmt[2]);
 
       case (tpl[11:9])
         3'd0:    u_rd = 6'd0;
@@ -1397,7 +1506,7 @@ module mosaic_chimera_d1_d2_pipe #(
 
       out_valid_o[k]  = d2_eff_v_c && d2_out_v_q[k];
       out_uop_o[k]    = uop;
-      out_pc_o[k]     = {d2_pc_lo_q[k][12] ? d2_pc_hi_p1_q : d2_pc_hi_q, d2_pc_lo_q[k][11:0]};
+      out_pc_o[k]     = {d2_pc_lo_q[k][12] ? d2_pc_hi_b_q : d2_pc_hi_a_q, d2_pc_lo_q[k][11:0]};
       out_mfirst_o[k] = d2_mfirst_q[k];
       out_mlast_o[k]  = d2_mlast_q[k];
       out_trap_o[k]   = d2_trap_q[k];

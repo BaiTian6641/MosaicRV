@@ -76,6 +76,7 @@ module mosaic_chimera_d3_fuser #(
   localparam logic [5:0] OP_LUI        = 6'd57;
 
   localparam logic [5:0] BR_JALR       = 6'd1;
+  localparam logic [5:0] BR_COND       = 6'd2;
 
   localparam logic [1:0] MEM_PLAIN     = 2'd0;
   localparam logic [1:0] LOAD_PCREL    = 2'd1;
@@ -139,6 +140,7 @@ module mosaic_chimera_d3_fuser #(
   // -------------------------------------------------------------------------
   logic              is_slot0_c;
   logic [2:0]        adj_pd_ok_c;
+  logic [2:0]        adj_mbound_ok_c;
   logic [2:0][3:0]   adj_pd4_c;
   logic [2:0][31:0]  adj_imm_sum_c;
   logic [2:0]        adj_ovf_ok_c;
@@ -151,7 +153,9 @@ module mosaic_chimera_d3_fuser #(
     always_comb begin : comb_pair_match
       logic [111:0] u0, u1;
       logic         c0, c1;
-      logic [11:0]  pc_d12;
+      logic [3:0]   exp_d4;
+      logic         exp_len_ok;
+      logic [12:0]  pc_exp13;
       logic [2:0]   cls0, cls1;
       logic [5:0]   op0, op1, rd0, rd1, rs1_0, rs1_1, rs2_1;
       logic [31:0]  imm0, imm1;
@@ -165,13 +169,28 @@ module mosaic_chimera_d3_fuser #(
       c0      = is_lane_clean(in_valid_i[p], in_trap_i[p], u0);
       c1      = is_lane_clean(in_valid_i[p + 1], in_trap_i[p + 1], u1);
 
-      // Same-4KiB-page exact delta (eliminates 60-bit carry chain -> 4-level tree,
-      // 100% Trap-5 exact: pc0 + {60'd0, adj_pd4_c} == pc1 whenever adj_pd_ok_c == 1!)
-      pc_d12         = in_pc_i[p + 1][11:0] - in_pc_i[p][11:0];
-      adj_pd_ok_c[p] = (in_pc_i[p + 1][63:12] == in_pc_i[p][63:12]) &&
-                       (in_pc_i[p + 1][11:0] >= in_pc_i[p][11:0]) &&
-                       (pc_d12[11:4] == 8'd0);
-      adj_pd4_c[p]   = pc_d12[3:0];
+      // Same-4KiB-page exact adjacency check (P0-6: disallows non-adjacent fusion across
+      // PC discontinuities; single 13b pc0[11:0]+exp_d4 == {1'b0, pc1[11:0]} avoids 12b sub+cmp!)
+      if (is_slot0_c) begin
+        exp_d4     = u0[57:54];
+        exp_len_ok = (u0[57:54] == 4'd2) || (u0[57:54] == 4'd4);
+      end else if (!in_mlast_i[p]) begin
+        exp_d4     = 4'd0;
+        exp_len_ok = 1'b1;
+      end else begin
+        exp_d4     = u0[57:54];
+        exp_len_ok = (u0[57:54] != 4'd0);
+      end
+      pc_exp13       = {1'b0, in_pc_i[p][11:0]} + {9'd0, exp_d4};
+      adj_pd_ok_c[p] = exp_len_ok &&
+                       (in_pc_i[p + 1][63:12] == in_pc_i[p][63:12]) &&
+                       (pc_exp13 == {1'b0, in_pc_i[p + 1][11:0]});
+      adj_pd4_c[p]   = exp_d4;
+
+      // Exact macro-boundary preservation (P0-7 / v3.0 P0-2): never weld two partial multi-uop macros!
+      adj_mbound_ok_c[p] = (!in_mlast_i[p] && !in_mfirst_i[p + 1]) ||
+                           (in_mfirst_i[p] && in_mlast_i[p] &&
+                            in_mfirst_i[p + 1] && in_mlast_i[p + 1]);
 
       cls0   = u0[2:0];
       cls1   = u1[2:0];
@@ -199,11 +218,12 @@ module mosaic_chimera_d3_fuser #(
       p_pcrel_ld   = is_slot0_c &&
                      (cls0 == UOP_ALU) && (op0 == OP_AUIPC) && u0[47] && (rd0 != 6'd0) &&
                      (cls1 == UOP_LOAD) && (op1[5:4] == MEM_PLAIN) && (rs1_1 == rd0) &&
-                     (u1[46] || (rd1 == rd0)) && adj_ovf_ok_c[p];
+                     (u1[46] ? (imm1[31:11] == {21{imm1[11]}}) : (u1[47] && (rd1 == rd0))) &&
+                     adj_ovf_ok_c[p];
 
       p_pcrel_jalr = is_slot0_c &&
                      (cls0 == UOP_ALU) && (op0 == OP_AUIPC) && u0[47] && (rd0 != 6'd0) &&
-                     (cls1 == UOP_BRANCH) && (op1 == BR_JALR) && u1[40] &&
+                     (cls1 == UOP_BRANCH) && (op1 == BR_JALR) && u1[40] && u1[47] &&
                      (rs1_1 == rd0) && (rd1 == rd0) && adj_ovf_ok_c[p];
 
       p_lui_addi   = is_slot0_c &&
@@ -223,7 +243,7 @@ module mosaic_chimera_d3_fuser #(
       p_csa_ld     = is_slot0_c &&
                      (cls0 == UOP_ALU) && !u0[33] && u0[47] && (rd0 != 6'd0) &&
                      ((op0 == ALU_SH1ADD) || (op0 == ALU_SH2ADD) || (op0 == ALU_SH3ADD)) &&
-                     (cls1 == UOP_LOAD) && (op1[5:4] == MEM_PLAIN) && !u1[46] &&
+                     (cls1 == UOP_LOAD) && (op1[5:4] == MEM_PLAIN) && !u1[46] && u1[47] &&
                      ((op1[3:0] == MSZ_W) || (op1[3:0] == MSZ_D) || (op1[3:0] == MSZ_WU)) &&
                      (rs1_1 == rd0) && (rd1 == rd0);
 
@@ -243,10 +263,10 @@ module mosaic_chimera_d3_fuser #(
                      (op0 == {MEM_PLAIN, MSZ_D}) && (op1 == {MEM_PLAIN, MSZ_D}) &&
                      !u0[46] && !u1[46] && (rs1_0 == rs1_1) && plus8_ok;
 
-      p_cbr        = !is_slot0_c &&
+      p_cbr        = !is_slot0_c && adj_mbound_ok_c[p] &&
                      (cls0 == UOP_ALU) && !u0[39] && !u0[40] && (u0[35:34] != 2'd0) &&
                      (!u0[47] || (rd0 == 6'd0)) &&
-                     (cls1 == UOP_BRANCH) && u1[40] && u1[43] && !u1[47] &&
+                     (cls1 == UOP_BRANCH) && (op1 == BR_COND) && u1[40] && u1[43] && !u1[47] &&
                      (u1[35:34] == 2'd0) && (rs1_1 == 6'd0) && (rs2_1 == 6'd0) &&
                      (imm1[31:15] == {17{imm1[15]}});
 
@@ -286,6 +306,8 @@ module mosaic_chimera_d3_fuser #(
 
     base_is_u1 = p_pcrel_ld || p_pcrel_jalr || p_lui_addi || p_shxadd || p_csa_ld;
     fu         = base_is_u1 ? u1 : u0;
+    // P0-8: Always preserve secondary guest_len u1[57:54] for exact next_pc = pc + sec_delta + len1
+    fu[57:54]  = u1[57:54];
 
     if (p_cbr) begin
       fu[2:0]   = UOP_BRANCH;
@@ -357,48 +379,31 @@ module mosaic_chimera_d3_fuser #(
     assign pair_fu_c[p] = build_fused_uop(in_uop_i[p], in_uop_i[p + 1], adj_imm_sum_c[p], pair_pat_c[p]);
   end
 
-  // Fast Slots 1..3 CMP+BR pair select (decoupled from Slot-0 7-pattern tree -> cuts 8 levels off SP/dead-temp!)
-  logic [2:0] cbr_ok_c;
-  logic [2:0] cbr_sel_c;
-  logic [3:0] lane_in_cbr_c;
-  for (genvar p = 0; p < 3; p = p + 1) begin : g_cbr_fast
-    assign cbr_ok_c[p] = fuse_en_i && !is_slot0_c && adj_pd_ok_c[p] &&
-                         is_lane_clean(in_valid_i[p], in_trap_i[p], in_uop_i[p]) &&
-                         is_lane_clean(in_valid_i[p + 1], in_trap_i[p + 1], in_uop_i[p + 1]) &&
-                         pair_pat_c[p][7];
-  end
-  assign cbr_sel_c[0]     = cbr_ok_c[0];
-  assign cbr_sel_c[1]     = !cbr_sel_c[0] && cbr_ok_c[1];
-  assign cbr_sel_c[2]     = !cbr_sel_c[1] && cbr_ok_c[2];
-  assign lane_in_cbr_c[0] = cbr_sel_c[0];
-  assign lane_in_cbr_c[1] = cbr_sel_c[0] || cbr_sel_c[1];
-  assign lane_in_cbr_c[2] = cbr_sel_c[1] || cbr_sel_c[2];
-  assign lane_in_cbr_c[3] = cbr_sel_c[2];
-
   // -------------------------------------------------------------------------
-  // 2. Programmable Slots 1..3: SP-Delta Coalescing (Reuses adj_imm_sum_c!)
+  // 2. Programmable Slots 1..3: SP-Delta Coalescing (100% disjoint from p_cbr!
+  //    is_sp_delta_uop requires ALU + flags_wr==0 + rd!=0, while p_cbr requires
+  //    flags_wr!=0 on lane p and BRANCH on lane p+1 -> zero cross-dependency!)
   // -------------------------------------------------------------------------
-  logic [3:0]  is_sp_raw_c;
-  logic        na_any_raw_c;
-  logic [3:0]  is_sp_c;
-  logic        sp_found_c;
-  logic [1:0]  sp_i_c;
-  logic [1:0]  sp_j_c;
-  logic [31:0] sp_sum_c;
-  logic [3:0]  sp_delta4_c;
+  logic [3:0]        is_sp_raw_c;
+  logic              na_any_raw_c;
+  logic [2:0]        sp_adj_oh_c;
+  logic [2:0]        sp_na_oh_c;     // {na03, na13, na02}
+  logic [2:0][31:0]  sp_lane_sum_c;
+  logic [2:0]        sp_lane_wr_c;
+  logic [3:1]        sp_kill_c;
+  logic [2:1]        sp_na_mlast_c;
 
   always_comb begin : comb_sp_delta
     logic [2:1]  is_mid_raw;
     logic        na02_raw, na13_raw, na03_raw;
-    logic        na02_ok, na13_ok, na03_ok;
     logic [32:0] na02_sum, na13_sum, na03_sum;
     logic        na02_ovf_ok, na13_ovf_ok, na03_ovf_ok;
+    logic        adj0_ok, adj1_ok, adj2_ok;
 
     // Precompute SP/mid predicates & ALL 3 non-adjacent 33b adders IN PARALLEL with inputs!
     for (int k = 0; k < 4; k = k + 1) begin
       is_sp_raw_c[k] = fuse_en_i && !is_slot0_c &&
                        is_sp_delta_uop(in_valid_i[k], in_trap_i[k], in_uop_i[k], sp_reg_id_i);
-      is_sp_c[k]     = is_sp_raw_c[k] && !lane_in_cbr_c[k];
     end
     for (int k = 1; k <= 2; k = k + 1) begin
       is_mid_raw[k] = is_pure_reg_alu(in_valid_i[k], in_trap_i[k], in_uop_i[k]) &&
@@ -413,54 +418,58 @@ module mosaic_chimera_d3_fuser #(
     na13_ovf_ok  = (na13_sum[32] == na13_sum[31]);
     na03_ovf_ok  = (na03_sum[32] == na03_sum[31]);
 
-    na02_raw     = is_sp_raw_c[0] && is_mid_raw[1] && is_sp_raw_c[2] && !in_mlast_i[0] && !in_mlast_i[1];
-    na13_raw     = is_sp_raw_c[1] && is_mid_raw[2] && is_sp_raw_c[3] && !in_mlast_i[1] && !in_mlast_i[2];
+    na02_raw     = is_sp_raw_c[0] && is_mid_raw[1] && is_sp_raw_c[2] &&
+                   !in_mlast_i[0] && !in_mfirst_i[1] && !in_mlast_i[1] && !in_mfirst_i[2];
+    na13_raw     = is_sp_raw_c[1] && is_mid_raw[2] && is_sp_raw_c[3] &&
+                   !in_mlast_i[1] && !in_mfirst_i[2] && !in_mlast_i[2] && !in_mfirst_i[3];
     na03_raw     = is_sp_raw_c[0] && is_mid_raw[1] && is_mid_raw[2] && is_sp_raw_c[3] &&
-                   !in_mlast_i[0] && !in_mlast_i[1] && !in_mlast_i[2];
+                   !in_mlast_i[0] && !in_mfirst_i[1] && !in_mlast_i[1] &&
+                   !in_mfirst_i[2] && !in_mlast_i[2] && !in_mfirst_i[3];
     na_any_raw_c = na02_raw || na13_raw || na03_raw;
-    na02_ok      = na02_raw && !lane_in_cbr_c[0] && !lane_in_cbr_c[1] && !lane_in_cbr_c[2];
-    na13_ok      = na13_raw && !lane_in_cbr_c[1] && !lane_in_cbr_c[2] && !lane_in_cbr_c[3];
-    na03_ok      = na03_raw && !(|lane_in_cbr_c);
 
-    sp_found_c  = 1'b0;
-    sp_i_c      = 2'd0;
-    sp_j_c      = 2'd0;
-    sp_sum_c    = 32'd0;
-    sp_delta4_c = 4'd0;
+    adj0_ok = is_sp_raw_c[0] && is_sp_raw_c[1] && adj_ovf_ok_c[0] && adj_pd_ok_c[0] && adj_mbound_ok_c[0];
+    adj1_ok = is_sp_raw_c[1] && is_sp_raw_c[2] && adj_ovf_ok_c[1] && adj_pd_ok_c[1] && adj_mbound_ok_c[1];
+    adj2_ok = is_sp_raw_c[2] && is_sp_raw_c[3] && adj_ovf_ok_c[2] && adj_pd_ok_c[2] && adj_mbound_ok_c[2];
 
-    if (is_sp_c[0] && is_sp_c[1] && adj_ovf_ok_c[0] && adj_pd_ok_c[0]) begin
-      sp_found_c  = 1'b1;
-      sp_i_c      = 2'd0;
-      sp_j_c      = 2'd1;
-      sp_sum_c    = adj_imm_sum_c[0];
-      sp_delta4_c = adj_pd4_c[0];
-    end else if (is_sp_c[1] && is_sp_c[2] && adj_ovf_ok_c[1] && adj_pd_ok_c[1]) begin
-      sp_found_c  = 1'b1;
-      sp_i_c      = 2'd1;
-      sp_j_c      = 2'd2;
-      sp_sum_c    = adj_imm_sum_c[1];
-      sp_delta4_c = adj_pd4_c[1];
-    end else if (is_sp_c[2] && is_sp_c[3] && adj_ovf_ok_c[2] && adj_pd_ok_c[2]) begin
-      sp_found_c  = 1'b1;
-      sp_i_c      = 2'd2;
-      sp_j_c      = 2'd3;
-      sp_sum_c    = adj_imm_sum_c[2];
-      sp_delta4_c = adj_pd4_c[2];
-    end else if (na02_ok && na02_ovf_ok) begin
-      sp_found_c = 1'b1;
-      sp_i_c     = 2'd0;
-      sp_j_c     = 2'd2;
-      sp_sum_c   = na02_sum[31:0];
-    end else if (na13_ok && na13_ovf_ok) begin
-      sp_found_c = 1'b1;
-      sp_i_c     = 2'd1;
-      sp_j_c     = 2'd3;
-      sp_sum_c   = na13_sum[31:0];
-    end else if (na03_ok && na03_ovf_ok) begin
-      sp_found_c = 1'b1;
-      sp_i_c     = 2'd0;
-      sp_j_c     = 2'd3;
-      sp_sum_c   = na03_sum[31:0];
+    sp_adj_oh_c      = 3'b000;
+    sp_na_oh_c       = 3'b000;
+    sp_lane_wr_c     = 3'b000;
+    sp_kill_c        = 3'b000;
+    sp_na_mlast_c    = 2'b00;
+    sp_lane_sum_c[0] = adj_imm_sum_c[0];
+    sp_lane_sum_c[1] = adj_imm_sum_c[1];
+    sp_lane_sum_c[2] = adj_imm_sum_c[2];
+
+    if (adj0_ok) begin
+      sp_adj_oh_c[0]   = 1'b1;
+      sp_lane_wr_c[0]  = 1'b1;
+      sp_kill_c[1]     = 1'b1;
+    end else if (adj1_ok) begin
+      sp_adj_oh_c[1]   = 1'b1;
+      sp_lane_wr_c[1]  = 1'b1;
+      sp_kill_c[2]     = 1'b1;
+    end else if (adj2_ok) begin
+      sp_adj_oh_c[2]   = 1'b1;
+      sp_lane_wr_c[2]  = 1'b1;
+      sp_kill_c[3]     = 1'b1;
+    end else if (na02_raw && na02_ovf_ok) begin
+      sp_na_oh_c[0]    = 1'b1;
+      sp_lane_wr_c[0]  = 1'b1;
+      sp_lane_sum_c[0] = na02_sum[31:0];
+      sp_kill_c[2]     = 1'b1;
+      sp_na_mlast_c[1] = in_mlast_i[2];
+    end else if (na13_raw && na13_ovf_ok) begin
+      sp_na_oh_c[1]    = 1'b1;
+      sp_lane_wr_c[1]  = 1'b1;
+      sp_lane_sum_c[1] = na13_sum[31:0];
+      sp_kill_c[3]     = 1'b1;
+      sp_na_mlast_c[2] = in_mlast_i[3];
+    end else if (na03_raw && na03_ovf_ok) begin
+      sp_na_oh_c[2]    = 1'b1;
+      sp_lane_wr_c[0]  = 1'b1;
+      sp_lane_sum_c[0] = na03_sum[31:0];
+      sp_kill_c[3]     = 1'b1;
+      sp_na_mlast_c[2] = in_mlast_i[3];
     end
   end
 
@@ -521,10 +530,9 @@ module mosaic_chimera_d3_fuser #(
           end
         end
 
-        // Decouple dead-temp from 33b SP adders: any lane inside an SP coalescing window
-        // either has is_sp_raw_c[i] or sits in a non-adjacent SP window (na_any_raw_c)!
+        // Decouple dead-temp from 33b SP adders & p_cbr (cand_ok has ALU + flags_wr==0, disjoint from p_cbr!)
         if (cand_ok && macro_closes_in_bundle && !read_before_end &&
-            !lane_in_cbr_c[i] && !is_sp_raw_c[i] && !na_any_raw_c) begin
+            !is_sp_raw_c[i] && !na_any_raw_c) begin
           dead_kill_c[i] = 1'b1;
         end
       end
@@ -565,26 +573,32 @@ module mosaic_chimera_d3_fuser #(
       end
     end
 
-    // Static per-lane SP-delta apply (0 $bwmux!)
-    for (int k = 0; k < 4; k = k + 1) begin
-      if (sp_found_c && (sp_i_c == 2'(k))) begin
-        mod_uop_c[k][95:64] = sp_sum_c;
-        if (sp_j_c == (sp_i_c + 2'd1)) begin
-          mod_mlast_c[k] = in_mlast_i[sp_j_c];
-          mod_fused_c[k] = 1'b1;
-`ifdef MOSAIC_D3_MUTANT_BAD_FAULT_PC
-          mod_delta_c[k] = 4'd0;
-`else
-          mod_delta_c[k] = sp_delta4_c;
-`endif
-        end
+    // Static per-lane SP-delta apply (direct one-hot, zero 6:1 sp_sum mux!)
+    for (int k = 0; k < 3; k = k + 1) begin
+      if (sp_lane_wr_c[k]) begin
+        mod_uop_c[k][95:64] = sp_lane_sum_c[k];
       end
-      if (sp_found_c && (sp_j_c == 2'(k))) begin
+      if (sp_adj_oh_c[k]) begin
+        mod_uop_c[k][57:54] = in_uop_i[k + 1][57:54];
+        mod_mlast_c[k]      = in_mlast_i[k + 1];
+        mod_fused_c[k]      = 1'b1;
+`ifdef MOSAIC_D3_MUTANT_BAD_FAULT_PC
+        mod_delta_c[k]      = 4'd0;
+`else
+        mod_delta_c[k]      = adj_pd4_c[k];
+`endif
+      end
+    end
+    for (int k = 1; k < 4; k = k + 1) begin
+      if (sp_kill_c[k]) begin
         mod_keep_c[k] = 1'b0;
       end
-      if (sp_found_c && (sp_j_c > (sp_i_c + 2'd1)) && (2'(k) == (sp_j_c - 2'd1)) && in_mlast_i[sp_j_c]) begin
-        mod_mlast_c[k] = 1'b1;
-      end
+    end
+    if (sp_na_mlast_c[1]) begin
+      mod_mlast_c[1] = 1'b1;
+    end
+    if (sp_na_mlast_c[2]) begin
+      mod_mlast_c[2] = 1'b1;
     end
 
     for (int i = 0; i < 3; i = i + 1) begin
@@ -697,15 +711,15 @@ module mosaic_chimera_d3_fuser #(
     cmp_trap_c[3]   = in_trap_i[3];
 
     fused_cnt_c  = {1'b0, pair_sel_c[0]} + {1'b0, pair_sel_c[1]} + {1'b0, pair_sel_c[2]} +
-                   {1'b0, (sp_found_c && (sp_j_c == (sp_i_c + 2'd1)))};
+                   {1'b0, (|sp_adj_oh_c)};
     elided_cnt_c = {1'b0, dead_kill_c[0]} + {1'b0, dead_kill_c[1]} + {1'b0, dead_kill_c[2]} +
-                   {1'b0, (sp_found_c && (sp_j_c != (sp_i_c + 2'd1)))};
+                   {1'b0, (|sp_na_oh_c)};
   end
 
 `ifdef MOSAIC_D3_MUTANT_BAD_FAULT_PC
   /* verilator lint_off UNUSEDSIGNAL */
-  logic [15:0] unused_mutant_deltas_c;
-  assign unused_mutant_deltas_c = {adj_pd4_c[2], adj_pd4_c[1], adj_pd4_c[0], sp_delta4_c};
+  logic [11:0] unused_mutant_deltas_c;
+  assign unused_mutant_deltas_c = {adj_pd4_c[2], adj_pd4_c[1], adj_pd4_c[0]};
   /* verilator lint_on UNUSEDSIGNAL */
 `endif
 

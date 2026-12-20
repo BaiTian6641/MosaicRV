@@ -319,6 +319,8 @@ struct Bench {
 
   void clear_inputs() {
     dut.flush_i = 0;
+    dut.s0_flush_i = 0;
+    dut.tb_flush_i = 0;
     dut.smt_coexec_en_i = 0;
     dut.d3_fuse_en_i = 1;
     dut.d3_sp_reg_id_i = 0;
@@ -1613,6 +1615,455 @@ struct Bench {
     std::printf("[SUITE 4] 5,000-Cyc Stress + Microstate + SMC + SMT Co-Issue (%d same-cyc co-issues, %d flushes, T0=%d T1=%d uops): PASS\n",
                 coissue_cycles, flush_count, t0_emitted, t1_emitted);
   }
+
+  // -------------------------------------------------------------------------
+  // Suite 5: Permanent Red-Team Regressions Covering ALL 12 Findings (8 P0 + 2 P1 + 2 P2)
+  // -------------------------------------------------------------------------
+  void run_suite_redteam_12_regressions() {
+    auto cap_t1 = [&](std::vector<EmittedEvent>& out) {
+      dut.eval();
+      if (!dut.smt_t1_out_ready_i) return;
+      for (int k = 0; k < 4; ++k) {
+        if ((dut.smt_t1_out_valid_o >> k) & 1U) {
+          EmittedEvent e{};
+          e.pc        = extract_pc64(dut.smt_t1_out_pc_o.data(), k);
+          e.uop       = unpack_uop(dut.smt_t1_out_uop_o.data(), k);
+          e.mfirst    = ((dut.smt_t1_out_mfirst_o >> k) & 1U) != 0;
+          e.mlast     = ((dut.smt_t1_out_mlast_o >> k) & 1U) != 0;
+          e.fused     = false;
+          e.sec_delta = 0;
+          e.slot_id   = dut.smt_t1_out_slot_id_o & 7U;
+          e.trap      = ((dut.smt_t1_out_trap_o >> k) & 1U) != 0;
+          out.push_back(e);
+        }
+      }
+    };
+    auto set_ext_uop = [&](int lane, uint8_t cls, uint8_t op, uint8_t rd, uint8_t rs1, uint8_t rs2,
+                           bool use_imm, uint8_t flags_wr, bool is_mem, bool is_br, bool uses_flags,
+                           bool is_fp, bool has_rd, uint8_t glen, uint8_t br_cond, uint32_t imm) {
+      uint64_t lo =
+          (static_cast<uint64_t>(cls & 7U) << 0) |
+          (static_cast<uint64_t>(op & 0x3FU) << 3) |
+          (static_cast<uint64_t>(rd & 0x3FU) << 9) |
+          (static_cast<uint64_t>(rs1 & 0x3FU) << 15) |
+          (static_cast<uint64_t>(rs2 & 0x3FU) << 21) |
+          (static_cast<uint64_t>(use_imm ? 1U : 0U) << 33) |
+          (static_cast<uint64_t>(flags_wr & 3U) << 34) |
+          (static_cast<uint64_t>(is_mem ? 1U : 0U) << 39) |
+          (static_cast<uint64_t>(is_br ? 1U : 0U) << 40) |
+          (static_cast<uint64_t>(uses_flags ? 1U : 0U) << 43) |
+          (static_cast<uint64_t>(is_fp ? 1U : 0U) << 46) |
+          (static_cast<uint64_t>(has_rd ? 1U : 0U) << 47) |
+          (static_cast<uint64_t>(glen & 0xFU) << 54) |
+          (static_cast<uint64_t>(br_cond & 0xFU) << 58);
+      uint64_t hi = static_cast<uint64_t>(imm);
+      int base = lane * 112;
+      for (int b = 0; b < 64; ++b) {
+        int idx = base + b;
+        if ((lo >> b) & 1ULL) dut.s0_ext_uop_i[idx >> 5] |= (1U << (idx & 31));
+        else                  dut.s0_ext_uop_i[idx >> 5] &= ~(1U << (idx & 31));
+      }
+      for (int b = 0; b < 48; ++b) {
+        int idx = base + 64 + b;
+        if ((hi >> b) & 1ULL) dut.s0_ext_uop_i[idx >> 5] |= (1U << (idx & 31));
+        else                  dut.s0_ext_uop_i[idx >> 5] &= ~(1U << (idx & 31));
+      }
+    };
+
+    // P0-1: Slot-0 Escapement Hook strict program order [N0, HOOK1(2uops), N2, N3]
+    {
+      reset_dut();
+      cfg_slot_key(1, 0, 0, 0xFF);
+      cfg_fmt(0, pack_fmt(7, 2, 0, 15, 2, 0, 20, 2, 0, 2, 4, 2, true));
+      cfg_l1(0x0B, true, 2, 0);
+      cfg_tpl(0x0B << 2,     pack_tpl(UOP_ALU, ALU_XOR, 1, 1, 1, 0, 0, 0, false, false, false, false, false, false, false, true, false, 0, 0, 0, 0, 0, 0));
+      cfg_tpl((0x0B << 2)+1, pack_tpl(UOP_ALU, ALU_ADD, 1, 1, 1, 0, 0, 0, false, false, false, false, false, false, false, true, false, 0, 0, 0, 0, 0, 0));
+      cfg_hook(0, true, 0x0000007FU, 0x0000000BU, 1, 0x55, true, true);
+
+      dut.s0_valid_i = 0xF;
+      dut.s0_len_i = 0x4444U;
+      set_pc64(dut.s0_pc_i.data(), 0, 0x6000);
+      set_pc64(dut.s0_pc_i.data(), 1, 0x6004);
+      set_pc64(dut.s0_pc_i.data(), 2, 0x6008);
+      set_pc64(dut.s0_pc_i.data(), 3, 0x600C);
+      dut.s0_insn_i[0] = enc_r(0x33, 3, 0, 1, 2, 0);
+      dut.s0_insn_i[1] = enc_r(0x0B, 4, 0, 5, 6, 0);
+      dut.s0_insn_i[2] = enc_r(0x33, 7, 0, 4, 9, 0);
+      dut.s0_insn_i[3] = enc_r(0x33, 8, 0, 7, 9, 0);
+
+      std::vector<EmittedEvent> evs;
+      for (int i = 0; i < 16; ++i) {
+        dut.eval();
+        bool done = (dut.s0_valid_i != 0) && (dut.s0_ready_o != 0);
+        tick();
+        capture_out(evs);
+        if (done) dut.s0_valid_i = 0;
+      }
+      check(evs.size() == 5, "P0-1: [N0, HOOK1(2uops), N2, N3] emits 5 uops");
+      if (evs.size() == 5) {
+        check(evs[0].pc == 0x6000 && evs[0].slot_id == 0 &&
+              evs[1].pc == 0x6004 && evs[1].slot_id == 1 && evs[1].mfirst && !evs[1].mlast &&
+              evs[2].pc == 0x6004 && evs[2].slot_id == 1 && !evs[2].mfirst && evs[2].mlast &&
+              evs[3].pc == 0x6008 && evs[3].slot_id == 0 &&
+              evs[4].pc == 0x600C && evs[4].slot_id == 0,
+              "P0-1: Slot-0 hook strict program order N0->HOOK1(0,1)->N2->N3");
+      }
+    }
+
+    // P0-2A & P0-2B: Dual-Track SMT Hook Isolation & Independent Per-Track Flush Isolation
+    {
+      reset_dut();
+      bp_switch_slot(1);
+      cfg_slot_key(1, 0, 0, 0xFF);
+      cfg_fmt(0, pack_fmt(7, 2, 0, 15, 2, 0, 20, 2, 0, 2, 4, 2, true));
+      cfg_l1(0x0B, true, 1, 0);
+      cfg_tpl(0x00B, pack_tpl(UOP_ALU, ALU_XOR, 1, 1, 1, 0, 0, 0, false, false, false, false, false, false, false, true, false, 0, 0, 0, 0, 0, 0));
+      cfg_l1(0x01, true, 3, 0);
+      for (int u = 0; u < 3; ++u) {
+        cfg_tpl((0x01 << 2) + u, pack_tpl(UOP_ALU, ALU_ADD + u, 1, 1, 1, 0, 0, 0, false, false, false, false, false, false, false, true, false, 0, 0, 0, 0, 0, 0));
+      }
+      cfg_hook(0, true, 0x0000007FU, 0x0000000BU, 1, 0x55, true, true);
+
+      dut.smt_coexec_en_i = 1;
+      dut.s0_valid_i = 0x1;
+      set_pc64(dut.s0_pc_i.data(), 0, 0xDEAD0000ULL);
+      dut.s0_insn_i[0] = enc_r(0x0B, 4, 0, 5, 6, 0);
+      std::vector<EmittedEvent> t0_evs, t1_evs;
+      for (int i = 0; i < 12; ++i) {
+        dut.eval();
+        bool done = (dut.s0_valid_i != 0) && (dut.s0_ready_o != 0);
+        tick();
+        capture_out(t0_evs);
+        cap_t1(t1_evs);
+        if (done) dut.s0_valid_i = 0;
+      }
+      check(t0_evs.size() == 1 && t0_evs[0].pc == 0xDEAD0000ULL && t0_evs[0].slot_id == 1 &&
+            t1_evs.empty(),
+            "P0-2A: SMT T0 hook routes strictly to T0 out_* and NEVER leaks to T1 smt_t1_out_*");
+
+      // P0-2B: s0_flush_i flushes Track A ONLY and preserves all 12 in-flight T1 uops!
+      dut.bp_mode_i = MODE_FIXED32;
+      dut.tb_use_ext_bndry_i = 1;
+      dut.tb_ext_bndry_valid_i = 1;
+      dut.tb_ext_bndry_bits_i = 0x1111111111111111ULL;
+      std::array<uint8_t, 64> line{};
+      for (int i = 0; i < 4; ++i) line[i * 4] = 0x01;
+      set_tb_line(line.data());
+      dut.tb_req_valid_i = 1; dut.tb_line_pc_i = 0x80000ULL; dut.tb_slot_id_i = 1;
+      tick();
+      dut.tb_req_valid_i = 0;
+      t1_evs.clear();
+      for (int i = 0; i < 3; ++i) { tick(); cap_t1(t1_evs); }
+      dut.s0_flush_i = 1;
+      tick(); cap_t1(t1_evs);
+      dut.s0_flush_i = 0;
+      for (int i = 0; i < 16; ++i) { tick(); cap_t1(t1_evs); }
+      check(t1_evs.size() == 12, "P0-2B: s0_flush_i preserves all 12 in-flight Track B (T1) uops");
+
+      // P0-2B reverse: tb_flush_i flushes Track B ONLY and preserves Track A (T0) native uops!
+      t0_evs.clear(); t1_evs.clear();
+      dut.tb_req_valid_i = 1; dut.tb_line_pc_i = 0x81000ULL; dut.tb_slot_id_i = 1;
+      dut.s0_valid_i = 0x3;
+      set_pc64(dut.s0_pc_i.data(), 0, 0x9000);
+      set_pc64(dut.s0_pc_i.data(), 1, 0x9004);
+      dut.s0_insn_i[0] = enc_r(0x33, 3, 0, 1, 2, 0);
+      dut.s0_insn_i[1] = enc_r(0x33, 4, 0, 5, 6, 0);
+      tick(); capture_out(t0_evs); cap_t1(t1_evs);
+      dut.tb_req_valid_i = 0; dut.s0_valid_i = 0;
+      dut.tb_flush_i = 1;
+      tick(); capture_out(t0_evs); cap_t1(t1_evs);
+      dut.tb_flush_i = 0;
+      for (int i = 0; i < 8; ++i) { tick(); capture_out(t0_evs); cap_t1(t1_evs); }
+      check(t0_evs.size() == 2 && t1_evs.empty(),
+            "P0-2B: tb_flush_i squashes Track B while preserving all Track A (T0) native uops");
+      dut.smt_coexec_en_i = 0;
+    }
+
+    // P0-3, P0-4, P1-2: Zombie L0 Refill, Stale In-Flight L0 Hit, H1 S2 Write-Through, Per-Entry L1 Page
+    {
+      reset_dut();
+      bp_switch_slot(1);
+      cfg_slot_key(1, 0, 0, 0xFF);
+      cfg_l1(0x04, true, 1, 0);
+      cfg_tpl(0x004, pack_tpl(UOP_ALU, 11, 0, 0, 0, 3, 0, 0, false, false, false, false, false, false, true, true, false, 0, 0, 0, 0, 0xAA, 0));
+      cfg_l1(0x05, true, 1, 0);
+      cfg_tpl(0x005, pack_tpl(UOP_ALU, 12, 0, 0, 0, 3, 0, 0, false, false, false, false, false, false, true, true, false, 0, 0, 0, 0, 0xBB, 0));
+      dut.bp_mode_i = MODE_FIXED32;
+      dut.d3_fuse_en_i = 0;
+      dut.tb_use_ext_bndry_i = 1;
+      dut.tb_ext_bndry_valid_i = 1;
+      dut.tb_ext_bndry_bits_i = 0x1111111111111111ULL;
+      dut.tb_slot_id_i = 1;
+
+      // P0-4: Unrelated bank-0 template write during stalled S2 must NOT corrupt H1 read or L0!
+      std::array<uint8_t, 64> l5{}, l4{};
+      l5[0] = 0x05; l4[0] = 0x04;
+      set_tb_line(l5.data());
+      dut.tb_req_valid_i = 1; dut.tb_line_pc_i = 0x40000ULL; dut.tb_pc_off_i = 0; dut.tb_ext_bndry_bits_i = 0x1ULL;
+      tick();
+      set_tb_line(l4.data());
+      dut.tb_req_valid_i = 1; dut.tb_line_pc_i = 0x40040ULL; dut.tb_pc_off_i = 0; dut.tb_ext_bndry_bits_i = 0x1ULL;
+      tick();
+      dut.tb_req_valid_i = 0;
+      // Advance until 0x05 reaches D3/D2 and 0x04 is in S2, then stall & write unrelated bank-0 row 5 (0x014)
+      tick(); tick(); tick();
+      dut.out_ready_i = 0;
+      cfg_tpl(0x014, pack_tpl(UOP_ALU, 31, 0, 0, 0, 3, 0, 0, false, false, false, false, false, false, true, true, false, 0, 0, 0, 0, 0xEE, 0));
+      dut.out_ready_i = 1;
+      std::vector<EmittedEvent> evs;
+      for (int i = 0; i < 10; ++i) { tick(); capture_out(evs); }
+      // Submit second 0x04 to check L0 wasn't poisoned
+      set_tb_line(l4.data());
+      dut.tb_req_valid_i = 1; dut.tb_line_pc_i = 0x40080ULL; dut.tb_pc_off_i = 0;
+      tick(); dut.tb_req_valid_i = 0;
+      for (int i = 0; i < 10; ++i) { tick(); capture_out(evs); }
+      bool ok_s2 = false, ok_fut = false;
+      for (const auto& e : evs) {
+        if (e.pc == 0x40040ULL && e.uop.op == 11 && e.uop.imm == 0xAAU) ok_s2 = true;
+        if (e.pc == 0x40080ULL && e.uop.op == 11 && e.uop.imm == 0xAAU) ok_fut = true;
+      }
+      check(ok_s2 && ok_fut, "P0-4: Stalled S2 read & L0 intact across bank-0 write in both H0 & H1");
+
+      // P0-3A: Zombie L0 refill squashed on l1_cfg_clear_i
+      reset_dut();
+      bp_switch_slot(1);
+      cfg_slot_key(1, 0, 0, 0xFF);
+      cfg_l1(0x04, true, 1, 0);
+      cfg_tpl(0x004, pack_tpl(UOP_ALU, 11, 0, 0, 0, 3, 0, 0, false, false, false, false, false, false, true, true, false, 0, 0, 0, 0, 0x22, 0));
+      cfg_l1(0x05, true, 1, 0);
+      cfg_tpl(0x005, pack_tpl(UOP_ALU, 12, 0, 0, 0, 3, 0, 0, false, false, false, false, false, false, true, true, false, 0, 0, 0, 0, 0x33, 0));
+      dut.bp_mode_i = MODE_FIXED32; dut.d3_fuse_en_i = 0;
+      dut.tb_use_ext_bndry_i = 1; dut.tb_ext_bndry_valid_i = 1; dut.tb_ext_bndry_bits_i = 0x1ULL; dut.tb_slot_id_i = 1;
+      set_tb_line(l5.data()); dut.tb_req_valid_i = 1; dut.tb_line_pc_i = 0x41000ULL; tick();
+      set_tb_line(l4.data()); dut.tb_req_valid_i = 1; dut.tb_line_pc_i = 0x41040ULL; tick();
+      dut.tb_req_valid_i = 0;
+      tick(); tick(); tick();
+      dut.out_ready_i = 0;
+      dut.d1_l1_cfg_clear_i = 1; tick(); dut.d1_l1_cfg_clear_i = 0;
+      dut.out_ready_i = 1;
+      for (int i = 0; i < 8; ++i) tick();
+      evs.clear();
+      set_tb_line(l4.data()); dut.tb_req_valid_i = 1; dut.tb_line_pc_i = 0x41080ULL; tick();
+      dut.tb_req_valid_i = 0;
+      for (int i = 0; i < 12; ++i) { tick(); capture_out(evs); }
+      bool got_trap = false;
+      for (const auto& e : evs) if (e.pc == 0x41080ULL && e.trap) got_trap = true;
+      check(got_trap, "P0-3A: Cleared opcode traps (no zombie L0 refill after l1_cfg_clear_i)");
+
+      // P0-3B: Stale in-flight d1b_l0_hit_q across mid-stream tpl_cfg_we_i sees NEW template!
+      cfg_l1(0x04, true, 1, 0);
+      cfg_tpl(0x004, pack_tpl(UOP_ALU, 11, 0, 0, 0, 3, 0, 0, false, false, false, false, false, false, true, true, false, 0, 0, 0, 0, 0x22, 0));
+      set_tb_line(l4.data()); dut.tb_req_valid_i = 1; dut.tb_line_pc_i = 0x41800ULL; tick();
+      dut.tb_req_valid_i = 0;
+      for (int i = 0; i < 8; ++i) tick(); // warms 0x04 into L0
+      set_tb_line(l4.data()); dut.tb_req_valid_i = 1; dut.tb_line_pc_i = 0x41840ULL; tick();
+      dut.tb_req_valid_i = 0;
+      tick(); tick(); // 0x04 now in D1b with d1b_l0_hit_q=1!
+      cfg_tpl(0x004, pack_tpl(UOP_ALU, 25, 0, 0, 0, 3, 0, 0, false, false, false, false, false, false, true, true, false, 0, 0, 0, 0, 0x99, 0));
+      evs.clear();
+      for (int i = 0; i < 12; ++i) { tick(); capture_out(evs); }
+      bool ok_p03b = false;
+      for (const auto& e : evs) if (e.pc == 0x41840ULL && !e.trap && e.uop.op == 25 && e.uop.imm == 0x99U) ok_p03b = true;
+      check(ok_p03b, "P0-3B: In-flight D1b L0-hit refreshes after tpl_cfg_we_i (emits new op=25, imm=0x99)");
+
+      // P1-2: Per-entry L1 page isolation (disabling 0x01 with page=0 must NOT clobber 0x00 page=2!)
+      cfg_tpl(0x200, pack_tpl(UOP_ALU, 7, 0, 0, 0, 3, 0, 0, false, false, false, false, false, false, true, true, false, 0, 0, 0, 0, 0x77, 0));
+      cfg_tpl(0x000, pack_tpl(UOP_ALU, 1, 0, 0, 0, 3, 0, 0, false, false, false, false, false, false, true, true, false, 0, 0, 0, 0, 0x11, 0));
+      cfg_l1(0x00, true, 1, 2);
+      cfg_l1(0x01, false, 0, 0);
+      std::array<uint8_t, 64> l0{};
+      l0[0] = 0x00;
+      set_tb_line(l0.data()); dut.tb_req_valid_i = 1; dut.tb_line_pc_i = 0x42000ULL; tick();
+      dut.tb_req_valid_i = 0;
+      evs.clear();
+      for (int i = 0; i < 12; ++i) { tick(); capture_out(evs); }
+      bool ok_p12 = false;
+      for (const auto& e : evs) if (e.pc == 0x42000ULL && !e.trap && e.uop.op == 7 && e.uop.imm == 0x77U) ok_p12 = true;
+      check(ok_p12, "P1-2: Per-entry L1 tpl_page survives disabling neighbor opcode 0x01");
+    }
+
+    // P0-5: Delay-Slot 4 KiB Page-Boundary PC Exactness (0x1000_0FFC + 0x1000_1000)
+    {
+      reset_dut();
+      bp_switch_slot(1);
+      cfg_slot_key(1, 0, 0, 0xFF);
+      cfg_l1(0x01, true, 1, 0);
+      cfg_tpl(0x001, pack_tpl(UOP_ALU, 1, 0, 0, 0, 0, 0, 0, false, false, false, false, false, false, false, true, false, 0, 0, 0, 0, 0, 0));
+      cfg_l1(0x02, true, 1, 0);
+      cfg_tpl(0x002, pack_tpl(UOP_BRANCH, 2, 0, 0, 0, 0, 0, 0, false, false, true, false, false, false, false, false, false, 0, 0, 0, 0, 0, 0));
+      dut.bp_mode_i = MODE_FIXED32; dut.d3_fuse_en_i = 0; dut.ms_has_delay_slot_i = 1;
+      dut.tb_use_ext_bndry_i = 1; dut.tb_ext_bndry_valid_i = 1;
+      dut.tb_ext_bndry_bits_i = 0x1111111111111111ULL; dut.tb_slot_id_i = 1;
+
+      std::array<uint8_t, 64> lineA{}, lineB{};
+      lineA[48] = 0x01; lineA[52] = 0x01; lineA[56] = 0x01; lineA[60] = 0x02;
+      lineB[0] = 0x01; lineB[4] = 0x01; lineB[8] = 0x01; lineB[12] = 0x01;
+      set_tb_line(lineA.data());
+      dut.tb_req_valid_i = 1; dut.tb_line_pc_i = 0x10000FC0ULL; dut.tb_pc_off_i = 48;
+      tick();
+      set_tb_line(lineB.data());
+      dut.tb_req_valid_i = 1; dut.tb_line_pc_i = 0x10001000ULL; dut.tb_pc_off_i = 0;
+      dut.ms_in_is_branch_i = 0b1000;
+      std::vector<EmittedEvent> evs;
+      tick(); capture_out(evs);
+      dut.tb_req_valid_i = 0; dut.ms_in_is_branch_i = 0;
+      for (int i = 0; i < 16; ++i) { tick(); capture_out(evs); }
+      check(evs.size() == 8 && evs[3].pc == 0x10001000ULL && evs[4].pc == 0x10000FFCULL &&
+            evs[4].uop.cls == UOP_BRANCH,
+            "P0-5: Delay-slot page boundary preserves exact 0x1000_0FFC (no +8 KiB corruption)");
+    }
+
+    // P1-1 & P2-2: Full 15-Byte >4B Variable-Length Immediates + fmt_cfg_idx_i[3:2] Guard
+    {
+      reset_dut();
+      bp_switch_slot(2);
+      cfg_slot_key(2, 0, 0, 0xFF);
+      cfg_fmt(0, pack_fmt(8, 1, 1, 8, 1, 1, 8, 1, 1, 1, 0, 7, true));
+      cfg_fmt(1, pack_fmt(8, 1, 1, 8, 1, 1, 8, 1, 1, 4, 0, 7, true));
+      // P2-2: Out-of-range fmt index 4 MUST NOT alias and clobber format 0!
+      cfg_fmt(4, pack_fmt(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false));
+      cfg_l1(0x10, true, 1, 0);
+      cfg_l1(0x11, true, 1, 0);
+      cfg_tpl(0x010, pack_tpl(UOP_ALU, ALU_PASSB, 3, 0, 0, 1, 0, 0, false, false, false, false, false, false, true, true, false, 0, 0, 5, 0, 0, 0));
+      cfg_tpl(0x011, pack_tpl(UOP_ALU, ALU_PASSB, 3, 0, 0, 1, 0, 0, false, false, false, false, false, false, true, true, false, 1, 0, 6, 0, 0, 0));
+
+      std::array<uint8_t, 64> line{};
+      line[0] = 0x10; line[1] = 0x78; line[2] = 0x56; line[3] = 0x34; line[4] = 0x12;
+      line[5] = 0x11; line[6] = 0xAA; line[7] = 0xBB; line[8] = 0xCC;
+      line[9] = 0xEF; line[10] = 0xBE; line[11] = 0xAD; line[12] = 0xDE;
+      dut.bp_mode_i = MODE_VAR_LUT; dut.d3_fuse_en_i = 0; dut.tb_slot_id_i = 2;
+      dut.tb_use_ext_bndry_i = 1; dut.tb_ext_bndry_valid_i = 1;
+      dut.tb_ext_bndry_bits_i = (1ULL << 0) | (1ULL << 5) | (1ULL << 13);
+      set_tb_line(line.data());
+      dut.tb_req_valid_i = 1; dut.tb_line_pc_i = 0x20000ULL; dut.tb_pc_off_i = 0;
+      tick(); dut.tb_req_valid_i = 0;
+      std::vector<EmittedEvent> evs;
+      for (int i = 0; i < 16; ++i) { tick(); capture_out(evs); }
+      check(evs.size() >= 2 &&
+            evs[0].uop.imm == 0x12345678U && evs[0].uop.guest_len == 5 &&
+            evs[1].uop.imm == 0xDEADBEEFU && evs[1].uop.guest_len == 8,
+            "P1-1/P2-2: Full 15B >4B immediates (0x12345678 & 0xDEADBEEF) & fmt_idx>=4 guard");
+    }
+
+    // P0-6, P0-8, P2-1: D3 Non-Adjacent PC Discontinuity, Mixed 2B+4B LDP/STP Length, u1[47] & FP imm12
+    {
+      reset_dut();
+      dut.s0_use_ext_uop_i = 1;
+      // P0-6: Discontinuous PC (0x1000 4B + 0x1008 4B) and (0x2000 2B + 0x2004 4B) -> MUST NOT fuse!
+      dut.s0_valid_i = 0xF;
+      set_pc64(dut.s0_pc_i.data(), 0, 0x1000);
+      set_pc64(dut.s0_pc_i.data(), 1, 0x1008);
+      set_pc64(dut.s0_pc_i.data(), 2, 0x2000);
+      set_pc64(dut.s0_pc_i.data(), 3, 0x2004);
+      set_ext_uop(0, UOP_ALU,  56, 5, 0, 0, true,  0, false, false, false, false, true, 4, 0, 0x1000);
+      set_ext_uop(1, UOP_LOAD, 3,  5, 5, 0, true,  0, true,  false, false, false, true, 4, 0, 0x20);
+      set_ext_uop(2, UOP_ALU,  2,  6, 7, 0, true,  0, false, false, false, false, true, 2, 0, 2);
+      set_ext_uop(3, UOP_ALU,  0,  6, 6, 8, false, 0, false, false, false, false, true, 4, 0, 0);
+      std::vector<EmittedEvent> evs;
+      tick(); capture_out(evs);
+      dut.s0_valid_i = 0;
+      check(evs.size() == 4 && !evs[0].fused && !evs[2].fused,
+            "P0-6: Discontinuous PC pairs NEVER fuse");
+
+      // P0-8: Mixed 2B C.LD + 4B LD -> LDP preserves secondary guest_len=4 and sec_delta=2!
+      evs.clear();
+      dut.s0_valid_i = 0xF;
+      set_pc64(dut.s0_pc_i.data(), 0, 0x4000);
+      set_pc64(dut.s0_pc_i.data(), 1, 0x4002);
+      set_pc64(dut.s0_pc_i.data(), 2, 0x4006);
+      set_pc64(dut.s0_pc_i.data(), 3, 0x4008);
+      set_ext_uop(0, UOP_LOAD,  3, 15, 2, 0,  true, 0, true, false, false, false, true,  2, 0, 16);
+      set_ext_uop(1, UOP_LOAD,  3, 16, 2, 0,  true, 0, true, false, false, false, true,  4, 0, 24);
+      set_ext_uop(2, UOP_STORE, 3, 0,  2, 17, true, 0, true, false, false, false, false, 2, 0, 32);
+      set_ext_uop(3, UOP_STORE, 3, 0,  2, 18, true, 0, true, false, false, false, false, 4, 0, 40);
+      tick(); capture_out(evs);
+      dut.s0_valid_i = 0;
+      check(evs.size() == 2 && evs[0].fused && evs[0].sec_delta == 2 && evs[0].uop.guest_len == 4 &&
+            evs[1].fused && evs[1].sec_delta == 2 && evs[1].uop.guest_len == 4,
+            "P0-8: Mixed 2B+4B LDP/STP preserve secondary guest_len=4 & sec_delta=2");
+
+      // P2-1: AUIPC+JALR with has_rd=0 & AUIPC+FLD with non-12b signed imm1 MUST NOT fuse!
+      evs.clear();
+      dut.s0_valid_i = 0xF;
+      set_pc64(dut.s0_pc_i.data(), 0, 0x5000);
+      set_pc64(dut.s0_pc_i.data(), 1, 0x5004);
+      set_pc64(dut.s0_pc_i.data(), 2, 0x5008);
+      set_pc64(dut.s0_pc_i.data(), 3, 0x500C);
+      set_ext_uop(0, UOP_ALU,    56, 5, 0, 0, true, 0, false, false, false, false, true,  4, 0, 0x1000);
+      set_ext_uop(1, UOP_BRANCH, 1,  5, 5, 0, true, 0, false, true,  false, false, false, 4, 0, 0x10);
+      set_ext_uop(2, UOP_ALU,    56, 6, 0, 0, true, 0, false, false, false, false, true,  4, 0, 0x1000);
+      set_ext_uop(3, UOP_LOAD,   3,  1, 6, 0, true, 0, true,  false, false, true,  true,  4, 0, 0x1000);
+      tick(); capture_out(evs);
+      dut.s0_valid_i = 0; dut.s0_use_ext_uop_i = 0;
+      check(evs.size() == 4 && !evs[0].fused && !evs[2].fused,
+            "P2-1: AUIPC+JALR(has_rd=0) & AUIPC+FLD(non-12b imm1) blocked");
+    }
+
+    // P0-7 & P0-8 on Track B: Multi-uop macro boundary protection + CMP+BR length & BR_COND guard
+    {
+      reset_dut();
+      bp_switch_slot(1);
+      cfg_slot_key(1, 0, 0, 0xFF);
+      // Opcode 0x20: 2-uop macro [ST (mf=1,ml=0), SP-=8 (mf=0,ml=1)]
+      // Opcode 0x21: 2-uop macro [SP-=8 (mf=1,ml=0), LD (mf=0,ml=1)]
+      cfg_l1(0x20, true, 2, 0);
+      cfg_tpl(0x20 << 2,     pack_tpl(UOP_STORE, 3, 0, 3, 5, 0, 0, 0, false, true,  false, false, false, false, true, false, false, 0, 0, 10, 5, 0, 0));
+      cfg_tpl((0x20 << 2)+1, pack_tpl(UOP_ALU, ALU_ADD, 3, 3, 0, 2, 0, 0, false, false, false, false, false, false, true, true,  false, 0, 0, 32, 0, 0xF8, 0));
+      cfg_l1(0x21, true, 2, 0);
+      cfg_tpl(0x21 << 2,     pack_tpl(UOP_ALU, ALU_ADD, 3, 3, 0, 2, 0, 0, false, false, false, false, false, false, true, true,  false, 0, 0, 32, 0, 0xF8, 0));
+      cfg_tpl((0x21 << 2)+1, pack_tpl(UOP_LOAD, 3, 3, 3, 0, 0, 0, 0, false, true,  false, false, false, false, true, true,  false, 0, 0, 6, 32, 0, 0));
+      // Opcode 0x30 (3B CMP) + 0x31 (6B BR_COND) + 0x32 (4B cond JALR op=1)
+      cfg_l1(0x30, true, 1, 0);
+      cfg_tpl(0x030, pack_tpl(UOP_ALU, ALU_SUB, 0, 3, 5, 0, 2, 0, false, false, false, false, false, false, false, false, false, 0, 0, 1, 2, 0, 0));
+      cfg_l1(0x31, true, 1, 0);
+      cfg_tpl(0x031, pack_tpl(UOP_BRANCH, 2, 0, 0, 0, 2, 0, 0, false, false, true, false, false, true, true, false, false, 0, 0, 0, 0, 0x20, 2));
+      cfg_l1(0x32, true, 1, 0);
+      cfg_tpl(0x032, pack_tpl(UOP_BRANCH, 1, 0, 0, 0, 2, 0, 0, false, false, true, false, false, true, true, false, false, 0, 0, 0, 0, 0x00, 2));
+
+      dut.d3_sp_reg_id_i = 32;
+      dut.d3_fuse_en_i = 1;
+      dut.bp_mode_i = MODE_VAR_LUT;
+      dut.tb_slot_id_i = 1;
+      dut.tb_use_ext_bndry_i = 1;
+      dut.tb_ext_bndry_valid_i = 1;
+
+      std::array<uint8_t, 64> line{};
+      line[0] = 0x30; // 3B CMP @ 0
+      line[3] = 0x31; // 6B BR_COND @ 3 -> MUST fuse with len=6, sec_delta=3!
+      line[9] = 0x30; // 3B CMP @ 9
+      line[12] = 0x32; // 4B cond JALR @ 12 -> MUST NOT fuse!
+      dut.tb_ext_bndry_bits_i = (1ULL << 0) | (1ULL << 3) | (1ULL << 9) | (1ULL << 12) | (1ULL << 16);
+      set_tb_line(line.data());
+      dut.tb_req_valid_i = 1; dut.tb_line_pc_i = 0x50000ULL; dut.tb_pc_off_i = 0;
+      tick(); dut.tb_req_valid_i = 0;
+      std::vector<EmittedEvent> evs;
+      for (int i = 0; i < 16; ++i) { tick(); capture_out(evs); }
+      check(evs.size() == 3 &&
+            evs[0].fused && evs[0].sec_delta == 3 && evs[0].uop.guest_len == 6 &&
+            !evs[1].fused && !evs[2].fused,
+            "P0-8: 3B CMP + 6B BR_COND fuses preserving guest_len=6; CMP+cond_JALR blocked");
+
+      // P0-7: Separate 2-uop macros [ST, SP-=8] and [SP-=8, LD] MUST NOT weld across mlast=1!
+      std::array<uint8_t, 64> line_sp{};
+      line_sp[0] = 0x20;
+      line_sp[4] = 0x21;
+      dut.bp_mode_i = MODE_VAR_LUT;
+      dut.tb_ext_bndry_bits_i = (1ULL << 0) | (1ULL << 4) | (1ULL << 8);
+      set_tb_line(line_sp.data());
+      dut.tb_req_valid_i = 1; dut.tb_line_pc_i = 0x51000ULL; dut.tb_pc_off_i = 0;
+      tick(); dut.tb_req_valid_i = 0;
+      evs.clear();
+      for (int i = 0; i < 16; ++i) { tick(); capture_out(evs); }
+      check(evs.size() == 4 &&
+            evs[0].mfirst && !evs[0].mlast && !evs[0].fused &&
+            !evs[1].mfirst && evs[1].mlast && !evs[1].fused &&
+            evs[2].mfirst && !evs[2].mlast && !evs[2].fused &&
+            !evs[3].mfirst && evs[3].mlast && !evs[3].fused,
+            "P0-7: Adjacent SP-delta never welds separate multi-uop macros across mlast=1");
+    }
+
+    std::printf("[SUITE 5] All 12 Red-Team Regressions (8 P0 + 2 P1 + 2 P2): PASS\n");
+  }
 };
 
 } // namespace
@@ -1623,6 +2074,7 @@ int main(int argc, char** argv) {
   b.run_suite_prog_d1_d2_d3();
   b.run_suite_24page_cold_throughput();
   b.run_suite_5000cyc_stress_and_smt();
+  b.run_suite_redteam_12_regressions();
 
   const char* mode =
 #ifdef USE_ICS55_SRAM_MACROS

@@ -155,6 +155,42 @@ module w4_v31_p2b_fe_pipe_formal (
   logic [3:0]        prev_out_fused_q;
   logic [3:0][3:0]   prev_out_delta_q;
 
+  // Derive SP-delta summary wires from D3 one-hot control signals
+  logic        sp_found_w;
+  logic [1:0]  sp_i_w, sp_j_w;
+  logic [31:0] sp_sum_w;
+  always_comb begin : comb_sp_decode_obs
+    sp_found_w = (|dut.sp_adj_oh_c) || (|dut.sp_na_oh_c);
+    sp_i_w     = 2'd0;
+    sp_j_w     = 2'd0;
+    sp_sum_w   = 32'd0;
+    if (dut.sp_adj_oh_c[0]) begin
+      sp_i_w   = 2'd0;
+      sp_j_w   = 2'd1;
+      sp_sum_w = dut.sp_lane_sum_c[0];
+    end else if (dut.sp_adj_oh_c[1]) begin
+      sp_i_w   = 2'd1;
+      sp_j_w   = 2'd2;
+      sp_sum_w = dut.sp_lane_sum_c[1];
+    end else if (dut.sp_adj_oh_c[2]) begin
+      sp_i_w   = 2'd2;
+      sp_j_w   = 2'd3;
+      sp_sum_w = dut.sp_lane_sum_c[2];
+    end else if (dut.sp_na_oh_c[0]) begin
+      sp_i_w   = 2'd0;
+      sp_j_w   = 2'd2;
+      sp_sum_w = dut.sp_lane_sum_c[0];
+    end else if (dut.sp_na_oh_c[1]) begin
+      sp_i_w   = 2'd1;
+      sp_j_w   = 2'd3;
+      sp_sum_w = dut.sp_lane_sum_c[1];
+    end else if (dut.sp_na_oh_c[2]) begin
+      sp_i_w   = 2'd0;
+      sp_j_w   = 2'd3;
+      sp_sum_w = dut.sp_lane_sum_c[0];
+    end
+  end
+
   always_ff @(posedge clk_i) begin
     if (!rst_n_i || flush_i) begin
       ref_v_q        <= 1'b0;
@@ -171,9 +207,9 @@ module w4_v31_p2b_fe_pipe_formal (
         ref_in_trap_q   <= in_trap_i;
         ref_sp_id_q     <= sp_reg_id_i;
         ref_pair_sel_q  <= dut.pair_sel_c;
-        ref_sp_found_q  <= dut.sp_found_c;
-        ref_sp_i_q      <= dut.sp_i_c;
-        ref_sp_j_q      <= dut.sp_j_c;
+        ref_sp_found_q  <= sp_found_w;
+        ref_sp_i_q      <= sp_i_w;
+        ref_sp_j_q      <= sp_j_w;
         ref_dead_kill_q <= dut.dead_kill_c;
       end
       prev_stalled_q    <= (|out_valid_o) && !out_ready_i;
@@ -220,17 +256,17 @@ module w4_v31_p2b_fe_pipe_formal (
         end
 
         // 2. SP-delta v3.0 P0-2: NEVER defer SP-delta past memory, store, branch, or macro-exit!
-        if (dut.sp_found_c) begin
+        if (sp_found_w) begin
           assert (in_slot_id_i != 3'd0);
           assert (sp_reg_id_i != 6'd0);
-          assert (dut.sp_j_c > dut.sp_i_c);
-          assert ({dut.sp_sum_c[31], dut.sp_sum_c} ==
-                  ({in_uop_i[dut.sp_i_c][95], in_uop_i[dut.sp_i_c][95:64]} +
-                   {in_uop_i[dut.sp_j_c][95], in_uop_i[dut.sp_j_c][95:64]}));
-          if (dut.sp_j_c > (dut.sp_i_c + 2'd1)) begin
-            assert (!in_mlast_i[dut.sp_i_c]);
+          assert (sp_j_w > sp_i_w);
+          assert ({sp_sum_w[31], sp_sum_w} ==
+                  ({in_uop_i[sp_i_w][95], in_uop_i[sp_i_w][95:64]} +
+                   {in_uop_i[sp_j_w][95], in_uop_i[sp_j_w][95:64]}));
+          if (sp_j_w > (sp_i_w + 2'd1)) begin
+            assert (!in_mlast_i[sp_i_w]);
             for (int k = 1; k <= 2; k = k + 1) begin
-              if ((2'(k) > dut.sp_i_c) && (2'(k) < dut.sp_j_c)) begin
+              if ((2'(k) > sp_i_w) && (2'(k) < sp_j_w)) begin
                 assert (!in_mlast_i[k]);
                 assert (!in_uop_i[k][39]);            // NOT memory
                 assert (!in_uop_i[k][40]);            // NOT branch
@@ -279,21 +315,28 @@ module w4_v31_p2b_fe_pipe_formal (
                   u1 = ref_in_uop_q[i + 1];
                   fu = out_uop_o[dst];
 
-                  // Trap-5 exact secondary fault PC delta!
+                  // Trap-5 exact secondary fault PC delta + P0-6/P0-7/P0-8/P2-1 proofs!
                   assert (out_fused_o[dst] == 1'b1);
                   assert (out_pc_o[dst][63:12] == ref_in_pc_q[i + 1][63:12]);
                   assert ((out_pc_o[dst][11:0] + {8'd0, out_sec_pc_delta_o[dst]}) == ref_in_pc_q[i + 1][11:0]);
                   assert (out_mlast_o[dst] == ref_in_mlast_q[i + 1]);
+                  // P0-8: Secondary guest_len MUST always be preserved on fused uop!
+                  assert (fu[57:54] == u1[57:54]);
 
                   if (ref_in_slot_q == 3'd0) begin
+                    // P0-6: Slot-0 fusion MUST be contiguous (delta == len0 in {2, 4})!
+                    assert (out_sec_pc_delta_o[dst] == u0[57:54]);
+                    assert ((u0[57:54] == 4'd2) || (u0[57:54] == 4'd4));
                     // Semantic equivalence per Slot-0 pattern (exact 33-bit signed-imm / shift identities -> 100% equivalent for all 64-bit base/PC values!)
                     if ((u0[2:0] == 3'd0) && (u0[8:3] == 6'd56) && (u1[2:0] == 3'd3)) begin
-                      // AUIPC + LOAD: sext(fu.imm) == sext(u0.imm) + sext(u1.imm)
+                      // AUIPC + LOAD: sext(fu.imm) == sext(u0.imm) + sext(u1.imm) & P2-1 guards
                       assert (fu[8:7] == 2'd1);
                       assert ({fu[95], fu[95:64]} == ({u0[95], u0[95:64]} + {u1[95], u1[95:64]}));
+                      assert (u1[46] ? (u1[95:75] == {21{u1[75]}}) : u1[47]);
                     end else if ((u0[2:0] == 3'd0) && (u0[8:3] == 6'd56) && (u1[2:0] == 3'd1)) begin
-                      // AUIPC + JALR: sext(fu.imm) == sext(u0.imm) + sext(u1.imm)
+                      // AUIPC + JALR: sext(fu.imm) == sext(u0.imm) + sext(u1.imm) & P2-1 u1[47]
                       assert (fu[45:44] == 2'd1);
+                      assert (u1[47]);
                       assert ({fu[95], fu[95:64]} == ({u0[95], u0[95:64]} + {u1[95], u1[95:64]}));
                     end else if ((u0[2:0] == 3'd0) && (u0[8:3] == 6'd57)) begin
                       // LUI + ADDI / ADDIW
@@ -312,8 +355,9 @@ module w4_v31_p2b_fe_pipe_formal (
                       assert (fu[20:15] == u0[20:15]);
                       assert (fu[26:21] == ((u1[20:15] == u0[14:9]) ? u1[26:21] : u1[20:15]));
                     end else if ((u0[2:0] == 3'd0) && (u1[2:0] == 3'd3)) begin
-                      // SH1/2/3ADD + LD/LW -> 3-input CSA indexed load
+                      // SH1/2/3ADD + LD/LW -> 3-input CSA indexed load & P2-1 u1[47]
                       assert (fu[8:7] == 2'd2);
+                      assert (u1[47]);
                       assert ({4'd0, fu[45:44]} == (u0[8:3] - 6'd17));
                       assert (fu[20:15] == u0[26:21]);
                       assert (fu[26:21] == u0[20:15]);
@@ -330,7 +374,13 @@ module w4_v31_p2b_fe_pipe_formal (
                       assert (({fu[95], fu[95:64]} + 33'd8) == {u1[95], u1[95:64]});
                     end
                   end else begin
-                    // Slots 1..3 CMP + BR
+                    // Slots 1..3 CMP + BR (P0-6 contiguity + P0-7 macro boundary + P0-8 BR_COND!)
+                    assert ((!ref_in_mlast_q[i]) ? (out_sec_pc_delta_o[dst] == 4'd0)
+                                                 : ((out_sec_pc_delta_o[dst] == u0[57:54]) && (u0[57:54] != 4'd0)));
+                    assert ((!ref_in_mlast_q[i] && !ref_in_mfirst_q[i + 1]) ||
+                            (ref_in_mfirst_q[i] && ref_in_mlast_q[i] &&
+                             ref_in_mfirst_q[i + 1] && ref_in_mlast_q[i + 1]));
+                    assert (u1[8:3] == 6'd2); // BR_COND only
                     assert (fu[2:0] == 3'd1);
                     assert (fu[45:44] == 2'd2);
                     assert (fu[8:3] == u0[8:3]);
@@ -342,6 +392,14 @@ module w4_v31_p2b_fe_pipe_formal (
                   assert (out_fused_o[dst] == 1'b1);
                   assert (out_pc_o[dst][63:12] == ref_in_pc_q[ref_sp_j_q][63:12]);
                   assert ((out_pc_o[dst][11:0] + {8'd0, out_sec_pc_delta_o[dst]}) == ref_in_pc_q[ref_sp_j_q][11:0]);
+                  // P0-6/P0-7/P0-8 on adjacent SP-delta
+                  assert (out_uop_o[dst][57:54] == ref_in_uop_q[ref_sp_j_q][57:54]);
+                  assert ((!ref_in_mlast_q[i]) ? (out_sec_pc_delta_o[dst] == 4'd0)
+                                               : ((out_sec_pc_delta_o[dst] == ref_in_uop_q[i][57:54]) &&
+                                                  (ref_in_uop_q[i][57:54] != 4'd0)));
+                  assert ((!ref_in_mlast_q[i] && !ref_in_mfirst_q[i + 1]) ||
+                          (ref_in_mfirst_q[i] && ref_in_mlast_q[i] &&
+                           ref_in_mfirst_q[i + 1] && ref_in_mlast_q[i + 1]));
                 end
                 dst = dst + 1;
               end
@@ -359,7 +417,7 @@ module w4_v31_p2b_fe_pipe_formal (
       cover (out_valid_o[0] && out_fused_o[0] && (out_slot_id_o == 3'd0) && (out_uop_o[0][8:7] == 2'd2) && (out_uop_o[0][2:0] == 3'd3));
       cover (out_valid_o[0] && out_fused_o[0] && (out_slot_id_o != 3'd0) && (out_uop_o[0][45:44] == 2'd2));
       cover (|dut.dead_kill_c);
-      cover (dut.sp_found_c && (dut.sp_j_c == 2'd2) && (dut.sp_i_c == 2'd0));
+      cover (sp_found_w && (sp_j_w == 2'd2) && (sp_i_w == 2'd0));
     end
   end
 `endif
@@ -694,22 +752,8 @@ module w4_v31_p2b_fe_pipe_formal (
   assign hk_we_c = (cyc_q == 4'd1);
   assign l1_we_c = (cyc_q == 4'd2);
 
-  always_comb begin
-    if (cyc_q <= 4'd2) begin
-      assume (s0_valid_i == 4'b0000);
-    end else begin
-      // Submit single hooked instruction in cycle 3, then drain!
-      if (cyc_q == 4'd3) begin
-        assume (s0_valid_i == 4'b0001);
-        assume (s0_insn_i[0] == 32'h0000_007B);
-        assume (s0_pc_i[0] == 64'h0000_0000_0000_1000);
-      end else begin
-        assume (s0_valid_i == 4'b0000);
-      end
-    end
-    assume (out_ready_i == 1'b1);
-  end
-
+  // Cycle 3..hold until s0_ready_o: submit 3-lane bundle [N0@0x1000, HOOK1@0x1004, N2@0x1008]!
+  // Proves BOTH hook non-loss AND P0-1 strict program order (N0 -> HOOK1 -> N2)!
   logic              s0_ready_o;
   logic [3:0]        s0_hook_hit_o;
   logic              s0_hook_redirect_o;
@@ -717,6 +761,33 @@ module w4_v31_p2b_fe_pipe_formal (
   logic [3:0][63:0]  out_pc_o;
   logic [2:0]        out_slot_id_o;
   logic              pipe_busy_o;
+  logic              s0_sent_q;
+  always_ff @(posedge clk_i) begin
+    if (!rst_n_c) begin
+      s0_sent_q <= 1'b0;
+    end else if ((cyc_q >= 4'd3) && !s0_sent_q && s0_ready_o) begin
+      s0_sent_q <= 1'b1;
+    end
+  end
+
+  always_comb begin
+    if ((cyc_q <= 4'd2) || s0_sent_q) begin
+      assume (s0_valid_i == 4'b0000);
+      assume (s0_insn_i == '0);
+      assume (s0_pc_i   == '0);
+    end else begin
+      assume (s0_valid_i == 4'b0111);
+      assume (s0_insn_i[0] == 32'h0020_81B3); // N0: ADD x3, x1, x2
+      assume (s0_insn_i[1] == 32'h0000_007B); // HOOK1: custom 0x7B -> Slot 1
+      assume (s0_insn_i[2] == 32'h0041_8233); // N2: ADD x4, x3, x4
+      assume (s0_insn_i[3] == 32'd0);
+      assume (s0_pc_i[0] == 64'h0000_0000_0000_1000);
+      assume (s0_pc_i[1] == 64'h0000_0000_0000_1004);
+      assume (s0_pc_i[2] == 64'h0000_0000_0000_1008);
+      assume (s0_pc_i[3] == 64'd0);
+    end
+    assume (out_ready_i == 1'b1);
+  end
 
   mosaic_chimera_v31_fe_top #(
       .USE_HARD_SRAM (1'b0),
@@ -749,6 +820,9 @@ module w4_v31_p2b_fe_pipe_formal (
       .d1_l1_cfg_valid_i    (1'b1),
       .d1_l1_cfg_uop_cnt_i  (3'd1),
       .d1_l1_cfg_tpl_page_i (3'd0),
+      .d1_tpl_cfg_we_i      (l1_we_c),
+      .d1_tpl_cfg_addr_i    (11'h07B),
+      .d1_tpl_cfg_wdata_i   (64'd0),
       .out_ready_i          (out_ready_i),
       .out_valid_o          (out_valid_o),
       .out_pc_o             (out_pc_o),
@@ -756,38 +830,56 @@ module w4_v31_p2b_fe_pipe_formal (
       .pipe_busy_o          (pipe_busy_o)
   );
 
+  logic n0_emitted_q;
   logic hook_accepted_q;
   logic hook_redirected_q;
   logic hook_emitted_q;
+  logic n2_emitted_q;
+  logic ooo_viol_q;
 
   always_ff @(posedge clk_i) begin
     if (!rst_n_c) begin
+      n0_emitted_q      <= 1'b0;
       hook_accepted_q   <= 1'b0;
       hook_redirected_q <= 1'b0;
       hook_emitted_q    <= 1'b0;
+      n2_emitted_q      <= 1'b0;
+      ooo_viol_q        <= 1'b0;
     end else begin
-      if (s0_valid_i[0] && s0_hook_hit_o[0] && s0_ready_o) begin
+      if (s0_valid_i[1] && s0_hook_hit_o[1] && s0_ready_o) begin
         hook_accepted_q <= 1'b1;
       end
       if (s0_hook_redirect_o) begin
         hook_redirected_q <= 1'b1;
       end
-      if (out_valid_o[0] && (out_slot_id_o == 3'd1) && (out_pc_o[0] == 64'h0000_0000_0000_1000)) begin
-        hook_emitted_q <= 1'b1;
+      for (int k = 0; k < 4; k = k + 1) begin
+        if (out_valid_o[k]) begin
+          if ((out_slot_id_o == 3'd0) && (out_pc_o[k] == 64'h0000_0000_0000_1000)) begin
+            n0_emitted_q <= 1'b1;
+          end
+          if ((out_slot_id_o == 3'd1) && (out_pc_o[k] == 64'h0000_0000_0000_1004)) begin
+            if (!n0_emitted_q) ooo_viol_q <= 1'b1;
+            hook_emitted_q <= 1'b1;
+          end
+          if ((out_slot_id_o == 3'd0) && (out_pc_o[k] == 64'h0000_0000_0000_1008)) begin
+            if (!hook_emitted_q) ooo_viol_q <= 1'b1;
+            n2_emitted_q <= 1'b1;
+          end
+        end
       end
     end
   end
 
   always_comb begin : comb_hook_asserts
     if (rst_n_c) begin
-      // If a hooked Slot-0 insn was accepted on s0_ready_o, it MUST have been redirected!
-      if (s0_valid_i[0] && s0_hook_hit_o[0] && s0_ready_o) begin
-        assert (s0_hook_redirect_o);
-      end
-      // Once pipeline drains after accepting a hooked insn, it MUST have emerged on Slot 1!
+      // P0-1: Strict program order N0@1000 -> HOOK1@1004 -> N2@1008 NEVER violated!
+      assert (!ooo_viol_q);
+      // Once bundle is accepted and pipeline drains, N0, HOOK1 (Slot 1), and N2 MUST ALL emerge!
       if (hook_accepted_q && !pipe_busy_o) begin
+        assert (n0_emitted_q);
         assert (hook_redirected_q);
         assert (hook_emitted_q);
+        assert (n2_emitted_q);
       end
     end
   end
@@ -795,7 +887,7 @@ module w4_v31_p2b_fe_pipe_formal (
 `ifdef FORMAL_COVER
   always_ff @(posedge clk_i) begin
     if (rst_n_c) begin
-      cover (hook_emitted_q);
+      cover (n0_emitted_q && hook_emitted_q && n2_emitted_q);
     end
   end
 `endif
