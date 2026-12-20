@@ -99,6 +99,7 @@ void CheckEq(uint64_t got, uint64_t exp, const std::string& msg) {
 // ============================================================================
 constexpr uint16_t CSR_FFLAGS         = 0x001;
 constexpr uint16_t CSR_FCSR           = 0x003;
+constexpr uint16_t CSR_SSP            = 0x011;
 constexpr uint16_t CSR_SENVCFG        = 0x10A;
 constexpr uint16_t CSR_SATP           = 0x180;
 constexpr uint16_t CSR_VSATP          = 0x280;
@@ -112,6 +113,9 @@ constexpr uint16_t CSR_MTVAL          = 0x343;
 constexpr uint16_t CSR_MTVAL2         = 0x34B;
 constexpr uint16_t CSR_PMPCFG0        = 0x3A0;
 constexpr uint16_t CSR_PMPADDR0       = 0x3B0;
+constexpr uint16_t CSR_PMPADDR1       = 0x3B1;
+constexpr uint16_t CSR_PMPADDR2       = 0x3B2;
+constexpr uint16_t CSR_PMPADDR3       = 0x3B3;
 constexpr uint16_t CSR_HENVCFG        = 0x60A;
 constexpr uint16_t CSR_HGATP          = 0x680;
 constexpr uint16_t CSR_HPTW_CFG       = 0x6C2;
@@ -302,6 +306,7 @@ class RvAsm {
   void Bne(uint32_t rs1, uint32_t rs2, int32_t off)  { W(B(off, rs2, rs1, 1)); }
   void Bltu(uint32_t rs1, uint32_t rs2, int32_t off) { W(B(off, rs2, rs1, 6)); }
   void Jal(uint32_t rd, int32_t off)                 { W(J(off, rd)); }
+  void Jalr(uint32_t rd, uint32_t rs1, int32_t imm)  { W(I(imm, rs1, 0, rd, 0x67)); }
   void Csrrw(uint32_t rd, uint32_t csr, uint32_t rs) { W(I(static_cast<int32_t>(csr), rs, 1, rd, 0x73)); }
   void Csrrs(uint32_t rd, uint32_t csr, uint32_t rs) { W(I(static_cast<int32_t>(csr), rs, 2, rd, 0x73)); }
   void Ecall()       { W(0x00000073u); }
@@ -309,9 +314,13 @@ class RvAsm {
   void Wfi()         { W(0x10500073u); }
   void Fence()       { W(0x0FF0000Fu); }
   void CboFlush(uint32_t rs1) { W(I(0x002, rs1, 2, 0, 0x0F)); }
-  void SfenceVma()   { W(0x12000073u); }
-  void HfenceVvma()  { W(0x22000073u); }
-  void HfenceGvma()  { W(0x62000073u); }
+  void SfenceVma(uint32_t rs1 = 0, uint32_t rs2 = 0)  { W(R(0x09, rs2, rs1, 0, 0, 0x73)); }
+  void HfenceVvma(uint32_t rs1 = 0, uint32_t rs2 = 0) { W(R(0x11, rs2, rs1, 0, 0, 0x73)); }
+  void HfenceGvma(uint32_t rs1 = 0, uint32_t rs2 = 0) { W(R(0x31, rs2, rs1, 0, 0, 0x73)); }
+  void LrD(uint32_t rd, uint32_t rs1)                 { W(R(0x02 << 2, 0, rs1, 3, rd, 0x2F)); }
+  void ScD(uint32_t rd, uint32_t rs2, uint32_t rs1)   { W(R(0x03 << 2, rs2, rs1, 3, rd, 0x2F)); }
+  void Sspush(uint32_t rs2)                           { W(R(0x67, rs2, 0, 4, 0, 0x73)); }
+  void Sspopchk(uint32_t rs1)                         { W(I(0xCDC, rs1, 4, 0, 0x73)); }
   void Nop()         { Addi(0, 0, 0); }
 
   // RV64M (PIPE_MUL_4S=1)
@@ -467,6 +476,8 @@ struct SimOpts {
   bool     snoop_use_all        = false;
   uint64_t snoop_target_pte_pa  = 0ULL;
   uint64_t snoop_peer_pte_val   = 0ULL;
+  uint64_t watch_denied_pa_lo   = 0ULL;
+  uint64_t watch_denied_pa_hi   = 0ULL;
 };
 
 struct SimRes {
@@ -484,6 +495,7 @@ struct SimRes {
   uint64_t cas_writes         = 0;
   bool     snoop_injected     = false;
   bool     cas_clobbered_peer = false;
+  uint64_t denied_bus_reads   = 0;
 };
 
 SimRes RunCoreSim(SparseRam* ram, const SimOpts& opts) {
@@ -624,6 +636,10 @@ SimRes RunCoreSim(SparseRam* ram, const SimOpts& opts) {
 
     if (dm_rsp) dm_q.pop_front();
     if (dm_req) {
+      if (!dm_we && opts.watch_denied_pa_hi > opts.watch_denied_pa_lo &&
+          dm_a >= opts.watch_denied_pa_lo && dm_a < opts.watch_denied_pa_hi) {
+        ++res.denied_bus_reads;
+      }
       if (!dm_we && dm_a >= kPtBasePa && dm_a < kPtEndPa) {
         ++res.pt_reads_total;
       }
@@ -1809,6 +1825,464 @@ void Test5_PipeMul4sAndFp80CoreSanity() {
   CheckEq(ram.Read64(kResultPa + 192), 1ULL,                  "T5b: FP64 FDIV.D 1.0/3.0 fflags == NX(1)");
 }
 
+// ============================================================================
+// Test 6: Permanent Regressions for All 8 Round-1 Red-Team Findings
+//         (P0-1..3, P1-1..4, P2-1) on Pure Top-Level Vw4_chimera_mpu_top
+// ============================================================================
+void EmitTrapLogAndExit(SparseRam* ram) {
+  RvAsm t(ram, kTrapMPa);
+  t.Li32(28, static_cast<uint32_t>(kResultPa));
+  t.Csrrs(29, CSR_MCAUSE, 0); t.Sd(29, 28, 0);
+  t.Csrrs(29, CSR_MEPC,   0); t.Sd(29, 28, 8);
+  t.Csrrs(29, CSR_MTVAL,  0); t.Sd(29, 28, 16);
+  t.Csrrs(29, CSR_MTVAL2, 0); t.Sd(29, 28, 24);
+  t.Sd(10, 28, 32);
+  t.Sd(11, 28, 40);
+  t.Sd(12, 28, 48);
+  t.Sd(13, 28, 56);
+  t.EmitFlushAndExit(kResultPa, 4, 1);
+}
+
+void MapSv48Page(SparseRam* ram, uint64_t va, uint64_t pa, uint64_t flags,
+                 uint64_t l3, uint64_t l2, uint64_t l1, uint64_t l0) {
+  ram->Write64(l3 + ((va >> 39) & 0x1FFULL) * 8, MakeRvPte(l2, RV_V));
+  ram->Write64(l2 + ((va >> 30) & 0x1FFULL) * 8, MakeRvPte(l1, RV_V));
+  ram->Write64(l1 + ((va >> 21) & 0x1FFULL) * 8, MakeRvPte(l0, RV_V));
+  ram->Write64(l0 + ((va >> 12) & 0x1FFULL) * 8, MakeRvPte(pa, flags));
+}
+
+void MapSv57x4Page(SparseRam* ram, uint64_t gpa, uint64_t hpa, uint64_t flags,
+                   uint64_t l4, uint64_t l3, uint64_t l2, uint64_t l1, uint64_t l0) {
+  ram->Write64(l4 + ((gpa >> 48) & 0x7FFULL) * 8, MakeRvPte(l3, RV_V));
+  ram->Write64(l3 + ((gpa >> 39) & 0x1FFULL) * 8, MakeRvPte(l2, RV_V));
+  ram->Write64(l2 + ((gpa >> 30) & 0x1FFULL) * 8, MakeRvPte(l1, RV_V));
+  ram->Write64(l1 + ((gpa >> 21) & 0x1FFULL) * 8, MakeRvPte(l0, RV_V));
+  ram->Write64(l0 + ((gpa >> 12) & 0x1FFULL) * 8, MakeRvPte(hpa, flags));
+}
+
+void Test6_RedTeamR1Regressions() {
+  std::printf("[T6] Round-1 Red-Team Permanent Regressions (P0-1..3, P1-1..4, P2-1)...\n");
+
+  constexpr uint64_t kL3 = 0x80100000ULL, kL2 = 0x80104000ULL;
+  constexpr uint64_t kL1 = 0x80108000ULL, kL0 = 0x8010C000ULL;
+  constexpr uint64_t kCodeVa = 0x0000000000040000ULL;
+  constexpr uint64_t kDataVa = 0x0000000000050000ULL;
+  constexpr uint64_t kData2Pa = 0x80054000ULL;
+  constexpr uint64_t kSecretPa = 0x80050800ULL;
+  constexpr uint64_t kSecretVal = 0xDEAD5EC0DE112233ULL;
+
+  // --- T6.1a (P0-1): Non-uniform 4K PMP boundary blocks speculative L8 & traps cause=5 ---
+  {
+    SparseRam ram;
+    EmitTrapLogAndExit(&ram);
+    MapSv48Page(&ram, kCodeVa, kCodePa, RV_V | RV_R | RV_X | RV_A, kL3, kL2, kL1, kL0);
+    MapSv48Page(&ram, 0x48000ULL, 0x80048000ULL, RV_V | RV_R | RV_W | RV_A | RV_D, kL3, kL2, kL1, kL0);
+    MapSv48Page(&ram, kDataVa, 0x80050000ULL, RV_V | RV_R | RV_W | RV_A | RV_D, kL3, kL2, kL1, kL0);
+    ram.Write64(0x80048000ULL, 0x1111222233334444ULL);
+    ram.Write64(0x80050000ULL, 0xAAAA0000BBBB0000ULL);
+    ram.Write64(kSecretPa, kSecretVal);
+
+    RvAsm m(&ram, kResetPa);
+    m.Li32(1, static_cast<uint32_t>(kTrapMPa)); m.Csrrw(0, CSR_MTVEC, 1);
+    // PMP TOR: [0, 0x80050800)=RWX(0x0F), [0x80050800, 0x80051000)=DENY(0x08), [0x80051000, inf)=RWX(0x0F)
+    m.Li64(1, 0x80050800ULL >> 2); m.Csrrw(0, CSR_PMPADDR0, 1);
+    m.Li64(1, 0x80051000ULL >> 2); m.Csrrw(0, CSR_PMPADDR1, 1);
+    m.Li64(1, 0x003FFFFFFFFFFFFFULL); m.Csrrw(0, CSR_PMPADDR2, 1);
+    m.Li64(1, (0x0FULL << 16) | (0x08ULL << 8) | 0x0FULL); m.Csrrw(0, CSR_PMPCFG0, 1);
+    m.Li64(1, (9ULL << 60) | (kL3 >> 12)); m.Csrrw(0, CSR_SATP, 1);
+    m.SfenceVma();
+    m.Li32(1, 1u << 11); m.Csrrw(0, CSR_MSTATUS, 1); // MPP=S
+    m.Li64(1, kCodeVa); m.Csrrw(0, CSR_MEPC, 1);
+    m.Mret();
+
+    RvAsm s(&ram, kCodePa);
+    s.Li64(10, kDataVa);
+    s.Li64(11, 0x48000ULL);
+    s.Li64(12, 0x7777ULL);
+    for (int i = 0; i < 4; ++i) s.Ld(13, 11, 0); // Warm L8 on uniform 4K page
+    s.Ld(13, 10, 0x00); // Allowed half of non-uniform 4K page
+    s.Li64(14, kDataVa + 0x800ULL);
+    s.Ld(12, 14, 0); // Denied half -> MUST trap cause=5 with 0 bus reads!
+    s.Ecall();
+
+    SimOpts opts;
+    opts.watch_denied_pa_lo = 0x80050800ULL;
+    opts.watch_denied_pa_hi = 0x80051000ULL;
+    auto res = RunCoreSim(&ram, opts);
+    Check(res.halted && res.tohost == 1, "T6.1a(P0-1): non-uniform 4K PMP boundary halted");
+    CheckEq(ram.Read64(kResultPa + 0), 5ULL, "T6.1a(P0-1): denied half traps Load Access Fault (5)");
+    CheckEq(ram.Read64(kResultPa + 16), kDataVa + 0x800ULL, "T6.1a(P0-1): exact mtval on denied half");
+    CheckEq(ram.Read64(kResultPa + 48), 0x7777ULL, "T6.1a(P0-1): x12 untouched (no secret leak)");
+    CheckEq(res.denied_bus_reads, 0ULL, "T6.1a(P0-1): ZERO speculative bus reads to PMP-denied half");
+  }
+
+  // --- T6.1b (P0-1): 2M superpage with 4K PMP hole blocks speculative L8 & traps cause=5 ---
+  {
+    SparseRam ram;
+    EmitTrapLogAndExit(&ram);
+    MapSv48Page(&ram, kCodeVa, kCodePa, RV_V | RV_R | RV_X | RV_A, kL3, kL2, kL1, kL0);
+    // 2M superpage at VA 0x0020_0000 -> PA 0x8040_0000
+    ram.Write64(kL1 + 1 * 8, MakeRvPte(0x80400000ULL, RV_V | RV_R | RV_W | RV_A | RV_D));
+    ram.Write64(0x80470000ULL, 0x2222333344445555ULL);
+    ram.Write64(0x80471000ULL, kSecretVal);
+
+    RvAsm m(&ram, kResetPa);
+    m.Li32(1, static_cast<uint32_t>(kTrapMPa)); m.Csrrw(0, CSR_MTVEC, 1);
+    m.Li64(1, 0x80471000ULL >> 2); m.Csrrw(0, CSR_PMPADDR0, 1);
+    m.Li64(1, 0x80472000ULL >> 2); m.Csrrw(0, CSR_PMPADDR1, 1);
+    m.Li64(1, 0x003FFFFFFFFFFFFFULL); m.Csrrw(0, CSR_PMPADDR2, 1);
+    m.Li64(1, (0x0FULL << 16) | (0x08ULL << 8) | 0x0FULL); m.Csrrw(0, CSR_PMPCFG0, 1);
+    m.Li64(1, (9ULL << 60) | (kL3 >> 12)); m.Csrrw(0, CSR_SATP, 1);
+    m.SfenceVma();
+    m.Li32(1, 1u << 11); m.Csrrw(0, CSR_MSTATUS, 1);
+    m.Li64(1, kCodeVa); m.Csrrw(0, CSR_MEPC, 1);
+    m.Mret();
+
+    RvAsm s(&ram, kCodePa);
+    s.Li64(10, 0x00270000ULL);
+    s.Li64(11, 0x00271000ULL);
+    s.Li64(12, 0x8888ULL);
+    for (int i = 0; i < 4; ++i) s.Ld(13, 10, 0); // Warm 2M superpage + L8 on allowed 4K sub-page
+    s.Ld(12, 11, 0); // Denied 4K PMP hole inside 2M superpage!
+    s.Ecall();
+
+    SimOpts opts;
+    opts.watch_denied_pa_lo = 0x80471000ULL;
+    opts.watch_denied_pa_hi = 0x80472000ULL;
+    auto res = RunCoreSim(&ram, opts);
+    Check(res.halted && res.tohost == 1, "T6.1b(P0-1): 2M superpage PMP hole halted");
+    CheckEq(ram.Read64(kResultPa + 0), 5ULL, "T6.1b(P0-1): 2M PMP hole traps Load Access Fault (5)");
+    CheckEq(ram.Read64(kResultPa + 48), 0x8888ULL, "T6.1b(P0-1): x12 untouched on 2M PMP hole");
+    CheckEq(res.denied_bus_reads, 0ULL, "T6.1b(P0-1): ZERO speculative bus reads to 2M PMP hole");
+  }
+
+  // --- T6.2 (P0-2): M-mode MPRV=1, MPV=1, MPP=S reads VS guest PA (ZERO V=0 host leak) ---
+  {
+    SparseRam ram;
+    EmitTrapLogAndExit(&ram);
+    constexpr uint64_t kVsL3 = 0x80120000ULL, kVsL2 = 0x80124000ULL;
+    constexpr uint64_t kVsL1 = 0x80128000ULL, kVsL0 = 0x8012C000ULL;
+    MapSv48Page(&ram, kDataVa, 0x80050000ULL, RV_V | RV_R | RV_W | RV_A | RV_D, kL3, kL2, kL1, kL0);
+    MapSv48Page(&ram, kDataVa, kData2Pa,      RV_V | RV_R | RV_W | RV_A | RV_D, kVsL3, kVsL2, kVsL1, kVsL0);
+    ram.Write64(0x80050000ULL, 0xB0575EC0DE112233ULL); // Host V=0 secret
+    ram.Write64(kData2Pa,      0x60E57000CAFEBABEULL); // Guest V=1 data
+
+    RvAsm m(&ram, kResetPa);
+    m.EmitPmpAllowAll();
+    m.Li32(1, static_cast<uint32_t>(kTrapMPa)); m.Csrrw(0, CSR_MTVEC, 1);
+    m.Li64(1, (9ULL << 60) | (kL3 >> 12));   m.Csrrw(0, CSR_SATP, 1);
+    m.Li64(1, (9ULL << 60) | (kVsL3 >> 12)); m.Csrrw(0, CSR_VSATP, 1);
+    m.Csrrw(0, CSR_HGATP, 0);
+    m.SfenceVma(); m.HfenceVvma(); m.HfenceGvma();
+    m.Li64(20, kDataVa);
+    // Warm V=0 L1-DTLB + L8 via MPRV=1, MPV=0, MPP=S
+    m.Li64(1, (1ULL << 17) | (1ULL << 11)); m.Csrrw(0, CSR_MSTATUS, 1);
+    m.Ld(10, 20, 0);
+    m.Ld(10, 20, 0);
+    // Immediately switch to MPRV=1, MPV=1, MPP=S (NO sfence!) -> MUST read VS guest PA!
+    m.Li64(1, (1ULL << 39) | (1ULL << 17) | (1ULL << 11)); m.Csrrw(0, CSR_MSTATUS, 1);
+    m.Ld(11, 20, 0);
+    m.Csrrw(0, CSR_MSTATUS, 0); // Restore MPRV=0
+    m.Li32(28, static_cast<uint32_t>(kResultPa));
+    m.Sd(10, 28, 0);
+    m.Sd(11, 28, 8);
+    m.EmitFlushAndExit(kResultPa, 4, 1);
+
+    auto res = RunCoreSim(&ram, SimOpts{});
+    Check(res.halted && res.tohost == 1, "T6.2(P0-2): MPRV=1 MPV=0->1 transition completed");
+    CheckEq(ram.Read64(kResultPa + 0), 0xB0575EC0DE112233ULL, "T6.2(P0-2): MPV=0 read host PA");
+    CheckEq(ram.Read64(kResultPa + 8), 0x60E57000CAFEBABEULL, "T6.2(P0-2): MPV=1 read VS guest PA (0 host leak)");
+  }
+
+  // --- T6.3 (P0-3): MPRV=1, MPV=1, MPP=S uses henvcfg.PMM (never menvcfg.PMM) ---
+  {
+    // T6.3a: menvcfg.PMM=11, henvcfg.PMM=0 -> tagged MPRV+MPV load MUST fault cause=13!
+    SparseRam ram;
+    EmitTrapLogAndExit(&ram);
+    MapSv48Page(&ram, kDataVa, 0x80050000ULL, RV_V | RV_R | RV_W | RV_A | RV_D, kL3, kL2, kL1, kL0);
+    ram.Write64(0x80050000ULL, 0xFEEDFACECAFE1234ULL);
+
+    RvAsm m(&ram, kResetPa);
+    m.EmitPmpAllowAll();
+    m.Li32(1, static_cast<uint32_t>(kTrapMPa)); m.Csrrw(0, CSR_MTVEC, 1);
+    m.Li64(1, 3ULL << 32); m.Csrrw(0, CSR_MENVCFG, 1); // menvcfg.PMM=11
+    m.Csrrw(0, CSR_HENVCFG, 0);                        // henvcfg.PMM=00!
+    m.Li64(1, (9ULL << 60) | (kL3 >> 12)); m.Csrrw(0, CSR_VSATP, 1);
+    m.Csrrw(0, CSR_HGATP, 0);
+    m.HfenceVvma(); m.HfenceGvma();
+    m.Li64(1, (1ULL << 39) | (1ULL << 17) | (1ULL << 11)); m.Csrrw(0, CSR_MSTATUS, 1);
+    m.Li64(20, 0xAA55000000000000ULL | kDataVa);
+    m.Ld(10, 20, 0); // MUST trap mcause=13!
+    m.Csrrw(0, CSR_MSTATUS, 0);
+    m.EmitFlushAndExit(kResultPa, 4, 2);
+
+    auto res = RunCoreSim(&ram, SimOpts{});
+    Check(res.halted && res.tohost == 1, "T6.3a(P0-3): MPRV+MPV menvcfg bleed check trapped cleanly");
+    CheckEq(ram.Read64(kResultPa + 0), 13ULL, "T6.3a(P0-3): menvcfg.PMM did NOT bleed into MPV=1 (mcause=13)");
+  }
+  {
+    // T6.3b: menvcfg.PMM=0, henvcfg.PMM=11, vsatp=Bare -> tagged MPRV+MPV Bare load succeeds!
+    SparseRam ram;
+    EmitTrapLogAndExit(&ram);
+    ram.Write64(0x80050000ULL, 0xFEEDFACECAFE1234ULL);
+
+    RvAsm m(&ram, kResetPa);
+    m.EmitPmpAllowAll();
+    m.Li32(1, static_cast<uint32_t>(kTrapMPa)); m.Csrrw(0, CSR_MTVEC, 1);
+    m.Csrrw(0, CSR_MENVCFG, 0);
+    m.Li64(1, 3ULL << 32); m.Csrrw(0, CSR_HENVCFG, 1); // henvcfg.PMM=11
+    m.Csrrw(0, CSR_VSATP, 0);
+    m.Csrrw(0, CSR_HGATP, 0);
+    m.Li64(1, (1ULL << 39) | (1ULL << 17) | (1ULL << 11)); m.Csrrw(0, CSR_MSTATUS, 1);
+    m.Li64(20, 0xAA55000000000000ULL | 0x80050000ULL);
+    m.Ld(10, 20, 0);
+    m.Csrrw(0, CSR_MSTATUS, 0);
+    m.Li32(28, static_cast<uint32_t>(kResultPa));
+    m.Sd(10, 28, 0);
+    m.EmitFlushAndExit(kResultPa, 4, 1);
+
+    auto res = RunCoreSim(&ram, SimOpts{});
+    Check(res.halted && res.tohost == 1, "T6.3b(P0-3): MPRV+MPV henvcfg.PMM=11 Bare load completed");
+    CheckEq(ram.Read64(kResultPa + 0), 0xFEEDFACECAFE1234ULL, "T6.3b(P0-3): henvcfg.PMM=11 masked Bare MPRV+MPV load");
+  }
+
+  // --- T6.4 (P1-1): V=1 vsatp=Bare + hgatp=Sv48x4 zero-extends bit-47=1 GPA (not sign-extends) ---
+  {
+    SparseRam ram;
+    EmitTrapLogAndExit(&ram);
+    constexpr uint64_t kHighGpa = 0x0000800000050000ULL; // bit 47 = 1!
+    // Sv48x4 G-stage root (16 KiB aligned at 0x80100000, vpn3 = gpa[49:39] = 0x100 for kHighGpa!)
+    ram.Write64(kL3 + ((kCodeVa >> 39) & 0x7FFULL) * 8, MakeRvPte(kL2, RV_V));
+    ram.Write64(kL2 + ((kCodeVa >> 30) & 0x1FFULL) * 8, MakeRvPte(kL1, RV_V));
+    ram.Write64(kL1 + ((kCodeVa >> 21) & 0x1FFULL) * 8, MakeRvPte(kL0, RV_V));
+    ram.Write64(kL0 + ((kCodeVa >> 12) & 0x1FFULL) * 8, MakeRvPte(kCodePa, RV_V | RV_R | RV_X | RV_U | RV_A));
+    constexpr uint64_t kHL2 = 0x80114000ULL, kHL1 = 0x80118000ULL, kHL0 = 0x8011C000ULL;
+    ram.Write64(kL3 + ((kHighGpa >> 39) & 0x7FFULL) * 8, MakeRvPte(kHL2, RV_V));
+    ram.Write64(kHL2 + ((kHighGpa >> 30) & 0x1FFULL) * 8, MakeRvPte(kHL1, RV_V));
+    ram.Write64(kHL1 + ((kHighGpa >> 21) & 0x1FFULL) * 8, MakeRvPte(kHL0, RV_V));
+    ram.Write64(kHL0 + ((kHighGpa >> 12) & 0x1FFULL) * 8, MakeRvPte(0x80050000ULL, RV_V | RV_R | RV_W | RV_U | RV_A | RV_D));
+
+    RvAsm m(&ram, kResetPa);
+    m.Li32(1, static_cast<uint32_t>(kTrapMPa)); m.Csrrw(0, CSR_MTVEC, 1);
+    m.Li64(1, 0x80050800ULL >> 2); m.Csrrw(0, CSR_PMPADDR0, 1);
+    m.Li64(1, 0x80051000ULL >> 2); m.Csrrw(0, CSR_PMPADDR1, 1);
+    m.Li64(1, 0x003FFFFFFFFFFFFFULL); m.Csrrw(0, CSR_PMPADDR2, 1);
+    m.Li64(1, (0x0FULL << 16) | (0x08ULL << 8) | 0x0FULL); m.Csrrw(0, CSR_PMPCFG0, 1);
+    m.Li64(1, 3ULL << 32); m.Csrrw(0, CSR_HENVCFG, 1); // henvcfg.PMM=11
+    m.Csrrw(0, CSR_VSATP, 0);                          // vsatp=Bare!
+    m.Li64(1, (9ULL << 60) | (kL3 >> 12)); m.Csrrw(0, CSR_HGATP, 1); // Sv48x4
+    m.HfenceGvma(); m.HfenceVvma();
+    m.Li64(1, (1ULL << 39) | (1ULL << 11)); m.Csrrw(0, CSR_MSTATUS, 1);
+    m.Li64(1, kCodeVa); m.Csrrw(0, CSR_MEPC, 1);
+    m.Mret();
+
+    RvAsm vs(&ram, kCodePa);
+    vs.Li64(10, 0xAA00000000000000ULL | (kHighGpa + 0x800ULL));
+    vs.Li32(11, 0x1234);
+    vs.Sd(11, 10, 0); // Store Access Fault (7) at PMP -> mtval MUST be zero-extended 0x0000800000050800!
+    vs.Ecall();
+
+    auto res = RunCoreSim(&ram, SimOpts{});
+    Check(res.halted && res.tohost == 1, "T6.4(P1-1): V=1 vsatp=Bare+hgatp=Sv48x4 fault completed");
+    CheckEq(ram.Read64(kResultPa + 0), 7ULL, "T6.4(P1-1): PMP Store Access Fault (cause=7)");
+    CheckEq(ram.Read64(kResultPa + 16), kHighGpa + 0x800ULL, "T6.4(P1-1): mtval zero-extended (not 0xFFFF8000...)");
+  }
+
+  // --- T6.5 (P1-2): Zicfiss sspush/sspopchk Bare-mode tagged ssp under senvcfg.PMM=11 ---
+  {
+    SparseRam ram;
+    EmitTrapLogAndExit(&ram);
+    constexpr uint64_t kSsPa = 0x80060000ULL;
+
+    RvAsm m(&ram, kResetPa);
+    m.EmitPmpAllowAll();
+    m.Li32(1, static_cast<uint32_t>(kTrapMPa)); m.Csrrw(0, CSR_MTVEC, 1);
+    m.Li64(1, 1ULL << 3); m.Csrrw(0, CSR_MENVCFG, 1); // menvcfg.SSE=1
+    m.Li64(1, (3ULL << 32) | (1ULL << 3)); m.Csrrw(0, CSR_SENVCFG, 1); // senvcfg.PMM=11 + SSE=1
+    m.Li64(1, 0xAA55000000000000ULL | (kSsPa + 0x100ULL)); m.Csrrw(0, CSR_SSP, 1);
+    m.Csrrw(0, CSR_SATP, 0); // Bare mode!
+    m.Csrrw(0, CSR_MSTATUS, 0); // MPP=U
+    m.Li64(1, kCodePa); m.Csrrw(0, CSR_MEPC, 1);
+    m.Mret();
+
+    RvAsm u(&ram, kCodePa);
+    u.Li64(1, 0x1122334455667788ULL);
+    u.Sspush(1);
+    u.Sspopchk(1);
+    u.Li32(10, 0x777);
+    u.Ecall();
+
+    auto res = RunCoreSim(&ram, SimOpts{});
+    Check(res.halted && res.tohost == 1, "T6.5(P1-2): Zicfiss Bare-mode tagged ssp completed");
+    CheckEq(ram.Read64(kResultPa + 0), 8ULL, "T6.5(P1-2): reached U-mode ecall (0 CFI/access faults)");
+    CheckEq(ram.Read64(kResultPa + 32), 0x777ULL, "T6.5(P1-2): sspush/sspopchk matched in Bare mode");
+  }
+
+  // --- T6.6 (P1-3): Guest 0x6C2[9:8]=01 (8-bit TBI) Bare-mode STLF & LR/SC ---
+  {
+    SparseRam ram;
+    EmitTrapLogAndExit(&ram);
+    ram.Write64(0x80050000ULL, 0x0000000000001111ULL);
+    ram.Write64(0x80050010ULL, 0x0000000000000055ULL);
+
+    RvAsm m(&ram, kResetPa);
+    m.EmitPmpAllowAll();
+    m.Li32(1, static_cast<uint32_t>(kTrapMPa)); m.Csrrw(0, CSR_MTVEC, 1);
+    m.Csrrw(0, CSR_SENVCFG, 0);
+    m.Csrrw(0, CSR_MENVCFG, 0);
+    m.Li64(1, 1ULL << 8); m.Csrrw(0, CSR_HPTW_CFG, 1); // 0x6C2[9:8]=01 (8b TBI)
+    m.Csrrw(0, CSR_SATP, 0); // Bare mode!
+    m.Csrrw(0, CSR_MSTATUS, 0); // MPP=U
+    m.Li64(1, kCodePa); m.Csrrw(0, CSR_MEPC, 1);
+    m.Mret();
+
+    RvAsm u(&ram, kCodePa);
+    u.Li64(20, 0xAA00000080050000ULL);
+    u.Li64(21, 0xBB00000080050000ULL);
+    u.Ld(5, 20, 0);
+    u.Li64(6, 0xCAFEBABE12345678ULL);
+    u.Sd(6, 20, 0);
+    u.Ld(10, 21, 0); // STLF across 0xAA/0xBB top-byte tags in Bare mode!
+    u.Addi(22, 20, 16);
+    u.Addi(23, 21, 16);
+    u.LrD(8, 22);
+    u.Li32(7, 0x77);
+    u.ScD(11, 7, 23); // LR(0xAA)/SC(0xBB) in Bare mode!
+    u.Ecall();
+
+    auto res = RunCoreSim(&ram, SimOpts{});
+    Check(res.halted && res.tohost == 1, "T6.6(P1-3): 0x6C2[9:8]=01 Bare-mode TBI completed");
+    CheckEq(ram.Read64(kResultPa + 0), 8ULL, "T6.6(P1-3): zero faults under Bare TBI");
+    CheckEq(ram.Read64(kResultPa + 32), 0xCAFEBABE12345678ULL, "T6.6(P1-3): Bare TBI STLF across 0xAA/0xBB");
+    CheckEq(ram.Read64(kResultPa + 40), 0ULL, "T6.6(P1-3): Bare TBI LR/SC across 0xAA/0xBB");
+  }
+
+  // --- T6.7 (P1-4): Fetch Page Fault mtval honors u_mmu_v31.i_rsp_tval_o (masked when tval_preserve=0) ---
+  {
+    SparseRam ram;
+    EmitTrapLogAndExit(&ram);
+    MapSv48Page(&ram, kCodeVa, kCodePa, RV_V | RV_R | RV_X | RV_A, kL3, kL2, kL1, kL0);
+
+    RvAsm m(&ram, kResetPa);
+    m.EmitPmpAllowAll();
+    m.Li32(1, static_cast<uint32_t>(kTrapMPa)); m.Csrrw(0, CSR_MTVEC, 1);
+    // 0x6C2[9:8]=01 (8b TBI), bit 10=0 (tval_preserve_tag=0 -> mask fetch fault tval!)
+    m.Li64(1, 1ULL << 8); m.Csrrw(0, CSR_HPTW_CFG, 1);
+    m.Li64(1, (9ULL << 60) | (kL3 >> 12)); m.Csrrw(0, CSR_SATP, 1);
+    m.SfenceVma();
+    m.Li32(1, 1u << 11); m.Csrrw(0, CSR_MSTATUS, 1); // MPP=S
+    m.Li64(1, kCodeVa); m.Csrrw(0, CSR_MEPC, 1);
+    m.Mret();
+
+    RvAsm s(&ram, kCodePa);
+    s.Li64(14, 0xAA00000000059000ULL);
+    s.Jalr(0, 14, 0); // Unmapped tagged fetch -> cause=12, mtval=0x0000000000059000!
+
+    auto res = RunCoreSim(&ram, SimOpts{});
+    Check(res.halted && res.tohost == 1, "T6.7(P1-4): tagged fetch page fault completed");
+    CheckEq(ram.Read64(kResultPa + 0), 12ULL, "T6.7(P1-4): Instruction Page Fault (cause=12)");
+    CheckEq(ram.Read64(kResultPa + 16), 0x0000000000059000ULL, "T6.7(P1-4): mtval honors i_rsp_tval_o (masked)");
+  }
+
+  // --- T6.8 (P2-1): Targeted 59-bit HFENCE.GVMA (rs1 != x0) keeps unrelated L2-STLB entry hot ---
+  {
+    SparseRam ram;
+    EmitTrapLogAndExit(&ram);
+    constexpr uint64_t kGL4 = 0x80100000ULL, kGL3 = 0x80108000ULL;
+    constexpr uint64_t kGL2 = 0x8010C000ULL, kGL1 = 0x80110000ULL, kGL0 = 0x80114000ULL;
+    constexpr uint64_t kGpaA = 0x0700000000050000ULL; // gpa[58:55] = 0xE
+    constexpr uint64_t kGpaB = 0x0600000000050000ULL; // gpa[58:55] = 0xC (same lower 55b!)
+    constexpr uint64_t kFlG  = RV_V | RV_R | RV_W | RV_U | RV_A | RV_D;
+    MapSv57x4Page(&ram, kCodeVa, kCodePa, RV_V | RV_R | RV_X | RV_U | RV_A, kGL4, kGL3, kGL2, kGL1, kGL0);
+    // 36 eviction pages so kGpaA and kGpaB are pushed from 32-entry L1-DTLB into 512-entry L2-STLB!
+    for (int i = 0; i < 36; ++i) {
+      MapSv57x4Page(&ram, 0x00200000ULL + static_cast<uint64_t>(i) * 0x1000ULL, 0x80058000ULL, kFlG,
+                    kGL4, kGL3, kGL2, kGL1, 0x80164000ULL);
+    }
+    constexpr uint64_t kPtAL0 = 0x8018C000ULL;
+    constexpr uint64_t kPtBL0 = 0x8019C000ULL;
+    MapSv57x4Page(&ram, kGpaA, 0x80050000ULL, kFlG, kGL4, 0x80180000ULL, 0x80184000ULL, 0x80188000ULL, kPtAL0);
+    MapSv57x4Page(&ram, kGpaB, 0x80050000ULL, kFlG, kGL4, 0x80190000ULL, 0x80194000ULL, 0x80198000ULL, kPtBL0);
+    // Also map kPtAL0 & kPtBL0 into VS-accessible low GPA? Easier: patch in M-mode via ECALL continuation!
+    ram.Write64(0x80050000ULL, 0x1111111111111111ULL);
+    ram.Write64(kData2Pa,      0x2222222222222222ULL);
+    ram.Write64(0x8005C000ULL, 0x3333333333333333ULL);
+
+    // Custom M-mode handler: first ECALL (from VS) patches both G-PTEs, runs targeted HFENCE.GVMA(kGpaA>>2), returns to VS!
+    constexpr uint64_t kVsPhase2Va = kCodeVa + 0x100ULL;
+    {
+      RvAsm t(&ram, kTrapMPa);
+      t.Csrrs(28, CSR_MCAUSE, 0);
+      t.Addi(29, 0, 10); // VS-mode ECALL
+      const uint64_t br_non_ec = t.pc();
+      t.Bne(28, 29, 0);
+      t.Csrrs(28, CSR_MSCRATCH, 0);
+      const uint64_t br_done = t.pc();
+      t.Bne(28, 0, 0);
+      // Phase 1 -> 2 in M-mode: mark mscratch=1, patch BOTH G-PTEs, run targeted HFENCE.GVMA(kGpaA >> 2, x0)
+      t.Addi(28, 0, 1); t.Csrrw(0, CSR_MSCRATCH, 28);
+      t.Li64(28, kPtAL0 + ((kGpaA >> 12) & 0x1FFULL) * 8);
+      t.Li64(29, MakeRvPte(kData2Pa, kFlG));
+      t.Sd(29, 28, 0); t.CboFlush(28);
+      t.Li64(28, kPtBL0 + ((kGpaB >> 12) & 0x1FFULL) * 8);
+      t.Li64(29, MakeRvPte(0x8005C000ULL, kFlG));
+      t.Sd(29, 28, 0); t.CboFlush(28);
+      t.Fence();
+      t.Li64(28, kGpaA >> 2);
+      t.HfenceGvma(28, 0); // Targeted 59-bit HFENCE.GVMA on kGpaA ONLY!
+      t.Li64(28, kVsPhase2Va); t.Csrrw(0, CSR_MEPC, 28);
+      t.Mret();
+      const uint64_t done_lbl = t.pc();
+      t.Patch(br_non_ec, RvAsm::B(static_cast<int32_t>(done_lbl - br_non_ec), 29, 28, 1));
+      t.Patch(br_done,   RvAsm::B(static_cast<int32_t>(done_lbl - br_done),   0,  28, 1));
+      t.Li32(28, static_cast<uint32_t>(kResultPa));
+      t.Csrrs(29, CSR_MCAUSE, 0); t.Sd(29, 28, 0);
+      t.Sd(10, 28, 8);
+      t.Sd(11, 28, 16);
+      t.Sd(12, 28, 24);
+      t.EmitFlushAndExit(kResultPa, 4, 1);
+    }
+
+    RvAsm m(&ram, kResetPa);
+    m.EmitPmpAllowAll();
+    m.Li32(1, static_cast<uint32_t>(kTrapMPa)); m.Csrrw(0, CSR_MTVEC, 1);
+    m.Csrrw(0, CSR_MSCRATCH, 0);
+    m.Csrrw(0, CSR_VSATP, 0);
+    m.Li64(1, (10ULL << 60) | (kGL4 >> 12)); m.Csrrw(0, CSR_HGATP, 1); // Sv57x4!
+    m.HfenceGvma(); m.HfenceVvma();
+    m.Li64(1, (1ULL << 39) | (1ULL << 11)); m.Csrrw(0, CSR_MSTATUS, 1);
+    m.Li64(1, kCodeVa); m.Csrrw(0, CSR_MEPC, 1);
+    m.Mret();
+
+    // VS phase 1: warm kGpaA & kGpaB, evict L1-DTLB with 36 pages -> ECALL to M-mode
+    RvAsm vs1(&ram, kCodePa);
+    vs1.Li64(20, kGpaA); vs1.Ld(10, 20, 0);
+    vs1.Li64(21, kGpaB); vs1.Ld(13, 21, 0);
+    vs1.Li64(22, 0x00200000ULL);
+    vs1.Li32(23, 36);
+    const uint64_t ev_lp = vs1.pc();
+    vs1.Ld(24, 22, 0);
+    vs1.Li32(25, 0x1000u);
+    vs1.Add(22, 22, 25);
+    vs1.Addi(23, 23, -1);
+    vs1.Bne(23, 0, static_cast<int32_t>(ev_lp - vs1.pc()));
+    vs1.Ecall();
+
+    // VS phase 2: kGpaB MUST stay hot (0x1111...), kGpaA MUST re-walk (0x2222...)!
+    RvAsm vs2(&ram, kCodePa + 0x100ULL);
+    vs2.Ld(11, 21, 0); // kGpaB (untouched by targeted HFENCE.GVMA!)
+    vs2.Ld(12, 20, 0); // kGpaA (invalidated by targeted 59-bit HFENCE.GVMA!)
+    vs2.Ecall();
+
+    auto res = RunCoreSim(&ram, SimOpts{});
+    Check(res.halted && res.tohost == 1, "T6.8(P2-1): targeted 59-bit HFENCE.GVMA completed");
+    CheckEq(ram.Read64(kResultPa + 0), 10ULL, "T6.8(P2-1): clean VS-ecall exit");
+    CheckEq(ram.Read64(kResultPa + 8),  0x1111111111111111ULL, "T6.8(P2-1): initial kGpaA load");
+    CheckEq(ram.Read64(kResultPa + 16), 0x1111111111111111ULL, "T6.8(P2-1): kGpaB stayed hot in L2-STLB (sfence_has_va=1)");
+    CheckEq(ram.Read64(kResultPa + 24), 0x2222222222222222ULL, "T6.8(P2-1): kGpaA invalidated & re-walked cleanly");
+  }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1818,6 +2292,7 @@ int main(int argc, char** argv) {
   Test3_MultiRadixAndTwoStageClamp();
   Test4_SvaduCasSnoopThroughMmuV31();
   Test5_PipeMul4sAndFp80CoreSanity();
+  Test6_RedTeamR1Regressions();
 
   std::printf("SUMMARY: tb_w4_v31_core_mmu_fp80 pass=%d fail=%d cycles=%llu parity_hash=0x%016llx\n",
               g_pass, g_fail,

@@ -1286,6 +1286,8 @@ module mosaic_core #(
   // carry htval.
   logic [63:0] fetch_xl_htval_q;
   logic [63:0] fetch_xl_htinst_q;
+  logic [63:0] fetch_xl_tval_q;
+  logic        fetch_xl_tval_valid_q;
   logic [63:0] fetch_xl_va_c, fetch_xl_pa_c;
   logic        fetch_xl_ready_c, fetch_xl_go_c;
   logic        fetch_xl_match_c, fetch_xl_want_c, fetch_xl_cancel_c;
@@ -1298,6 +1300,7 @@ module mosaic_core #(
   logic        itlb_xl_guest;
   logic [63:0] itlb_xl_htval;
   logic [63:0] itlb_xl_htinst;
+  logic [63:0] itlb_unused_tval;
   logic        itlb_hit_c;
   logic [63:0] itlb_hit_pa;
   logic [1:0]  itlb_xl_pbmt, itlb_hit_pbmt, fetch_xl_pbmt_q, fetch_xl_pbmt_c;
@@ -2269,6 +2272,9 @@ module mosaic_core #(
   /* verilator lint_off UNUSEDSIGNAL */
   logic [1:0]                 vec_pmm_i;
   logic                       vec_pmm_priv_c;
+  logic                       pmm_virt_c, h_pmm_virt_c;
+  logic [1:0]                 eff_pmm_sel_c;
+  logic                       eff_pmm_priv_c;
   /* verilator lint_on UNUSEDSIGNAL */
   // The A extension (I-039). The memory insert bus already carries the operand
   // in `disp_mem_data`; these are the operation and the ordering bits.
@@ -6005,8 +6011,11 @@ module mosaic_core #(
       fetch_xl_cause_q <= mosaic_pkg::EXC_INSN_ACCESS[4:0];
       fetch_xl_htval_q <= 64'd0;
       fetch_xl_htinst_q <= 64'd0;
+      fetch_xl_tval_q  <= 64'd0;
+      fetch_xl_tval_valid_q <= 1'b0;
     end else if (fe_any_redir_c || !fetch_xlate_active_c || csr_pmp_or_sec_we_c || cvm_active_c) begin
       fetch_xl_state_q <= FX_IDLE;
+      fetch_xl_tval_valid_q <= 1'b0;
     end else begin
       unique case (fetch_xl_state_q)
         FX_IDLE: begin
@@ -6021,6 +6030,10 @@ module mosaic_core #(
               fetch_xl_cause_q <= itlb_xl_cause + (itlb_xl_guest ? 5'd8 : 5'd0);
               fetch_xl_htval_q <= itlb_xl_guest ? itlb_xl_htval : 64'd0;
               fetch_xl_htinst_q <= itlb_xl_guest ? itlb_xl_htinst : 64'd0;
+              if (!fetch_xl_tval_valid_q) begin
+                fetch_xl_tval_q       <= HIER_MMU_V31_EN ? itlb_unused_tval : fetch_xl_va_q;
+                fetch_xl_tval_valid_q <= HIER_MMU_V31_EN;
+              end
               fetch_xl_state_q <= FX_FAULT;
             end else begin
               fetch_xl_pa_q    <= itlb_xl_pa;
@@ -9998,19 +10011,21 @@ module mosaic_core #(
       dbuf_ctl_new.rd                = 5'd0;
       dbuf_ctl_new.reg_write         = 1'b0;
     end else if (hfence_vvma_c || hfence_gvma_c) begin
-      dbuf_ctl_new.valid = 1'b1;
-      dbuf_ctl_new.illegal = 1'b0;
-      dbuf_ctl_new.is_system = 1'b1;
-      dbuf_ctl_new.is_hfence_vvma = hfence_vvma_c;
-      dbuf_ctl_new.is_hfence_gvma = hfence_gvma_c;
+      dbuf_ctl_new.valid           = 1'b1;
+      dbuf_ctl_new.illegal         = 1'b0;
+      dbuf_ctl_new.is_system       = 1'b1;
+      dbuf_ctl_new.is_hfence_vvma  = hfence_vvma_c;
+      dbuf_ctl_new.is_hfence_gvma  = hfence_gvma_c;
+      dbuf_ctl_new.sfence_has_va   = sfence_has_va_c;
+      dbuf_ctl_new.sfence_has_asid = sfence_has_asid_c;
       // Signal dispatch to wait for s2_val_ready (ASID/VMID in rs2); masked out of sys_sinval_vma_q at latch.
-      dbuf_ctl_new.is_sinval_vma = 1'b1;
-      dbuf_ctl_new.uses_rs1 = 1'b1;
-      dbuf_ctl_new.uses_rs2 = 1'b1;
-      dbuf_ctl_new.rs1 = fetch_out_bits[19:15];
-      dbuf_ctl_new.rs2 = fetch_out_bits[24:20];
-      dbuf_ctl_new.rd = 0;
-      dbuf_ctl_new.reg_write = 1'b0;
+      dbuf_ctl_new.is_sinval_vma   = 1'b1;
+      dbuf_ctl_new.uses_rs1        = sfence_has_va_c;
+      dbuf_ctl_new.uses_rs2        = sfence_has_asid_c;
+      dbuf_ctl_new.rs1             = fetch_out_bits[19:15];
+      dbuf_ctl_new.rs2             = fetch_out_bits[24:20];
+      dbuf_ctl_new.rd              = 5'd0;
+      dbuf_ctl_new.reg_write       = 1'b0;
     end else if (hlv_c || hlvx_c || hsv_c) begin
       dbuf_ctl_new.valid = 1'b1;
       dbuf_ctl_new.illegal = 1'b0;
@@ -18898,7 +18913,7 @@ module mosaic_core #(
       // vector access under MPRV=1/MPP=U with PMLEN=7 is transformed as U-mode.
       .pmm_i              (vec_pmm_i),
       .pmm_priv_u_i       (vec_pmm_priv_c),
-      .pmm_virt_i         (xlate_active_c),
+      .pmm_virt_i         (pmm_virt_c),
       // I-061: same-hart, same-beat line coalescing for the core's vector memory
       // path. I-084 exposes it as a switch: `vec_coalesce_dis_i` low (the reset
       // value in every driver that predates I-084) enables it exactly as the
@@ -19316,7 +19331,7 @@ module mosaic_core #(
             ? vec_bus_fault_va_q
             : mosaic_pkg::pmm_data_addr(
                   vec_lsu_base + (64'(vec_w_rst_vstart) << (vec_pay_q.eew_sew - 3'd3)),
-                  vec_pmm_i, vec_pmm_priv_c, xlate_active_c));
+                  vec_pmm_i, vec_pmm_priv_c, pmm_virt_c));
   end
 
   // ---------------------------------------------------------- the FSM outputs
@@ -21641,7 +21656,10 @@ module mosaic_core #(
   logic        cfi_xl_sent_q;
   logic [1:0]  cfi_mem_op_q;
   logic [1:0]  cfi_mem_pbmt_q;
-  logic [63:0] cfi_mem_pa_q, cfi_mem_wdata_q, cfi_amo_old_q;
+  logic [63:0] cfi_mem_va_q, cfi_mem_pa_q, cfi_mem_wdata_q, cfi_amo_old_q;
+  logic [63:0] cfi_xl_fault_tval_q;
+  logic        cfi_xl_fault_seen_q;
+  logic [63:0] cfi_req_addr_pm_c;
   logic        cfi_ss_launched_q, cfi_ss_done_q, cfi_ss_exc_q, cfi_dc_flushing_q, cfi_dc_cleaned_q;
   logic [63:0] cfi_ss_exc_cause_q, cfi_ss_exc_tval_q;
 
@@ -21712,15 +21730,21 @@ module mosaic_core #(
     end
   end
 
+  assign cfi_req_addr_pm_c   = mosaic_pkg::pmm_data_addr(
+                                   cfi_u_req_addr_w, eff_pmm_sel_c, eff_pmm_priv_c, pmm_virt_c);
+
   always_ff @(posedge clk) begin : p_cfi_mem_fsm
     if (rst || redirect_valid) begin
       cfi_mem_st_q       <= CFI_M_IDLE;
       cfi_xl_sent_q      <= 1'b0;
       cfi_mem_op_q       <= 2'd0;
       cfi_mem_pbmt_q     <= 2'd0;
+      cfi_mem_va_q       <= 64'd0;
       cfi_mem_pa_q       <= 64'd0;
       cfi_mem_wdata_q    <= 64'd0;
       cfi_amo_old_q      <= 64'd0;
+      cfi_xl_fault_tval_q <= 64'd0;
+      cfi_xl_fault_seen_q <= 1'b0;
       cfi_ss_launched_q  <= 1'b0;
       cfi_ss_done_q      <= 1'b0;
       cfi_ss_exc_q       <= 1'b0;
@@ -21757,8 +21781,9 @@ module mosaic_core #(
         end else if (cfi_ss_launched_q && cfi_exc_valid_w && !cfi_lpad_trap_now_c) begin
           cfi_ss_exc_q       <= 1'b1;
           cfi_ss_exc_cause_q <= {58'd0, cfi_exc_cause_w};
-          cfi_ss_exc_tval_q  <= (cfi_xl_rsp_hit_c && !ptw_xl_fault && !ptw_xl_pte_ss)
-                              ? cfi_mem_pa_q : cfi_exc_tval_w;
+          cfi_ss_exc_tval_q  <= ((cfi_exc_cause_w == 6'd7) || (cfi_exc_cause_w == 6'd15))
+                              ? ((HIER_MMU_V31_EN && cfi_xl_fault_seen_q) ? cfi_xl_fault_tval_q : cfi_mem_va_q)
+                              : cfi_exc_tval_w;
         end
       end
 
@@ -21766,11 +21791,13 @@ module mosaic_core #(
         CFI_M_IDLE: begin
           cfi_xl_sent_q <= 1'b0;
           if (cfi_u_req_valid_w) begin
-            cfi_mem_op_q    <= cfi_u_req_op_w;
-            cfi_mem_pbmt_q  <= 2'd0;
-            cfi_mem_pa_q    <= cfi_u_req_addr_w;
-            cfi_mem_wdata_q <= cfi_u_req_wdata_w;
-            cfi_mem_st_q    <= xlate_active_c ? CFI_M_XL : (CORE_HAS_PMP ? CFI_M_PMP : CFI_M_REQ);
+            cfi_mem_op_q        <= cfi_u_req_op_w;
+            cfi_mem_pbmt_q      <= 2'd0;
+            cfi_mem_va_q        <= cfi_req_addr_pm_c;
+            cfi_mem_pa_q        <= cfi_req_addr_pm_c;
+            cfi_mem_wdata_q     <= cfi_u_req_wdata_w;
+            cfi_xl_fault_seen_q <= 1'b0;
+            cfi_mem_st_q        <= xlate_active_c ? CFI_M_XL : (CORE_HAS_PMP ? CFI_M_PMP : CFI_M_REQ);
           end
         end
         CFI_M_XL: begin
@@ -21781,7 +21808,9 @@ module mosaic_core #(
           end else if (cfi_xl_rsp_hit_c) begin
             cfi_xl_sent_q <= 1'b0;
             if (ptw_xl_fault || !ptw_xl_pte_ss) begin
-              cfi_mem_st_q <= CFI_M_IDLE;
+              cfi_xl_fault_seen_q <= ptw_xl_fault;
+              cfi_xl_fault_tval_q <= mmu_d0_rsp_tval_c;
+              cfi_mem_st_q        <= CFI_M_IDLE;
             end else begin
               cfi_mem_pa_q   <= ptw_xl_pa;
               cfi_mem_pbmt_q <= ptw_xl_pbmt;
@@ -21866,7 +21895,7 @@ module mosaic_core #(
       .cfi_exc_tval_o          (cfi_exc_tval_w),
       .ss_bus_en_i             (1'b1),
       .ss_amoswap_valid_i      (cfi_ss_launch_c && sys_cfi_ssamoswap_c),
-      .ss_amoswap_addr_i       (sys_src1_q),
+      .ss_amoswap_addr_i       (mosaic_pkg::pmm_data_addr(sys_src1_q, eff_pmm_sel_c, eff_pmm_priv_c, pmm_virt_c)),
       .ss_amoswap_wdata_i      (sys_src2_q),
       .ss_mem_req_ready_i      (cfi_mem_st_q == CFI_M_IDLE),
       .ss_mem_rsp_valid_i      (cfi_u_rsp_valid_c),
@@ -22880,8 +22909,10 @@ module mosaic_core #(
         sys_trap_q       <= 1'b1;
         sys_trap_cause_q <= sys_exc_cause;
         // The staged macro is the ROB head here, so its PC is the faulting
-        // address the trap value must carry.
-        sys_trap_tval_q  <= sys_fetch_fault_q ? rob_head_pc[0]
+        // address the trap value must carry (or the MMU-resolved fetch tval
+        // under HIER_MMU_V31_EN so TBI tval_preserve_tag=0 reports masked VA).
+        sys_trap_tval_q  <= sys_fetch_fault_q
+                          ? ((HIER_MMU_V31_EN && fetch_xl_tval_valid_q) ? fetch_xl_tval_q : rob_head_pc[0])
                           : ((sys_cfi_bus_op_c && cfi_ss_exc_q) ? cfi_ss_exc_tval_q
                                                                 : {CORE_XLEN{1'b0}});
         // M53: a fetch guest-page fault's GPA rides with the cause; every other
@@ -23840,7 +23871,6 @@ module mosaic_core #(
   logic [31:0] tlb_unused_perm_fault_ctr, tlb_unused_evict_ctr,
                tlb_unused_cancel_ctr, tlb_unused_leaf_ctr, tlb_unused_fault_ctr,
                tlb_unused_ad_fault_ctr, tlb_unused_walk_cancel_ctr;
-  logic [63:0]  itlb_unused_tval;
   logic [3:0]   itlb_unused_perms;
   logic [2:0]   itlb_unused_attr;
   logic         itlb_unused_bare, itlb_busy;
@@ -23858,6 +23888,7 @@ module mosaic_core #(
   logic [2:0]   mmu_v31_pmp_fill_rwx;
   logic         mmu_v31_pmp_fill_m, mmu_v31_pmp_fill_l;
   logic         mmu_v31_i_comb_pmp_known, mmu_v31_i_comb_pmp_allow;
+  logic         mmu_v31_d1_comb_pmp_known, mmu_v31_d1_comb_pmp_allow;
 
   generate
     if (HIER_MMU_V31_EN) begin : g_mmu_v31
@@ -23879,7 +23910,7 @@ module mosaic_core #(
       logic        mmu_i_rsp_guest_w, mmu_d0_rsp_guest_w;
       logic        mmu_d0_rsp_bare_w, mmu_d0_rsp_pte_ss_w;
       logic        mmu_d1_comb_hit_w, mmu_d1_comb_perm_fault_w;
-      logic        mmu_d1_comb_noncanon_w, mmu_d1_comb_pmp_known_w, mmu_d1_comb_pmp_allow_w;
+      logic        mmu_d1_comb_noncanon_w;
       logic [63:0] mmu_d1_comb_pa_w;
       logic [1:0]  mmu_d1_comb_pbmt_w;
       logic        mmu_ptw_busy_w;
@@ -23950,7 +23981,7 @@ module mosaic_core #(
         end else if (mmu_d1_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_U) begin
           mmu_d1_pmm_c = csr_senvcfg[33:32];
         end else if (mmu_d1_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_S) begin
-          mmu_d1_pmm_c = csr_v_xl ? csr_henvcfg[33:32] : csr_menvcfg[33:32];
+          mmu_d1_pmm_c = data_v_xl ? csr_henvcfg[33:32] : csr_menvcfg[33:32];
         end else begin
           mmu_d1_pmm_c = ENABLE_W22_CSRS ? csr_mseccfg[33:32] : 2'b00;
         end
@@ -24107,7 +24138,7 @@ module mosaic_core #(
           .d1_kind_i               (2'd0),
           .d1_perm_kind_i          (2'd0),
           .d1_priv_i               (mmu_d1_priv_c),
-          .d1_v_i                  (csr_v_xl),
+          .d1_v_i                  (data_v_xl),
           .d1_tid_i                (1'b0),
           .d1_sum_i                (o_csr_mstatus[18]),
           .d1_mxr_i                (o_csr_mstatus[19]),
@@ -24141,8 +24172,8 @@ module mosaic_core #(
           .d1_comb_noncanon_o      (mmu_d1_comb_noncanon_w),
           .d1_comb_pa_o            (mmu_d1_comb_pa_w),
           .d1_comb_pbmt_o          (mmu_d1_comb_pbmt_w),
-          .d1_comb_pmp_known_o     (mmu_d1_comb_pmp_known_w),
-          .d1_comb_pmp_allow_o     (mmu_d1_comb_pmp_allow_w),
+          .d1_comb_pmp_known_o     (mmu_v31_d1_comb_pmp_known),
+          .d1_comb_pmp_allow_o     (mmu_v31_d1_comb_pmp_allow),
 
           // PMP-in-TLB Fill Sideband (computed via shared u_pmp + pmp_uc below)
           .o_ptw_pmp_valid         (mmu_v31_ptw_pmp_valid),
@@ -24257,7 +24288,7 @@ module mosaic_core #(
 
       // D1 parallel 0-cycle probe mapping (exact match to post-decode MPP timing)
       assign uc_tlb_probe_hit     = mmu_d1_comb_hit_w &&
-                                    (!CORE_HAS_PMP || !mmu_d1_comb_pmp_known_w || mmu_d1_comb_pmp_allow_w);
+                                    (!CORE_HAS_PMP || !mmu_v31_d1_comb_pmp_known || mmu_v31_d1_comb_pmp_allow);
       assign uc_tlb_probe_pa      = mmu_d1_comb_pa_w;
       assign uc_tlb_probe_perm_ok = mmu_d1_comb_hit_w && !mmu_d1_comb_perm_fault_w &&
                                     !mmu_d1_comb_noncanon_w;
@@ -24333,6 +24364,8 @@ module mosaic_core #(
       assign mmu_v31_ptw_pg_sz_for_pmp = 3'd0;
       assign mmu_v31_i_comb_pmp_known = 1'b0;
       assign mmu_v31_i_comb_pmp_allow = 1'b0;
+      assign mmu_v31_d1_comb_pmp_known = 1'b0;
+      assign mmu_v31_d1_comb_pmp_allow = 1'b0;
       /* verilator lint_off UNUSEDSIGNAL */
       logic unused_mmu_v31_pmp_c;
       assign unused_mmu_v31_pmp_c = &{1'b0, mmu_v31_pmp_fill_valid,
@@ -30550,50 +30583,51 @@ module mosaic_core #(
   // masked (Zpm 17.1.2.2, 17.1.2.6); they never flow through this point --
   // fetch drives fetch_next_pc and the PTW drives ptw_mem_addr directly.
   // The field position and PMLEN constants are declared with the memory path.
+  // First-stage-only virtual-address predicate for Zpm sign- vs zero-extension
+  // (per RISC-V Zpm: V=1 with vsatp=Bare zero-extends even when hgatp!=Bare).
+  assign pmm_virt_c   = (eff_priv_c != mosaic_csr_pkg::MOSAIC_PRIV_M) &&
+                        (data_v_xl ? (csr_vsatp[63:60] != 4'd0) : (csr_satp[63:60] != 4'd0));
+  assign h_pmm_virt_c = h_guest_vs_active && (csr_vsatp[63:60] != 4'd0);
+
+  // Unified Smmpm/Smnpm/Ssnpm + guest 0x6C2[9:8] (incl. 8b TBI) effective PMM selection:
+  //   - Uses data_v_xl (NOT csr_v) so M-mode MPRV=1,MPV=1,MPP=S uses henvcfg.PMM.
+  //   - Honors guest csr_hptw_cfg[9:8] for S/U/VS/VU (bypassed at dispatch only when
+  //     paged AND tval_preserve_tag==1 so u_mmu_v31 retains the raw upper tag for tval).
+  assign eff_pmm_sel_c = (HIER_MMU_V31_EN && (csr_hptw_cfg[9:8] != 2'b00) &&
+                          (eff_priv_c != mosaic_csr_pkg::MOSAIC_PRIV_M))
+                         ? ((csr_hptw_cfg[10] && pmm_virt_c) ? 2'b00 : csr_hptw_cfg[9:8])
+                         : ((eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_M)
+                            ? (ENABLE_W22_CSRS ? csr_mseccfg[PMM_LSB +: 2] : 2'b00)
+                            : ((eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_S)
+                               ? (data_v_xl ? csr_henvcfg[PMM_LSB +: 2] : csr_menvcfg[PMM_LSB +: 2])
+                               : csr_senvcfg[PMM_LSB +: 2]));
+  assign eff_pmm_priv_c = (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_U) ||
+                          (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_S) ||
+                          (ENABLE_W22_CSRS && (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_M) &&
+                           (csr_mseccfg[PMM_LSB +: 2] != 2'b00));
+
 `ifdef MOSAIC_CORE_MUTANT_PMM_VEC_IGNORE
   // NEGATIVE CONTROL (vector path only): the vector LSU is handed PMM=00, so
   // scalar masking still works and only the vector case fails. CASE=
   // pointer_mask.supm_ssnpm's vector scenario names it.
   assign vec_pmm_i = 2'b00;
 `else
-  // Wave 19B + W4 v3.1: Match scalar Smmpm/Smnpm/Ssnpm effective-privilege PMM selection
-  // (M -> mseccfg.PMM, S/HS -> menvcfg.PMM, VS -> henvcfg.PMM, U/VU -> senvcfg.PMM).
-  assign vec_pmm_i = (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_M)
-                     ? (ENABLE_W22_CSRS ? csr_mseccfg[PMM_LSB +: 2] : 2'b00)
-                     : ((eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_S)
-                        ? (csr_v ? csr_henvcfg[PMM_LSB +: 2] : csr_menvcfg[PMM_LSB +: 2])
-                        : csr_senvcfg[PMM_LSB +: 2]);
+  assign vec_pmm_i = eff_pmm_sel_c;
 `endif
-  assign vec_pmm_priv_c = (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_U) ||
-                          (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_S) ||
-                          (ENABLE_W22_CSRS && (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_M) &&
-                           (csr_mseccfg[PMM_LSB +: 2] != 2'b00));
+  assign vec_pmm_priv_c = eff_pmm_priv_c;
 
   always_comb begin
     // base + imm is the effective address; it is carried as base alone with a
     // zero immediate so both queues and the early store check see one value.
     // mosaic_pkg::pmm_data_addr is the one ignore rule (Zpm 17.1.2.2), shared
-    // across loads, stores, CBOs, LR/SC, Zabha, Zacas, Zalasr, and vectors.
-    // Wave 13B-5 + W4 v3.1: supports Ssnpm/Supm (senvcfg.PMM in U), Smnpm
-    // (menvcfg.PMM in S/HS; henvcfg.PMM in VS), and Smmpm (mseccfg.PMM in M).
-    logic [1:0] eff_pmm_sel_v;
-    logic       eff_pmm_priv_v;
-    eff_pmm_sel_v = (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_M)
-                    ? (ENABLE_W22_CSRS ? csr_mseccfg[PMM_LSB +: 2] : 2'b00)
-                    : ((eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_S)
-                       ? (csr_v ? csr_henvcfg[PMM_LSB +: 2] : csr_menvcfg[PMM_LSB +: 2])
-                       : csr_senvcfg[PMM_LSB +: 2]);
-    eff_pmm_priv_v = (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_U) ||
-                     (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_S) ||
-                     (ENABLE_W22_CSRS && (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_M) &&
-                      (csr_mseccfg[PMM_LSB +: 2] != 2'b00));
+    // across loads, stores, CBOs, LR/SC, Zabha, Zacas, Zalasr, CFI, and vectors.
     disp_mem_base_pm = mosaic_pkg::pmm_data_addr(
         disp_mem_base + disp_mem_imm,
         h_guest_mem[disp_mem_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]]
-          ? h_guest_pmm : eff_pmm_sel_v,
-        h_guest_mem[disp_mem_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] || eff_pmm_priv_v,
+          ? h_guest_pmm : eff_pmm_sel_c,
+        h_guest_mem[disp_mem_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] || eff_pmm_priv_c,
         h_guest_mem[disp_mem_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]]
-          ? h_context_paged_c : xlate_active_c);
+          ? h_pmm_virt_c : pmm_virt_c);
 `ifdef MOSAIC_CORE_MUTANT_CBO_IGNORE_PMM
     // NEGATIVE CONTROL: a cache-block operation's effective address skips the
     // pointer-masking transform, so a CBO on a tagged address names the tagged
@@ -30607,18 +30641,18 @@ module mosaic_core #(
     disp_mem2_base_pm = mosaic_pkg::pmm_data_addr(
         disp_mem2_base + disp_mem2_imm,
         h_guest_mem[disp_mem2_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]]
-          ? h_guest_pmm : eff_pmm_sel_v,
-        h_guest_mem[disp_mem2_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] || eff_pmm_priv_v,
+          ? h_guest_pmm : eff_pmm_sel_c,
+        h_guest_mem[disp_mem2_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] || eff_pmm_priv_c,
         h_guest_mem[disp_mem2_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]]
-          ? h_context_paged_c : xlate_active_c);
+          ? h_pmm_virt_c : pmm_virt_c);
     disp_mem2_imm_pm = {CORE_XLEN{1'b0}};
     disp_mem3_base_pm = mosaic_pkg::pmm_data_addr(
         disp_mem3_base + disp_mem3_imm,
         h_guest_mem[disp_mem3_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]]
-          ? h_guest_pmm : eff_pmm_sel_v,
-        h_guest_mem[disp_mem3_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] || eff_pmm_priv_v,
+          ? h_guest_pmm : eff_pmm_sel_c,
+        h_guest_mem[disp_mem3_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] || eff_pmm_priv_c,
         h_guest_mem[disp_mem3_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]]
-          ? h_context_paged_c : xlate_active_c);
+          ? h_pmm_virt_c : pmm_virt_c);
     disp_mem3_imm_pm = {CORE_XLEN{1'b0}};
   end
 
@@ -36609,7 +36643,8 @@ module mosaic_core #(
           assign l8_pmp_ok_c  = !CORE_HAS_PMP ? 1'b1
                               : !pmp_table_active_c ? (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_M)
                               : (uc_pmp_read_allow_c ||
-                                 (xlate_active_c && !pmp_smepmp_active_c && uc_tlb_probe_perm_ok));
+                                 (xlate_active_c && !pmp_smepmp_active_c && uc_tlb_probe_perm_ok &&
+                                  (!HIER_MMU_V31_EN || (mmu_v31_d1_comb_pmp_known && mmu_v31_d1_comb_pmp_allow))));
 
           // Conservative PA store-coherence guard for preview admission
           always_comb begin : comb_l8_sq_pa_match
@@ -36694,7 +36729,7 @@ module mosaic_core #(
               .dcache_inv_valid_i    (dcache_inv_valid),
               .xlate_active_i        (xlate_active_c),
               .sv48_mode_i           (csr_satp[63:60] == 4'd9),
-              .virt_mode_i           (csr_v || csr_v_xl),
+              .virt_mode_i           (csr_v || csr_v_xl || data_v_xl),
               .pg16k_en_i            (pg16k_eff_c),
               .linmem_base_i         (csr_slinmem_base),
               .linmem_limit_i        (csr_slinmem_limit),

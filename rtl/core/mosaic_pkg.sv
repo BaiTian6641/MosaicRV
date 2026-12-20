@@ -711,7 +711,12 @@ package mosaic_pkg;
       // privilege. CASE=pointer_mask.supm_ssnpm names it.
       pmm_data_addr = virt ? {{7{addr[56]}}, addr[56:0]} : {7'b0, addr[56:0]};
 `else
-      if (priv_u && (pmm == 2'b10)) begin
+      if (priv_u && (pmm == 2'b01)) begin
+        // W4 v3.1 Guest 8-bit TBI (only driven via custom csr_hptw_cfg[9:8]==2'b01;
+        // native RISC-V *envcfg.PMM WARL rejects 2'b01 to 2'b00).
+        if (virt) pmm_data_addr = {{8{addr[55]}}, addr[55:0]};
+        else      pmm_data_addr = {8'b0, addr[55:0]};
+      end else if (priv_u && (pmm == 2'b10)) begin
         if (virt) pmm_data_addr = {{7{addr[56]}}, addr[56:0]};
         else      pmm_data_addr = {7'b0, addr[56:0]};
       end else if (priv_u && (pmm == 2'b11)) begin
