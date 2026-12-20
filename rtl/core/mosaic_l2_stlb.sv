@@ -209,6 +209,11 @@ module mosaic_l2_stlb #(
     input  logic        tid_flush_id_i,
     input  logic        flush_all_i,
 
+    // Optional multi-architecture permission/PBMT qualifiers (default 0 = pure RV)
+    input  logic        non_rv_guest_i  = 1'b0,
+    input  logic        x86_wp_bypass_i = 1'b0,
+    input  logic        la_mode_i       = 1'b0,
+
     // ------------------------------------------------------------ Observability
     output logic        o_inv_busy,
     output logic [31:0] o_hit_ctr,
@@ -230,6 +235,32 @@ module mosaic_l2_stlb #(
   // is preserved losslessly across arbitrary formal addresses.
   localparam bit          IS_STD_128 = (SETS == 128);
   localparam int unsigned SRAM_W     = IS_STD_128 ? 192 : 199;
+  // Partition compact FF metadata into 8x16-set banks (for SETS=128) so set
+  // decode/read/write fanout stays <= 16 per FF pin with zero extra latency.
+  localparam int unsigned META_BANKS = (SETS >= 16 && (SETS % 16 == 0)) ? (SETS / 16) : 1;
+  localparam int unsigned BANK_SETS  = SETS / META_BANKS;
+  localparam int unsigned BANK_W     = (META_BANKS <= 1) ? 1 : $clog2(META_BANKS);
+  localparam int unsigned ROW_W      = (BANK_SETS  <= 1) ? 1 : $clog2(BANK_SETS);
+
+  /* verilator lint_off UNUSEDSIGNAL */
+  function automatic logic [META_BANKS-1:0] set_to_bank_oh(input logic [SET_W-1:0] s);
+    logic [META_BANKS-1:0] oh;
+    for (int unsigned b = 0; b < META_BANKS; b++) begin
+      if (META_BANKS == 1) oh[b] = 1'b1;
+      else                 oh[b] = (s[SET_W-1 -: BANK_W] == BANK_W'(b));
+    end
+    set_to_bank_oh = oh;
+  endfunction
+
+  function automatic logic [BANK_SETS-1:0] set_to_row_oh(input logic [SET_W-1:0] s);
+    logic [BANK_SETS-1:0] oh;
+    for (int unsigned r = 0; r < BANK_SETS; r++) begin
+      if (BANK_SETS == 1) oh[r] = 1'b1;
+      else                oh[r] = (s[ROW_W-1:0] == ROW_W'(r));
+    end
+    set_to_row_oh = oh;
+  endfunction
+  /* verilator lint_on UNUSEDSIGNAL */
 
 `ifdef MOSAIC_HTLB_MUTANT_ASID_LEAK
   localparam bit CHECK_ASID = 1'b0;
@@ -263,11 +294,12 @@ module mosaic_l2_stlb #(
   /* verilator lint_on UNUSEDSIGNAL */
 
   // ------------------------------------------------ Compact Valid/G/V/PLRU FFs
-  // 128 sets x 4 ways x 3b = 1,536 FFs (valid, g, v) + 384 FFs PLRU
-  logic [WAYS-1:0]  sram_valid_q [0:SETS-1];
-  logic [WAYS-1:0]  sram_g_q     [0:SETS-1];
-  logic [WAYS-1:0]  sram_v_q     [0:SETS-1];
-  logic [2:0]       sram_plru_q  [0:SETS-1];
+  // 128 sets x 4 ways x 3b = 1,536 FFs (valid, g, v) + 384 FFs PLRU + 128 FFs empty
+  logic [WAYS-1:0]  sram_valid_q     [0:SETS-1];
+  logic [WAYS-1:0]  sram_g_q         [0:SETS-1];
+  logic [WAYS-1:0]  sram_v_q         [0:SETS-1];
+  logic [2:0]       sram_plru_q      [0:SETS-1];
+  logic [SETS-1:0]  sram_set_empty_q;
   logic             has_4k_ent_q;
   logic             has_16k_ent_q;
 
@@ -455,11 +487,16 @@ module mosaic_l2_stlb #(
     INV_OP_TID    = 3'd4
   } inv_op_e;
 
-  inv_state_e        inv_state_q;
-  inv_op_e           inv_op_q;
-  logic [SET_W-1:0]  inv_rd_set_q;
-  logic [SET_W-1:0]  inv_chk_set_q;
-  logic              inv_rd_done_q;
+  inv_state_e              inv_state_q;
+  inv_op_e                 inv_op_q;
+  logic [SET_W-1:0]        inv_rd_set_q;
+  logic [SET_W-1:0]        inv_chk_set_q;
+  logic [META_BANKS-1:0]   inv_chk_bank_oh_q;
+  logic [BANK_SETS-1:0]    inv_chk_row_oh_q;
+  logic [WAYS-1:0]         inv_meta_valid_q;
+  logic [WAYS-1:0]         inv_meta_v_q;
+  logic [WAYS-1:0]         inv_meta_g_q;
+  logic                    inv_rd_done_q;
   logic              inv_need_16k_q;
   logic [SET_W-1:0]  inv_set_16k_q;
   logic [46:0]       inv_addr_q;
@@ -657,28 +694,51 @@ module mosaic_l2_stlb #(
   end
 
   // ------------------------------------------------ Fill Engine (SRAM + SupCAM)
-  typedef enum logic {
-    FILL_IDLE = 1'b0,
-    FILL_WR   = 1'b1
+  typedef enum logic [1:0] {
+    FILL_IDLE = 2'd0,
+    FILL_CMP  = 2'd1,
+    FILL_WR   = 2'd2
   } fill_state_e;
 
-  fill_state_e       fill_state_q;
-  logic [SET_W-1:0]  fill_set_q;
-  logic [SRAM_W-1:0] fill_word_q;
-  logic [46:0]       fill_vpn_q;
-  logic              fill_v_q;
-  logic              fill_vs_paged_q, fill_g_paged_q;
-  logic [1:0]        fill_va_width_q, fill_g_va_width_q;
-  logic [15:0]       fill_asid_q;
-  logic [13:0]       fill_vmid_q;
-  logic              fill_g_q, fill_tid_q;
-  logic              fill_pg16k_base_q, fill_vs_pg16k_q, fill_g_pg16k_q;
+  fill_state_e             fill_state_q;
+  logic [SET_W-1:0]        fill_sram_addr_q;
+  logic [META_BANKS-1:0]   fill_bank_oh_q;
+  logic [BANK_SETS-1:0]    fill_row_oh_q;
+  logic [SRAM_W-1:0]       fill_word_q;
+  logic [39:0]             fill_vpn_hi_q;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [6:0]              fill_vpn_lo_q;
+  /* verilator lint_on UNUSEDSIGNAL */
+  logic [WAYS-1:0]         fill_meta_valid_q;
+  logic [WAYS-1:0]         fill_meta_v_q;
+  logic [WAYS-1:0]         fill_meta_g_q;
+  logic [2:0]              fill_meta_plru_q;
+  logic [WAYS-1:0]         fill_wr_way_mask_q;
+  logic [WAYS-1:0]         fill_wr_valid_nxt_q;
+  logic [2:0]              fill_wr_plru_nxt_q;
+  logic                    fill_v_q;
+  logic                    fill_vs_paged_q, fill_g_paged_q;
+  logic [1:0]              fill_va_width_q, fill_g_va_width_q;
+  logic [15:0]             fill_asid_q;
+  logic [13:0]             fill_vmid_q;
+  logic                    fill_g_q, fill_tid_q;
+  logic                    fill_pg16k_base_q, fill_vs_pg16k_q, fill_g_pg16k_q;
 
-  logic              fill_idx_pg16k_c;
-  logic              fill_is_sup_c;
-  logic [SET_W-1:0]  fill_set_c;
-  logic              fill_set_empty_c;
-  logic [SRAM_W-1:0] fill_pack_c;
+  logic                    fill_idx_pg16k_c;
+  logic                    fill_is_sup_c;
+  logic [SET_W-1:0]        fill_set_c;
+  logic                    fill_set_empty_c;
+  logic [SRAM_W-1:0]       fill_pack_c;
+
+  // Unified single-port metadata read signals (shared by inv, fill, S0)
+  logic                    inv_sram_re_c;
+  logic [SET_W-1:0]        inv_sram_addr_c;
+  logic [SET_W-1:0]        s0_set_c;
+  logic [SET_W-1:0]        meta_rd_addr_c;
+  logic [WAYS-1:0]         meta_rd_valid_c;
+  logic [WAYS-1:0]         meta_rd_v_c;
+  logic [WAYS-1:0]         meta_rd_g_c;
+  logic [2:0]              meta_rd_plru_c;
 
   assign fill_idx_pg16k_c = ENABLE_PG16K &&
                             (fill_v_i
@@ -690,7 +750,8 @@ module mosaic_l2_stlb #(
                             ((fill_pg_sz_i == PG_SZ_16K) && !fill_idx_pg16k_c);
   assign fill_set_c       = (fill_pg_sz_i == PG_SZ_16K) ? fill_vpn_i[2 +: SET_W]
                                                         : fill_vpn_i[SET_W-1:0];
-  assign fill_set_empty_c = (sram_valid_q[fill_set_c] == {WAYS{1'b0}});
+  // Direct 1-bit lookup on fill_set_c decouples SRAM CEB/WEB from inv_sram_re_c/comb_meta_read
+  assign fill_set_empty_c = sram_set_empty_q[fill_set_c];
   logic [191:0] fill_pack192_c;
   assign fill_pack192_c   = pack_sram_w192(
                               fill_vpn_i[46:7], fill_gpa_i[42:0], fill_ppn_i,
@@ -730,10 +791,12 @@ module mosaic_l2_stlb #(
   assign fill_ready_o = (inv_state_q == INV_IDLE) && !invalidate_any_c &&
                         (fill_state_q == FILL_IDLE) && !(pipe_stall_c && s1_valid_q);
 
-  logic fill_sram_direct_we_c, fill_sram_probe_re_c, fill_sram_buf_we_c, fill_sup_do_c;
+  logic fill_sram_direct_we_c, fill_sram_probe_re_c, fill_sram_cmp_c, fill_sram_buf_we_c, fill_sup_do_c;
   assign fill_sup_do_c         = fill_valid_i && fill_ready_o && fill_is_sup_c;
   assign fill_sram_direct_we_c = fill_valid_i && fill_ready_o && !fill_is_sup_c && fill_set_empty_c;
   assign fill_sram_probe_re_c  = fill_valid_i && fill_ready_o && !fill_is_sup_c && !fill_set_empty_c;
+  assign fill_sram_cmp_c       = (fill_state_q == FILL_CMP) && (inv_state_q == INV_IDLE) &&
+                                 !invalidate_any_c;
   assign fill_sram_buf_we_c    = (fill_state_q == FILL_WR) && (inv_state_q == INV_IDLE) &&
                                  !invalidate_any_c;
 
@@ -754,7 +817,6 @@ module mosaic_l2_stlb #(
   logic        s0_pbmte_c, s0_vs_pbmte_c, s0_sse_en_c, s0_vs_sse_en_c;
   logic        s0_bypass_pbmt_chk_c;
   logic        s0_idx_pg16k_c;
-  logic [SET_W-1:0] s0_set_c;
 
   assign s0_can_accept_c = (inv_state_q == INV_IDLE) && !invalidate_any_c &&
                            (fill_state_q == FILL_IDLE) &&
@@ -915,30 +977,60 @@ module mosaic_l2_stlb #(
   // ------------------------------------------------ 1RW SRAM Port Mux & Macros
   logic [SRAM_W-1:0] sram_rdata_w  [0:WAYS-1];
   logic [6:0]        sram_vpn_lo_w [0:WAYS-1];
-  logic              inv_sram_re_c;
-  logic [SET_W-1:0]  inv_sram_addr_c;
   logic [WAY_W-1:0]  fill_wr_way_c;
   logic              sram_ce_c;
   logic [WAYS-1:0]   sram_we_way_c;
   logic [SET_W-1:0]  sram_addr_c;
   logic [SRAM_W-1:0] sram_wdata_c;
 
-  // Determine fill write way from probed SRAM Q (during FILL_WR)
+  // Unified 2-level balanced metadata read (mutually exclusive: inv / fill / S0)
+  assign meta_rd_addr_c = inv_sram_re_c                    ? inv_sram_addr_c :
+                          (fill_valid_i && !fill_is_sup_c) ? fill_set_c      :
+                                                             s0_set_c;
+
+  always_comb begin : comb_meta_read
+    logic [WAYS-1:0] b_val  [0:META_BANKS-1];
+    logic [WAYS-1:0] b_v    [0:META_BANKS-1];
+    logic [WAYS-1:0] b_g    [0:META_BANKS-1];
+    logic [2:0]      b_plru [0:META_BANKS-1];
+    logic [ROW_W-1:0]  row_idx;
+    logic [BANK_W-1:0] bank_idx;
+    row_idx  = (BANK_SETS  == 1) ? {ROW_W{1'b0}}  : meta_rd_addr_c[ROW_W-1:0];
+    bank_idx = (META_BANKS == 1) ? {BANK_W{1'b0}} : meta_rd_addr_c[SET_W-1 -: BANK_W];
+    for (int unsigned b = 0; b < META_BANKS; b++) begin
+      logic [WAYS-1:0] rv  [0:BANK_SETS-1];
+      logic [WAYS-1:0] rvv [0:BANK_SETS-1];
+      logic [WAYS-1:0] rg  [0:BANK_SETS-1];
+      logic [2:0]      rp  [0:BANK_SETS-1];
+      for (int unsigned r = 0; r < BANK_SETS; r++) begin
+        rv[r]  = sram_valid_q[b * BANK_SETS + r];
+        rvv[r] = sram_v_q[b * BANK_SETS + r];
+        rg[r]  = sram_g_q[b * BANK_SETS + r];
+        rp[r]  = sram_plru_q[b * BANK_SETS + r];
+      end
+      b_val[b]  = rv[row_idx];
+      b_v[b]    = rvv[row_idx];
+      b_g[b]    = rg[row_idx];
+      b_plru[b] = rp[row_idx];
+    end
+    meta_rd_valid_c = b_val[bank_idx];
+    meta_rd_v_c     = b_v[bank_idx];
+    meta_rd_g_c     = b_g[bank_idx];
+    meta_rd_plru_c  = b_plru[bank_idx];
+  end
+
+  // Determine fill write way from probed SRAM Q + pre-read metadata (during FILL_CMP)
+  logic [2:0] fill_meta_plru_eff_c;
   always_comb begin : comb_fill_way_pick
+    logic [WAYS-1:0]  dup_vec, free_vec;
     logic             dup_found, free_found;
     logic [WAY_W-1:0] dup_way, free_way;
-    dup_found  = 1'b0;
-    dup_way    = {WAY_W{1'b0}};
-    free_found = 1'b0;
-    free_way   = {WAY_W{1'b0}};
     for (int unsigned w = 0; w < WAYS; w++) begin
-      logic [46:0] w_vpn;
       logic [15:0] w_asid;
       logic [13:0] w_vmid;
       logic [1:0]  w_va_w, w_g_va_w;
       logic        w_pg16k, w_tid, w_vsp, w_gp, w_vsp16, w_gp16;
-      w_vpn    = unpack_full_vpn(sram_rdata_w[w][39:0], sram_rdata_w[w][58],
-                                 fill_set_q, sram_vpn_lo_w[w]);
+      logic        vpn_eq;
       w_asid   = sram_rdata_w[w][55:40];
       w_va_w   = sram_rdata_w[w][57:56];
       w_pg16k  = sram_rdata_w[w][58];
@@ -949,29 +1041,39 @@ module mosaic_l2_stlb #(
       w_gp16   = sram_rdata_w[w][63];
       w_vmid   = sram_rdata_w[w][141:128];
       w_g_va_w = sram_rdata_w[w][143:142];
-      if (!dup_found && sram_valid_q[fill_set_q][w] &&
-          (sram_v_q[fill_set_q][w] == fill_v_q) &&
-          (sram_g_q[fill_set_q][w] == fill_g_q) &&
-          (!tid_tag_en_i || (w_tid == fill_tid_q)) &&
-          (w_pg16k == fill_pg16k_base_q) &&
-          (w_vsp == fill_vs_paged_q) && (w_gp == fill_g_paged_q) &&
-          (w_va_w == fill_va_width_q) &&
-          (!fill_v_q || (w_vmid == fill_vmid_q)) &&
-          (!fill_v_q || !fill_g_paged_q || (w_g_va_w == fill_g_va_width_q)) &&
-          (w_asid == fill_asid_q) &&
-          (w_vsp16 == fill_vs_pg16k_q) && (w_gp16 == fill_g_pg16k_q) &&
-          htlb_vpn_match(w_vpn, fill_vpn_q, fill_pg16k_base_q ? PG_SZ_16K : PG_SZ_4K)) begin
+      vpn_eq   = (sram_rdata_w[w][39:0] == fill_vpn_hi_q) &&
+                 (IS_STD_128 || (sram_vpn_lo_w[w] == fill_vpn_lo_q));
+      dup_vec[w] = fill_meta_valid_q[w] &&
+                   (fill_meta_v_q[w] == fill_v_q) &&
+                   (fill_meta_g_q[w] == fill_g_q) &&
+                   (!tid_tag_en_i || (w_tid == fill_tid_q)) &&
+                   (w_pg16k == fill_pg16k_base_q) &&
+                   (w_vsp == fill_vs_paged_q) && (w_gp == fill_g_paged_q) &&
+                   (w_va_w == fill_va_width_q) &&
+                   (!fill_v_q || (w_vmid == fill_vmid_q)) &&
+                   (!fill_v_q || !fill_g_paged_q || (w_g_va_w == fill_g_va_width_q)) &&
+                   (w_asid == fill_asid_q) &&
+                   (w_vsp16 == fill_vs_pg16k_q) && (w_gp16 == fill_g_pg16k_q) &&
+                   vpn_eq;
+      free_vec[w] = !fill_meta_valid_q[w];
+    end
+    dup_found  = 1'b0;
+    dup_way    = {WAY_W{1'b0}};
+    free_found = 1'b0;
+    free_way   = {WAY_W{1'b0}};
+    for (int unsigned w = 0; w < WAYS; w++) begin
+      if (!dup_found && dup_vec[w]) begin
         dup_found = 1'b1;
         dup_way   = WAY_W'(w);
       end
-      if (!free_found && !sram_valid_q[fill_set_q][w]) begin
+      if (!free_found && free_vec[w]) begin
         free_found = 1'b1;
         free_way   = WAY_W'(w);
       end
     end
     if (dup_found)       fill_wr_way_c = dup_way;
     else if (free_found) fill_wr_way_c = free_way;
-    else                 fill_wr_way_c = plru4_victim(sram_plru_q[fill_set_q]);
+    else                 fill_wr_way_c = plru4_victim(fill_meta_plru_eff_c);
   end
 
   always_comb begin : comb_inv_sram_ctrl
@@ -998,6 +1100,9 @@ module mosaic_l2_stlb #(
     end
   end
 
+  logic fill_sram_any_c;
+  assign fill_sram_any_c = fill_valid_i && fill_ready_o && !fill_is_sup_c;
+
   always_comb begin : comb_sram_port_mux
     sram_ce_c     = 1'b0;
     sram_we_way_c = {WAYS{1'b0}};
@@ -1007,18 +1112,15 @@ module mosaic_l2_stlb #(
       sram_ce_c   = 1'b1;
       sram_addr_c = inv_sram_addr_c;
     end else if (fill_sram_buf_we_c) begin
-      sram_ce_c                    = 1'b1;
-      sram_we_way_c[fill_wr_way_c] = 1'b1;
-      sram_addr_c                  = fill_set_q;
-      sram_wdata_c                 = fill_word_q;
-    end else if (fill_sram_direct_we_c) begin
+      sram_ce_c     = 1'b1;
+      sram_we_way_c = fill_wr_way_mask_q;
+      sram_addr_c   = fill_sram_addr_q;
+      sram_wdata_c  = fill_word_q;
+    end else if (fill_sram_any_c) begin
       sram_ce_c        = 1'b1;
-      sram_we_way_c[0] = 1'b1;
+      sram_we_way_c[0] = fill_set_empty_c;
       sram_addr_c      = fill_set_c;
       sram_wdata_c     = fill_pack_c;
-    end else if (fill_sram_probe_re_c) begin
-      sram_ce_c   = 1'b1;
-      sram_addr_c = fill_set_c;
     end else if (s0_grant_c && !s0_bypass_c) begin
       sram_ce_c   = 1'b1;
       sram_addr_c = s0_set_c;
@@ -1096,16 +1198,26 @@ module mosaic_l2_stlb #(
   // ------------------------------------------------ Invalidation Check on SRAM Q
   logic [WAYS-1:0] inv_kill_ways_c;
   always_comb begin : comb_inv_chk
+    logic       inv_set_eq_4k, inv_set_eq_16k;
+    logic [6:0] inv_lo_4k, inv_lo_16k;
     inv_kill_ways_c = {WAYS{1'b0}};
+    inv_lo_4k       = inv_addr_q[6:0];
+    inv_lo_16k      = inv_addr_q[8:2];
+    inv_set_eq_4k   = IS_STD_128 && (7'(inv_chk_set_q) == inv_lo_4k);
+    inv_set_eq_16k  = IS_STD_128 && (7'(inv_chk_set_q) == inv_lo_16k);
     for (int unsigned w = 0; w < WAYS; w++) begin
-      logic [46:0] w_vpn;
+      logic [46:0] w_vpn_4k, w_vpn_16k;
+      logic [6:0]  w_lo_eff;
       logic [15:0] w_asid;
       logic [13:0] w_vmid;
       logic        w_pg16k, w_tid, w_vsp, w_gp, w_v, w_g;
-      logic [2:0]  w_pg_sz, w_g_pg_sz;
+      logic [2:0]  w_g_pg_sz;
       logic [42:0] w_gpa43;
-      w_vpn     = unpack_full_vpn(sram_rdata_w[w][39:0], sram_rdata_w[w][58],
-                                  inv_chk_set_q, sram_vpn_lo_w[w]);
+      logic        va_match_4k, va_match_16k, va_match;
+      logic        gvma_vpn_m_4k, gvma_vpn_m_16k, gvma_addr_m;
+      w_lo_eff  = IS_STD_128 ? 7'(inv_chk_set_q) : sram_vpn_lo_w[w];
+      w_vpn_4k  = {sram_rdata_w[w][39:0], w_lo_eff};
+      w_vpn_16k = {sram_rdata_w[w][37:0], w_lo_eff, 2'b00};
       w_asid    = sram_rdata_w[w][55:40];
       w_pg16k   = sram_rdata_w[w][58];
       w_tid     = sram_rdata_w[w][59];
@@ -1114,23 +1226,33 @@ module mosaic_l2_stlb #(
       w_vmid    = sram_rdata_w[w][141:128];
       w_g_pg_sz = sram_rdata_w[w][146:144];
       w_gpa43   = sram_rdata_w[w][191:149];
-      w_v       = sram_v_q[inv_chk_set_q][w];
-      w_g       = sram_g_q[inv_chk_set_q][w];
-      w_pg_sz   = w_pg16k ? PG_SZ_16K : PG_SZ_4K;
+      w_v       = inv_meta_v_q[w];
+      w_g       = inv_meta_g_q[w];
+
+      va_match_4k  = (sram_rdata_w[w][39:0] == inv_addr_q[46:7]) &&
+                     (IS_STD_128 ? inv_set_eq_4k  : (sram_vpn_lo_w[w] == inv_lo_4k));
+      va_match_16k = (sram_rdata_w[w][37:0] == inv_addr_q[46:9]) &&
+                     (IS_STD_128 ? inv_set_eq_16k : (sram_vpn_lo_w[w] == inv_lo_16k));
+      va_match     = w_pg16k ? va_match_16k : va_match_4k;
+
+      gvma_vpn_m_4k  = htlb_vpn_match(w_vpn_4k,  inv_addr_q, w_g_pg_sz);
+      gvma_vpn_m_16k = htlb_vpn_match(w_vpn_16k, inv_addr_q, w_g_pg_sz);
+      gvma_addr_m    = w_vsp ? htlb_gpa43_match(w_gpa43, inv_addr_q[42:0], w_g_pg_sz)
+                             : (w_pg16k ? gvma_vpn_m_16k : gvma_vpn_m_4k);
 
       if (((inv_state_q == INV_SINGLE_CHK) || (inv_state_q == INV_SWEEP)) &&
-          sram_valid_q[inv_chk_set_q][w]) begin
+          inv_meta_valid_q[w]) begin
         case (inv_op_q)
           INV_OP_SFENCE: begin
             if (!w_v &&
-                (!inv_has_addr_q || htlb_vpn_match(w_vpn, inv_addr_q, w_pg_sz)) &&
+                (!inv_has_addr_q || va_match) &&
                 (!inv_has_asid_q || (!w_g && (w_asid == inv_asid_q)))) begin
               inv_kill_ways_c[w] = 1'b1;
             end
           end
           INV_OP_VVMA: begin
             if (w_v && (w_vmid == inv_vmid_q) &&
-                (!inv_has_addr_q || htlb_vpn_match(w_vpn, inv_addr_q, w_pg_sz)) &&
+                (!inv_has_addr_q || va_match) &&
                 (!inv_has_asid_q || (!w_g && (w_asid == inv_asid_q)))) begin
               inv_kill_ways_c[w] = 1'b1;
             end
@@ -1138,9 +1260,7 @@ module mosaic_l2_stlb #(
           INV_OP_GVMA: begin
             if (w_v &&
                 (!inv_has_vmid_q || (w_vmid == inv_vmid_q)) &&
-                (!inv_has_addr_q ||
-                 (w_gp && (w_vsp ? htlb_gpa43_match(w_gpa43, inv_addr_q[42:0], w_g_pg_sz)
-                                 : htlb_vpn_match(w_vpn, inv_addr_q, w_g_pg_sz))))) begin
+                (!inv_has_addr_q || (w_gp && gvma_addr_m))) begin
               inv_kill_ways_c[w] = 1'b1;
             end
           end
@@ -1169,8 +1289,16 @@ module mosaic_l2_stlb #(
   logic                 s1_sum_q, s1_mxr_q, s1_vs_sum_q, s1_vs_mxr_q;
   logic                 s1_pbmte_q, s1_vs_pbmte_q, s1_sse_en_q, s1_vs_sse_en_q;
   logic                 s1_bypass_pbmt_chk_q;
+  logic                 s1_non_rv_guest_q, s1_x86_wp_bypass_q, s1_la_mode_q;
   logic                 s1_bypass_q, s1_va_canon_q;
   logic [SET_W-1:0]     s1_set_q;
+  logic [39:0]          s1_vpn_hi_q;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [6:0]           s1_vpn_lo_q;
+  /* verilator lint_on UNUSEDSIGNAL */
+  logic [WAYS-1:0]      s1_meta_valid_q;
+  logic [WAYS-1:0]      s1_meta_v_q;
+  logic [WAYS-1:0]      s1_meta_g_q;
   logic                 s1_sup_hit_q;
   logic [SUP_IDX_W-1:0] s1_sup_idx_q;
   // Latched superpage entry from S0 CAM hit
@@ -1207,17 +1335,13 @@ module mosaic_l2_stlb #(
   logic [2:0]       s1_win_pmp_rwx_c;
 
   always_comb begin : comb_s1_sram_tag_cmp
-    s1_sram_hit_c = 1'b0;
-    s1_sram_way_c = {WAY_W{1'b0}};
+    logic [WAYS-1:0] s1_way_hit_vec;
     for (int unsigned w = 0; w < WAYS; w++) begin
-      logic [46:0] w_vpn;
       logic [15:0] w_asid;
       logic [13:0] w_vmid;
       logic [1:0]  w_va_w, w_g_va_w;
       logic        w_pg16k, w_tid, w_vsp, w_gp, w_vsp16, w_gp16, w_v, w_g;
-      logic        ctx_ok;
-      w_vpn    = unpack_full_vpn(sram_rdata_w[w][39:0], sram_rdata_w[w][58],
-                                 s1_set_q, sram_vpn_lo_w[w]);
+      logic        ctx_ok, vpn_eq;
       w_asid   = sram_rdata_w[w][55:40];
       w_va_w   = sram_rdata_w[w][57:56];
       w_pg16k  = sram_rdata_w[w][58];
@@ -1228,10 +1352,12 @@ module mosaic_l2_stlb #(
       w_gp16   = sram_rdata_w[w][63];
       w_vmid   = sram_rdata_w[w][141:128];
       w_g_va_w = sram_rdata_w[w][143:142];
-      w_v      = sram_v_q[s1_set_q][w];
-      w_g      = sram_g_q[s1_set_q][w];
+      w_v      = s1_meta_v_q[w];
+      w_g      = s1_meta_g_q[w];
+      vpn_eq   = (sram_rdata_w[w][39:0] == s1_vpn_hi_q) &&
+                 (IS_STD_128 || (sram_vpn_lo_w[w] == s1_vpn_lo_q));
 
-      if (!sram_valid_q[s1_set_q][w] || (w_v != s1_v_q) ||
+      if (!s1_meta_valid_q[w] || (w_v != s1_v_q) ||
           (w_pg16k != s1_idx_pg16k_q) ||
           (tid_tag_en_i && (w_tid != s1_tid_q))) begin
         ctx_ok = 1'b0;
@@ -1250,9 +1376,13 @@ module mosaic_l2_stlb #(
                  (!s1_vs_paged_q || !CHECK_ASID || w_g || (w_asid == s1_asid_q));
       end
 
-      if (!s1_sram_hit_c && s1_can_hit_q && !invalidate_any_c && !s1_bypass_q &&
-          (!CHECK_CANON || s1_va_canon_q) && ctx_ok &&
-          htlb_vpn_match(w_vpn, s1_va_q[58:12], w_pg16k ? PG_SZ_16K : PG_SZ_4K)) begin
+      s1_way_hit_vec[w] = s1_can_hit_q && !invalidate_any_c && !s1_bypass_q &&
+                          (!CHECK_CANON || s1_va_canon_q) && ctx_ok && vpn_eq;
+    end
+    s1_sram_hit_c = 1'b0;
+    s1_sram_way_c = {WAY_W{1'b0}};
+    for (int unsigned w = 0; w < WAYS; w++) begin
+      if (!s1_sram_hit_c && s1_way_hit_vec[w]) begin
         s1_sram_hit_c = 1'b1;
         s1_sram_way_c = WAY_W'(w);
       end
@@ -1301,14 +1431,14 @@ module mosaic_l2_stlb #(
       s1_win_ppn_c        = sw[107:64];
       s1_win_pg_sz_c      = sw[58] ? PG_SZ_16K : PG_SZ_4K;
       s1_win_g_pg_sz_c    = sw[146:144];
-      s1_win_v_c          = sram_v_q[s1_set_q][s1_sram_way_c];
+      s1_win_v_c          = s1_meta_v_q[s1_sram_way_c];
       s1_win_vs_paged_c   = sw[60];
       s1_win_g_paged_c    = sw[61];
       s1_win_va_width_c   = sw[57:56];
       s1_win_g_va_width_c = sw[143:142];
       s1_win_asid_c       = sw[55:40];
       s1_win_vmid_c       = sw[141:128];
-      s1_win_g_c          = sram_g_q[s1_set_q][s1_sram_way_c];
+      s1_win_g_c          = s1_meta_g_q[s1_sram_way_c];
       s1_win_tid_c        = sw[59];
       s1_win_vs_pg16k_c   = sw[62];
       s1_win_g_pg16k_c    = sw[63];
@@ -1337,10 +1467,14 @@ module mosaic_l2_stlb #(
   logic                 s2_sum_q, s2_mxr_q, s2_vs_sum_q, s2_vs_mxr_q;
   logic                 s2_pbmte_q, s2_vs_pbmte_q, s2_sse_en_q, s2_vs_sse_en_q;
   logic                 s2_bypass_pbmt_chk_q;
+  logic                 s2_non_rv_guest_q, s2_x86_wp_bypass_q, s2_la_mode_q;
   logic [SET_W-1:0]     s2_set_q;
+  logic [META_BANKS-1:0] s2_bank_oh_q;
+  logic [BANK_SETS-1:0]  s2_row_oh_q;
   logic                 s2_tag_hit_q;
   logic                 s2_from_sup_q;
   logic [WAY_W-1:0]     s2_way_q;
+  (* keep = "true" *) logic [WAY_W-1:0] s2_way_b_q [0:META_BANKS-1];
   logic [SUP_IDX_W-1:0] s2_sup_idx_q;
   logic [46:0]          s2_ent_vpn_q, s2_ent_gpa_q;
   logic [43:0]          s2_ent_ppn_q;
@@ -1358,6 +1492,7 @@ module mosaic_l2_stlb #(
 
   logic [1:0]  s2_eff_perm_kind_c;
   logic        s2_pte_ss_c;
+  logic        s2_la_rplv_recheck_c;
   logic        s2_vs_perm_ok_c, s2_g_perm_ok_c, s2_a_ok_c, s2_d_ok_c;
   logic [1:0]  s2_pbmt_c;
   logic        s2_pmp_known_c, s2_pmp_allow_c;
@@ -1365,14 +1500,25 @@ module mosaic_l2_stlb #(
   logic [63:0] s2_pa_c;
   logic [4:0]  s2_cause_c;
 
-  assign s2_eff_perm_kind_c = (s2_perm_kind_q == 2'b11) ? s2_kind_q : s2_perm_kind_q;
-  assign s2_pte_ss_c        = (!s2_v_q || s2_vs_paged_q) && (s2_ent_perms_q[3:1] == 3'b010);
+  assign s2_eff_perm_kind_c   = (s2_perm_kind_q == 2'b11) ? s2_kind_q : s2_perm_kind_q;
+  assign s2_pte_ss_c          = !s2_non_rv_guest_q && (!s2_v_q || s2_vs_paged_q) &&
+                                (s2_ent_perms_q[3:1] == 3'b010);
+  assign s2_la_rplv_recheck_c = s2_la_mode_q && (!s2_v_q || s2_vs_paged_q) &&
+                                (s2_priv_q == HTLB_PRIV_S) && s2_ent_perms_q[0];
 
   always_comb begin : comb_s2_perm
+    logic [3:0] eff_perms_v;
+    logic       nonrv_wo_ld_deny_v;
+    eff_perms_v = {s2_ent_perms_q[3],
+                   s2_ent_perms_q[2] | (s2_x86_wp_bypass_q && (s2_priv_q == HTLB_PRIV_S)),
+                   s2_ent_perms_q[1:0]};
+    nonrv_wo_ld_deny_v = s2_non_rv_guest_q && (s2_eff_perm_kind_c == HTLB_KIND_LOAD) &&
+                         (s2_ent_perms_q[3:1] == 3'b010);
     if (!s2_v_q) begin
-      s2_vs_perm_ok_c = mosaic_pkg::leaf_perm_ok(s2_ent_perms_q, s2_kind_q,
+      s2_vs_perm_ok_c = mosaic_pkg::leaf_perm_ok(eff_perms_v, s2_kind_q,
                                                  s2_eff_perm_kind_c, s2_priv_q,
                                                  s2_sum_q, s2_mxr_q) &&
+                        !nonrv_wo_ld_deny_v &&
                         (s2_sse_en_q || !s2_pte_ss_c) &&
                         (s2_bypass_pbmt_chk_q || s2_pbmte_q || (s2_ent_pbmt_q == 2'd0));
       s2_g_perm_ok_c  = 1'b1;
@@ -1381,9 +1527,10 @@ module mosaic_l2_stlb #(
       s2_pbmt_c       = s2_ent_pbmt_q;
     end else begin
       s2_vs_perm_ok_c = !s2_vs_paged_q ||
-                        (mosaic_pkg::leaf_perm_ok(s2_ent_perms_q, s2_kind_q,
+                        (mosaic_pkg::leaf_perm_ok(eff_perms_v, s2_kind_q,
                                                   s2_eff_perm_kind_c, s2_priv_q,
                                                   s2_vs_sum_q, s2_vs_mxr_q | s2_mxr_q) &&
+                         !nonrv_wo_ld_deny_v &&
                          (s2_vs_sse_en_q || !s2_pte_ss_c) &&
                          (s2_bypass_pbmt_chk_q || s2_vs_pbmte_q || (s2_ent_pbmt_q == 2'd0)));
       s2_g_perm_ok_c  = !s2_g_paged_q ||
@@ -1394,9 +1541,13 @@ module mosaic_l2_stlb #(
       s2_a_ok_c       = (!s2_vs_paged_q || s2_ent_a_q) && (!s2_g_paged_q || s2_ent_g_a_q);
       s2_d_ok_c       = !CHECK_DIRTY || (s2_kind_q != HTLB_KIND_STORE) ||
                         ((!s2_vs_paged_q || s2_ent_d_q) && (!s2_g_paged_q || s2_ent_g_d_q));
-      s2_pbmt_c       = (s2_vs_paged_q && (s2_ent_pbmt_q != 2'd0))
-                        ? s2_ent_pbmt_q
-                        : (s2_g_paged_q ? s2_ent_g_pbmt_q : s2_ent_pbmt_q);
+      if (s2_non_rv_guest_q && s2_vs_paged_q && s2_g_paged_q) begin
+        s2_pbmt_c = htlb_max_pbmt(s2_ent_pbmt_q, s2_ent_g_pbmt_q);
+      end else begin
+        s2_pbmt_c = (s2_vs_paged_q && (s2_ent_pbmt_q != 2'd0))
+                    ? s2_ent_pbmt_q
+                    : (s2_g_paged_q ? s2_ent_g_pbmt_q : s2_ent_pbmt_q);
+      end
     end
   end
 
@@ -1407,13 +1558,80 @@ module mosaic_l2_stlb #(
                                           s2_eff_perm_kind_c, s2_priv_q);
 
   assign s2_hit_c        = s2_can_hit_q && !invalidate_any_c && s2_tag_hit_q &&
+                           !s2_la_rplv_recheck_c &&
                            s2_vs_perm_ok_c && s2_g_perm_ok_c && s2_a_ok_c && s2_d_ok_c;
-  assign s2_perm_fault_c = s2_can_hit_q && !invalidate_any_c && s2_tag_hit_q && !s2_vs_perm_ok_c;
+  assign s2_perm_fault_c = s2_can_hit_q && !invalidate_any_c && s2_tag_hit_q &&
+                           !s2_la_rplv_recheck_c && !s2_vs_perm_ok_c;
   assign s2_miss_c       = !s2_hit_c && !s2_perm_fault_c;
   assign s2_pa_c         = htlb_compose_pa(s2_ent_ppn_q, s2_va_q, s2_ent_pg_sz_q);
   assign s2_cause_c      = s2_perm_fault_c ? htlb_page_cause(s2_kind_q, 1'b0) :
                            (s2_hit_c && s2_pmp_known_c && !s2_pmp_allow_c)
                                            ? htlb_access_cause(s2_kind_q) : 5'd0;
+
+  // Low-fanout banked PLRU read + unified banked metadata write decode
+  logic [2:0]            s2_plru_cur_c;
+  logic [2:0]            s2_plru_nxt_b_c [0:META_BANKS-1];
+  logic                  s2_plru_we_c;
+  logic                  inv_chk_we_c;
+  logic [META_BANKS-1:0] fill_dir_bank_oh_c;
+  logic [BANK_SETS-1:0]  fill_dir_row_oh_c;
+  logic                  val_we_any_c;
+  logic [META_BANKS-1:0] val_bank_oh_c;
+  logic [BANK_SETS-1:0]  val_row_oh_c;
+  logic [WAYS-1:0]       val_wdata_c;
+  logic                  gv_we_any_c;
+  logic [META_BANKS-1:0] gv_bank_oh_c;
+  logic [BANK_SETS-1:0]  gv_row_oh_c;
+  logic [WAYS-1:0]       gv_way_mask_c;
+  logic                  g_wbit_c, v_wbit_c;
+  logic [2:0]            fill_plru_wdata_c;
+
+  always_comb begin : comb_s2_plru_read
+    logic [2:0] b_p [0:META_BANKS-1];
+    s2_plru_cur_c = 3'd0;
+    for (int unsigned b = 0; b < META_BANKS; b++) begin
+      b_p[b] = 3'd0;
+      for (int unsigned r = 0; r < BANK_SETS; r++) begin
+        if (s2_row_oh_q[r]) b_p[b] |= sram_plru_q[b * BANK_SETS + r];
+      end
+      if (s2_bank_oh_q[b]) s2_plru_cur_c |= b_p[b];
+    end
+  end
+
+  always_comb begin : comb_s2_plru_nxt_b
+    for (int unsigned b = 0; b < META_BANKS; b++) begin
+      s2_plru_nxt_b_c[b] = plru4_touch(s2_plru_cur_c, s2_way_b_q[b]);
+    end
+  end
+  assign s2_plru_we_c         = !pipe_stall_c && s2_valid_q && s2_hit_c && !s2_from_sup_q;
+  assign fill_meta_plru_eff_c = (s2_plru_we_c && (s2_set_q == fill_sram_addr_q))
+                                ? plru4_touch(fill_meta_plru_q, s2_way_q)
+                                : fill_meta_plru_q;
+  assign inv_chk_we_c       = !inv_1cyc_all_c && !inv_1cyc_v0_c && !inv_1cyc_v1_c &&
+                              ((inv_state_q == INV_SINGLE_CHK) || (inv_state_q == INV_SWEEP));
+  assign fill_dir_bank_oh_c = set_to_bank_oh(fill_set_c);
+  assign fill_dir_row_oh_c  = set_to_row_oh(fill_set_c);
+
+  assign val_we_any_c       = inv_chk_we_c || fill_sram_direct_we_c || fill_sram_buf_we_c;
+  assign val_bank_oh_c      = inv_chk_we_c          ? inv_chk_bank_oh_q :
+                              fill_sram_direct_we_c ? fill_dir_bank_oh_c :
+                                                      fill_bank_oh_q;
+  assign val_row_oh_c       = inv_chk_we_c          ? inv_chk_row_oh_q  :
+                              fill_sram_direct_we_c ? fill_dir_row_oh_c  :
+                                                      fill_row_oh_q;
+  assign val_wdata_c        = inv_chk_we_c          ? (inv_meta_valid_q & ~inv_kill_ways_c) :
+                              fill_sram_direct_we_c ? {{(WAYS-1){1'b0}}, 1'b1} :
+                                                      fill_wr_valid_nxt_q;
+
+  assign gv_we_any_c        = fill_sram_direct_we_c || fill_sram_buf_we_c;
+  assign gv_bank_oh_c       = fill_sram_direct_we_c ? fill_dir_bank_oh_c : fill_bank_oh_q;
+  assign gv_row_oh_c        = fill_sram_direct_we_c ? fill_dir_row_oh_c  : fill_row_oh_q;
+  assign gv_way_mask_c      = fill_sram_direct_we_c ? {{(WAYS-1){1'b0}}, 1'b1}
+                                                    : fill_wr_way_mask_q;
+  assign g_wbit_c           = fill_sram_direct_we_c ? fill_g_i : fill_g_q;
+  assign v_wbit_c           = fill_sram_direct_we_c ? fill_v_i : fill_v_q;
+  assign fill_plru_wdata_c  = fill_sram_direct_we_c ? plru4_touch(meta_rd_plru_c, 2'd0)
+                                                    : fill_wr_plru_nxt_q;
 
   // Superpage CAM fill slot selection
   logic                 sup_dup_found_c, sup_free_found_c;
@@ -1480,6 +1698,7 @@ module mosaic_l2_stlb #(
         sram_v_q[s]     <= {WAYS{1'b0}};
         sram_plru_q[s]  <= 3'd0;
       end
+      sram_set_empty_q <= {SETS{1'b1}};
       has_4k_ent_q   <= 1'b0;
       has_16k_ent_q  <= 1'b0;
 
@@ -1516,25 +1735,40 @@ module mosaic_l2_stlb #(
         sup_pmp_rwx_q[i]    <= 3'b111;
       end
 
-      inv_state_q    <= INV_IDLE;
-      inv_op_q       <= INV_OP_NONE;
-      inv_rd_set_q   <= {SET_W{1'b0}};
-      inv_chk_set_q  <= {SET_W{1'b0}};
-      inv_rd_done_q  <= 1'b0;
-      inv_need_16k_q <= 1'b0;
-      inv_set_16k_q  <= {SET_W{1'b0}};
-      inv_addr_q     <= 47'd0;
-      inv_asid_q     <= 16'd0;
-      inv_vmid_q     <= 14'd0;
-      inv_has_addr_q <= 1'b0;
-      inv_has_asid_q <= 1'b0;
-      inv_has_vmid_q <= 1'b0;
-      inv_tid_q      <= 1'b0;
+      inv_state_q       <= INV_IDLE;
+      inv_op_q          <= INV_OP_NONE;
+      inv_rd_set_q      <= {SET_W{1'b0}};
+      inv_chk_set_q     <= {SET_W{1'b0}};
+      inv_chk_bank_oh_q <= {META_BANKS{1'b0}};
+      inv_chk_row_oh_q  <= {BANK_SETS{1'b0}};
+      inv_meta_valid_q  <= {WAYS{1'b0}};
+      inv_meta_v_q      <= {WAYS{1'b0}};
+      inv_meta_g_q      <= {WAYS{1'b0}};
+      inv_rd_done_q     <= 1'b0;
+      inv_need_16k_q    <= 1'b0;
+      inv_set_16k_q     <= {SET_W{1'b0}};
+      inv_addr_q        <= 47'd0;
+      inv_asid_q        <= 16'd0;
+      inv_vmid_q        <= 14'd0;
+      inv_has_addr_q    <= 1'b0;
+      inv_has_asid_q    <= 1'b0;
+      inv_has_vmid_q    <= 1'b0;
+      inv_tid_q         <= 1'b0;
 
       fill_state_q      <= FILL_IDLE;
-      fill_set_q        <= {SET_W{1'b0}};
+      fill_sram_addr_q  <= {SET_W{1'b0}};
+      fill_bank_oh_q    <= {META_BANKS{1'b0}};
+      fill_row_oh_q     <= {BANK_SETS{1'b0}};
       fill_word_q       <= {SRAM_W{1'b0}};
-      fill_vpn_q        <= 47'd0;
+      fill_vpn_hi_q     <= 40'd0;
+      fill_vpn_lo_q     <= 7'd0;
+      fill_meta_valid_q   <= {WAYS{1'b0}};
+      fill_meta_v_q       <= {WAYS{1'b0}};
+      fill_meta_g_q       <= {WAYS{1'b0}};
+      fill_meta_plru_q    <= 3'd0;
+      fill_wr_way_mask_q  <= {WAYS{1'b0}};
+      fill_wr_valid_nxt_q <= {WAYS{1'b0}};
+      fill_wr_plru_nxt_q  <= 3'd0;
       fill_v_q          <= 1'b0;
       fill_vs_paged_q   <= 1'b0;
       fill_g_paged_q    <= 1'b0;
@@ -1577,10 +1811,18 @@ module mosaic_l2_stlb #(
       s1_sse_en_q       <= 1'b0;
       s1_vs_sse_en_q    <= 1'b0;
       s1_bypass_pbmt_chk_q <= 1'b0;
-      s1_bypass_q       <= 1'b0;
-      s1_va_canon_q     <= 1'b0;
-      s1_set_q          <= {SET_W{1'b0}};
-      s1_sup_hit_q      <= 1'b0;
+      s1_non_rv_guest_q    <= 1'b0;
+      s1_x86_wp_bypass_q   <= 1'b0;
+      s1_la_mode_q         <= 1'b0;
+      s1_bypass_q          <= 1'b0;
+      s1_va_canon_q        <= 1'b0;
+      s1_set_q             <= {SET_W{1'b0}};
+      s1_vpn_hi_q          <= 40'd0;
+      s1_vpn_lo_q          <= 7'd0;
+      s1_meta_valid_q      <= {WAYS{1'b0}};
+      s1_meta_v_q          <= {WAYS{1'b0}};
+      s1_meta_g_q          <= {WAYS{1'b0}};
+      s1_sup_hit_q         <= 1'b0;
       s1_sup_idx_q      <= {SUP_IDX_W{1'b0}};
       s1_sup_vpn_q      <= 47'd0;
       s1_sup_gpa_q      <= 47'd0;
@@ -1631,10 +1873,18 @@ module mosaic_l2_stlb #(
       s2_sse_en_q       <= 1'b0;
       s2_vs_sse_en_q    <= 1'b0;
       s2_bypass_pbmt_chk_q <= 1'b0;
-      s2_set_q          <= {SET_W{1'b0}};
+      s2_non_rv_guest_q    <= 1'b0;
+      s2_x86_wp_bypass_q   <= 1'b0;
+      s2_la_mode_q         <= 1'b0;
+      s2_set_q             <= {SET_W{1'b0}};
+      s2_bank_oh_q         <= {META_BANKS{1'b0}};
+      s2_row_oh_q          <= {BANK_SETS{1'b0}};
       s2_tag_hit_q      <= 1'b0;
       s2_from_sup_q     <= 1'b0;
       s2_way_q          <= {WAY_W{1'b0}};
+      for (int unsigned b = 0; b < META_BANKS; b++) begin
+        s2_way_b_q[b]   <= {WAY_W{1'b0}};
+      end
       s2_sup_idx_q      <= {SUP_IDX_W{1'b0}};
       s2_ent_vpn_q      <= 47'd0;
       s2_ent_gpa_q      <= 47'd0;
@@ -1715,7 +1965,14 @@ module mosaic_l2_stlb #(
       sup_fill_ctr_q <= 32'd0;
       sweep_ctr_q    <= 32'd0;
     end else begin
-      // --------------------------------------------------- 1. Invalidations
+      // --------------------------------------------------- 1. Unified Banked Metadata Updates
+      // Pre-captured metadata on SRAM invalidation read
+      if (inv_sram_re_c) begin
+        inv_meta_valid_q <= meta_rd_valid_c;
+        inv_meta_v_q     <= meta_rd_v_c;
+        inv_meta_g_q     <= meta_rd_g_c;
+      end
+
       if (invalidate_any_c) begin
         // Immediate 1-cycle Superpage CAM masked clear
         sup_valid_q <= sup_valid_q & ~sup_kill_c;
@@ -1726,66 +1983,94 @@ module mosaic_l2_stlb #(
         fill_state_q <= FILL_IDLE;
       end
 
-      if (inv_1cyc_all_c) begin
-        for (int unsigned s = 0; s < SETS; s++) begin
-          sram_valid_q[s] <= {WAYS{1'b0}};
+      // Banked compact metadata array updates (low fanout <= 16 per FF pin)
+      for (int unsigned b = 0; b < META_BANKS; b++) begin
+        logic val_b_en, gv_b_en, s2p_b_en;
+        val_b_en = val_we_any_c && val_bank_oh_c[b];
+        gv_b_en  = gv_we_any_c  && gv_bank_oh_c[b];
+        s2p_b_en = s2_plru_we_c && s2_bank_oh_q[b];
+        for (int unsigned r = 0; r < BANK_SETS; r++) begin
+          if (inv_1cyc_all_c) begin
+            sram_valid_q[b * BANK_SETS + r]     <= {WAYS{1'b0}};
+            sram_set_empty_q[b * BANK_SETS + r] <= 1'b1;
+          end else if (inv_1cyc_v0_c) begin
+            sram_valid_q[b * BANK_SETS + r]     <= sram_valid_q[b * BANK_SETS + r] & sram_v_q[b * BANK_SETS + r];
+          end else if (inv_1cyc_v1_c) begin
+            sram_valid_q[b * BANK_SETS + r]     <= sram_valid_q[b * BANK_SETS + r] & ~sram_v_q[b * BANK_SETS + r];
+          end else if (val_b_en && val_row_oh_c[r]) begin
+            sram_valid_q[b * BANK_SETS + r]     <= val_wdata_c;
+          end
+
+          if (gv_b_en && gv_row_oh_c[r]) begin
+            sram_set_empty_q[b * BANK_SETS + r] <= 1'b0;
+            for (int unsigned w = 0; w < WAYS; w++) begin
+              if (gv_way_mask_c[w]) begin
+                sram_g_q[b * BANK_SETS + r][w] <= g_wbit_c;
+                sram_v_q[b * BANK_SETS + r][w] <= v_wbit_c;
+              end
+            end
+            sram_plru_q[b * BANK_SETS + r] <= fill_plru_wdata_c;
+          end else if (s2p_b_en && s2_row_oh_q[r]) begin
+            sram_plru_q[b * BANK_SETS + r] <= s2_plru_nxt_b_c[b];
+          end
         end
+      end
+
+      if (inv_1cyc_all_c) begin
         has_4k_ent_q  <= 1'b0;
         has_16k_ent_q <= 1'b0;
         inv_state_q   <= INV_IDLE;
-      end else if (inv_1cyc_v0_c) begin
-        for (int unsigned s = 0; s < SETS; s++) begin
-          sram_valid_q[s] <= sram_valid_q[s] & sram_v_q[s];
-        end
-        inv_state_q <= INV_IDLE;
-      end else if (inv_1cyc_v1_c) begin
-        for (int unsigned s = 0; s < SETS; s++) begin
-          sram_valid_q[s] <= sram_valid_q[s] & ~sram_v_q[s];
-        end
+      end else if (inv_1cyc_v0_c || inv_1cyc_v1_c) begin
         inv_state_q <= INV_IDLE;
       end else if (inv_state_q == INV_IDLE) begin
         if (inv_start_single_c) begin
-          inv_state_q    <= INV_SINGLE_CHK;
-          inv_op_q       <= inv_start_op_c;
-          inv_chk_set_q  <= inv_start_set0_c;
-          inv_need_16k_q <= inv_start_need16k_c;
-          inv_set_16k_q  <= inv_start_set16k_c;
-          inv_addr_q     <= inv_start_addr_c;
-          inv_asid_q     <= inv_start_asid_c;
-          inv_vmid_q     <= inv_start_vmid_c;
-          inv_has_addr_q <= inv_start_has_addr_c;
-          inv_has_asid_q <= inv_start_has_asid_c;
-          inv_has_vmid_q <= 1'b0;
-          inv_tid_q      <= 1'b0;
+          inv_state_q       <= INV_SINGLE_CHK;
+          inv_op_q          <= inv_start_op_c;
+          inv_chk_set_q     <= inv_start_set0_c;
+          inv_chk_bank_oh_q <= set_to_bank_oh(inv_start_set0_c);
+          inv_chk_row_oh_q  <= set_to_row_oh(inv_start_set0_c);
+          inv_need_16k_q    <= inv_start_need16k_c;
+          inv_set_16k_q     <= inv_start_set16k_c;
+          inv_addr_q        <= inv_start_addr_c;
+          inv_asid_q        <= inv_start_asid_c;
+          inv_vmid_q        <= inv_start_vmid_c;
+          inv_has_addr_q    <= inv_start_has_addr_c;
+          inv_has_asid_q    <= inv_start_has_asid_c;
+          inv_has_vmid_q    <= 1'b0;
+          inv_tid_q         <= 1'b0;
         end else if (inv_start_sweep_c) begin
-          inv_state_q    <= INV_SWEEP;
-          inv_op_q       <= inv_start_op_c;
-          inv_chk_set_q  <= {SET_W{1'b0}};
-          inv_rd_set_q   <= (SETS > 1) ? SET_W'(1) : {SET_W{1'b0}};
-          inv_rd_done_q  <= (SETS <= 1);
-          inv_addr_q     <= inv_start_addr_c;
-          inv_asid_q     <= inv_start_asid_c;
-          inv_vmid_q     <= inv_start_vmid_c;
-          inv_has_addr_q <= inv_start_has_addr_c;
-          inv_has_asid_q <= inv_start_has_asid_c;
-          inv_has_vmid_q <= inv_start_has_vmid_c;
-          inv_tid_q      <= tid_flush_id_i;
-          sweep_ctr_q    <= sweep_ctr_q + 32'd1;
+          inv_state_q       <= INV_SWEEP;
+          inv_op_q          <= inv_start_op_c;
+          inv_chk_set_q     <= {SET_W{1'b0}};
+          inv_chk_bank_oh_q <= set_to_bank_oh({SET_W{1'b0}});
+          inv_chk_row_oh_q  <= set_to_row_oh({SET_W{1'b0}});
+          inv_rd_set_q      <= (SETS > 1) ? SET_W'(1) : {SET_W{1'b0}};
+          inv_rd_done_q     <= (SETS <= 1);
+          inv_addr_q        <= inv_start_addr_c;
+          inv_asid_q        <= inv_start_asid_c;
+          inv_vmid_q        <= inv_start_vmid_c;
+          inv_has_addr_q    <= inv_start_has_addr_c;
+          inv_has_asid_q    <= inv_start_has_asid_c;
+          inv_has_vmid_q    <= inv_start_has_vmid_c;
+          inv_tid_q         <= tid_flush_id_i;
+          sweep_ctr_q       <= sweep_ctr_q + 32'd1;
         end
       end else if (inv_state_q == INV_SINGLE_CHK) begin
-        sram_valid_q[inv_chk_set_q] <= sram_valid_q[inv_chk_set_q] & ~inv_kill_ways_c;
         if (inv_need_16k_q) begin
-          inv_chk_set_q  <= inv_set_16k_q;
-          inv_need_16k_q <= 1'b0;
+          inv_chk_set_q     <= inv_set_16k_q;
+          inv_chk_bank_oh_q <= set_to_bank_oh(inv_set_16k_q);
+          inv_chk_row_oh_q  <= set_to_row_oh(inv_set_16k_q);
+          inv_need_16k_q    <= 1'b0;
         end else begin
           inv_state_q <= INV_IDLE;
         end
       end else if (inv_state_q == INV_SWEEP) begin
-        sram_valid_q[inv_chk_set_q] <= sram_valid_q[inv_chk_set_q] & ~inv_kill_ways_c;
         if (inv_rd_done_q) begin
           inv_state_q <= INV_IDLE;
         end else begin
-          inv_chk_set_q <= inv_rd_set_q;
+          inv_chk_set_q     <= inv_rd_set_q;
+          inv_chk_bank_oh_q <= set_to_bank_oh(inv_rd_set_q);
+          inv_chk_row_oh_q  <= set_to_row_oh(inv_rd_set_q);
           if (inv_rd_set_q == SET_W'(SETS - 1)) begin
             inv_rd_done_q <= 1'b1;
           end else begin
@@ -1829,18 +2114,24 @@ module mosaic_l2_stlb #(
         fill_ctr_q                       <= fill_ctr_q + 32'd1;
         sup_fill_ctr_q                   <= sup_fill_ctr_q + 32'd1;
       end else if (fill_sram_direct_we_c) begin
-        sram_valid_q[fill_set_c][0] <= 1'b1;
-        sram_g_q[fill_set_c][0]     <= fill_g_i;
-        sram_v_q[fill_set_c][0]     <= fill_v_i;
-        sram_plru_q[fill_set_c]     <= plru4_touch(sram_plru_q[fill_set_c], 2'd0);
         if (fill_pg_sz_i == PG_SZ_16K) has_16k_ent_q <= 1'b1;
         else                           has_4k_ent_q  <= 1'b1;
         fill_ctr_q <= fill_ctr_q + 32'd1;
       end else if (fill_sram_probe_re_c) begin
-        fill_state_q      <= FILL_WR;
-        fill_set_q        <= fill_set_c;
+        fill_state_q      <= FILL_CMP;
+        fill_sram_addr_q  <= fill_set_c;
+        fill_bank_oh_q    <= fill_dir_bank_oh_c;
+        fill_row_oh_q     <= fill_dir_row_oh_c;
         fill_word_q       <= fill_pack_c;
-        fill_vpn_q        <= fill_vpn_i;
+        fill_vpn_hi_q     <= (fill_pg_sz_i == PG_SZ_16K) ? {2'b00, fill_vpn_i[46:9]}
+                                                         : fill_vpn_i[46:7];
+        fill_vpn_lo_q     <= (fill_pg_sz_i == PG_SZ_16K) ? fill_vpn_i[8:2] : fill_vpn_i[6:0];
+        fill_meta_valid_q <= meta_rd_valid_c;
+        fill_meta_v_q     <= meta_rd_v_c;
+        fill_meta_g_q     <= meta_rd_g_c;
+        fill_meta_plru_q  <= (s2_plru_we_c && (s2_set_q == fill_set_c))
+                             ? plru4_touch(meta_rd_plru_c, s2_way_q)
+                             : meta_rd_plru_c;
         fill_v_q          <= fill_v_i;
         fill_vs_paged_q   <= fill_v_i ? fill_vs_paged_i : 1'b1;
         fill_g_paged_q    <= fill_v_i ? fill_g_paged_i  : 1'b0;
@@ -1853,11 +2144,12 @@ module mosaic_l2_stlb #(
         fill_pg16k_base_q <= (fill_pg_sz_i == PG_SZ_16K);
         fill_vs_pg16k_q   <= ENABLE_PG16K && fill_vs_pg16k_i;
         fill_g_pg16k_q    <= ENABLE_PG16K && fill_v_i && fill_g_pg16k_i;
+      end else if (fill_sram_cmp_c) begin
+        fill_wr_way_mask_q  <= ({{(WAYS-1){1'b0}}, 1'b1} << fill_wr_way_c);
+        fill_wr_valid_nxt_q <= fill_meta_valid_q | ({{(WAYS-1){1'b0}}, 1'b1} << fill_wr_way_c);
+        fill_wr_plru_nxt_q  <= plru4_touch(fill_meta_plru_eff_c, fill_wr_way_c);
+        fill_state_q        <= FILL_WR;
       end else if (fill_sram_buf_we_c) begin
-        sram_valid_q[fill_set_q][fill_wr_way_c] <= 1'b1;
-        sram_g_q[fill_set_q][fill_wr_way_c]     <= fill_g_q;
-        sram_v_q[fill_set_q][fill_wr_way_c]     <= fill_v_q;
-        sram_plru_q[fill_set_q]                 <= plru4_touch(sram_plru_q[fill_set_q], fill_wr_way_c);
         if (fill_pg16k_base_q) has_16k_ent_q <= 1'b1;
         else                   has_4k_ent_q  <= 1'b1;
         fill_state_q <= FILL_IDLE;
@@ -1924,11 +2216,6 @@ module mosaic_l2_stlb #(
               if (!fill_sup_do_c) begin
                 sup_plru_q <= sup_plru_touch(sup_plru_q, s2_sup_idx_q);
               end
-            end else begin
-              if (!(fill_sram_direct_we_c && (fill_set_c == s2_set_q)) &&
-                  !(fill_sram_buf_we_c && (fill_set_q == s2_set_q))) begin
-                sram_plru_q[s2_set_q] <= plru4_touch(sram_plru_q[s2_set_q], s2_way_q);
-              end
             end
           end else if (s2_miss_c) begin
             miss_ctr_q <= miss_ctr_q + 32'd1;
@@ -1957,10 +2244,18 @@ module mosaic_l2_stlb #(
           s2_sse_en_q          <= s1_sse_en_q;
           s2_vs_sse_en_q       <= s1_vs_sse_en_q;
           s2_bypass_pbmt_chk_q <= s1_bypass_pbmt_chk_q;
+          s2_non_rv_guest_q    <= s1_non_rv_guest_q;
+          s2_x86_wp_bypass_q   <= s1_x86_wp_bypass_q;
+          s2_la_mode_q         <= s1_la_mode_q;
           s2_set_q             <= s1_set_q;
+          s2_bank_oh_q         <= set_to_bank_oh(s1_set_q);
+          s2_row_oh_q          <= set_to_row_oh(s1_set_q);
           s2_tag_hit_q         <= s1_any_tag_c;
           s2_from_sup_q        <= s1_win_from_sup_c;
           s2_way_q             <= s1_sram_way_c;
+          for (int unsigned b = 0; b < META_BANKS; b++) begin
+            s2_way_b_q[b]      <= s1_sram_way_c;
+          end
           s2_sup_idx_q         <= s1_sup_idx_q;
           s2_ent_vpn_q         <= s1_win_vpn_c;
           s2_ent_gpa_q         <= s1_win_gpa_c;
@@ -2022,9 +2317,17 @@ module mosaic_l2_stlb #(
           s1_sse_en_q          <= s0_sse_en_c;
           s1_vs_sse_en_q       <= s0_vs_sse_en_c;
           s1_bypass_pbmt_chk_q <= s0_bypass_pbmt_chk_c;
+          s1_non_rv_guest_q    <= non_rv_guest_i;
+          s1_x86_wp_bypass_q   <= x86_wp_bypass_i;
+          s1_la_mode_q         <= la_mode_i;
           s1_bypass_q          <= s0_bypass_c;
           s1_va_canon_q        <= s0_va_canon_c;
           s1_set_q             <= s0_set_c;
+          s1_vpn_hi_q          <= s0_idx_pg16k_c ? {2'b00, s0_va_c[58:21]} : s0_va_c[58:19];
+          s1_vpn_lo_q          <= s0_idx_pg16k_c ? s0_va_c[20:14] : s0_va_c[18:12];
+          s1_meta_valid_q      <= meta_rd_valid_c;
+          s1_meta_v_q          <= meta_rd_v_c;
+          s1_meta_g_q          <= meta_rd_g_c;
           s1_sup_hit_q         <= s0_sup_hit_c;
           s1_sup_idx_q         <= s0_sup_idx_c;
           if (s0_sup_hit_c) begin

@@ -188,6 +188,17 @@ package mosaic_htlb_pkg;
     endcase
   endfunction
 
+  // Strongest-restriction Svpbmt composition for non-RV guests (IO=2 > NC=1 > PMA=0).
+  function automatic logic [1:0] htlb_max_pbmt(
+      input logic [1:0] a,
+      input logic [1:0] b
+  );
+    logic [1:0] sa, sb;
+    sa = (a == 2'b11) ? 2'b00 : a;
+    sb = (b == 2'b11) ? 2'b00 : b;
+    htlb_max_pbmt = (sa >= sb) ? sa : sb;
+  endfunction
+
   /* verilator lint_on UNUSEDSIGNAL */
   /* verilator lint_on UNUSEDPARAM */
 endpackage : mosaic_htlb_pkg

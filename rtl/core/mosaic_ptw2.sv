@@ -59,6 +59,7 @@
 `ifdef VERILATOR
 `verilator_config
 lint_off -rule PINMISSING -file "*" -match "*xl_pg_sz_o*"
+lint_off -rule PINMISSING -file "*" -match "*xl_g_pg_sz_o*"
 lint_off -rule PINMISSING -file "*" -match "*xl_va_width_o*"
 `verilog
 `endif
@@ -146,6 +147,7 @@ module mosaic_ptw2 #(
     output logic [1:0]  xl_pbmt_o,
     output logic        xl_bare_o,
     output logic [2:0]  xl_pg_sz_o,
+    output logic [2:0]  xl_g_pg_sz_o,
     output logic [1:0]  xl_va_width_o,
     output logic [1:0]  xl_level_o,
     // Exact combined two-stage metadata exported to `mosaic_tlb` for V=1 caching.
@@ -340,7 +342,8 @@ module mosaic_ptw2 #(
     S_VPTE_RD = 4'd5,   // physical read/write of the VS-level PTE at its host PA
     S_G_DATA  = 4'd6,   // G-stage walk of the data access's guest physical address
     S_G_DATAW = 4'd7,
-    S_DONE    = 4'd8
+    S_DONE    = 4'd8,
+    S_CANCEL_DRAIN = 4'd9
   } state_e;
 
   state_e state_q;
@@ -373,6 +376,8 @@ module mosaic_ptw2 #(
   logic [63:0] vpte_wdata_q;
   logic [7:0]  vpte_wstrb_q;
   logic        vpte_sent_q;
+  logic        cancel_vs_direct_q;
+  logic        cancel_vpte_rd_q;
 
   // ----------------------------------------------------------- result registers
   logic        rsp_valid_q, rsp_fault_q, rsp_bare_q, rsp_guest_q;
@@ -382,6 +387,7 @@ module mosaic_ptw2 #(
   logic [2:0]  rsp_attr_q;
   logic [1:0]  rsp_pbmt_q;
   logic [2:0]  rsp_pg_sz_q;
+  logic [2:0]  rsp_g_pg_sz_q;
   logic [1:0]  rsp_va_width_q;
   logic [1:0]  rsp_level_q;
   logic        rsp_eff_pg16k_q;
@@ -435,6 +441,7 @@ module mosaic_ptw2 #(
   logic [7:0]  g_pte_req_wstrb;
   logic        g_pte_rsp_valid, g_pte_rsp_fault;
   logic [63:0] g_pte_rsp_rdata;
+  logic        g_busy;
   logic [31:0] g_walk_ctr, g_leaf_ctr, g_fault_ctr, g_ad_fault_ctr, g_cancel_ctr;
 
   // ------------------------------------------------- combinational controller
@@ -492,14 +499,19 @@ module mosaic_ptw2 #(
   // ------------------------------------------------------------- u_vs PTE port
   // When V=0 (or V=1 with hgatp Bare) the VS walker owns the physical port;
   // when V=1 with hgatp paged, this controller owns it and answers u_vs.
-  assign c_vs_pte_ready = (state_q == S_VS_WAIT) &&
-                          (implicit_g_c ? vs_pte_req_valid : pte_req_ready_i);
+  assign c_vs_pte_ready =
+      ((state_q == S_VS_WAIT) &&
+       (implicit_g_c ? vs_pte_req_valid : pte_req_ready_i)) ||
+      ((state_q == S_CANCEL_DRAIN) &&
+       (cancel_vs_direct_q ? pte_req_ready_i : 1'b1));
   logic vpte_g_abort_c;
   assign vpte_g_abort_c = (state_q == S_VPTE_GW) && g_rsp_valid && g_fault;
   assign c_vs_pte_rsp_valid =
       (pte_rsp_valid_i &&
        (((state_q == S_VPTE_RD) && vpte_sent_q) ||
-        ((state_q == S_VS_WAIT) && !implicit_g_c))) ||
+        ((state_q == S_VS_WAIT) && !implicit_g_c) ||
+        ((state_q == S_CANCEL_DRAIN) && cancel_vs_direct_q))) ||
+      ((state_q == S_CANCEL_DRAIN) && !cancel_vs_direct_q) ||
       vpte_g_abort_c;
   assign c_vs_pte_rsp_rdata = pte_rsp_rdata_i;
   assign c_vs_pte_rsp_fault = pte_rsp_fault_i;
@@ -529,7 +541,7 @@ module mosaic_ptw2 #(
   assign g_ppn         = hg_ppn_q;
   assign g_sum         = 1'b0;
   assign g_mxr         = hs_mxr_q;
-  assign g_cancel      = v && c_cancel;
+  assign g_cancel      = v && (c_cancel || (state_q == S_CANCEL_DRAIN));
   assign g_rsp_ready   = 1'b1;
 
   // -------------------------------------------------------------- PTE port mux
@@ -566,15 +578,36 @@ module mosaic_ptw2 #(
           c_pte_wstrb     = vpte_wstrb_q;
         end
       end
+      S_CANCEL_DRAIN: begin
+        if (!cancel_vpte_rd_q) begin
+          if (cancel_vs_direct_q && vs_busy) begin
+            c_pte_req_valid = vs_pte_req_valid;
+            c_pte_we        = vs_pte_req_we;
+            c_pte_addr      = vs_pte_req_addr;
+            c_pte_wdata     = vs_pte_req_wdata;
+            c_pte_wstrb     = vs_pte_req_wstrb;
+          end else if (!cancel_vs_direct_q && g_busy) begin
+            c_pte_req_valid = g_pte_req_valid;
+            c_pte_we        = g_pte_req_we;
+            c_pte_addr      = g_pte_req_addr;
+            c_pte_wdata     = g_pte_req_wdata;
+            c_pte_wstrb     = g_pte_req_wstrb;
+          end
+        end
+      end
       default: ;
     endcase
   end
 
-  assign g_pte_req_ready = ((state_q == S_VPTE_G) || (state_q == S_VPTE_GW) ||
-                            (state_q == S_G_DATA) || (state_q == S_G_DATAW))
+  assign g_pte_req_ready = (((state_q == S_VPTE_G) || (state_q == S_VPTE_GW) ||
+                             (state_q == S_G_DATA) || (state_q == S_G_DATAW)) ||
+                            ((state_q == S_CANCEL_DRAIN) && !cancel_vpte_rd_q &&
+                             !cancel_vs_direct_q && g_busy))
                            ? pte_req_ready_i : 1'b0;
-  assign g_pte_rsp_valid = ((state_q == S_VPTE_G) || (state_q == S_VPTE_GW) ||
-                            (state_q == S_G_DATA) || (state_q == S_G_DATAW))
+  assign g_pte_rsp_valid = (((state_q == S_VPTE_G) || (state_q == S_VPTE_GW) ||
+                             (state_q == S_G_DATA) || (state_q == S_G_DATAW)) ||
+                            ((state_q == S_CANCEL_DRAIN) && !cancel_vpte_rd_q &&
+                             !cancel_vs_direct_q && g_busy))
                            ? pte_rsp_valid_i : 1'b0;
   assign g_pte_rsp_rdata = pte_rsp_rdata_i;
   assign g_pte_rsp_fault = pte_rsp_fault_i;
@@ -591,6 +624,7 @@ module mosaic_ptw2 #(
   // ------------------------------------------------------------------ outputs
   assign c_cancel    = v && xl_cancel_i;
   assign c_vs_cancel = (c_cancel && (state_q != S_IDLE) && (state_q != S_DONE)) ||
+                       (state_q == S_CANCEL_DRAIN) ||
                        vpte_g_abort_c;
 
   assign xl_req_ready_o = v ? (state_q == S_IDLE) : vs_req_ready;
@@ -604,6 +638,7 @@ module mosaic_ptw2 #(
   assign xl_pbmt_o      = v ? rsp_pbmt_q     : vs_pbmt;
   assign xl_bare_o      = v ? rsp_bare_q     : vs_bare;
   assign xl_pg_sz_o     = v ? rsp_pg_sz_q    : vs_pg_sz;
+  assign xl_g_pg_sz_o   = v ? rsp_g_pg_sz_q  : 3'd0;
   assign xl_va_width_o  = v ? rsp_va_width_q : vs_va_width;
   /* verilator lint_off UNUSEDSIGNAL */
   logic [63:0] vs_last_fault_cause;
@@ -793,7 +828,7 @@ module mosaic_ptw2 #(
       .pte_rsp_ready_o (),
       .pte_rsp_rdata_i (g_pte_rsp_rdata),
       .pte_rsp_fault_i (g_pte_rsp_fault),
-      .o_busy          (),
+      .o_busy          (g_busy),
       .o_walk_ctr      (g_walk_ctr),
       .o_bare_ctr      (),
       .o_leaf_ctr      (g_leaf_ctr),
@@ -855,6 +890,8 @@ module mosaic_ptw2 #(
       vpte_wdata_q    <= 64'd0;
       vpte_wstrb_q    <= 8'd0;
       vpte_sent_q     <= 1'b0;
+      cancel_vs_direct_q <= 1'b0;
+      cancel_vpte_rd_q   <= 1'b0;
       rsp_valid_q     <= 1'b0;
       rsp_fault_q     <= 1'b0;
       rsp_bare_q      <= 1'b0;
@@ -868,6 +905,7 @@ module mosaic_ptw2 #(
       rsp_attr_q      <= 3'd0;
       rsp_pbmt_q      <= 2'd0;
       rsp_pg_sz_q     <= 3'd0;
+      rsp_g_pg_sz_q   <= 3'd0;
       rsp_va_width_q  <= 2'd0;
       rsp_level_q     <= 2'd0;
       rsp_eff_pg16k_q <= 1'b0;
@@ -923,6 +961,7 @@ module mosaic_ptw2 #(
             rsp_attr_q           <= 3'd0;
             rsp_pbmt_q           <= 2'd0;
             rsp_pg_sz_q          <= 3'd0;
+            rsp_g_pg_sz_q        <= 3'd0;
             rsp_va_width_q       <= 2'd0;
             rsp_level_q          <= 2'd0;
             rsp_eff_pg16k_q <= 1'b0;
@@ -981,7 +1020,13 @@ module mosaic_ptw2 #(
         // ------------------------------------------------------------------
         S_VS_WAIT: begin
           if (c_cancel) begin
-            state_q <= S_IDLE;
+            if (vs_busy) begin
+              cancel_vs_direct_q <= !implicit_g_c;
+              cancel_vpte_rd_q   <= 1'b0;
+              state_q            <= S_CANCEL_DRAIN;
+            end else begin
+              state_q <= S_IDLE;
+            end
           end else if (vs_rsp_valid) begin
             // The VS stage finished. Its result is a GPA (or a fault).
             if (vs_fault) begin
@@ -1025,6 +1070,7 @@ module mosaic_ptw2 #(
                 rsp_attr_q      <= vs_attr;
                 rsp_pbmt_q      <= vs_pbmt;
                 rsp_pg_sz_q     <= vs_pg_sz;
+                rsp_g_pg_sz_q   <= 3'd7;
                 rsp_va_width_q  <= vs_va_width;
                 rsp_level_q     <= vs_leaf_lvl_c;
                 rsp_eff_pg16k_q <= vs_pg16k_q;
@@ -1058,7 +1104,13 @@ module mosaic_ptw2 #(
         // ------------------------------------------------------------------
         S_VPTE_G: begin
           if (c_cancel) begin
-            state_q <= S_IDLE;
+            if (vs_busy || g_busy) begin
+              cancel_vs_direct_q <= 1'b0;
+              cancel_vpte_rd_q   <= 1'b0;
+              state_q            <= S_CANCEL_DRAIN;
+            end else begin
+              state_q <= S_IDLE;
+            end
           end else if (g_req_ready) begin
             state_q <= S_VPTE_GW;
           end
@@ -1066,7 +1118,13 @@ module mosaic_ptw2 #(
 
         S_VPTE_GW: begin
           if (c_cancel) begin
-            state_q <= S_IDLE;
+            if (vs_busy || g_busy) begin
+              cancel_vs_direct_q <= 1'b0;
+              cancel_vpte_rd_q   <= 1'b0;
+              state_q            <= S_CANCEL_DRAIN;
+            end else begin
+              state_q <= S_IDLE;
+            end
           end else if (g_rsp_valid) begin
             if (g_fault) begin
               // The implicit access's G-stage translation failed: a guest-page
@@ -1111,7 +1169,19 @@ module mosaic_ptw2 #(
         // Its response is fed back to `u_vs` combinationally above.
         S_VPTE_RD: begin
           if (c_cancel) begin
-            state_q <= S_IDLE;
+            if (vpte_sent_q && !pte_rsp_valid_i) begin
+              cancel_vs_direct_q <= 1'b0;
+              cancel_vpte_rd_q   <= 1'b1;
+              state_q            <= S_CANCEL_DRAIN;
+            end else if (vs_busy) begin
+              vpte_sent_q        <= 1'b0;
+              cancel_vs_direct_q <= 1'b0;
+              cancel_vpte_rd_q   <= 1'b0;
+              state_q            <= S_CANCEL_DRAIN;
+            end else begin
+              vpte_sent_q <= 1'b0;
+              state_q     <= S_IDLE;
+            end
           end else if (!vpte_sent_q) begin
             if (pte_req_ready_i) vpte_sent_q <= 1'b1;
           end else if (pte_rsp_valid_i) begin
@@ -1131,7 +1201,13 @@ module mosaic_ptw2 #(
 
         S_G_DATAW: begin
           if (c_cancel) begin
-            state_q <= S_IDLE;
+            if (g_busy) begin
+              cancel_vs_direct_q <= 1'b0;
+              cancel_vpte_rd_q   <= 1'b0;
+              state_q            <= S_CANCEL_DRAIN;
+            end else begin
+              state_q <= S_IDLE;
+            end
           end else if (g_rsp_valid) begin
             if (g_fault) begin
               if ((g_cause == 4'd12) || (g_cause == 4'd13) || (g_cause == 4'd15)) begin
@@ -1207,6 +1283,7 @@ module mosaic_ptw2 #(
               end
               rsp_level_q    <= comb_lvl_v;
               rsp_g_level_q  <= g_leaf_lvl_c;
+              rsp_g_pg_sz_q  <= g_pg_sz;
               rsp_gpa_q      <= gpa_q;
               rsp_vs_perms_q <= vs_perms_q;
               rsp_vs_attr_q  <= vs_attr_q;
@@ -1230,6 +1307,18 @@ module mosaic_ptw2 #(
             state_q     <= S_IDLE;
           end else if (rsp_valid_q && xl_rsp_ready_i) begin
             state_q <= S_IDLE;
+          end
+        end
+
+        S_CANCEL_DRAIN: begin
+          if (cancel_vpte_rd_q) begin
+            if (pte_rsp_valid_i) begin
+              vpte_sent_q      <= 1'b0;
+              cancel_vpte_rd_q <= 1'b0;
+            end
+          end else if (!vs_busy && !g_busy) begin
+            cancel_vs_direct_q <= 1'b0;
+            state_q            <= S_IDLE;
           end
         end
 

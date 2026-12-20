@@ -212,6 +212,11 @@ module mosaic_l1_tlb #(
     input  logic        tid_flush_id_i,
     input  logic        flush_all_i,
 
+    // Optional multi-architecture permission/PBMT qualifiers (default 0 = pure RV)
+    input  logic        non_rv_guest_i  = 1'b0,
+    input  logic        x86_wp_bypass_i = 1'b0,
+    input  logic        la_mode_i       = 1'b0,
+
     // ------------------------------------------------------------ Observability
     output logic [ENTRIES-1:0] o_valid_vec,
     output logic [31:0]        o_hit_ctr,
@@ -412,6 +417,7 @@ module mosaic_l1_tlb #(
   logic             p0_tag_hit_c;
   logic [IDX_W-1:0] p0_hit_idx_c;
   logic             p0_pte_ss_c;
+  logic             p0_la_rplv_recheck_c;
   logic             p0_vs_perm_ok_c, p0_g_perm_ok_c, p0_a_ok_c, p0_d_ok_c;
   logic [1:0]       p0_pbmt_c;
   logic             p0_pmp_known_c, p0_pmp_allow_c;
@@ -474,13 +480,25 @@ module mosaic_l1_tlb #(
     p0_hit_idx_c = enc[IDX_W-1:0];
   end
 
-  assign p0_pte_ss_c = (!p0_v_i || p0_vs_paged_i) && (ent_perms_q[p0_hit_idx_c][3:1] == 3'b010);
+  assign p0_pte_ss_c = !non_rv_guest_i && (!p0_v_i || p0_vs_paged_i) &&
+                       (ent_perms_q[p0_hit_idx_c][3:1] == 3'b010);
+  assign p0_la_rplv_recheck_c = la_mode_i && (!p0_v_i || p0_vs_paged_i) &&
+                                (p0_priv_i == HTLB_PRIV_S) && ent_perms_q[p0_hit_idx_c][0];
 
   always_comb begin : comb_p0_perm
+    logic [3:0] eff_perms_v;
+    logic       nonrv_wo_ld_deny_v;
+    eff_perms_v = {ent_perms_q[p0_hit_idx_c][3],
+                   ent_perms_q[p0_hit_idx_c][2] |
+                     (x86_wp_bypass_i && (p0_priv_i == HTLB_PRIV_S)),
+                   ent_perms_q[p0_hit_idx_c][1:0]};
+    nonrv_wo_ld_deny_v = non_rv_guest_i && (p0_eff_perm_kind_c == HTLB_KIND_LOAD) &&
+                         (ent_perms_q[p0_hit_idx_c][3:1] == 3'b010);
     if (!p0_v_i) begin
-      p0_vs_perm_ok_c = mosaic_pkg::leaf_perm_ok(ent_perms_q[p0_hit_idx_c], p0_kind_i,
+      p0_vs_perm_ok_c = mosaic_pkg::leaf_perm_ok(eff_perms_v, p0_kind_i,
                                                  p0_eff_perm_kind_c, p0_priv_i,
                                                  p0_sum_i, p0_mxr_i) &&
+                        !nonrv_wo_ld_deny_v &&
                         (p0_sse_en_i || !p0_pte_ss_c) &&
                         (p0_bypass_pbmt_chk_i || p0_pbmte_i || (ent_pbmt_q[p0_hit_idx_c] == 2'd0));
       p0_g_perm_ok_c  = 1'b1;
@@ -489,9 +507,10 @@ module mosaic_l1_tlb #(
       p0_pbmt_c       = ent_pbmt_q[p0_hit_idx_c];
     end else begin
       p0_vs_perm_ok_c = !p0_vs_paged_i ||
-                        (mosaic_pkg::leaf_perm_ok(ent_perms_q[p0_hit_idx_c], p0_kind_i,
+                        (mosaic_pkg::leaf_perm_ok(eff_perms_v, p0_kind_i,
                                                   p0_eff_perm_kind_c, p0_priv_i,
                                                   p0_vs_sum_i, p0_vs_mxr_i | p0_mxr_i) &&
+                         !nonrv_wo_ld_deny_v &&
                          (p0_vs_sse_en_i || !p0_pte_ss_c) &&
                          (p0_bypass_pbmt_chk_i || p0_vs_pbmte_i || (ent_pbmt_q[p0_hit_idx_c] == 2'd0)));
       p0_g_perm_ok_c  = !p0_g_paged_i ||
@@ -504,9 +523,13 @@ module mosaic_l1_tlb #(
       p0_d_ok_c       = !CHECK_DIRTY || (p0_kind_i != HTLB_KIND_STORE) ||
                         ((!p0_vs_paged_i || ent_d_q[p0_hit_idx_c]) &&
                          (!p0_g_paged_i  || ent_g_d_q[p0_hit_idx_c]));
-      p0_pbmt_c       = (p0_vs_paged_i && (ent_pbmt_q[p0_hit_idx_c] != 2'd0))
-                        ? ent_pbmt_q[p0_hit_idx_c]
-                        : (p0_g_paged_i ? ent_g_pbmt_q[p0_hit_idx_c] : ent_pbmt_q[p0_hit_idx_c]);
+      if (non_rv_guest_i && p0_vs_paged_i && p0_g_paged_i) begin
+        p0_pbmt_c = htlb_max_pbmt(ent_pbmt_q[p0_hit_idx_c], ent_g_pbmt_q[p0_hit_idx_c]);
+      end else begin
+        p0_pbmt_c = (p0_vs_paged_i && (ent_pbmt_q[p0_hit_idx_c] != 2'd0))
+                    ? ent_pbmt_q[p0_hit_idx_c]
+                    : (p0_g_paged_i ? ent_g_pbmt_q[p0_hit_idx_c] : ent_pbmt_q[p0_hit_idx_c]);
+      end
     end
   end
 
@@ -517,9 +540,9 @@ module mosaic_l1_tlb #(
                                           ent_pmp_rwx_q[p0_hit_idx_c],
                                           p0_kind_i, p0_eff_perm_kind_c, p0_priv_i);
 
-  assign p0_hit_c        = p0_tag_hit_c && p0_vs_perm_ok_c && p0_g_perm_ok_c &&
-                           p0_a_ok_c && p0_d_ok_c;
-  assign p0_perm_fault_c = p0_tag_hit_c && !p0_vs_perm_ok_c;
+  assign p0_hit_c        = p0_tag_hit_c && !p0_la_rplv_recheck_c && p0_vs_perm_ok_c &&
+                           p0_g_perm_ok_c && p0_a_ok_c && p0_d_ok_c;
+  assign p0_perm_fault_c = p0_tag_hit_c && !p0_la_rplv_recheck_c && !p0_vs_perm_ok_c;
   assign p0_miss_c       = !p0_bypass_c && !p0_noncanon_c && !p0_hit_c && !p0_perm_fault_c;
   assign p0_pa_c         = p0_bypass_c ? p0_va_i
                          : htlb_compose_pa(ent_ppn_q[p0_hit_idx_c], p0_va_i,
@@ -559,6 +582,7 @@ module mosaic_l1_tlb #(
       logic             p1_tag_hit_c;
       logic [IDX_W-1:0] p1_hit_idx_c;
       logic             p1_pte_ss_c;
+      logic             p1_la_rplv_recheck_c;
       logic             p1_vs_perm_ok_c, p1_g_perm_ok_c, p1_a_ok_c, p1_d_ok_c;
       logic [1:0]       p1_pbmt_c;
       logic             p1_pmp_known_c, p1_pmp_allow_c;
@@ -593,13 +617,25 @@ module mosaic_l1_tlb #(
         p1_hit_idx_c = enc[IDX_W-1:0];
       end
 
-      assign p1_pte_ss_c = (!p1_v_i || p1_vs_paged_i) && (ent_perms_q[p1_hit_idx_c][3:1] == 3'b010);
+      assign p1_pte_ss_c = !non_rv_guest_i && (!p1_v_i || p1_vs_paged_i) &&
+                           (ent_perms_q[p1_hit_idx_c][3:1] == 3'b010);
+      assign p1_la_rplv_recheck_c = la_mode_i && (!p1_v_i || p1_vs_paged_i) &&
+                                    (p1_priv_i == HTLB_PRIV_S) && ent_perms_q[p1_hit_idx_c][0];
 
       always_comb begin : comb_p1_perm
+        logic [3:0] eff_perms_v;
+        logic       nonrv_wo_ld_deny_v;
+        eff_perms_v = {ent_perms_q[p1_hit_idx_c][3],
+                       ent_perms_q[p1_hit_idx_c][2] |
+                         (x86_wp_bypass_i && (p1_priv_i == HTLB_PRIV_S)),
+                       ent_perms_q[p1_hit_idx_c][1:0]};
+        nonrv_wo_ld_deny_v = non_rv_guest_i && (p1_eff_perm_kind_c == HTLB_KIND_LOAD) &&
+                             (ent_perms_q[p1_hit_idx_c][3:1] == 3'b010);
         if (!p1_v_i) begin
-          p1_vs_perm_ok_c = mosaic_pkg::leaf_perm_ok(ent_perms_q[p1_hit_idx_c], p1_kind_i,
+          p1_vs_perm_ok_c = mosaic_pkg::leaf_perm_ok(eff_perms_v, p1_kind_i,
                                                      p1_eff_perm_kind_c, p1_priv_i,
                                                      p1_sum_i, p1_mxr_i) &&
+                            !nonrv_wo_ld_deny_v &&
                             (p1_sse_en_i || !p1_pte_ss_c) &&
                             (p1_bypass_pbmt_chk_i || p1_pbmte_i ||
                              (ent_pbmt_q[p1_hit_idx_c] == 2'd0));
@@ -609,9 +645,10 @@ module mosaic_l1_tlb #(
           p1_pbmt_c       = ent_pbmt_q[p1_hit_idx_c];
         end else begin
           p1_vs_perm_ok_c = !p1_vs_paged_i ||
-                            (mosaic_pkg::leaf_perm_ok(ent_perms_q[p1_hit_idx_c], p1_kind_i,
+                            (mosaic_pkg::leaf_perm_ok(eff_perms_v, p1_kind_i,
                                                       p1_eff_perm_kind_c, p1_priv_i,
                                                       p1_vs_sum_i, p1_vs_mxr_i | p1_mxr_i) &&
+                             !nonrv_wo_ld_deny_v &&
                              (p1_vs_sse_en_i || !p1_pte_ss_c) &&
                              (p1_bypass_pbmt_chk_i || p1_vs_pbmte_i ||
                               (ent_pbmt_q[p1_hit_idx_c] == 2'd0)));
@@ -625,10 +662,14 @@ module mosaic_l1_tlb #(
           p1_d_ok_c       = !CHECK_DIRTY || (p1_kind_i != HTLB_KIND_STORE) ||
                             ((!p1_vs_paged_i || ent_d_q[p1_hit_idx_c]) &&
                              (!p1_g_paged_i  || ent_g_d_q[p1_hit_idx_c]));
-          p1_pbmt_c       = (p1_vs_paged_i && (ent_pbmt_q[p1_hit_idx_c] != 2'd0))
-                            ? ent_pbmt_q[p1_hit_idx_c]
-                            : (p1_g_paged_i ? ent_g_pbmt_q[p1_hit_idx_c]
-                                            : ent_pbmt_q[p1_hit_idx_c]);
+          if (non_rv_guest_i && p1_vs_paged_i && p1_g_paged_i) begin
+            p1_pbmt_c = htlb_max_pbmt(ent_pbmt_q[p1_hit_idx_c], ent_g_pbmt_q[p1_hit_idx_c]);
+          end else begin
+            p1_pbmt_c = (p1_vs_paged_i && (ent_pbmt_q[p1_hit_idx_c] != 2'd0))
+                        ? ent_pbmt_q[p1_hit_idx_c]
+                        : (p1_g_paged_i ? ent_g_pbmt_q[p1_hit_idx_c]
+                                        : ent_pbmt_q[p1_hit_idx_c]);
+          end
         end
       end
 
@@ -639,9 +680,9 @@ module mosaic_l1_tlb #(
                                               ent_pmp_rwx_q[p1_hit_idx_c],
                                               p1_kind_i, p1_eff_perm_kind_c, p1_priv_i);
 
-      assign p1_hit_c        = p1_tag_hit_c && p1_vs_perm_ok_c && p1_g_perm_ok_c &&
-                               p1_a_ok_c && p1_d_ok_c;
-      assign p1_perm_fault_c = p1_tag_hit_c && !p1_vs_perm_ok_c;
+      assign p1_hit_c        = p1_tag_hit_c && !p1_la_rplv_recheck_c && p1_vs_perm_ok_c &&
+                               p1_g_perm_ok_c && p1_a_ok_c && p1_d_ok_c;
+      assign p1_perm_fault_c = p1_tag_hit_c && !p1_la_rplv_recheck_c && !p1_vs_perm_ok_c;
       assign p1_miss_c       = !p1_bypass_c && !p1_noncanon_c && !p1_hit_c && !p1_perm_fault_c;
       assign p1_pa_c         = p1_bypass_c ? p1_va_i
                              : htlb_compose_pa(ent_ppn_q[p1_hit_idx_c], p1_va_i,

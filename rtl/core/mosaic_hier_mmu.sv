@@ -26,6 +26,13 @@
 `ifndef MOSAIC_HIER_MMU_SV_
 `define MOSAIC_HIER_MMU_SV_
 
+`ifdef VERILATOR
+`verilator_config
+lint_off -rule PINMISSING -file "*" -match "*i_rsp_va_width_o*"
+lint_off -rule PINMISSING -file "*" -match "*d0_rsp_va_width_o*"
+`verilog
+`endif
+
 `default_nettype none
 
 `include "mosaic_pkg.sv"
@@ -85,6 +92,7 @@ module mosaic_hier_mmu #(
     output logic [63:0] i_rsp_htval_o,
     output logic [63:0] i_rsp_htinst_o,
     output logic [2:0]  i_rsp_pg_sz_o,
+    output logic [1:0]  i_rsp_va_width_o,
     output logic        i_rsp_pmp_known_o,
     output logic        i_rsp_pmp_allow_o,
     output logic [1:0]  i_rsp_hit_level_o,  // 0=L1, 1=L2, 2=PTW, 3=Bypass/Fault
@@ -131,6 +139,7 @@ module mosaic_hier_mmu #(
     output logic [63:0] d0_rsp_htval_o,
     output logic [63:0] d0_rsp_htinst_o,
     output logic [2:0]  d0_rsp_pg_sz_o,
+    output logic [1:0]  d0_rsp_va_width_o,
     output logic        d0_rsp_pmp_known_o,
     output logic        d0_rsp_pmp_allow_o,
     output logic [1:0]  d0_rsp_hit_level_o, // 0=L1, 1=L2, 2=PTW, 3=Bypass/Fault
@@ -214,6 +223,8 @@ module mosaic_hier_mmu #(
     input  logic        ptw_rsp_bare_i,
     input  logic [2:0]  ptw_rsp_pg_sz_i,
     input  logic [2:0]  ptw_rsp_g_pg_sz_i,
+    input  logic [1:0]  ptw_rsp_va_width_i       = 2'd0,
+    input  logic        ptw_rsp_va_width_valid_i = 1'b0,
     input  logic [63:0] ptw_rsp_gpa_i,
     input  logic [3:0]  ptw_rsp_perms_i,
     input  logic [2:0]  ptw_rsp_attr_i,      // {G, A, D}
@@ -258,6 +269,11 @@ module mosaic_hier_mmu #(
     input  logic        tid_flush_valid_i,
     input  logic        tid_flush_id_i,
     input  logic        flush_all_i,
+
+    // Optional multi-architecture permission/PBMT qualifiers (default 0 = pure RV)
+    input  logic        non_rv_guest_i  = 1'b0,
+    input  logic        x86_wp_bypass_i = 1'b0,
+    input  logic        la_mode_i       = 1'b0,
 
     // ------------------------------------------------------------ Observability
     output logic        o_inv_busy,
@@ -376,6 +392,7 @@ module mosaic_hier_mmu #(
   logic [1:0]  i_rsp_pbmt_q, i_rsp_hit_level_q;
   logic [3:0]  i_rsp_perms_q;
   logic [2:0]  i_rsp_pg_sz_q;
+  logic [1:0]  i_rsp_va_width_q;
   logic        i_rsp_pmp_known_q, i_rsp_pmp_allow_q;
 
   logic [63:0] d0_rsp_pa_q, d0_rsp_tval_q, d0_rsp_htval_q, d0_rsp_htinst_q;
@@ -384,6 +401,7 @@ module mosaic_hier_mmu #(
   logic [1:0]  d0_rsp_pbmt_q, d0_rsp_hit_level_q;
   logic [3:0]  d0_rsp_perms_q;
   logic [2:0]  d0_rsp_pg_sz_q;
+  logic [1:0]  d0_rsp_va_width_q;
   logic        d0_rsp_pmp_known_q, d0_rsp_pmp_allow_q;
 
   // PTW ownership & round-robin arbiter
@@ -590,6 +608,9 @@ module mosaic_hier_mmu #(
       .tid_flush_valid_i        (tid_flush_valid_i),
       .tid_flush_id_i           (tid_flush_id_i),
       .flush_all_i              (flush_all_i),
+      .non_rv_guest_i           (non_rv_guest_i),
+      .x86_wp_bypass_i          (x86_wp_bypass_i),
+      .la_mode_i                (la_mode_i),
       .o_valid_vec              (l1i_valid_vec),
       .o_hit_ctr                (o_l1i_hit_ctr),
       .o_miss_ctr               (),
@@ -794,6 +815,9 @@ module mosaic_hier_mmu #(
       .tid_flush_valid_i        (tid_flush_valid_i),
       .tid_flush_id_i           (tid_flush_id_i),
       .flush_all_i              (flush_all_i),
+      .non_rv_guest_i           (non_rv_guest_i),
+      .x86_wp_bypass_i          (x86_wp_bypass_i),
+      .la_mode_i                (la_mode_i),
       .o_valid_vec              (l1d_valid_vec),
       .o_hit_ctr                (o_l1d_hit_ctr),
       .o_miss_ctr               (),
@@ -1005,6 +1029,9 @@ module mosaic_hier_mmu #(
       .tid_flush_valid_i       (tid_flush_valid_i),
       .tid_flush_id_i          (tid_flush_id_i),
       .flush_all_i             (flush_all_i),
+      .non_rv_guest_i          (non_rv_guest_i),
+      .x86_wp_bypass_i         (x86_wp_bypass_i),
+      .la_mode_i               (la_mode_i),
       .o_inv_busy              (o_inv_busy),
       .o_hit_ctr               (o_l2_hit_ctr),
       .o_sup_hit_ctr           (o_l2_sup_hit_ctr),
@@ -1045,31 +1072,35 @@ module mosaic_hier_mmu #(
     end
   end
 
+  // Hold PTW request payload stable on active owner throughout the walk
+  logic ptw_sel_is_data_c;
+  assign ptw_sel_is_data_c    = ptw_busy_q ? ptw_owner_q : ptw_grant_is_data_c;
+
   assign ptw_req_valid_o      = ptw_grant_valid_c;
-  assign ptw_req_is_data_o    = ptw_grant_is_data_c;
-  assign ptw_req_gen_o        = ptw_grant_is_data_c ? d0_req_gen_q     : i_req_gen_q;
-  assign ptw_req_va_o         = ptw_grant_is_data_c ? d0_va_q          : i_va_q;
-  assign ptw_req_kind_o       = ptw_grant_is_data_c ? d0_kind_q        : HTLB_KIND_FETCH;
-  assign ptw_req_perm_kind_o  = ptw_grant_is_data_c ? d0_perm_kind_q   : HTLB_KIND_FETCH;
-  assign ptw_req_priv_o       = ptw_grant_is_data_c ? d0_priv_q        : i_priv_q;
-  assign ptw_req_v_o          = ptw_grant_is_data_c ? d0_v_q           : i_v_q;
-  assign ptw_req_vs_paged_o   = ptw_grant_is_data_c ? d0_vs_paged_q    : i_vs_paged_q;
-  assign ptw_req_g_paged_o    = ptw_grant_is_data_c ? d0_g_paged_q     : i_g_paged_q;
-  assign ptw_req_va_width_o   = ptw_grant_is_data_c ? d0_va_width_q    : i_va_width_q;
-  assign ptw_req_g_va_width_o = ptw_grant_is_data_c ? d0_g_va_width_q  : i_g_va_width_q;
-  assign ptw_req_asid_o       = ptw_grant_is_data_c ? d0_asid_q        : i_asid_q;
-  assign ptw_req_vmid_o       = ptw_grant_is_data_c ? d0_vmid_q        : i_vmid_q;
-  assign ptw_req_tid_o        = ptw_grant_is_data_c ? d0_tid_q         : i_tid_q;
-  assign ptw_req_pg16k_o      = ptw_grant_is_data_c ? d0_pg16k_q       : i_pg16k_q;
-  assign ptw_req_g_pg16k_o    = ptw_grant_is_data_c ? d0_g_pg16k_q     : i_g_pg16k_q;
-  assign ptw_req_sum_o        = ptw_grant_is_data_c ? d0_sum_q         : i_sum_q;
-  assign ptw_req_mxr_o        = ptw_grant_is_data_c ? d0_mxr_q         : i_mxr_q;
-  assign ptw_req_vs_sum_o     = ptw_grant_is_data_c ? d0_vs_sum_q      : i_vs_sum_q;
-  assign ptw_req_vs_mxr_o     = ptw_grant_is_data_c ? d0_vs_mxr_q      : i_vs_mxr_q;
-  assign ptw_req_pbmte_o      = ptw_grant_is_data_c ? d0_pbmte_q       : i_pbmte_q;
-  assign ptw_req_vs_pbmte_o   = ptw_grant_is_data_c ? d0_vs_pbmte_q    : i_vs_pbmte_q;
-  assign ptw_req_sse_en_o     = ptw_grant_is_data_c ? d0_sse_en_q      : i_sse_en_q;
-  assign ptw_req_vs_sse_en_o  = ptw_grant_is_data_c ? d0_vs_sse_en_q   : i_vs_sse_en_q;
+  assign ptw_req_is_data_o    = ptw_sel_is_data_c;
+  assign ptw_req_gen_o        = ptw_sel_is_data_c ? d0_req_gen_q     : i_req_gen_q;
+  assign ptw_req_va_o         = ptw_sel_is_data_c ? d0_va_q          : i_va_q;
+  assign ptw_req_kind_o       = ptw_sel_is_data_c ? d0_kind_q        : HTLB_KIND_FETCH;
+  assign ptw_req_perm_kind_o  = ptw_sel_is_data_c ? d0_perm_kind_q   : HTLB_KIND_FETCH;
+  assign ptw_req_priv_o       = ptw_sel_is_data_c ? d0_priv_q        : i_priv_q;
+  assign ptw_req_v_o          = ptw_sel_is_data_c ? d0_v_q           : i_v_q;
+  assign ptw_req_vs_paged_o   = ptw_sel_is_data_c ? d0_vs_paged_q    : i_vs_paged_q;
+  assign ptw_req_g_paged_o    = ptw_sel_is_data_c ? d0_g_paged_q     : i_g_paged_q;
+  assign ptw_req_va_width_o   = ptw_sel_is_data_c ? d0_va_width_q    : i_va_width_q;
+  assign ptw_req_g_va_width_o = ptw_sel_is_data_c ? d0_g_va_width_q  : i_g_va_width_q;
+  assign ptw_req_asid_o       = ptw_sel_is_data_c ? d0_asid_q        : i_asid_q;
+  assign ptw_req_vmid_o       = ptw_sel_is_data_c ? d0_vmid_q        : i_vmid_q;
+  assign ptw_req_tid_o        = ptw_sel_is_data_c ? d0_tid_q         : i_tid_q;
+  assign ptw_req_pg16k_o      = ptw_sel_is_data_c ? d0_pg16k_q       : i_pg16k_q;
+  assign ptw_req_g_pg16k_o    = ptw_sel_is_data_c ? d0_g_pg16k_q     : i_g_pg16k_q;
+  assign ptw_req_sum_o        = ptw_sel_is_data_c ? d0_sum_q         : i_sum_q;
+  assign ptw_req_mxr_o        = ptw_sel_is_data_c ? d0_mxr_q         : i_mxr_q;
+  assign ptw_req_vs_sum_o     = ptw_sel_is_data_c ? d0_vs_sum_q      : i_vs_sum_q;
+  assign ptw_req_vs_mxr_o     = ptw_sel_is_data_c ? d0_vs_mxr_q      : i_vs_mxr_q;
+  assign ptw_req_pbmte_o      = ptw_sel_is_data_c ? d0_pbmte_q       : i_pbmte_q;
+  assign ptw_req_vs_pbmte_o   = ptw_sel_is_data_c ? d0_vs_pbmte_q    : i_vs_pbmte_q;
+  assign ptw_req_sse_en_o     = ptw_sel_is_data_c ? d0_sse_en_q      : i_sse_en_q;
+  assign ptw_req_vs_sse_en_o  = ptw_sel_is_data_c ? d0_vs_sse_en_q   : i_vs_sse_en_q;
 
   assign ptw_owner_cancel_c   = ptw_busy_q &&
                                 (ptw_owner_q ? ((d0_state_q == CH_PTW_WAIT) && d0_cancel_i)
@@ -1113,8 +1144,12 @@ module mosaic_hier_mmu #(
   assign l2_fill_v_c          = ptw_owner_q ? d0_v_q              : i_v_q;
   assign l2_fill_vs_paged_c   = ptw_owner_q ? d0_vs_paged_q       : i_vs_paged_q;
   assign l2_fill_g_paged_c    = ptw_owner_q ? d0_g_paged_q        : i_g_paged_q;
-  assign l2_fill_va_width_c   = ptw_owner_q ? d0_va_width_q       : i_va_width_q;
-  assign l2_fill_g_va_width_c = ptw_owner_q ? d0_g_va_width_q     : i_g_va_width_q;
+  assign l2_fill_va_width_c   = (ptw_rsp_va_width_valid_i && (!l2_fill_v_c || l2_fill_vs_paged_c))
+                                ? ptw_rsp_va_width_i
+                                : (ptw_owner_q ? d0_va_width_q : i_va_width_q);
+  assign l2_fill_g_va_width_c = (ptw_rsp_va_width_valid_i && l2_fill_v_c && !l2_fill_vs_paged_c && l2_fill_g_paged_c)
+                                ? ptw_rsp_va_width_i
+                                : (ptw_owner_q ? d0_g_va_width_q : i_g_va_width_q);
   assign l2_fill_asid_c       = ptw_owner_q ? d0_asid_q           : i_asid_q;
   assign l2_fill_vmid_c       = ptw_owner_q ? d0_vmid_q           : i_vmid_q;
   assign l2_fill_g_c          = (l2_fill_v_c ? l2_fill_vs_paged_c : 1'b1) && ptw_rsp_attr_i[2];
@@ -1264,6 +1299,34 @@ module mosaic_hier_mmu #(
     end
   end
 
+  // Combined two-stage PBMT for PTW walk completion (matches L1/L2 hit rule)
+  logic [1:0] i_ptw_pbmt_c, d0_ptw_pbmt_c;
+  always_comb begin : comb_ptw_pbmt
+    if (!i_v_q) begin
+      i_ptw_pbmt_c = ptw_rsp_pbmt_i;
+    end else if (!i_vs_paged_q) begin
+      i_ptw_pbmt_c = i_g_paged_q ? ptw_rsp_g_pbmt_i : 2'd0;
+    end else if (!i_g_paged_q) begin
+      i_ptw_pbmt_c = ptw_rsp_pbmt_i;
+    end else if (non_rv_guest_i) begin
+      i_ptw_pbmt_c = htlb_max_pbmt(ptw_rsp_pbmt_i, ptw_rsp_g_pbmt_i);
+    end else begin
+      i_ptw_pbmt_c = (ptw_rsp_pbmt_i != 2'd0) ? ptw_rsp_pbmt_i : ptw_rsp_g_pbmt_i;
+    end
+
+    if (!d0_v_q) begin
+      d0_ptw_pbmt_c = ptw_rsp_pbmt_i;
+    end else if (!d0_vs_paged_q) begin
+      d0_ptw_pbmt_c = d0_g_paged_q ? ptw_rsp_g_pbmt_i : 2'd0;
+    end else if (!d0_g_paged_q) begin
+      d0_ptw_pbmt_c = ptw_rsp_pbmt_i;
+    end else if (non_rv_guest_i) begin
+      d0_ptw_pbmt_c = htlb_max_pbmt(ptw_rsp_pbmt_i, ptw_rsp_g_pbmt_i);
+    end else begin
+      d0_ptw_pbmt_c = (ptw_rsp_pbmt_i != 2'd0) ? ptw_rsp_pbmt_i : ptw_rsp_g_pbmt_i;
+    end
+  end
+
   // ------------------------------------------------ Sequential Controller
   always_ff @(posedge clk) begin : ff_hier_ctrl
     if (rst) begin
@@ -1332,6 +1395,7 @@ module mosaic_hier_mmu #(
       i_rsp_htval_q     <= 64'd0;
       i_rsp_htinst_q    <= 64'd0;
       i_rsp_pg_sz_q     <= PG_SZ_4K;
+      i_rsp_va_width_q  <= VA_W_39B;
       i_rsp_pmp_known_q <= 1'b0;
       i_rsp_pmp_allow_q <= 1'b1;
       i_rsp_hit_level_q <= HIT_LVL_L1;
@@ -1348,6 +1412,7 @@ module mosaic_hier_mmu #(
       d0_rsp_htval_q     <= 64'd0;
       d0_rsp_htinst_q    <= 64'd0;
       d0_rsp_pg_sz_q     <= PG_SZ_4K;
+      d0_rsp_va_width_q  <= VA_W_39B;
       d0_rsp_pmp_known_q <= 1'b0;
       d0_rsp_pmp_allow_q <= 1'b1;
       d0_rsp_hit_level_q <= HIT_LVL_L1;
@@ -1428,6 +1493,7 @@ module mosaic_hier_mmu #(
               i_rsp_htval_q     <= 64'd0;
               i_rsp_htinst_q    <= 64'd0;
               i_rsp_pg_sz_q     <= PG_SZ_4K;
+              i_rsp_va_width_q  <= i_va_width_i;
               i_rsp_pmp_known_q <= 1'b0;
               i_rsp_pmp_allow_q <= 1'b1;
               i_rsp_hit_level_q <= HIT_LVL_BYPASS;
@@ -1445,6 +1511,7 @@ module mosaic_hier_mmu #(
               i_rsp_htval_q     <= 64'd0;
               i_rsp_htinst_q    <= 64'd0;
               i_rsp_pg_sz_q     <= PG_SZ_4K;
+              i_rsp_va_width_q  <= i_va_width_i;
               i_rsp_pmp_known_q <= 1'b0;
               i_rsp_pmp_allow_q <= 1'b0;
               i_rsp_hit_level_q <= HIT_LVL_BYPASS;
@@ -1463,6 +1530,7 @@ module mosaic_hier_mmu #(
               i_rsp_htval_q     <= 64'd0;
               i_rsp_htinst_q    <= 64'd0;
               i_rsp_pg_sz_q     <= l1i_comb_pg_sz;
+              i_rsp_va_width_q  <= i_va_width_i;
               i_rsp_pmp_known_q <= l1i_comb_pmp_known;
               i_rsp_pmp_allow_q <= l1i_comb_pmp_allow;
               i_rsp_hit_level_q <= HIT_LVL_L1;
@@ -1480,6 +1548,7 @@ module mosaic_hier_mmu #(
               i_rsp_htval_q     <= 64'd0;
               i_rsp_htinst_q    <= 64'd0;
               i_rsp_pg_sz_q     <= PG_SZ_4K;
+              i_rsp_va_width_q  <= i_va_width_i;
               i_rsp_pmp_known_q <= 1'b0;
               i_rsp_pmp_allow_q <= 1'b0;
               i_rsp_hit_level_q <= HIT_LVL_L1;
@@ -1523,6 +1592,7 @@ module mosaic_hier_mmu #(
               i_rsp_htval_q     <= 64'd0;
               i_rsp_htinst_q    <= 64'd0;
               i_rsp_pg_sz_q     <= l2_rsp_ent_pg_sz;
+              i_rsp_va_width_q  <= l2_rsp_ent_va_width;
               i_rsp_pmp_known_q <= l2_rsp_pmp_known;
               i_rsp_pmp_allow_q <= l2_rsp_pmp_allow;
               i_rsp_hit_level_q <= HIT_LVL_L2;
@@ -1568,15 +1638,16 @@ module mosaic_hier_mmu #(
             i_rsp_fault_q     <= ptw_rsp_fault_i;
             i_rsp_cause_q     <= ptw_rsp_cause_i;
             i_rsp_tval_q      <= ptw_rsp_tval_i;
-            i_rsp_pbmt_q      <= ptw_rsp_pbmt_i;
+            i_rsp_pbmt_q      <= i_ptw_pbmt_c;
             i_rsp_perms_q     <= ptw_rsp_perms_i;
             i_rsp_bare_q      <= ptw_rsp_bare_i;
-            i_rsp_pte_ss_q    <= !ptw_rsp_fault_i && !ptw_rsp_bare_i &&
+            i_rsp_pte_ss_q    <= !non_rv_guest_i && !ptw_rsp_fault_i && !ptw_rsp_bare_i &&
                                  (!i_v_q || i_vs_paged_q) && (ptw_rsp_perms_i[3:1] == 3'b010);
             i_rsp_guest_q     <= ptw_rsp_guest_i;
             i_rsp_htval_q     <= ptw_rsp_htval_i;
             i_rsp_htinst_q    <= ptw_rsp_htinst_i;
             i_rsp_pg_sz_q     <= ptw_rsp_pg_sz_i;
+            i_rsp_va_width_q  <= ptw_rsp_va_width_valid_i ? ptw_rsp_va_width_i : i_va_width_q;
             i_rsp_pmp_known_q <= ptw_rsp_pmp_valid_i;
             i_rsp_pmp_allow_q <= (!PMP_IN_TLB_EN || !HAS_PMP) ? 1'b1
                                : htlb_pmp_allow(HAS_PMP, ptw_rsp_pmp_m_i, ptw_rsp_pmp_l_i,
@@ -1635,6 +1706,7 @@ module mosaic_hier_mmu #(
               d0_rsp_htval_q     <= 64'd0;
               d0_rsp_htinst_q    <= 64'd0;
               d0_rsp_pg_sz_q     <= PG_SZ_4K;
+              d0_rsp_va_width_q  <= d0_va_width_i;
               d0_rsp_pmp_known_q <= 1'b0;
               d0_rsp_pmp_allow_q <= 1'b1;
               d0_rsp_hit_level_q <= HIT_LVL_BYPASS;
@@ -1652,6 +1724,7 @@ module mosaic_hier_mmu #(
               d0_rsp_htval_q     <= 64'd0;
               d0_rsp_htinst_q    <= 64'd0;
               d0_rsp_pg_sz_q     <= PG_SZ_4K;
+              d0_rsp_va_width_q  <= d0_va_width_i;
               d0_rsp_pmp_known_q <= 1'b0;
               d0_rsp_pmp_allow_q <= 1'b0;
               d0_rsp_hit_level_q <= HIT_LVL_BYPASS;
@@ -1670,6 +1743,7 @@ module mosaic_hier_mmu #(
               d0_rsp_htval_q     <= 64'd0;
               d0_rsp_htinst_q    <= 64'd0;
               d0_rsp_pg_sz_q     <= l1d_comb_pg_sz;
+              d0_rsp_va_width_q  <= d0_va_width_i;
               d0_rsp_pmp_known_q <= l1d_comb_pmp_known;
               d0_rsp_pmp_allow_q <= l1d_comb_pmp_allow;
               d0_rsp_hit_level_q <= HIT_LVL_L1;
@@ -1687,6 +1761,7 @@ module mosaic_hier_mmu #(
               d0_rsp_htval_q     <= 64'd0;
               d0_rsp_htinst_q    <= 64'd0;
               d0_rsp_pg_sz_q     <= PG_SZ_4K;
+              d0_rsp_va_width_q  <= d0_va_width_i;
               d0_rsp_pmp_known_q <= 1'b0;
               d0_rsp_pmp_allow_q <= 1'b0;
               d0_rsp_hit_level_q <= HIT_LVL_L1;
@@ -1730,6 +1805,7 @@ module mosaic_hier_mmu #(
               d0_rsp_htval_q     <= 64'd0;
               d0_rsp_htinst_q    <= 64'd0;
               d0_rsp_pg_sz_q     <= l2_rsp_ent_pg_sz;
+              d0_rsp_va_width_q  <= l2_rsp_ent_va_width;
               d0_rsp_pmp_known_q <= l2_rsp_pmp_known;
               d0_rsp_pmp_allow_q <= l2_rsp_pmp_allow;
               d0_rsp_hit_level_q <= HIT_LVL_L2;
@@ -1775,15 +1851,16 @@ module mosaic_hier_mmu #(
             d0_rsp_fault_q     <= ptw_rsp_fault_i;
             d0_rsp_cause_q     <= ptw_rsp_cause_i;
             d0_rsp_tval_q      <= ptw_rsp_tval_i;
-            d0_rsp_pbmt_q      <= ptw_rsp_pbmt_i;
+            d0_rsp_pbmt_q      <= d0_ptw_pbmt_c;
             d0_rsp_perms_q     <= ptw_rsp_perms_i;
             d0_rsp_bare_q      <= ptw_rsp_bare_i;
-            d0_rsp_pte_ss_q    <= !ptw_rsp_fault_i && !ptw_rsp_bare_i &&
+            d0_rsp_pte_ss_q    <= !non_rv_guest_i && !ptw_rsp_fault_i && !ptw_rsp_bare_i &&
                                   (!d0_v_q || d0_vs_paged_q) && (ptw_rsp_perms_i[3:1] == 3'b010);
             d0_rsp_guest_q     <= ptw_rsp_guest_i;
             d0_rsp_htval_q     <= ptw_rsp_htval_i;
             d0_rsp_htinst_q    <= ptw_rsp_htinst_i;
             d0_rsp_pg_sz_q     <= ptw_rsp_pg_sz_i;
+            d0_rsp_va_width_q  <= ptw_rsp_va_width_valid_i ? ptw_rsp_va_width_i : d0_va_width_q;
             d0_rsp_pmp_known_q <= ptw_rsp_pmp_valid_i;
             d0_rsp_pmp_allow_q <= (!PMP_IN_TLB_EN || !HAS_PMP) ? 1'b1
                                 : htlb_pmp_allow(HAS_PMP, ptw_rsp_pmp_m_i, ptw_rsp_pmp_l_i,
@@ -1822,6 +1899,7 @@ module mosaic_hier_mmu #(
   assign i_rsp_htval_o      = i_rsp_htval_q;
   assign i_rsp_htinst_o     = i_rsp_htinst_q;
   assign i_rsp_pg_sz_o      = i_rsp_pg_sz_q;
+  assign i_rsp_va_width_o   = i_rsp_va_width_q;
   assign i_rsp_pmp_known_o  = i_rsp_pmp_known_q;
   assign i_rsp_pmp_allow_o  = i_rsp_pmp_allow_q;
   assign i_rsp_hit_level_o  = i_rsp_hit_level_q;
@@ -1839,6 +1917,7 @@ module mosaic_hier_mmu #(
   assign d0_rsp_htval_o     = d0_rsp_htval_q;
   assign d0_rsp_htinst_o    = d0_rsp_htinst_q;
   assign d0_rsp_pg_sz_o     = d0_rsp_pg_sz_q;
+  assign d0_rsp_va_width_o  = d0_rsp_va_width_q;
   assign d0_rsp_pmp_known_o = d0_rsp_pmp_known_q;
   assign d0_rsp_pmp_allow_o = d0_rsp_pmp_allow_q;
   assign d0_rsp_hit_level_o = d0_rsp_hit_level_q;
