@@ -431,81 +431,86 @@ module w4_v31_uvrf_4lane_harness #(
         logic [15:0] phi_v;
         logic [63:0] f89_w_v;
         logic        f89_hit_v;
+        logic        f8_u_v;
+        logic        f9_u_v;
+        logic [63:0] f8_d_v;
+        logic [63:0] f9_d_v;
+        logic        lv_v;
+        logic        sc_v;
+        logic        cl_v;
+        logic        cmt_hl_v;
 
         g_st_hi16_nxt_c     = g_st_hi16_q;
         g_st_restored_nxt_c = g_st_restored_q;
         phi_v               = 16'd0;
         f89_w_v             = 64'd0;
         f89_hit_v           = 1'b0;
+        f8_u_v              = 1'b0;
+        f9_u_v              = 1'b0;
+        f8_d_v              = 64'd0;
+        f9_d_v              = 64'd0;
+        lv_v                = 1'b0;
+        sc_v                = 1'b0;
+        cl_v                = 1'b0;
+        cmt_hl_v            = 1'b0;
 
         if (v31_partition_en_i) begin
             if (overlay_fp_vec_i) begin
                 for (int unsigned i = 0; i < 8; i = i + 1) begin
-                    if (u_dut.wb0_direct_acc_c && (wb0_tag_i == cmt_rat_o[i])) begin
+                    if (u_dut.rmw_drain_valid_c && (f_rmw_tag_o == cmt_rat_o[i])) begin
+                        g_st_hi16_nxt_c[i]     = 16'd0;
+                        g_st_restored_nxt_c[i] = 1'b0;
+                    end else if (u_dut.wb0_direct_acc_c && (wb0_tag_i == cmt_rat_o[i])) begin
                         g_st_hi16_nxt_c[i]     = u_dut.wb0_eff_hi16_c;
                         g_st_restored_nxt_c[i] = 1'b0;
                     end else if (u_dut.wb1_direct_acc_c && (wb1_tag_i == cmt_rat_o[i])) begin
                         g_st_hi16_nxt_c[i]     = u_dut.wb1_eff_hi16_c;
                         g_st_restored_nxt_c[i] = 1'b0;
-                    end else if (u_dut.rmw_drain_valid_c && (f_rmw_tag_o == cmt_rat_o[i])) begin
-                        g_st_hi16_nxt_c[i]     = 16'd0;
-                        g_st_restored_nxt_c[i] = 1'b0;
                     end
                 end
-            end else begin
-                for (int unsigned i = 0; i < 8; i = i + 1) begin
-                    if ((u_dut.wb0_direct_acc_c && (wb0_tag_i == cmt_rat_o[i]) && (u_dut.wb0_eff_hi_state_c != HI_FP80_EXT)) ||
-                        (u_dut.wb1_direct_acc_c && (wb1_tag_i == cmt_rat_o[i]) && (u_dut.wb1_eff_hi_state_c != HI_FP80_EXT)) ||
-                        (u_dut.rmw_drain_valid_c && (f_rmw_tag_o == cmt_rat_o[i]))) begin
-                        g_st_restored_nxt_c[i] = 1'b1;
-                    end
-                end
-                if (u_dut.wb0_direct_acc_c && (wb0_tag_i == cmt_rat_o[8])) begin
-                    g_st_hi16_nxt_c[0]       = u_dut.wb0_fmt_data_c[15:0];
-                    g_st_hi16_nxt_c[1]       = u_dut.wb0_fmt_data_c[31:16];
-                    g_st_hi16_nxt_c[2]       = u_dut.wb0_fmt_data_c[47:32];
-                    g_st_hi16_nxt_c[3]       = u_dut.wb0_fmt_data_c[63:48];
-                    g_st_restored_nxt_c[3:0] = 4'hF;
-                end else if (u_dut.wb1_direct_acc_c && (wb1_tag_i == cmt_rat_o[8])) begin
-                    g_st_hi16_nxt_c[0]       = u_dut.wb1_fmt_data_c[15:0];
-                    g_st_hi16_nxt_c[1]       = u_dut.wb1_fmt_data_c[31:16];
-                    g_st_hi16_nxt_c[2]       = u_dut.wb1_fmt_data_c[47:32];
-                    g_st_hi16_nxt_c[3]       = u_dut.wb1_fmt_data_c[63:48];
-                    g_st_restored_nxt_c[3:0] = 4'hF;
-                end
-                if (u_dut.wb0_direct_acc_c && (wb0_tag_i == cmt_rat_o[9])) begin
-                    g_st_hi16_nxt_c[4]       = u_dut.wb0_fmt_data_c[15:0];
-                    g_st_hi16_nxt_c[5]       = u_dut.wb0_fmt_data_c[31:16];
-                    g_st_hi16_nxt_c[6]       = u_dut.wb0_fmt_data_c[47:32];
-                    g_st_hi16_nxt_c[7]       = u_dut.wb0_fmt_data_c[63:48];
-                    g_st_restored_nxt_c[7:4] = 4'hF;
-                end else if (u_dut.wb1_direct_acc_c && (wb1_tag_i == cmt_rat_o[9])) begin
-                    g_st_hi16_nxt_c[4]       = u_dut.wb1_fmt_data_c[15:0];
-                    g_st_hi16_nxt_c[5]       = u_dut.wb1_fmt_data_c[31:16];
-                    g_st_hi16_nxt_c[6]       = u_dut.wb1_fmt_data_c[47:32];
-                    g_st_hi16_nxt_c[7]       = u_dut.wb1_fmt_data_c[63:48];
-                    g_st_restored_nxt_c[7:4] = 4'hF;
-                end
-            end
-
-            for (int unsigned k = 0; k < COMMIT_LANES; k = k + 1) begin
-                if (commit_accepted_o[k]) begin
-                    logic [UV_IDX_W-1:0] cuv;
-                    cuv = ref_uv_idx(overlay_fp_vec_i, v31_partition_en_i, commit_is_vec_i[k],
-                                     commit_is_ext_mirror_i[k], commit_is_fp80_bank_i[k], commit_arch_i[k]);
-                    if (overlay_fp_vec_i) begin
+                for (int unsigned k = 0; k < COMMIT_LANES; k = k + 1) begin
+                    if (commit_accepted_o[k]) begin
+                        logic [UV_IDX_W-1:0] cuv;
+                        cuv = ref_uv_idx(overlay_fp_vec_i, v31_partition_en_i, commit_is_vec_i[k],
+                                         commit_is_ext_mirror_i[k], commit_is_fp80_bank_i[k], commit_arch_i[k]);
                         if (cuv < UV_IDX_W'(8)) begin
                             phi_v = f_fp80_hi16_o[commit_ptag_i[k]];
-                            if (u_dut.wb0_direct_acc_c && (wb0_tag_i == commit_ptag_i[k])) phi_v = u_dut.wb0_eff_hi16_c;
+                            if (u_dut.rmw_drain_valid_c && (f_rmw_tag_o == commit_ptag_i[k])) phi_v = 16'd0;
+                            else if (u_dut.wb0_direct_acc_c && (wb0_tag_i == commit_ptag_i[k])) phi_v = u_dut.wb0_eff_hi16_c;
                             else if (u_dut.wb1_direct_acc_c && (wb1_tag_i == commit_ptag_i[k])) phi_v = u_dut.wb1_eff_hi16_c;
-                            else if (u_dut.rmw_drain_valid_c && (f_rmw_tag_o == commit_ptag_i[k])) phi_v = 16'd0;
                             g_st_hi16_nxt_c[cuv[2:0]]     = phi_v;
                             g_st_restored_nxt_c[cuv[2:0]] = 1'b0;
                         end
-                    end else begin
-                        if (cuv < UV_IDX_W'(8)) begin
-                            g_st_restored_nxt_c[cuv[2:0]] = 1'b1;
-                        end else if ((cuv == UV_IDX_W'(8)) || (cuv == UV_IDX_W'(9))) begin
+                    end
+                end
+            end else begin
+                if (u_dut.rmw_drain_valid_c && (f_rmw_tag_o == cmt_rat_o[8])) begin
+                    f8_u_v = 1'b1;
+                    f8_d_v = u_dut.rmw_merged_c[63:0];
+                end else if (u_dut.wb0_direct_acc_c && (wb0_tag_i == cmt_rat_o[8])) begin
+                    f8_u_v = 1'b1;
+                    f8_d_v = u_dut.wb0_fmt_data_c[63:0];
+                end else if (u_dut.wb1_direct_acc_c && (wb1_tag_i == cmt_rat_o[8])) begin
+                    f8_u_v = 1'b1;
+                    f8_d_v = u_dut.wb1_fmt_data_c[63:0];
+                end
+                if (u_dut.rmw_drain_valid_c && (f_rmw_tag_o == cmt_rat_o[9])) begin
+                    f9_u_v = 1'b1;
+                    f9_d_v = u_dut.rmw_merged_c[63:0];
+                end else if (u_dut.wb0_direct_acc_c && (wb0_tag_i == cmt_rat_o[9])) begin
+                    f9_u_v = 1'b1;
+                    f9_d_v = u_dut.wb0_fmt_data_c[63:0];
+                end else if (u_dut.wb1_direct_acc_c && (wb1_tag_i == cmt_rat_o[9])) begin
+                    f9_u_v = 1'b1;
+                    f9_d_v = u_dut.wb1_fmt_data_c[63:0];
+                end
+
+                for (int unsigned k = 0; k < COMMIT_LANES; k = k + 1) begin
+                    if (commit_accepted_o[k]) begin
+                        logic [UV_IDX_W-1:0] cuv;
+                        cuv = ref_uv_idx(overlay_fp_vec_i, v31_partition_en_i, commit_is_vec_i[k],
+                                         commit_is_ext_mirror_i[k], commit_is_fp80_bank_i[k], commit_arch_i[k]);
+                        if ((cuv == UV_IDX_W'(8)) || (cuv == UV_IDX_W'(9))) begin
                             f89_w_v   = 64'd0;
                             f89_hit_v = 1'b0;
                             for (int unsigned s = 0; s < F89_SLOTS; s = s + 1) begin
@@ -514,7 +519,10 @@ module w4_v31_uvrf_4lane_harness #(
                                     f89_hit_v = 1'b1;
                                 end
                             end
-                            if (u_dut.wb0_direct_acc_c && (wb0_tag_i == commit_ptag_i[k])) begin
+                            if (u_dut.rmw_drain_valid_c && (f_rmw_tag_o == commit_ptag_i[k])) begin
+                                f89_w_v   = u_dut.rmw_merged_c[63:0];
+                                f89_hit_v = 1'b1;
+                            end else if (u_dut.wb0_direct_acc_c && (wb0_tag_i == commit_ptag_i[k])) begin
                                 f89_w_v   = u_dut.wb0_fmt_data_c[63:0];
                                 f89_hit_v = 1'b1;
                             end else if (u_dut.wb1_direct_acc_c && (wb1_tag_i == commit_ptag_i[k])) begin
@@ -523,47 +531,102 @@ module w4_v31_uvrf_4lane_harness #(
                             end
                             if (f89_hit_v) begin
                                 if (cuv == UV_IDX_W'(8)) begin
-                                    g_st_hi16_nxt_c[0]       = f89_w_v[15:0];
-                                    g_st_hi16_nxt_c[1]       = f89_w_v[31:16];
-                                    g_st_hi16_nxt_c[2]       = f89_w_v[47:32];
-                                    g_st_hi16_nxt_c[3]       = f89_w_v[63:48];
-                                    g_st_restored_nxt_c[3:0] = 4'hF;
+                                    f8_u_v = 1'b1;
+                                    f8_d_v = f89_w_v;
                                 end else begin
-                                    g_st_hi16_nxt_c[4]       = f89_w_v[15:0];
-                                    g_st_hi16_nxt_c[5]       = f89_w_v[31:16];
-                                    g_st_hi16_nxt_c[6]       = f89_w_v[47:32];
-                                    g_st_hi16_nxt_c[7]       = f89_w_v[63:48];
-                                    g_st_restored_nxt_c[7:4] = 4'hF;
+                                    f9_u_v = 1'b1;
+                                    f9_d_v = f89_w_v;
                                 end
                             end
                         end
                     end
                 end
+
+                if (f8_u_v) begin
+                    g_st_hi16_nxt_c[0] = f8_d_v[15:0];
+                    g_st_hi16_nxt_c[1] = f8_d_v[31:16];
+                    g_st_hi16_nxt_c[2] = f8_d_v[47:32];
+                    g_st_hi16_nxt_c[3] = f8_d_v[63:48];
+                end
+                if (f9_u_v) begin
+                    g_st_hi16_nxt_c[4] = f9_d_v[15:0];
+                    g_st_hi16_nxt_c[5] = f9_d_v[31:16];
+                    g_st_hi16_nxt_c[6] = f9_d_v[47:32];
+                    g_st_hi16_nxt_c[7] = f9_d_v[63:48];
+                end
+
+                for (int unsigned i = 0; i < 8; i = i + 1) begin
+                    lv_v = (u_dut.rmw_drain_valid_c && (f_rmw_tag_o == cmt_rat_o[i])) ||
+                           (u_dut.wb0_direct_acc_c && (wb0_tag_i == cmt_rat_o[i]) && (u_dut.wb0_eff_hi_state_c == HI_LIVE_VEC)) ||
+                           (u_dut.wb1_direct_acc_c && (wb1_tag_i == cmt_rat_o[i]) && (u_dut.wb1_eff_hi_state_c == HI_LIVE_VEC));
+                    sc_v = (u_dut.wb0_direct_acc_c && (wb0_tag_i == cmt_rat_o[i]) && (u_dut.wb0_eff_hi_state_c != HI_FP80_EXT) && (u_dut.wb0_eff_hi_state_c != HI_LIVE_VEC)) ||
+                           (u_dut.wb1_direct_acc_c && (wb1_tag_i == cmt_rat_o[i]) && (u_dut.wb1_eff_hi_state_c != HI_FP80_EXT) && (u_dut.wb1_eff_hi_state_c != HI_LIVE_VEC));
+                    for (int unsigned k = 0; k < COMMIT_LANES; k = k + 1) begin
+                        if (commit_accepted_o[k]) begin
+                            logic [UV_IDX_W-1:0] cuv;
+                            cuv = ref_uv_idx(overlay_fp_vec_i, v31_partition_en_i, commit_is_vec_i[k],
+                                             commit_is_ext_mirror_i[k], commit_is_fp80_bank_i[k], commit_arch_i[k]);
+                            if ((cuv < UV_IDX_W'(8)) && (cuv[2:0] == i[2:0])) begin
+                                if (u_dut.rmw_drain_valid_c && (f_rmw_tag_o == commit_ptag_i[k])) cmt_hl_v = 1'b1;
+                                else if (u_dut.wb0_direct_acc_c && (wb0_tag_i == commit_ptag_i[k])) cmt_hl_v = (u_dut.wb0_eff_hi_state_c == HI_LIVE_VEC);
+                                else if (u_dut.wb1_direct_acc_c && (wb1_tag_i == commit_ptag_i[k])) cmt_hl_v = (u_dut.wb1_eff_hi_state_c == HI_LIVE_VEC);
+                                else cmt_hl_v = (f_hi_state_o[commit_ptag_i[k]] == HI_LIVE_VEC);
+                                if (cmt_hl_v) begin
+                                    lv_v = 1'b1;
+                                    sc_v = 1'b0;
+                                end else begin
+                                    lv_v = 1'b0;
+                                    sc_v = 1'b1;
+                                end
+                            end
+                        end
+                    end
+                    if (lv_v) begin
+                        g_st_restored_nxt_c[i] = 1'b0;
+                    end else if (((i < 4) ? f8_u_v : f9_u_v) || sc_v) begin
+                        g_st_restored_nxt_c[i] = 1'b1;
+                    end
+                end
             end
         end else begin
-            for (int unsigned k = 0; k < COMMIT_LANES; k = k + 1) begin
-                if (commit_accepted_o[k] && !overlay_fp_vec_i) begin
-                    logic [UV_IDX_W-1:0] cuv;
-                    cuv = ref_uv_idx(overlay_fp_vec_i, v31_partition_en_i, commit_is_vec_i[k],
-                                     commit_is_ext_mirror_i[k], commit_is_fp80_bank_i[k], commit_arch_i[k]);
-                    if (cuv < UV_IDX_W'(8)) g_st_restored_nxt_c[cuv[2:0]] = 1'b0;
+            // P0-1 & P1-2: Under v31_partition_en_i == 0, ANY write to uv_rat[0..7] clears BOTH st_restored AND st_hi16_arch!
+            for (int unsigned i = 0; i < 8; i = i + 1) begin
+                cl_v = (u_dut.wb0_direct_acc_c && (wb0_tag_i == cmt_rat_o[i])) ||
+                       (u_dut.wb1_direct_acc_c && (wb1_tag_i == cmt_rat_o[i])) ||
+                       (u_dut.rmw_drain_valid_c && (f_rmw_tag_o == cmt_rat_o[i])) ||
+                       (mirror_wr_ready_o && (mirror_wr_idx_i == i[2:0]));
+                for (int unsigned k = 0; k < COMMIT_LANES; k = k + 1) begin
+                    if (commit_accepted_o[k]) begin
+                        logic [UV_IDX_W-1:0] cuv;
+                        cuv = ref_uv_idx(overlay_fp_vec_i, v31_partition_en_i, commit_is_vec_i[k],
+                                         commit_is_ext_mirror_i[k], commit_is_fp80_bank_i[k], commit_arch_i[k]);
+                        if ((cuv < UV_IDX_W'(8)) && (cuv[2:0] == i[2:0])) cl_v = 1'b1;
+                    end
+                end
+                if (cl_v) begin
+                    g_st_restored_nxt_c[i] = 1'b0;
+                    g_st_hi16_nxt_c[i]     = 16'd0;
                 end
             end
         end
     end
 
     // 1-cycle latched expectations for immediate combinational checking (k=1 inductive!)
-    logic             p_rd0_f89_q;
-    logic [63:0]      p_rd0_f89_exp_q;
-    logic             p_rd1_f89_q;
-    logic [63:0]      p_rd1_f89_exp_q;
-    logic             p_rd0_st_ov_q;
-    logic [15:0]      p_rd0_st_hi16_q;
-    logic             p_mmx0_q;
-    logic             p_mmx1_q;
-    logic             p_flush_q;
-    logic             p_spec_only_q;
-    logic [7:0][15:0] p_st_hi16_prev_q;
+    logic                           p_rd0_f89_q;
+    logic                           p_rd0_f89_bw_q;
+    logic [63:0]                    p_rd0_f89_exp_q;
+    logic                           p_rd1_f89_q;
+    logic                           p_rd1_f89_bw_q;
+    logic [63:0]                    p_rd1_f89_exp_q;
+    logic                           p_rd0_st_ov_q;
+    logic [15:0]                    p_rd0_st_hi16_q;
+    logic                           p_mmx0_q;
+    logic                           p_mmx1_q;
+    logic                           p_flush_q;
+    logic                           p_spec_only_q;
+    logic [7:0][15:0]               p_st_hi16_prev_q;
+    logic [F89_SLOTS-1:0]           p_f89_ret_v_q;
+    logic [F89_SLOTS-1:0][TAG_W-1:0] p_f89_ret_tag_q;
 
     wire [63:0] f8_ref_w = {g_st_hi16_q[3], g_st_hi16_q[2], g_st_hi16_q[1], g_st_hi16_q[0]};
     wire [63:0] f9_ref_w = {g_st_hi16_q[7], g_st_hi16_q[6], g_st_hi16_q[5], g_st_hi16_q[4]};
@@ -594,8 +657,10 @@ module w4_v31_uvrf_4lane_harness #(
             g_st_hi16_q      <= '0;
             g_st_restored_q  <= 8'h00;
             p_rd0_f89_q      <= 1'b0;
+            p_rd0_f89_bw_q   <= 1'b0;
             p_rd0_f89_exp_q  <= 64'd0;
             p_rd1_f89_q      <= 1'b0;
+            p_rd1_f89_bw_q   <= 1'b0;
             p_rd1_f89_exp_q  <= 64'd0;
             p_rd0_st_ov_q    <= 1'b0;
             p_rd0_st_hi16_q  <= 16'd0;
@@ -604,29 +669,60 @@ module w4_v31_uvrf_4lane_harness #(
             p_flush_q        <= 1'b0;
             p_spec_only_q    <= 1'b0;
             p_st_hi16_prev_q <= '0;
+            p_f89_ret_v_q    <= '0;
+            p_f89_ret_tag_q  <= '0;
         end else begin
             g_st_hi16_q      <= g_st_hi16_nxt_c;
             g_st_restored_q  <= g_st_restored_nxt_c;
             p_st_hi16_prev_q <= st_hi16_arch_o;
             p_spec_only_q    <= !any_cmt_0_9_c && !any_dir_wr_0_9_c;
 
-            // Track f8/f9 packed window reads on rd0 & rd1
-            if (!overlay_fp_vec_i && v31_partition_en_i && rd0_ready_o &&
-                ((rd0_tag_i == cmt_rat_o[8]) || (rd0_tag_i == cmt_rat_o[9]))) begin
-                p_rd0_f89_q     <= 1'b1;
-                p_rd0_f89_exp_q <= (rd0_tag_i == cmt_rat_o[8]) ? f8_ref_w : f9_ref_w;
-            end else begin
-                p_rd0_f89_q     <= 1'b0;
-                p_rd0_f89_exp_q <= 64'd0;
+            // P1-1: Track f89 staging slots committed on ANY mode (including v31=0!)
+            for (int unsigned s = 0; s < F89_SLOTS; s = s + 1) begin
+                logic ret_s_v;
+                ret_s_v = 1'b0;
+                if (f_f89_v_o[s]) begin
+                    for (int unsigned k = 0; k < COMMIT_LANES; k = k + 1) begin
+                        if (commit_accepted_o[k] && (commit_ptag_i[k] == f_f89_tag_o[s])) begin
+                            ret_s_v = 1'b1;
+                        end
+                    end
+                end
+                p_f89_ret_v_q[s]   <= ret_s_v;
+                p_f89_ret_tag_q[s] <= f_f89_tag_o[s];
             end
 
-            if (!overlay_fp_vec_i && v31_partition_en_i && rd1_ready_o &&
-                ((rd1_tag_i == cmt_rat_o[8]) || (rd1_tag_i == cmt_rat_o[9]))) begin
-                p_rd1_f89_q     <= 1'b1;
-                p_rd1_f89_exp_q <= (rd1_tag_i == cmt_rat_o[8]) ? f8_ref_w : f9_ref_w;
-            end else begin
-                p_rd1_f89_q     <= 1'b0;
-                p_rd1_f89_exp_q <= 64'd0;
+            // Track f8/f9 packed window reads on rd0 & rd1 (including P1-4 same-cycle WB bypass!)
+            begin
+                logic r0_bw_v;
+                r0_bw_v = f_bw_en_o[rd0_tag_i[0]] && (f_bw_tag_o[rd0_tag_i[0]] == rd0_tag_i);
+                if (!overlay_fp_vec_i && v31_partition_en_i && rd0_ready_o &&
+                    ((rd0_tag_i == cmt_rat_o[8]) || (rd0_tag_i == cmt_rat_o[9]))) begin
+                    p_rd0_f89_q     <= 1'b1;
+                    p_rd0_f89_bw_q  <= r0_bw_v;
+                    p_rd0_f89_exp_q <= r0_bw_v ? f_bw_data_o[rd0_tag_i[0]][63:0]
+                                               : ((rd0_tag_i == cmt_rat_o[8]) ? f8_ref_w : f9_ref_w);
+                end else begin
+                    p_rd0_f89_q     <= 1'b0;
+                    p_rd0_f89_bw_q  <= 1'b0;
+                    p_rd0_f89_exp_q <= 64'd0;
+                end
+            end
+
+            begin
+                logic r1_bw_v;
+                r1_bw_v = f_bw_en_o[rd1_tag_i[0]] && (f_bw_tag_o[rd1_tag_i[0]] == rd1_tag_i);
+                if (!overlay_fp_vec_i && v31_partition_en_i && rd1_ready_o &&
+                    ((rd1_tag_i == cmt_rat_o[8]) || (rd1_tag_i == cmt_rat_o[9]))) begin
+                    p_rd1_f89_q     <= 1'b1;
+                    p_rd1_f89_bw_q  <= r1_bw_v;
+                    p_rd1_f89_exp_q <= r1_bw_v ? f_bw_data_o[rd1_tag_i[0]][63:0]
+                                               : ((rd1_tag_i == cmt_rat_o[8]) ? f8_ref_w : f9_ref_w);
+                end else begin
+                    p_rd1_f89_q     <= 1'b0;
+                    p_rd1_f89_bw_q  <= 1'b0;
+                    p_rd1_f89_exp_q <= 64'd0;
+                end
             end
 
             // Track rd0 reading a restored ST(0..7) committed tag (excluding same-cycle WB override)
@@ -733,21 +829,46 @@ module w4_v31_uvrf_4lane_harness #(
                 if (p_rd0_f89_q) begin
                     assert(rd0_rsp_valid_o);
                     assert(!u_dut.rd0_rsp_use_sram_q);
-                    assert(!u_dut.rd0_rsp_hi_live_q);
+                    if (!p_rd0_f89_bw_q) begin
+                        assert(!u_dut.rd0_rsp_hi_live_q);
+                    end
                     assert(u_dut.rd0_rsp_byp_q[63:0] == p_rd0_f89_exp_q);
                     if (EN_HISTATE) begin
                         assert(rd0_rsp_data_o[63:0] == p_rd0_f89_exp_q);
-                        assert(rd0_rsp_data_o[UVRF_W-1:64] == '0);
+                        if (!p_rd0_f89_bw_q) begin
+                            assert(rd0_rsp_data_o[UVRF_W-1:64] == '0);
+                        end
                     end
                 end
                 if (p_rd1_f89_q) begin
                     assert(rd1_rsp_valid_o);
                     assert(!u_dut.rd1_rsp_use_sram_q);
-                    assert(!u_dut.rd1_rsp_hi_live_q);
+                    if (!p_rd1_f89_bw_q) begin
+                        assert(!u_dut.rd1_rsp_hi_live_q);
+                    end
                     assert(u_dut.rd1_rsp_byp_q[63:0] == p_rd1_f89_exp_q);
                     if (EN_HISTATE) begin
                         assert(rd1_rsp_data_o[63:0] == p_rd1_f89_exp_q);
-                        assert(rd1_rsp_data_o[UVRF_W-1:64] == '0);
+                        if (!p_rd1_f89_bw_q) begin
+                            assert(rd1_rsp_data_o[UVRF_W-1:64] == '0);
+                        end
+                    end
+                end
+                // P1-3 (EXP-3g): RMW pre-read of old_tag == cmt_rat[8..9] bypasses packed f8/f9 window
+                if (!overlay_fp_vec_i && v31_partition_en_i && (u_dut.wb0_rmw_acc_c || u_dut.wb1_rmw_acc_c)) begin
+                    logic [TAG_W-1:0] rmw_ot_v;
+                    logic             rmw_bw_v;
+                    rmw_ot_v = u_dut.wb0_rmw_acc_c ? wb0_old_tag_i : wb1_old_tag_i;
+                    rmw_bw_v = f_bw_en_o[rmw_ot_v[0]] && (f_bw_tag_o[rmw_ot_v[0]] == rmw_ot_v);
+                    if (!rmw_bw_v && ((rmw_ot_v == cmt_rat_o[8]) || (rmw_ot_v == cmt_rat_o[9]))) begin
+                        assert(!u_dut.rmw_rd_use_sram_c);
+                        assert(u_dut.rmw_rd_byp_data_c[63:0] == ((rmw_ot_v == cmt_rat_o[8]) ? f8_ref_w : f9_ref_w));
+                    end
+                end
+                // P1-1 (EXP-2a): Committed f89 staging slots ALWAYS retire (even under v31=0!)
+                for (int unsigned s = 0; s < F89_SLOTS; s = s + 1) begin
+                    if (p_f89_ret_v_q[s]) begin
+                        assert(!f_f89_v_o[s] || (f_f89_tag_o[s] != p_f89_ret_tag_q[s]));
                     end
                 end
                 if (p_rd0_st_ov_q) begin
@@ -779,6 +900,16 @@ module w4_v31_uvrf_4lane_harness #(
                 if (rd1_rsp_valid_o && (rd1_hi_state_o != HI_LIVE_VEC)) begin
                     assert(rd1_rsp_data_o[UVRF_W-1:64] == '0);
                 end
+`ifndef MOSAIC_UVRF_MUTANT_P3B_HISTATE_LEAK
+                // P2-1 (EXP-3c): Arbitrated Slice-1 read enable never wakes up upper slice when scalar rd0 wins bank
+                for (int unsigned b = 0; b < 2; b = b + 1) begin
+                    if (u_dut.rd0_use_sram_c && (rd0_tag_i[0] == b[0]) &&
+                        !(u_dut.rmw_rd_use_sram_c && (u_dut.rmw_rd_bank_c == b[0])) &&
+                        (u_dut.rd0_hi_state_c != HI_LIVE_VEC)) begin
+                        assert(!u_dut.sram_rd_hi_en_c[b]);
+                    end
+                end
+`endif
             end
         end
     end

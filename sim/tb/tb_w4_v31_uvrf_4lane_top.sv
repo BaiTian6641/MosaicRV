@@ -815,6 +815,29 @@ module tb_w4_v31_uvrf_4lane_top (
     };
     assign uv256_h0_eq_h1_o = (uv256_h1_diff_o == 32'd0);
 
+`ifndef MOSAIC_UVRF_MUTANT_P3B_HISTATE_LEAK
+    // P2-1 (EXP-3c) continuous runtime monitor: when scalar rd0 wins bank b on 256b H1
+    // (no RMW on bank b), upper Slice-1 SRAM CEB[b] MUST stay 1'b1 (chip-disabled).
+    always_ff @(posedge clk_i) begin : ff_p2_1_slice1_ceb_chk
+        if (rst_n_i) begin
+            if (u_uv256_h1.rd0_use_sram_c && (uv256_rd0_tag_i[0] == 1'b0) &&
+                !(u_uv256_h1.rmw_rd_use_sram_c && (u_uv256_h1.rmw_rd_bank_c == 1'b0)) &&
+                (u_uv256_h1.rd0_hi_state_c != 2'b10)) begin
+                if (u_uv256_h1.g_uvrf_bank[0].g_hard_sram.g_slice[1].s_ceb_c !== 1'b1) begin
+                    $fatal(1, "FATAL P2-1 (EXP-3c): Bank 0 Slice-1 CEB=0 on scalar rd0!");
+                end
+            end
+            if (u_uv256_h1.rd0_use_sram_c && (uv256_rd0_tag_i[0] == 1'b1) &&
+                !(u_uv256_h1.rmw_rd_use_sram_c && (u_uv256_h1.rmw_rd_bank_c == 1'b1)) &&
+                (u_uv256_h1.rd0_hi_state_c != 2'b10)) begin
+                if (u_uv256_h1.g_uvrf_bank[1].g_hard_sram.g_slice[1].s_ceb_c !== 1'b1) begin
+                    $fatal(1, "FATAL P2-1 (EXP-3c): Bank 1 Slice-1 CEB=0 on scalar rd0!");
+                end
+            end
+        end
+    end
+`endif
+
 endmodule : tb_w4_v31_uvrf_4lane_top
 
 `resetall

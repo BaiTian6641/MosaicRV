@@ -22,7 +22,10 @@
 //      - `USE_ICS55_HARD_SRAM = 1'b1` instantiates verified official
 //        `ics55_ecos_sram_64x128_m4` macros (`UVRF_W/128` slices per bank:
 //        2 macros @ 128b, 4 macros @ 256b) with 100% cycle-exact, bit-exact
-//        parity against `USE_ICS55_HARD_SRAM = 1'b0`.
+//        parity against `USE_ICS55_HARD_SRAM = 1'b0`. Note: Verilator builds
+//        against the official vendor `ics55_ecos_sram_64x128_m4.v` model MUST
+//        enable `--timing` because the foundry behavioral model uses internal
+//        `#` delays on synchronous `Q` outputs.
 //      - Per-physical-tag 2-bit `hi_state_q[p]`:
 //          * `2'b00` (`HI_CLEAN_ZERO`): upper lanes `[UVRF_W-1:64]` logically
 //            zero -> zero-energy read synthesis (upper slices disabled on read
@@ -35,7 +38,12 @@
 //            bypass ports (`rd*_hi16_o`, `wb*_hi16_i`, `wb*_is_fp80_i`,
 //            `wb*_is_mmx_i`). Packed-64b media writes (`wb*_is_mmx_i`) alias
 //            physically on Lane 0, force `fp80_hi16_q[p] <= 16'hFFFF`, and set
-//            `hi_state_q[p] <= HI_CLEAN_ZERO`.
+//            `hi_state_q[p] <= HI_CLEAN_ZERO`. Across Linux preemption under
+//            `v31_partition_en_i == 1`, media registers restore with exact
+//            Lane 0 data, zero upper lanes `[UVRF_W-1:64] == 0`, and
+//            `fp80_hi16 == 16'hFFFF` while `hi_state` transitions from
+//            `HI_CLEAN_ZERO` to `HI_FP80_EXT`; consumers distinguish media vs
+//            FP80 via architectural tag/state rather than `hi_state`.
 //   2. 64-Entry Dual-Mode Rename & Zero-Kernel-Patch v3.1 Partition:
 //      - `v31_partition_en_i == 1'b0` (Default): 100% v4.0 backward compatible
 //        (`e0..e7` mirror -> `uv_rat[0..7]`; `f8`/`f9` ordinary scalar FP64).
@@ -59,7 +67,8 @@
 //                                    (either external `wb*_old_data_i` or
 //                                    automatic 1-cycle internal RMW pre-read).
 //
-// Strictly R01-clean (zero external ISA identifiers), zero `$dlatch/$div/$mod`,
+// Strictly R01-clean (zero hardcoded guest opcode constants; backward-compatible
+// narrow FP80/media sideband control ports), zero `$dlatch/$div/$mod`,
 // lint-clean under -Wall, slang --std 1800-2017 -Werror, and Yosys.
 //
 // Active negative-control mutants (NEVER defined in shipping builds):
@@ -344,6 +353,10 @@ module mosaic_uvrf #(
         end
         if (USE_ICS55_HARD_SRAM && (BANK_DEPTH > 64)) begin : g_bad_hard_sram_depth
             mosaic_uvrf_contract_violation u_bad_hard_sram_depth ();
+        end
+        // 6-stage 3:2 Wallace CSA popcount reduces at most 19 groups (ENTRIES <= 152) to <= 2 terms
+        if (FREE_GRPS > 19) begin : g_bad_free_grps
+            mosaic_uvrf_contract_violation u_bad_free_grps ();
         end
     endgenerate
 
@@ -1356,6 +1369,7 @@ module mosaic_uvrf #(
         logic [COMMIT_LANES-1:0]        cmt_is_f8_v;
         logic [COMMIT_LANES-1:0]        cmt_is_f9_v;
         logic [COMMIT_LANES-1:0][15:0]  cmt_hi16_v;
+        logic [COMMIT_LANES-1:0]        cmt_hi_live_v;
         logic [COMMIT_LANES-1:0]        cmt_f89_v;
         logic [COMMIT_LANES-1:0][63:0]  cmt_f89_w_v;
         logic                           f8_upd_v;
@@ -1364,7 +1378,9 @@ module mosaic_uvrf #(
         logic [63:0]                    f9_val_v;
         logic                           hit_v;
         logic [15:0]                    val_v;
-        logic                           arm_v;
+        logic                           live_vec_wr_v;
+        logic                           scalar_wr_v;
+        logic                           clr_idx_v;
 
         st_hi16_arch_nxt_c = st_hi16_arch_q;
         st_restored_nxt_c  = st_restored_q;
@@ -1373,6 +1389,7 @@ module mosaic_uvrf #(
         cmt_is_f8_v        = '0;
         cmt_is_f9_v        = '0;
         cmt_hi16_v         = '0;
+        cmt_hi_live_v      = '0;
         cmt_f89_v          = '0;
         cmt_f89_w_v        = '0;
         f8_upd_v           = 1'b0;
@@ -1381,34 +1398,46 @@ module mosaic_uvrf #(
         f9_val_v           = 64'd0;
         hit_v              = 1'b0;
         val_v              = 16'd0;
-        arm_v              = 1'b0;
+        live_vec_wr_v      = 1'b0;
+        scalar_wr_v        = 1'b0;
+        clr_idx_v          = 1'b0;
 
-        // Pre-decode commit lanes in parallel (zero SRAM Q / mirror_wr dependency!)
+        // Pre-decode commit lanes in parallel
         for (int unsigned k = 0; k < COMMIT_LANES; k = k + 1) begin
             cmt_is_st_v[k] = cmt_eff_c[k] && (cmt_uv_idx_c[k] < UV_IDX_W'(8));
             cmt_is_f8_v[k] = cmt_eff_c[k] && (cmt_uv_idx_c[k] == V31_F8_IDX);
             cmt_is_f9_v[k] = cmt_eff_c[k] && (cmt_uv_idx_c[k] == V31_F9_IDX);
 
-            if (wb0_direct_acc_c && (wb0_tag_i == commit_ptag_i[k])) begin
-                cmt_hi16_v[k] = wb0_eff_hi16_c;
+            if (rmw_drain_valid_c && (rmw_tag_q == commit_ptag_i[k])) begin
+                cmt_hi16_v[k]    = 16'd0;
+                cmt_hi_live_v[k] = 1'b1;
+            end else if (wb0_direct_acc_c && (wb0_tag_i == commit_ptag_i[k])) begin
+                cmt_hi16_v[k]    = wb0_eff_hi16_c;
+                cmt_hi_live_v[k] = (wb0_eff_hi_state_c == HI_LIVE_VEC);
             end else if (wb1_direct_acc_c && (wb1_tag_i == commit_ptag_i[k])) begin
-                cmt_hi16_v[k] = wb1_eff_hi16_c;
-            end else if (rmw_drain_valid_c && (rmw_tag_q == commit_ptag_i[k])) begin
-                cmt_hi16_v[k] = 16'd0;
+                cmt_hi16_v[k]    = wb1_eff_hi16_c;
+                cmt_hi_live_v[k] = (wb1_eff_hi_state_c == HI_LIVE_VEC);
             end else begin
-                cmt_hi16_v[k] = fp80_hi16_q[commit_ptag_i[k]];
+                cmt_hi16_v[k]    = fp80_hi16_q[commit_ptag_i[k]];
+                cmt_hi_live_v[k] = ((commit_ptag_i[k][0]
+                                     ? hist_b1_w[tag_row(commit_ptag_i[k])]
+                                     : hist_b0_w[tag_row(commit_ptag_i[k])]) == HI_LIVE_VEC);
             end
 
             for (int unsigned s = 0; s < F89_SLOTS; s = s + 1) begin
                 if (f89_v_q[s] && (f89_tag_q[s] == commit_ptag_i[k])) begin
                     cmt_f89_v[k]   = 1'b1;
                     cmt_f89_w_v[k] = f89_data_q[s];
-                    if (v31_part_en_c && cmt_eff_c[k]) begin
+                    // Always retire committed f89 tags regardless of v31_part_en_c (prevents slot leaks!)
+                    if (cmt_eff_c[k]) begin
                         f89_cmt_retire_c[s] = 1'b1;
                     end
                 end
             end
-            if (wb0_direct_acc_c && (wb0_tag_i == commit_ptag_i[k])) begin
+            if (rmw_drain_valid_c && (rmw_tag_q == commit_ptag_i[k])) begin
+                cmt_f89_v[k]   = 1'b1;
+                cmt_f89_w_v[k] = rmw_merged_c[63:0];
+            end else if (wb0_direct_acc_c && (wb0_tag_i == commit_ptag_i[k])) begin
                 cmt_f89_v[k]   = 1'b1;
                 cmt_f89_w_v[k] = wb0_fmt_data_c[63:0];
             end else if (wb1_direct_acc_c && (wb1_tag_i == commit_ptag_i[k])) begin
@@ -1424,15 +1453,15 @@ module mosaic_uvrf #(
                     hit_v = 1'b0;
                     val_v = st_hi16_arch_q[idx];
 
-                    if (wb0_direct_acc_c && (wb0_tag_i == cmt_rat_q[UV_IDX_W'(idx)])) begin
+                    if (rmw_drain_valid_c && (rmw_tag_q == cmt_rat_q[UV_IDX_W'(idx)])) begin
+                        hit_v = 1'b1;
+                        val_v = 16'd0;
+                    end else if (wb0_direct_acc_c && (wb0_tag_i == cmt_rat_q[UV_IDX_W'(idx)])) begin
                         hit_v = 1'b1;
                         val_v = wb0_eff_hi16_c;
                     end else if (wb1_direct_acc_c && (wb1_tag_i == cmt_rat_q[UV_IDX_W'(idx)])) begin
                         hit_v = 1'b1;
                         val_v = wb1_eff_hi16_c;
-                    end else if (rmw_drain_valid_c && (rmw_tag_q == cmt_rat_q[UV_IDX_W'(idx)])) begin
-                        hit_v = 1'b1;
-                        val_v = 16'd0;
                     end
 
                     for (int unsigned k = 0; k < COMMIT_LANES; k = k + 1) begin
@@ -1449,14 +1478,20 @@ module mosaic_uvrf #(
                 end
             end else if (!MUT_P3B_DROP_EXP15) begin
                 // Native supervisor order-independent context restore: flat 1-level select for f8 & f9
-                if (wb0_direct_acc_c && (wb0_tag_i == cmt_rat_q[V31_F8_IDX])) begin
+                if (rmw_drain_valid_c && (rmw_tag_q == cmt_rat_q[V31_F8_IDX])) begin
+                    f8_upd_v = 1'b1;
+                    f8_val_v = rmw_merged_c[63:0];
+                end else if (wb0_direct_acc_c && (wb0_tag_i == cmt_rat_q[V31_F8_IDX])) begin
                     f8_upd_v = 1'b1;
                     f8_val_v = wb0_fmt_data_c[63:0];
                 end else if (wb1_direct_acc_c && (wb1_tag_i == cmt_rat_q[V31_F8_IDX])) begin
                     f8_upd_v = 1'b1;
                     f8_val_v = wb1_fmt_data_c[63:0];
                 end
-                if (wb0_direct_acc_c && (wb0_tag_i == cmt_rat_q[V31_F9_IDX])) begin
+                if (rmw_drain_valid_c && (rmw_tag_q == cmt_rat_q[V31_F9_IDX])) begin
+                    f9_upd_v = 1'b1;
+                    f9_val_v = rmw_merged_c[63:0];
+                end else if (wb0_direct_acc_c && (wb0_tag_i == cmt_rat_q[V31_F9_IDX])) begin
                     f9_upd_v = 1'b1;
                     f9_val_v = wb0_fmt_data_c[63:0];
                 end else if (wb1_direct_acc_c && (wb1_tag_i == cmt_rat_q[V31_F9_IDX])) begin
@@ -1489,29 +1524,54 @@ module mosaic_uvrf #(
                 end
 
                 for (int unsigned idx = 0; idx < 8; idx = idx + 1) begin
-                    arm_v = ((idx < 4) ? f8_upd_v : f9_upd_v) ||
-                            (wb0_direct_acc_c && (wb0_tag_i == cmt_rat_q[UV_IDX_W'(idx)]) &&
-                             (wb0_eff_hi_state_c != HI_FP80_EXT)) ||
-                            (wb1_direct_acc_c && (wb1_tag_i == cmt_rat_q[UV_IDX_W'(idx)]) &&
-                             (wb1_eff_hi_state_c != HI_FP80_EXT)) ||
-                            (rmw_drain_valid_c && (rmw_tag_q == cmt_rat_q[UV_IDX_W'(idx)]));
+                    // Never arm st_restored on HI_LIVE_VEC / RMW writes (preserves live upper vector lanes!)
+                    live_vec_wr_v = (rmw_drain_valid_c && (rmw_tag_q == cmt_rat_q[UV_IDX_W'(idx)])) ||
+                                    (wb0_direct_acc_c && (wb0_tag_i == cmt_rat_q[UV_IDX_W'(idx)]) &&
+                                     (wb0_eff_hi_state_c == HI_LIVE_VEC)) ||
+                                    (wb1_direct_acc_c && (wb1_tag_i == cmt_rat_q[UV_IDX_W'(idx)]) &&
+                                     (wb1_eff_hi_state_c == HI_LIVE_VEC));
+                    scalar_wr_v   = (wb0_direct_acc_c && (wb0_tag_i == cmt_rat_q[UV_IDX_W'(idx)]) &&
+                                     (wb0_eff_hi_state_c != HI_FP80_EXT) &&
+                                     (wb0_eff_hi_state_c != HI_LIVE_VEC)) ||
+                                    (wb1_direct_acc_c && (wb1_tag_i == cmt_rat_q[UV_IDX_W'(idx)]) &&
+                                     (wb1_eff_hi_state_c != HI_FP80_EXT) &&
+                                     (wb1_eff_hi_state_c != HI_LIVE_VEC));
                     for (int unsigned k = 0; k < COMMIT_LANES; k = k + 1) begin
                         if (cmt_is_st_v[k] && (cmt_uv_idx_c[k][2:0] == idx[2:0])) begin
-                            arm_v = 1'b1;
+                            if (cmt_hi_live_v[k]) begin
+                                live_vec_wr_v = 1'b1;
+                                scalar_wr_v   = 1'b0;
+                            end else begin
+                                live_vec_wr_v = 1'b0;
+                                scalar_wr_v   = 1'b1;
+                            end
                         end
                     end
-                    if (arm_v) begin
+                    if (live_vec_wr_v) begin
+                        st_restored_nxt_c[idx] = 1'b0;
+                    end else if (((idx < 4) ? f8_upd_v : f9_upd_v) || scalar_wr_v) begin
                         st_restored_nxt_c[idx] = 1'b1;
                     end
                 end
             end
         end else begin
-            // Native v31_partition_en_i==0 commit on f0..f7 clears any prior v3.1 restore overlay
+            // v31_partition_en_i==0 (both native RVA23 and legacy v4.0 overlay):
+            // Any architectural overwrite of uv_rat[0..7] (commit, direct WB, RMW drain, or
+            // legacy mirror_wr) clears BOTH st_restored_q and st_hi16_arch_q (eliminating
+            // cross-process FP80 exponent leaks while leaving native f8/f9 untouched).
             for (int unsigned idx = 0; idx < 8; idx = idx + 1) begin
+                clr_idx_v = (wb0_direct_acc_c && (wb0_tag_i == cmt_rat_q[UV_IDX_W'(idx)])) ||
+                            (wb1_direct_acc_c && (wb1_tag_i == cmt_rat_q[UV_IDX_W'(idx)])) ||
+                            (rmw_drain_valid_c && (rmw_tag_q == cmt_rat_q[UV_IDX_W'(idx)])) ||
+                            (mirror_wr_fire_c && (mirror_w_uv_idx_c == UV_IDX_W'(idx)));
                 for (int unsigned k = 0; k < COMMIT_LANES; k = k + 1) begin
-                    if (cmt_is_st_v[k] && !overlay_fp_vec_i && (cmt_uv_idx_c[k][2:0] == idx[2:0])) begin
-                        st_restored_nxt_c[idx] = 1'b0;
+                    if (cmt_is_st_v[k] && (cmt_uv_idx_c[k][2:0] == idx[2:0])) begin
+                        clr_idx_v = 1'b1;
                     end
+                end
+                if (clr_idx_v) begin
+                    st_restored_nxt_c[idx]  = 1'b0;
+                    st_hi16_arch_nxt_c[idx] = 16'd0;
                 end
             end
         end
@@ -1593,6 +1653,8 @@ module mosaic_uvrf #(
         logic                  wb0_old_dv_v, wb1_old_dv_v;
         logic                  wb0_old_bw_hit_v, wb1_old_bw_hit_v;
         logic                  wb0_old_wb_hit_v, wb1_old_wb_hit_v;
+        logic                  wb0_old_f8_hit_v, wb1_old_f8_hit_v;
+        logic                  wb0_old_f9_hit_v, wb1_old_f9_hit_v;
         logic                  rd0_bw_hit_v, rd0_dval_v;
         logic                  rd1_bw_hit_v, rd1_dval_v;
         logic                  mir_bw_hit_v, mir_dval_v;
@@ -1642,6 +1704,10 @@ module mosaic_uvrf #(
                            (w3_gnt_c[wb1_old_rb_v] && (mir_wrow_c      == wb1_old_rr_v));
         wb0_old_wb_hit_v = wbuf_v_q[wb0_old_rb_v] && (wbuf_row_q[wb0_old_rb_v] == wb0_old_rr_v);
         wb1_old_wb_hit_v = wbuf_v_q[wb1_old_rb_v] && (wbuf_row_q[wb1_old_rb_v] == wb1_old_rr_v);
+        wb0_old_f8_hit_v = !overlay_fp_vec_i && v31_part_en_c && (wb0_old_tag_i == cmt_rat_q[V31_F8_IDX]);
+        wb1_old_f8_hit_v = !overlay_fp_vec_i && v31_part_en_c && (wb1_old_tag_i == cmt_rat_q[V31_F8_IDX]);
+        wb0_old_f9_hit_v = !overlay_fp_vec_i && v31_part_en_c && (wb0_old_tag_i == cmt_rat_q[V31_F9_IDX]);
+        wb1_old_f9_hit_v = !overlay_fp_vec_i && v31_part_en_c && (wb1_old_tag_i == cmt_rat_q[V31_F9_IDX]);
 
         rmw_rb_v          = rmw_req_sel_c ? wb1_old_rb_v : wb0_old_rb_v;
         rmw_rr_v          = rmw_req_sel_c ? wb1_old_rr_v : wb0_old_rr_v;
@@ -1664,6 +1730,14 @@ module mosaic_uvrf #(
                 rmw_rd_grant_c    = 1'b1;
                 rmw_rd_hi_live_c  = bw_hi_live_c[rmw_rb_v];
                 rmw_rd_byp_data_c = bw_data_c[rmw_rb_v];
+            end else if (rmw_req_sel_c ? wb1_old_f8_hit_v : wb0_old_f8_hit_v) begin
+                rmw_rd_grant_c    = 1'b1;
+                rmw_rd_hi_live_c  = 1'b0;
+                rmw_rd_byp_data_c = {{(UVRF_W-64){1'b0}}, f8_packed_c};
+            end else if (rmw_req_sel_c ? wb1_old_f9_hit_v : wb0_old_f9_hit_v) begin
+                rmw_rd_grant_c    = 1'b1;
+                rmw_rd_hi_live_c  = 1'b0;
+                rmw_rd_byp_data_c = {{(UVRF_W-64){1'b0}}, f9_packed_c};
             end else if (rmw_req_sel_c ? wb1_old_wb_hit_v : wb0_old_wb_hit_v) begin
                 rmw_rd_grant_c    = 1'b1;
                 rmw_rd_hi_live_c  = rmw_hl_v;
@@ -1718,18 +1792,18 @@ module mosaic_uvrf #(
         rd0_dval_v   = rd0_rb_v ? dval_b1_w[rd0_rr_v] : dval_b0_w[rd0_rr_v];
 
         if (rd0_valid_i && row_in_range(rd0_rr_v)) begin
-            if (!overlay_fp_vec_i && v31_part_en_c && (rd0_tag_i == cmt_rat_q[V31_F8_IDX])) begin
-                rd0_grant_c    = 1'b1;
-                rd0_byp_data_c = {{(UVRF_W-64){1'b0}}, f8_packed_c};
-            end else if (!overlay_fp_vec_i && v31_part_en_c && (rd0_tag_i == cmt_rat_q[V31_F9_IDX])) begin
-                rd0_grant_c    = 1'b1;
-                rd0_byp_data_c = {{(UVRF_W-64){1'b0}}, f9_packed_c};
-            end else if (rd0_bw_hit_v) begin
+            if (rd0_bw_hit_v) begin
                 rd0_grant_c    = 1'b1;
                 rd0_hi_live_c  = bw_hi_live_c[rd0_rb_v];
                 rd0_hi_state_c = bw_hi_state_c[rd0_rb_v];
                 rd0_hi16_c     = bw_hi16_c[rd0_rb_v];
                 rd0_byp_data_c = bw_data_c[rd0_rb_v];
+            end else if (!overlay_fp_vec_i && v31_part_en_c && (rd0_tag_i == cmt_rat_q[V31_F8_IDX])) begin
+                rd0_grant_c    = 1'b1;
+                rd0_byp_data_c = {{(UVRF_W-64){1'b0}}, f8_packed_c};
+            end else if (!overlay_fp_vec_i && v31_part_en_c && (rd0_tag_i == cmt_rat_q[V31_F9_IDX])) begin
+                rd0_grant_c    = 1'b1;
+                rd0_byp_data_c = {{(UVRF_W-64){1'b0}}, f9_packed_c};
             end else if (wbuf_v_q[rd0_rb_v] && (wbuf_row_q[rd0_rb_v] == rd0_rr_v)) begin
                 rd0_grant_c    = 1'b1;
                 rd0_hi_live_c  = rd0_hl_v;
@@ -1782,18 +1856,18 @@ module mosaic_uvrf #(
         rd1_dval_v   = rd1_rb_v ? dval_b1_w[rd1_rr_v] : dval_b0_w[rd1_rr_v];
 
         if (rd1_valid_i && row_in_range(rd1_rr_v)) begin
-            if (!overlay_fp_vec_i && v31_part_en_c && (rd1_tag_i == cmt_rat_q[V31_F8_IDX])) begin
-                rd1_grant_c    = 1'b1;
-                rd1_byp_data_c = {{(UVRF_W-64){1'b0}}, f8_packed_c};
-            end else if (!overlay_fp_vec_i && v31_part_en_c && (rd1_tag_i == cmt_rat_q[V31_F9_IDX])) begin
-                rd1_grant_c    = 1'b1;
-                rd1_byp_data_c = {{(UVRF_W-64){1'b0}}, f9_packed_c};
-            end else if (rd1_bw_hit_v) begin
+            if (rd1_bw_hit_v) begin
                 rd1_grant_c    = 1'b1;
                 rd1_hi_live_c  = bw_hi_live_c[rd1_rb_v];
                 rd1_hi_state_c = bw_hi_state_c[rd1_rb_v];
                 rd1_hi16_c     = bw_hi16_c[rd1_rb_v];
                 rd1_byp_data_c = bw_data_c[rd1_rb_v];
+            end else if (!overlay_fp_vec_i && v31_part_en_c && (rd1_tag_i == cmt_rat_q[V31_F8_IDX])) begin
+                rd1_grant_c    = 1'b1;
+                rd1_byp_data_c = {{(UVRF_W-64){1'b0}}, f8_packed_c};
+            end else if (!overlay_fp_vec_i && v31_part_en_c && (rd1_tag_i == cmt_rat_q[V31_F9_IDX])) begin
+                rd1_grant_c    = 1'b1;
+                rd1_byp_data_c = {{(UVRF_W-64){1'b0}}, f9_packed_c};
             end else if (wbuf_v_q[rd1_rb_v] && (wbuf_row_q[rd1_rb_v] == rd1_rr_v)) begin
                 rd1_grant_c    = 1'b1;
                 rd1_hi_live_c  = rd1_hl_v;
@@ -1896,11 +1970,11 @@ module mosaic_uvrf #(
             mirror_rd_use_sram_c = 1'b1;
         end
 
-        // Direct upper-slice read enable (removes broadcast compare tree from Slice 1 CEB!)
+        // Arbitrated priority upper-slice read enable (no spurious Slice-1 wakeup when lower-priority client stalls)
         for (int unsigned b = 0; b < 2; b = b + 1) begin
-            sram_rd_hi_en_c[b] = (c0_n_v[b] && rmw_hl_v) ||
-                                 (c1_n_v[b] && rd0_sram_hi_v) ||
-                                 (c2_n_v[b] && rd1_sram_hi_v);
+            sram_rd_hi_en_c[b] = c0_n_v[b] ? rmw_hl_v
+                               : (c1_n_v[b] ? rd0_sram_hi_v
+                               : (c2_n_v[b] && rd1_sram_hi_v));
         end
     end
 
@@ -2280,7 +2354,9 @@ module mosaic_uvrf #(
                 end
 
                 if (f89_v_q[s]) begin
-                    if (wb0_direct_acc_c && (wb0_tag_i == f89_tag_q[s])) begin
+                    if (rmw_drain_valid_c && (rmw_tag_q == f89_tag_q[s])) begin
+                        f89_data_q[s] <= rmw_merged_c[63:0];
+                    end else if (wb0_direct_acc_c && (wb0_tag_i == f89_tag_q[s])) begin
                         f89_data_q[s] <= wb0_fmt_data_c[63:0];
                     end else if (wb1_direct_acc_c && (wb1_tag_i == f89_tag_q[s])) begin
                         f89_data_q[s] <= wb1_fmt_data_c[63:0];
