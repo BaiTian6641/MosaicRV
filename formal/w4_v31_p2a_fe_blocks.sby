@@ -1,0 +1,141 @@
+[tasks]
+prove_hook
+bmc_hook
+cover_hook
+mutant_hook_lock_bypass
+mutant_hook_priv_ignore
+prove_bndry
+bmc_bndry
+cover_bndry
+mutant_bndry_smc_noop
+mutant_bndry_slot_mix
+prove_d0
+cover_d0
+mutant_d0_drop_last_byte
+prove_ustate
+bmc_ustate
+cover_ustate
+mutant_ustate_ckpt_corrupt
+
+[options]
+prove_hook: mode prove
+prove_hook: depth 2
+bmc_hook: mode bmc
+bmc_hook: depth 6
+cover_hook: mode cover
+cover_hook: depth 6
+mutant_hook_lock_bypass: mode bmc
+mutant_hook_lock_bypass: depth 5
+mutant_hook_lock_bypass: expect fail
+mutant_hook_priv_ignore: mode bmc
+mutant_hook_priv_ignore: depth 4
+mutant_hook_priv_ignore: expect fail
+
+prove_bndry: mode prove
+prove_bndry: depth 2
+bmc_bndry: mode bmc
+bmc_bndry: depth 8
+cover_bndry: mode cover
+cover_bndry: depth 8
+mutant_bndry_smc_noop: mode bmc
+mutant_bndry_smc_noop: depth 4
+mutant_bndry_smc_noop: expect fail
+mutant_bndry_slot_mix: mode bmc
+mutant_bndry_slot_mix: depth 4
+mutant_bndry_slot_mix: expect fail
+
+prove_d0: mode bmc
+prove_d0: depth 1
+cover_d0: mode cover
+cover_d0: depth 1
+mutant_d0_drop_last_byte: mode bmc
+mutant_d0_drop_last_byte: depth 1
+mutant_d0_drop_last_byte: expect fail
+mutant_d0_drop_last_byte: aigsmt none
+
+prove_ustate: mode prove
+prove_ustate: depth 2
+bmc_ustate: mode bmc
+bmc_ustate: depth 6
+cover_ustate: mode cover
+cover_ustate: depth 6
+mutant_ustate_ckpt_corrupt: mode bmc
+mutant_ustate_ckpt_corrupt: depth 4
+mutant_ustate_ckpt_corrupt: expect fail
+
+[engines]
+prove_hook: smtbmc --nopresat z3
+bmc_hook: abc bmc3
+cover_hook: smtbmc --nopresat z3
+mutant_hook_lock_bypass: smtbmc --nopresat z3
+mutant_hook_priv_ignore: smtbmc --nopresat z3
+
+prove_bndry: smtbmc --nopresat z3
+bmc_bndry: smtbmc --nopresat z3
+cover_bndry: smtbmc --nopresat z3
+mutant_bndry_smc_noop: smtbmc --nopresat z3
+mutant_bndry_slot_mix: smtbmc --nopresat z3
+
+prove_d0: abc bmc3
+cover_d0: smtbmc --nopresat z3
+mutant_d0_drop_last_byte: abc bmc3
+
+prove_ustate: smtbmc --nopresat z3
+bmc_ustate: abc bmc3
+cover_ustate: smtbmc --nopresat z3
+mutant_ustate_ckpt_corrupt: smtbmc --nopresat z3
+
+[script]
+--pycode-begin--
+import os
+from pathlib import Path
+local_slang = Path.home() / "mosaic-ref/eda/yosys-slang/build/slang.so"
+output("plugin -i " + os.environ.get("YOSYS_SLANG_SO", str(local_slang) if local_slang.is_file() else "slang"))
+--pycode-end--
+
+prove_hook: read_slang --single-unit --std 1800-2017 -D FORMAL -D SEL_HOOK -G F_LANES=1 -I. --top w4_v31_p2a_fe_blocks_formal mosaic_slot0_hook_cam.sv w4_v31_p2a_fe_blocks.sv
+bmc_hook: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_INIT_RESET -D SEL_HOOK -G F_LANES=4 -I. --top w4_v31_p2a_fe_blocks_formal mosaic_slot0_hook_cam.sv w4_v31_p2a_fe_blocks.sv
+cover_hook: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_INIT_RESET -D FORMAL_COVER -D SEL_HOOK -G F_LANES=4 -I. --top w4_v31_p2a_fe_blocks_formal mosaic_slot0_hook_cam.sv w4_v31_p2a_fe_blocks.sv
+mutant_hook_lock_bypass: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_INIT_RESET -D SEL_HOOK -G F_LANES=1 -D MOSAIC_HOOK_MUTANT_LOCK_BYPASS -I. --top w4_v31_p2a_fe_blocks_formal mosaic_slot0_hook_cam.sv w4_v31_p2a_fe_blocks.sv
+mutant_hook_priv_ignore: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_INIT_RESET -D SEL_HOOK -G F_LANES=1 -D MOSAIC_HOOK_MUTANT_PRIV_IGNORE -I. --top w4_v31_p2a_fe_blocks_formal mosaic_slot0_hook_cam.sv w4_v31_p2a_fe_blocks.sv
+
+prove_bndry: read_slang --single-unit --std 1800-2017 -D FORMAL -D SEL_BNDRY -I. --top w4_v31_p2a_fe_blocks_formal mosaic_chimera_bndry_predec.sv w4_v31_p2a_fe_blocks.sv
+bmc_bndry: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_INIT_RESET -D SEL_BNDRY -I. --top w4_v31_p2a_fe_blocks_formal mosaic_chimera_bndry_predec.sv w4_v31_p2a_fe_blocks.sv
+cover_bndry: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_INIT_RESET -D FORMAL_COVER -D SEL_BNDRY -I. --top w4_v31_p2a_fe_blocks_formal mosaic_chimera_bndry_predec.sv w4_v31_p2a_fe_blocks.sv
+mutant_bndry_smc_noop: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_INIT_RESET -D SEL_BNDRY -D MOSAIC_BNDRY_MUTANT_SMC_NOOP -I. --top w4_v31_p2a_fe_blocks_formal mosaic_chimera_bndry_predec.sv w4_v31_p2a_fe_blocks.sv
+mutant_bndry_slot_mix: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_INIT_RESET -D SEL_BNDRY -D MOSAIC_BNDRY_MUTANT_SLOT_MIX -I. --top w4_v31_p2a_fe_blocks_formal mosaic_chimera_bndry_predec.sv w4_v31_p2a_fe_blocks.sv
+
+prove_d0: read_slang --single-unit --std 1800-2017 -D FORMAL -D SEL_D0 -D CHECK_D0_BYTES -I. --top w4_v31_p2a_fe_blocks_formal mosaic_chimera_d0_slicer.sv w4_v31_p2a_fe_blocks.sv
+cover_d0: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_COVER -D SEL_D0 -I. --top w4_v31_p2a_fe_blocks_formal mosaic_chimera_d0_slicer.sv w4_v31_p2a_fe_blocks.sv
+mutant_d0_drop_last_byte: read_slang --single-unit --std 1800-2017 -D FORMAL -D SEL_D0 -D MOSAIC_D0_MUTANT_DROP_LAST_BYTE -I. --top w4_v31_p2a_fe_blocks_formal mosaic_chimera_d0_slicer.sv w4_v31_p2a_fe_blocks.sv
+
+prove_ustate: read_slang --single-unit --std 1800-2017 -D FORMAL -D SEL_USTATE -I. --top w4_v31_p2a_fe_blocks_formal mosaic_chimera_microstate.sv w4_v31_p2a_fe_blocks.sv
+bmc_ustate: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_INIT_RESET -D SEL_USTATE -D CHECK_ALL_4_PERM -I. --top w4_v31_p2a_fe_blocks_formal mosaic_chimera_microstate.sv w4_v31_p2a_fe_blocks.sv
+cover_ustate: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_INIT_RESET -D FORMAL_COVER -D SEL_USTATE -I. --top w4_v31_p2a_fe_blocks_formal mosaic_chimera_microstate.sv w4_v31_p2a_fe_blocks.sv
+mutant_ustate_ckpt_corrupt: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_INIT_RESET -D SEL_USTATE -D MOSAIC_USTATE_MUTANT_CKPT_CORRUPT -I. --top w4_v31_p2a_fe_blocks_formal mosaic_chimera_microstate.sv w4_v31_p2a_fe_blocks.sv
+
+prep -flatten -top w4_v31_p2a_fe_blocks_formal
+opt -fast
+bmc_hook: memory_map
+bmc_hook: techmap
+bmc_hook: opt -fast
+bmc_hook: setundef -anyseq
+prove_d0: memory_map
+prove_d0: techmap
+prove_d0: opt -fast
+prove_d0: setundef -anyseq
+mutant_d0_drop_last_byte: memory_map
+mutant_d0_drop_last_byte: techmap
+mutant_d0_drop_last_byte: opt -fast
+mutant_d0_drop_last_byte: setundef -anyseq
+bmc_ustate: memory_map
+bmc_ustate: techmap
+bmc_ustate: opt -fast
+bmc_ustate: setundef -anyseq
+
+[files]
+rtl/core/mosaic_slot0_hook_cam.sv
+rtl/core/mosaic_chimera_bndry_predec.sv
+rtl/core/mosaic_chimera_d0_slicer.sv
+rtl/core/mosaic_chimera_microstate.sv
+formal/w4_v31_p2a_fe_blocks.sv
