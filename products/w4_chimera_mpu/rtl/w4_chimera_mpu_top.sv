@@ -74,6 +74,13 @@ module w4_chimera_mpu_top #(
     parameter bit                         COLD_SHADOW_BANK_EN     = !CHIMERA_NANO_EN,
     parameter bit                         WARM_ONLY_EN            = 1'b0,
     parameter bit                         ENABLE_TMA_PMU          = 1'b0,
+    // W4 v3.1 Phase 4B: Default-ON mosaic_wcb on W4_STD_PROD (0 SRAM macros,
+    // full WCB-first external snoop coherence & automatic Ztso drain).
+`ifdef W27_CORE_WCB_EN_OVERRIDE
+    parameter bit                         W27_CORE_WCB_EN         = (`W27_CORE_WCB_EN_OVERRIDE != 0),
+`else
+    parameter bit                         W27_CORE_WCB_EN         = (SKU == w4_chimera_mpu_pkg::SKU_STD_PROD),
+`endif
     // Optional 64-bit hardware config-hash lock (0 = unlocked; non-zero = strict match)
     parameter logic [63:0]                EXPECTED_CFG_HASH       = 64'd0,
     // Derived widths from canonical mosaic_cfg_pkg / mosaic_id_pkg
@@ -480,7 +487,8 @@ module w4_chimera_mpu_top #(
       .COLD_SHADOW_BANK_EN     (COLD_SHADOW_BANK_EN),
       .CHIMERA_NANO_EN         (CHIMERA_NANO_EN),
       .WARM_ONLY_EN            (WARM_ONLY_EN),
-      .ENABLE_TMA_PMU          (ENABLE_TMA_PMU)
+      .ENABLE_TMA_PMU          (ENABLE_TMA_PMU),
+      .W27_CORE_WCB_EN         (W27_CORE_WCB_EN)
   ) u_core (
       .clk                  (clk_i),
       .rst                  (rst_sync_c),

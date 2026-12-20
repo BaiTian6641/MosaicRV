@@ -1,0 +1,156 @@
+[tasks]
+bmc_ren_p0
+bmc_ren_p1
+cover_ren_p0
+cover_ren_p1
+bmc_lq_ztso
+cover_lq_ztso
+
+[options]
+bmc_ren_p0: mode bmc
+bmc_ren_p0: depth 8
+bmc_ren_p1: mode bmc
+bmc_ren_p1: depth 10
+cover_ren_p0: mode cover
+cover_ren_p0: depth 10
+cover_ren_p1: mode cover
+cover_ren_p1: depth 10
+bmc_lq_ztso: mode bmc
+bmc_lq_ztso: depth 12
+cover_lq_ztso: mode cover
+cover_lq_ztso: depth 10
+
+[engines]
+bmc_ren_p0: abc bmc3
+bmc_ren_p1: abc bmc3
+bmc_lq_ztso: abc bmc3
+cover_ren_p0: smtbmc --nopresat z3
+cover_ren_p1: smtbmc --nopresat z3
+cover_lq_ztso: smtbmc --nopresat z3
+
+[script]
+--pycode-begin--
+import os
+from pathlib import Path
+local_slang = Path.home() / "mosaic-ref/eda/yosys-slang/build/slang.so"
+output("plugin -i " + os.environ.get("YOSYS_SLANG_SO", str(local_slang) if local_slang.is_file() else "slang"))
+--pycode-end--
+
+bmc_ren_p0: read_slang --single-unit --std 1800-2017 -D FORMAL -I. -G EN_REN=1 -G REN_PIPE=0 -G EN_LQ=0 --top w4_v31_p4b_swap_ztso mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_rename.sv mosaic_load_queue.sv w4_v31_p4b_swap_ztso.sv
+bmc_ren_p1: read_slang --single-unit --std 1800-2017 -D FORMAL -I. -G EN_REN=1 -G REN_PIPE=1 -G EN_LQ=0 --top w4_v31_p4b_swap_ztso mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_rename.sv mosaic_load_queue.sv w4_v31_p4b_swap_ztso.sv
+cover_ren_p0: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_COVER -I. -G EN_REN=1 -G REN_PIPE=0 -G EN_LQ=0 --top w4_v31_p4b_swap_ztso mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_rename.sv mosaic_load_queue.sv w4_v31_p4b_swap_ztso.sv
+cover_ren_p1: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_COVER -I. -G EN_REN=1 -G REN_PIPE=1 -G EN_LQ=0 --top w4_v31_p4b_swap_ztso mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_rename.sv mosaic_load_queue.sv w4_v31_p4b_swap_ztso.sv
+bmc_lq_ztso: read_slang --single-unit --std 1800-2017 -D FORMAL -I. -G EN_REN=0 -G REN_PIPE=0 -G EN_LQ=1 --top w4_v31_p4b_swap_ztso mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_rename.sv mosaic_load_queue.sv w4_v31_p4b_swap_ztso.sv
+cover_lq_ztso: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_COVER -I. -G EN_REN=0 -G REN_PIPE=0 -G EN_LQ=1 --top w4_v31_p4b_swap_ztso mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_rename.sv mosaic_load_queue.sv w4_v31_p4b_swap_ztso.sv
+prep -flatten -top w4_v31_p4b_swap_ztso
+memory_map
+opt -full
+bmc_ren_p0: techmap
+bmc_ren_p0: setundef -zero -params
+bmc_ren_p0: setundef -init -zero
+bmc_ren_p1: techmap
+bmc_ren_p1: setundef -zero -params
+bmc_ren_p1: setundef -init -zero
+bmc_lq_ztso: techmap
+bmc_lq_ztso: setundef -zero -params
+bmc_lq_ztso: setundef -init -zero
+
+[files]
+rtl/core/mosaic_pkg.sv
+rtl/core/mosaic_uop_pkg.sv
+rtl/core/mosaic_lq_ring.svh
+rtl/core/mosaic_rename.sv
+rtl/core/mosaic_load_queue.sv
+formal/w4_v31_p4b_swap_ztso.sv
+
+[file mosaic_cfg_pkg.svh]
+`ifndef MOSAIC_CFG_PKG_SV_
+`define MOSAIC_CFG_PKG_SV_
+package mosaic_cfg_pkg;
+  localparam int unsigned MOSAIC_PROFILE_INDEX      = 0;
+  localparam int unsigned MOSAIC_XLEN               = 64;
+  localparam int unsigned MOSAIC_HARTS              = 1;
+  localparam int unsigned MOSAIC_CLUSTERS           = 1;
+  localparam int unsigned MOSAIC_ARCH_INT_REGS      = 32;
+  localparam int unsigned MOSAIC_IALIGN             = 32;
+  localparam int unsigned MOSAIC_RENAME_WIDTH       = 2;
+  localparam int unsigned MOSAIC_DISPATCH_WIDTH     = 2;
+  localparam int unsigned MOSAIC_RETIRE_WIDTH       = 2;
+  localparam int unsigned MOSAIC_ROB_ENTRIES        = 8;
+  localparam int unsigned MOSAIC_ROB_INDEX_W        = 3;
+  localparam int unsigned MOSAIC_MAX_UOPS_PER_MACRO = 4;
+  localparam int unsigned MOSAIC_INT_PRF_ENTRIES    = 64;
+  localparam int unsigned MOSAIC_INT_PRF_TAG_W      = 6;
+  localparam int unsigned MOSAIC_PRF_BANKS          = 4;
+  localparam int unsigned MOSAIC_PRF_BANK_W         = 2;
+  localparam int unsigned MOSAIC_IQ_ENTRIES         = 4;
+  localparam int unsigned MOSAIC_ALU_PER_CLUSTER    = 1;
+  localparam int unsigned MOSAIC_LSU_UNITS          = 1;
+  localparam int unsigned MOSAIC_LQ_ENTRIES         = 4;
+  localparam int unsigned MOSAIC_SQ_ENTRIES         = 4;
+  localparam int unsigned MOSAIC_VEC_VLEN           = 128;
+  localparam logic [63:0] MOSAIC_BOOT_ROM_BASE      = 64'h0000000000000000;
+  localparam logic [63:0] MOSAIC_BOOT_ROM_SIZE      = 64'h0000000000001000;
+  localparam logic [63:0] MOSAIC_UART_BASE          = 64'h0000000000100000;
+  localparam logic [63:0] MOSAIC_UART_SIZE          = 64'h0000000000000100;
+  localparam logic [63:0] MOSAIC_TEST_HARNESS_BASE  = 64'h0000000000102000;
+  localparam logic [63:0] MOSAIC_TEST_HARNESS_SIZE  = 64'h0000000000000010;
+  localparam logic [63:0] MOSAIC_CLINT_BASE         = 64'h0000000002000000;
+  localparam logic [63:0] MOSAIC_CLINT_SIZE         = 64'h0000000000001000;
+  localparam logic [63:0] MOSAIC_RAM_BASE           = 64'h0000000080000000;
+  localparam logic [63:0] MOSAIC_RAM_SIZE           = 64'h0000000000200000;
+  function automatic logic mosaic_pa_cacheable(input logic [63:0] pa);
+    return (pa >= MOSAIC_RAM_BASE) && (pa < (MOSAIC_RAM_BASE + MOSAIC_RAM_SIZE));
+  endfunction
+endpackage : mosaic_cfg_pkg
+`endif
+
+[file mosaic_id_pkg.svh]
+`ifndef MOSAIC_ID_PKG_SV_
+`define MOSAIC_ID_PKG_SV_
+package mosaic_id_pkg;
+  localparam int unsigned MOSAIC_ID_W_HART             = 1;
+  localparam int unsigned MOSAIC_ID_W_ROB_INDEX        = 3;
+  localparam int unsigned MOSAIC_ID_W_ROB_GEN          = 4;
+  localparam int unsigned MOSAIC_ID_W_UOP_INDEX        = 2;
+  localparam int unsigned MOSAIC_ID_W_UOP_BITMAP_INDEX = 2;
+  localparam int unsigned MOSAIC_ID_W_PRF_TAG          = 6;
+  localparam int unsigned MOSAIC_ID_W_PRF_GEN          = 6;
+  localparam int unsigned MOSAIC_ID_W_EPOCH            = 4;
+  localparam int unsigned MOSAIC_ID_W_REQ_ID           = 2;
+  localparam int unsigned MOSAIC_ID_W_ROUTE_ID         = 2;
+  localparam int unsigned MOSAIC_ID_W_TX_ID            = 4;
+  localparam int unsigned MOSAIC_ID_W_TX_GEN           = 4;
+  localparam int unsigned MOSAIC_ID_W_SEQ              = 6;
+  localparam int unsigned MOSAIC_ID_W_RETIRE_SEQ       = 5;
+  localparam int unsigned MOSAIC_ID_W_ELEMENT_INDEX    = 4;
+  localparam int unsigned MOSAIC_ID_W_OUTSTANDING      = 5;
+  localparam int unsigned MOSAIC_ID_W_OWNER_GEN        = 4;
+  localparam int unsigned MOSAIC_ID_W_NEW_OWNER_GEN    = 4;
+  localparam int unsigned MOSAIC_ID_W_OLD_OWNER_GEN    = 4;
+  localparam int unsigned MOSAIC_ID_W_PRODUCER_OWNER_GEN = 4;
+  localparam int unsigned MOSAIC_ID_W_PC               = 64;
+
+  typedef struct packed {
+    logic [MOSAIC_ID_W_HART-1:0]      hart;
+    logic [MOSAIC_ID_W_ROB_INDEX-1:0] rob_index;
+    logic [MOSAIC_ID_W_ROB_GEN-1:0]   rob_gen;
+    logic [MOSAIC_ID_W_UOP_INDEX-1:0] uop_index;
+  } macro_id_t;
+
+  typedef struct packed {
+    logic [MOSAIC_ID_W_HART-1:0]    hart;
+    logic [MOSAIC_ID_W_PRF_TAG-1:0] prf_tag;
+    logic [MOSAIC_ID_W_PRF_GEN-1:0] prf_gen;
+  } prf_id_t;
+
+  function automatic logic macro_id_eq(input macro_id_t a, input macro_id_t b);
+    return (a.hart == b.hart) && (a.rob_gen == b.rob_gen) &&
+           (a.rob_index == b.rob_index) && (a.uop_index == b.uop_index);
+  endfunction
+
+  function automatic logic macro_id_live(input macro_id_t a, input macro_id_t b);
+    return (a.hart == b.hart) && (a.rob_gen == b.rob_gen) && (a.rob_index == b.rob_index);
+  endfunction
+endpackage : mosaic_id_pkg
+`endif

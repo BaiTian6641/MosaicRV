@@ -198,6 +198,19 @@ localparam int unsigned DSP_CFG_LANES = (mosaic_cfg_pkg::MOSAIC_RENAME_WIDTH <
 localparam int unsigned DSP_DEPTH  = (DSP_CFG_LANES > 4) ? (2 * DSP_CFG_LANES) : 8;
 localparam int unsigned DSP_CNT_W  = $clog2(DSP_DEPTH + 1);
 // Allocation width and the fixed service topology are separate contracts.
+`ifdef VERILATOR
+`verilator_config
+lint_off -rule PINMISSING -file "*" -match "*mem_ins_agu_rs1_o*"
+lint_off -rule PINMISSING -file "*" -match "*mem_ins_agu_rs2_o*"
+lint_off -rule PINMISSING -file "*" -match "*mem_ins_agu_scale_o*"
+lint_off -rule PINMISSING -file "*" -match "*mem_ins2_agu_rs1_o*"
+lint_off -rule PINMISSING -file "*" -match "*mem_ins2_agu_rs2_o*"
+lint_off -rule PINMISSING -file "*" -match "*mem_ins2_agu_scale_o*"
+lint_off -rule PINMISSING -file "*" -match "*mem_ins3_agu_rs1_o*"
+lint_off -rule PINMISSING -file "*" -match "*mem_ins3_agu_rs2_o*"
+lint_off -rule PINMISSING -file "*" -match "*mem_ins3_agu_scale_o*"
+`verilog
+`endif
 /* verilator lint_off UNUSEDSIGNAL */
 module mosaic_dispatch #(
     // The core selects min(rename width, dispatch width); neither generated
@@ -403,6 +416,10 @@ module mosaic_dispatch #(
     output logic [DSP_TAG_W-1:0]        mem_ins_aux_wb_tag_o,
     output logic [DSP_IGEN_W-1:0]       mem_ins_aux_wb_gen_o,
     output logic [DSP_XLEN-1:0]         mem_ins_aux_wb_val_o,
+    // W4 v3.1 Phase 4B: Raw 4:2 CSA AGU operands for single-cycle seg + rs1 + (rs2 << scale) + disp
+    output logic [DSP_XLEN-1:0]         mem_ins_agu_rs1_o,
+    output logic [DSP_XLEN-1:0]         mem_ins_agu_rs2_o,
+    output logic [1:0]                  mem_ins_agu_scale_o,
 
     // Optional 2nd parallel memory insert port (Load+Load / Load+Store / Store+Load, default-off)
     output logic                        mem_ins2_valid,
@@ -424,6 +441,9 @@ module mosaic_dispatch #(
     output logic [DSP_XLEN-1:0]         mem_ins2_st_wb_val_o,
     output logic                        mem_ins2_br_valid_o,
     output logic                        mem_ins2_br_taken_o,
+    output logic [DSP_XLEN-1:0]         mem_ins2_agu_rs1_o,
+    output logic [DSP_XLEN-1:0]         mem_ins2_agu_rs2_o,
+    output logic [1:0]                  mem_ins2_agu_scale_o,
 
     // Wave 15A-3: Optional 3rd asymmetric memory insert port (2 Load + 1 Store on W4+)
     output logic                        mem_ins3_valid,
@@ -445,6 +465,9 @@ module mosaic_dispatch #(
     output logic [DSP_XLEN-1:0]         mem_ins3_st_wb_val_o,
     output logic                        mem_ins3_br_valid_o,
     output logic                        mem_ins3_br_taken_o,
+    output logic [DSP_XLEN-1:0]         mem_ins3_agu_rs1_o,
+    output logic [DSP_XLEN-1:0]         mem_ins3_agu_rs2_o,
+    output logic [1:0]                  mem_ins3_agu_scale_o,
 
     // ------------------------------------------------- system insert (I-019)
     // A CSR write/read, ECALL, EBREAK, MRET, WFI or FENCE/FENCE.I leaves
@@ -5041,7 +5064,7 @@ module mosaic_dispatch #(
                        (DSP_DUAL_MEM && (mem_cnt_v == 2'd1) && !mem0_serial_v && !meta_v.fus_ld_aux_wb) ||
                        (DSP_LSU_2L1S && (mem_cnt_v == 2'd2) && !mem0_serial_v && !meta_v.fus_ld_aux_wb &&
                         ((!hx_is_store[e] && (ld_cnt_v < 2'd2)) ||
-                         (hx_is_store[e]  && (st_cnt_v == 2'd0)))))) begin
+                         (hx_is_store[e]  && (st_cnt_v < 2'd2)))))) begin
                     if (mem_cnt_v == 2'd0) begin
                       sp_mem1[k][e] = 1'b1;
                       mem_cnt_v     = 2'd1;
@@ -5266,8 +5289,9 @@ module mosaic_dispatch #(
                                agu2_ent_c.fus_st_uses_s3 &&
                                agu_h_s1_rdy_c[2] && agu_h_s2_rdy_c[2] && !agu_h_s3_rdy_c[2] &&
                                !agu2_ent_c.s3_noreg;
-  // Asymmetric 3-LSU (2 Load + 1 Store): allow {L+L+S, L+S+L, S+L+L} strictly.
-  assign agu2_2l1s_ok = ((2'(!agu0_is_store) + 2'(!agu1_is_store) + 2'(!agu2_is_store)) == 2'd2);
+  // Symmetric 2L2S 3-LSU issue: allow any 2L+1S or 1L+2S combination (at most 2 loads and 2 stores).
+  assign agu2_2l1s_ok = ((2'(!agu0_is_store) + 2'(!agu1_is_store) + 2'(!agu2_is_store)) == 2'd2) ||
+                        ((2'(agu0_is_store)  + 2'(agu1_is_store)  + 2'(agu2_is_store))  == 2'd2);
   assign agu2_mem3_offer = DSP_LSU_2L1S && agu1_mem2_offer &&
                            (agu_cnt_q >= DSP_AGU_CNT_W'(3)) &&
                            agu2_2l1s_ok &&
@@ -5948,6 +5972,19 @@ module mosaic_dispatch #(
     mem_ins_aux_wb_tag_o   = sel_m_v.fus_dst2_tag;
     mem_ins_aux_wb_gen_o   = sel_m_v.fus_dst2_gen;
     mem_ins_aux_wb_val_o   = sel_m_v.fus_ld_post_alu ? st_alu_v : mem_ins_base;
+    if (sel_m_v.fus_addi_st) begin
+      mem_ins_agu_rs1_o   = raw_s1_v;
+      mem_ins_agu_rs2_o   = {{(DSP_XLEN-12){sel_m_v.fus_aux_imm12[11]}}, sel_m_v.fus_aux_imm12};
+      mem_ins_agu_scale_o = 2'd0;
+    end else if (sel_m_v.fus_shamt != 2'd0) begin
+      mem_ins_agu_rs1_o   = raw_s2_v;
+      mem_ins_agu_rs2_o   = sel_m_v.fus_sh_uw ? {{(DSP_XLEN-32){1'b0}}, raw_s1_v[31:0]} : raw_s1_v;
+      mem_ins_agu_scale_o = sel_m_v.fus_shamt;
+    end else begin
+      mem_ins_agu_rs1_o   = raw_s1_v;
+      mem_ins_agu_rs2_o   = {DSP_XLEN{1'b0}};
+      mem_ins_agu_scale_o = 2'd0;
+    end
   end
 
   always_comb begin : mem_ins_port2_comb
@@ -6041,6 +6078,19 @@ module mosaic_dispatch #(
                             (sel2_m_v.fus_st_uses_s3 ? sel2_s3_rdy_v : sel2_s2_rdy_v);
     mem_ins2_data_tag_o   = sel2_m_v.fus_st_uses_s3 ? sel2_m_v.s3_tag : sel2_m_v.s2_tag;
     mem_ins2_data_gen_o   = sel2_m_v.fus_st_uses_s3 ? sel2_m_v.s3_gen : sel2_m_v.s2_gen;
+    if (sel2_m_v.fus_addi_st) begin
+      mem_ins2_agu_rs1_o   = raw2_s1_v;
+      mem_ins2_agu_rs2_o   = {{(DSP_XLEN-12){sel2_m_v.fus_aux_imm12[11]}}, sel2_m_v.fus_aux_imm12};
+      mem_ins2_agu_scale_o = 2'd0;
+    end else if (sel2_m_v.fus_shamt != 2'd0) begin
+      mem_ins2_agu_rs1_o   = raw2_s2_v;
+      mem_ins2_agu_rs2_o   = sel2_m_v.fus_sh_uw ? {{(DSP_XLEN-32){1'b0}}, raw2_s1_v[31:0]} : raw2_s1_v;
+      mem_ins2_agu_scale_o = sel2_m_v.fus_shamt;
+    end else begin
+      mem_ins2_agu_rs1_o   = raw2_s1_v;
+      mem_ins2_agu_rs2_o   = {DSP_XLEN{1'b0}};
+      mem_ins2_agu_scale_o = 2'd0;
+    end
   end
 
   always_comb begin : mem_ins_port3_comb
@@ -6133,6 +6183,19 @@ module mosaic_dispatch #(
                             (sel3_m_v.fus_st_uses_s3 ? sel3_s3_rdy_v : sel3_s2_rdy_v);
     mem_ins3_data_tag_o   = sel3_m_v.fus_st_uses_s3 ? sel3_m_v.s3_tag : sel3_m_v.s2_tag;
     mem_ins3_data_gen_o   = sel3_m_v.fus_st_uses_s3 ? sel3_m_v.s3_gen : sel3_m_v.s2_gen;
+    if (sel3_m_v.fus_addi_st) begin
+      mem_ins3_agu_rs1_o   = raw3_s1_v;
+      mem_ins3_agu_rs2_o   = {{(DSP_XLEN-12){sel3_m_v.fus_aux_imm12[11]}}, sel3_m_v.fus_aux_imm12};
+      mem_ins3_agu_scale_o = 2'd0;
+    end else if (sel3_m_v.fus_shamt != 2'd0) begin
+      mem_ins3_agu_rs1_o   = raw3_s2_v;
+      mem_ins3_agu_rs2_o   = sel3_m_v.fus_sh_uw ? {{(DSP_XLEN-32){1'b0}}, raw3_s1_v[31:0]} : raw3_s1_v;
+      mem_ins3_agu_scale_o = sel3_m_v.fus_shamt;
+    end else begin
+      mem_ins3_agu_rs1_o   = raw3_s1_v;
+      mem_ins3_agu_rs2_o   = {DSP_XLEN{1'b0}};
+      mem_ins3_agu_scale_o = 2'd0;
+    end
   end
 
   // --------------------------------------------------------------------------

@@ -944,7 +944,7 @@ module mosaic_alu #(
   end else begin : g_no_flags
     /* verilator lint_off UNUSEDSIGNAL */
     logic unused_no_flags_c;
-    assign unused_no_flags_c = ^{cin_i, flag_sz_i, flag_size_i};
+    assign unused_no_flags_c = ^{cin_i, flag_sz_i, flag_size_i, add_cout};
     /* verilator lint_on UNUSEDSIGNAL */
     assign chimera_aux6_c    = 6'd0;
     assign split_cf_c        = 1'b0;

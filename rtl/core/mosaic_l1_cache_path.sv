@@ -373,6 +373,7 @@ module mosaic_l1_cache_path #(
   logic                    cbo_offer_c;
   logic                    cbo_sent_q;
   logic                    cbo_ack_q;
+  logic                    cbo_ext_pend_q;
   logic [1:0]              cbo_op_q;
   logic [63:0]             cbo_addr_q;
   logic                    cache_cbo_valid;
@@ -1042,7 +1043,7 @@ module mosaic_l1_cache_path #(
           cache_owner2_c = OWNER_W'(p);
         end
         if (!bypass_owner_found_c && !owner_cached_q[p] && !owner_rsp_q[p] &&
-            state != S_CBO) begin
+            (state != S_CBO) && !cbo_ext_pend_q) begin
           bypass_owner_found_c = 1'b1;
           bypass_owner_c = OWNER_W'(p);
         end
@@ -1128,7 +1129,7 @@ module mosaic_l1_cache_path #(
                        !cpu_req_i.amo && (cpu_req_pbmt_i == 2'b00) && !fetch_cross_line_c;
 `endif
   assign req_block_c = kill_c || inv_pending_q || snoop_inv_pending_q || snoop_flush_all_q ||
-                       inv_valid_i;
+                       inv_valid_i || cbo_ext_pend_q;
   assign flush_pending_c = flush_requested_q || (flush_i && !flush_ack_r);
 
   // A cache-block operation is classified before cacheability: it is not a
@@ -1220,8 +1221,10 @@ module mosaic_l1_cache_path #(
   // Wave 24 P0-17: Export coherent Zicbom (cbo.inval/clean/flush) after local L1D +
   // bridge writebacks complete, holding S_CBO until coh_cmo_ready_i acknowledges.
   logic cmo_ext_req_c;
-  assign cmo_ext_req_c   = (!IS_FETCH) && (state == S_CBO) && cbo_ack_q &&
-                           !bridge_mem_busy && (cbo_op_q != CBO_ZERO);
+  assign cmo_ext_req_c   = (!IS_FETCH) &&
+                           (cbo_ext_pend_q ||
+                            ((state == S_CBO) && cbo_ack_q &&
+                             !bridge_mem_busy && (cbo_op_q != CBO_ZERO)));
   assign o_coh_cmo_valid = cmo_ext_req_c;
   assign o_coh_cmo_op    = cmo_ext_req_c ? (cbo_op_q + 2'd1) : 2'd0;
   assign o_coh_cmo_pa    = cmo_ext_req_c
@@ -1428,6 +1431,7 @@ module mosaic_l1_cache_path #(
       flush_src_snoop_q <= 1'b0;
       cbo_sent_q <= 1'b0;
       cbo_ack_q <= 1'b0;
+      cbo_ext_pend_q <= 1'b0;
       cbo_op_q <= '0;
       cbo_addr_q <= '0;
       cpu_txn_r <= '0;
@@ -1644,13 +1648,20 @@ module mosaic_l1_cache_path #(
       if (cache_mem_req_valid && cache_mem_req_ready) line_txn_r <= line_txn_r + 32'd1;
       if (en_i && bypass_offer_c && mem_req_ready_i) bypass_txn_r <= bypass_txn_r + 32'd1;
 
+      if (cbo_ext_pend_q && coh_cmo_ready_i) begin
+        cbo_ext_pend_q             <= 1'b0;
+        owner_rsp_q[cbo_owner_q]   <= 1'b1;
+        owner_fault_q[cbo_owner_q] <= 1'b0;
+        owner_len_q[cbo_owner_q]   <= '0;
+      end
+
       case (state)
         S_IDLE: begin
-          if ((flush_pending_c || snoop_flush_all_q) && !owners_live_c && !bridge_mem_busy) begin
+          if ((flush_pending_c || snoop_flush_all_q) && (!owners_live_c || cbo_ext_pend_q) && !bridge_mem_busy) begin
             state <= S_FLUSH;
             flush_sent <= 1'b0;
             flush_src_snoop_q <= !flush_pending_c;
-          end else if ((inv_pending_q || snoop_inv_pending_q) && !owners_live_c && !bridge_mem_busy) begin
+          end else if ((inv_pending_q || snoop_inv_pending_q) && (!owners_live_c || cbo_ext_pend_q) && !bridge_mem_busy) begin
             state <= S_INV;
             inv_src_snoop_q <= !inv_pending_q;
             cbo_sent_q <= 1'b0;
@@ -1667,8 +1678,7 @@ module mosaic_l1_cache_path #(
         S_CBO, S_INV: begin
           if (cache_cbo_valid && cache_cbo_ready) cbo_sent_q <= 1'b1;
           if (cbo_sent_q && cache_cbo_done) cbo_ack_q <= 1'b1;
-          if (cbo_ack_q && !bridge_mem_busy &&
-              ((state == S_INV) || !cmo_ext_req_c || coh_cmo_ready_i)) begin
+          if (cbo_ack_q && !bridge_mem_busy) begin
             if (state == S_INV) begin
               if (inv_src_snoop_q) begin
                 snoop_inv_pending_q <= 1'b0;
@@ -1676,12 +1686,20 @@ module mosaic_l1_cache_path #(
               end else begin
                 inv_pending_q <= 1'b0;
               end
-            end else begin
+              state <= S_IDLE;
+            end else if (!cmo_ext_req_c || coh_cmo_ready_i) begin
               owner_rsp_q[cbo_owner_q] <= 1'b1;
               owner_fault_q[cbo_owner_q] <= 1'b0;
               owner_len_q[cbo_owner_q] <= '0;
+              state <= S_IDLE;
+            end else begin
+              // Local L1D + writeback drain are done, while external coherent CMO
+              // handshaking is backpressured (e.g. cluster DR/snoop waiting for
+              // this core's snoop completion). Return to S_IDLE with cbo_ext_pend_q
+              // asserted so snoops/flushes execute without deadlocking.
+              cbo_ext_pend_q <= 1'b1;
+              state <= S_IDLE;
             end
-            state <= S_IDLE;
           end
         end
         S_FLUSH: begin

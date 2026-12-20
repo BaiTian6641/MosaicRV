@@ -130,6 +130,8 @@ CORE_RTL     := $(CORE_RTL_DIR)/mosaic_ztso_snoop.sv \
                 $(CORE_RTL_DIR)/mosaic_macro_desc.sv \
                 $(CORE_RTL_DIR)/mosaic_md_unit.sv \
                 $(CORE_RTL_DIR)/mosaic_mmu_v31.sv \
+                $(CORE_RTL_DIR)/mosaic_dual_flags_rename.sv \
+                $(CORE_RTL_DIR)/mosaic_csa_agu.sv \
                 $(CORE_RTL_DIR)/mosaic_mpp_gate.sv \
                 $(CORE_RTL_DIR)/mosaic_postdec_mpp.sv \
                 $(CORE_RTL_DIR)/mosaic_mshr.sv \

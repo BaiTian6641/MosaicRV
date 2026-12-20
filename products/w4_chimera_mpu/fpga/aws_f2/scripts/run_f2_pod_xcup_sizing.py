@@ -163,6 +163,8 @@ SLICE_CORE_RTL = [
     R("rtl/core/mosaic_macro_desc.sv"),
     R("rtl/core/mosaic_md_unit.sv"),
     R("rtl/core/mosaic_mmu_v31.sv"),
+    R("rtl/core/mosaic_dual_flags_rename.sv"),
+    R("rtl/core/mosaic_csa_agu.sv"),
     R("rtl/core/mosaic_mpp_gate.sv"),
     R("rtl/core/mosaic_postdec_mpp.sv"),
     R("rtl/core/mosaic_mshr.sv"),

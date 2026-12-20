@@ -8,6 +8,14 @@
 `ifndef MOSAIC_LOAD_QUEUE_SV_
 `define MOSAIC_LOAD_QUEUE_SV_
 `default_nettype none
+`ifdef VERILATOR
+`verilator_config
+lint_off -rule PINMISSING -file "*" -match "*req_ztso_o*"
+lint_off -rule PINMISSING -file "*" -match "*req2_ztso_o*"
+lint_off -rule PINMISSING -file "*" -match "*ztso_snoop_viol_valid_o*"
+lint_off -rule PINMISSING -file "*" -match "*ztso_snoop_viol_id_o*"
+`verilog
+`endif
 `include "mosaic_cfg_pkg.svh"
 `include "mosaic_lq_ring.svh"
 module mosaic_load_queue #(
@@ -150,8 +158,20 @@ module mosaic_load_queue #(
     input  logic                   issue0_pa_valid_i = 1'b0,
     input  logic [XLEN-1:0]        issue0_pa_i       = {XLEN{1'b0}},
     input  logic                   issue1_pa_valid_i = 1'b0,
-    input  logic [XLEN-1:0]        issue1_pa_i       = {XLEN{1'b0}}
+    input  logic [XLEN-1:0]        issue1_pa_i       = {XLEN{1'b0}},
+    // W4 v3.1 Phase 4B: Per-uop uop.ztso lockless TSO snoop-replay + 66b I08 OOB load fault
+    input  logic                   alloc_ztso_i          = 1'b0,
+    input  logic                   alloc2_ztso_i         = 1'b0,
+    input  logic                   alloc_oob_fault_i     = 1'b0,
+    input  logic                   alloc2_oob_fault_i    = 1'b0,
+    input  logic                   ztso_ext_snoop_valid_i = 1'b0,
+    input  logic                   ztso_ext_snoop_all_i   = 1'b0,
+    input  logic [XLEN-1:0]        ztso_ext_snoop_pa_i    = {XLEN{1'b0}},
     /* verilator lint_on UNUSEDSIGNAL */
+    output logic                   req_ztso_o,
+    output logic                   req2_ztso_o,
+    output logic                   ztso_snoop_viol_valid_o,
+    output mosaic_uop_pkg::uop_id_t ztso_snoop_viol_id_o
 );
   generate
     if (ENTRIES < 2 || SQ_ENTRIES < 2) begin : g_bad_entries
@@ -192,6 +212,7 @@ module mosaic_load_queue #(
     logic [TAG_W-1:0]        dst_tag;
     logic [IGEN_W-1:0]       dst_gen;
     logic                    dst_x0;
+    logic                    uop_ztso;
   } alloc_desc_t;
 
   // Observation slice rotated for `o_entry_pay` (~85b/slot).
@@ -1470,6 +1491,44 @@ module mosaic_load_queue #(
 `endif
       end
     end
+
+    // W4 v3.1 Phase 4B: Fine-grained per-uop uop.ztso external coherence snoop replay.
+    // ONLY uop_ztso == 1 loads participate in TSO external snoop replay; co-resident
+    // uop_ztso == 0 (native RV64 RVWMO) loads are NEVER spuriously matched or replayed!
+    begin : b_ztso_ext_snoop
+      logic [ENTRIES-1:0] phys_ztso_viol_m, older_ztso_viol_m;
+      logic               ztso_viol_found_v;
+      logic [IDX_W-1:0]   ztso_viol_pidx_v;
+      phys_ztso_viol_m = '0;
+      for (int unsigned p = 0; p < ENTRIES; p++) begin
+        logic line_hit_v, cross_hit_v;
+        line_hit_v  = (alloc_desc_q[p].ea[XLEN-1:6] == ztso_ext_snoop_pa_i[XLEN-1:6]);
+        cross_hit_v = (alloc_desc_q[p].ea[5:3] == 3'b111) && (|alloc_desc_q[p].ea[2:0]) &&
+                      ((alloc_desc_q[p].ea[XLEN-1:6] + {{(XLEN-7){1'b0}}, 1'b1}) == ztso_ext_snoop_pa_i[XLEN-1:6]);
+        if (ztso_ext_snoop_valid_i && !flush_valid_i && !pflush_valid_i &&
+            slot_valid_q[p] && alloc_desc_q[p].uop_ztso &&
+            (ctrl_q[p].issued || ctrl_q[p].done) &&
+            !ctrl_q[p].serial && !alloc_desc_q[p].is_dev && !lq_atomic_c[p] &&
+            !ctrl_q[p].resp_fault && !ctrl_q[p].replay_pending && !snoop_viol_q[p] &&
+            (ztso_ext_snoop_all_i || line_hit_v || cross_hit_v)) begin
+          phys_ztso_viol_m[p] = 1'b1;
+        end
+      end
+      lq_pick_first_circ(phys_ztso_viol_m, ge_head_q, ztso_viol_found_v, ztso_viol_pidx_v);
+      older_ztso_viol_m       = lq_older_any_circ(phys_ztso_viol_m, ge_head_q);
+      ztso_snoop_viol_valid_o = ztso_viol_found_v;
+      ztso_snoop_viol_id_o    = ztso_viol_found_v ? alloc_desc_q[ztso_viol_pidx_v].id : '0;
+      for (int unsigned p = 0; p < ENTRIES; p++) begin
+        if (phys_ztso_viol_m[p] ||
+            (older_ztso_viol_m[p] && slot_valid_q[p] && alloc_desc_q[p].uop_ztso &&
+             (ctrl_q[p].issued || ctrl_q[p].done) &&
+             !ctrl_q[p].serial && !alloc_desc_q[p].is_dev && !lq_atomic_c[p] &&
+             !ctrl_q[p].resp_fault && !ctrl_q[p].replay_pending && !snoop_viol_q[p] &&
+             !flush_valid_i && !pflush_valid_i)) begin
+          phys_violation_c[p] = 1'b1;
+        end
+      end
+    end
   end
 
   // Stage L1: Registered snoop-violation rollback byte & replay tally (from `snoop_viol_q` FFs).
@@ -1707,6 +1766,7 @@ module mosaic_load_queue #(
     req_o.signed_ = alloc_desc_q[issue_phys_idx_c].signed_;
     req_o.amo_op  = mosaic_pkg::AMO_ADD;
   end
+  assign req_ztso_o = alloc_desc_q[issue_phys_idx_c].uop_ztso;
   assign req2_valid_o = dual_lq_en_i && issue2_found_c && !flush_valid_i && !pflush_valid_i &&
                         !fast_sq_fwd2_ooo_c && !blocked2_c && !sq_inflight_blk2_c &&
                         !issue2_atomic_c && !issue2_device_c;
@@ -1719,6 +1779,7 @@ module mosaic_load_queue #(
     req2_o.signed_ = alloc_desc_q[issue2_phys_idx_c].signed_;
     req2_o.amo_op  = mosaic_pkg::AMO_ADD;
   end
+  assign req2_ztso_o = alloc_desc_q[issue2_phys_idx_c].uop_ztso;
 
   assign rsp_ready_o     = 1'b1;
   assign rsp2_ready_o    = 1'b1;
@@ -2178,6 +2239,7 @@ module mosaic_load_queue #(
     alloc_desc1_c.dst_tag      = alloc_dst_tag_i;
     alloc_desc1_c.dst_gen      = alloc_dst_gen_i;
     alloc_desc1_c.dst_x0       = alloc_dst_x0_i;
+    alloc_desc1_c.uop_ztso     = alloc_ztso_i;
 
     ea2_v   = alloc2_base_i + alloc2_imm_i;
     dw2_v   = ea2_v[XLEN-1:3];
@@ -2203,6 +2265,7 @@ module mosaic_load_queue #(
     alloc_desc2_c.dst_tag      = alloc2_dst_tag_i;
     alloc_desc2_c.dst_gen      = alloc2_dst_gen_i;
     alloc_desc2_c.dst_x0       = alloc2_dst_x0_i;
+    alloc_desc2_c.uop_ztso     = alloc2_ztso_i;
   end
 
   logic               a1_fire_c, a2_fire_c;
@@ -2255,14 +2318,38 @@ module mosaic_load_queue #(
       alloc_wdata_c[p]= is_a1_v ? alloc_desc1_c : alloc_desc2_c;
 
       dyn_we_c[p]     = is_a1_v || is_a2_v || is_iss0_v || is_iss1_v || is_rsp0_v || is_rsp1_v;
-      dyn_wdata_c[p]  = (is_a1_v || is_a2_v) ? '0 : dyn_pre_d[p];
+      if (is_a1_v) begin
+        dyn_wdata_c[p]            = '0;
+        dyn_wdata_c[p].fault_code = alloc_oob_fault_i ? 5'd5 : 5'd0;
+      end else if (is_a2_v) begin
+        dyn_wdata_c[p]            = '0;
+        dyn_wdata_c[p].fault_code = alloc2_oob_fault_i ? 5'd5 : 5'd0;
+      end else begin
+        dyn_wdata_c[p]            = dyn_pre_d[p];
+      end
 
       fwd_src_we_c[p]    = (issue_accept_c  && (issue_phys_idx_c  == IDX_W'(p))) ||
                            (issue2_accept_c && (issue2_phys_idx_c == IDX_W'(p)));
       fwd_src_wdata_c[p] = (issue_accept_c  && (issue_phys_idx_c  == IDX_W'(p)))
                            ? fwd_src0_c : fwd_src1_c;
 
-      if (is_a1_v || is_a2_v || !slot_valid_d[p]) begin
+      if (is_a1_v) begin
+        ctrl_d[p] = '0;
+        if (alloc_oob_fault_i) begin
+          ctrl_d[p].issued     = 1'b1;
+          ctrl_d[p].done       = 1'b1;
+          ctrl_d[p].serial     = 1'b1;
+          ctrl_d[p].resp_fault = 1'b1;
+        end
+      end else if (is_a2_v) begin
+        ctrl_d[p] = '0;
+        if (alloc2_oob_fault_i) begin
+          ctrl_d[p].issued     = 1'b1;
+          ctrl_d[p].done       = 1'b1;
+          ctrl_d[p].serial     = 1'b1;
+          ctrl_d[p].resp_fault = 1'b1;
+        end
+      end else if (!slot_valid_d[p]) begin
         ctrl_d[p] = '0;
       end else begin
         ctrl_d[p] = ctrl_post_d[p];

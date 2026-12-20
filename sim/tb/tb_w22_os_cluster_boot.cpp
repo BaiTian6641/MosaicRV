@@ -668,8 +668,8 @@ int main(int argc, char** argv) {
     h.Tick();
     const uint64_t mb0_hi = h.dut->mailbox0_o & 0xFFFFFFFF00000000ULL;
     if (mb0_hi == expected_done_hi) {
-      // Allow SBI_EXT_SRST clean shutdown + UART16550A TX FIFO drain to complete
-      for (int k = 0; k < 512; ++k) h.Tick();
+      // Allow SBI_EXT_SRST clean shutdown (WCB + L1D/L2 CBO flush) + UART16550A TX FIFO drain to complete
+      for (int k = 0; k < 1024; ++k) h.Tick();
       boot_done = true;
       break;
     }

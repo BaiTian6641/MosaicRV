@@ -47,6 +47,8 @@ DEFAULT_TRACKED_ARTIFACTS = [
     "rtl/core/mosaic_hier_mmu.sv",
     "rtl/core/mosaic_pmask.sv",
     "rtl/core/mosaic_mmu_v31.sv",
+    "rtl/core/mosaic_dual_flags_rename.sv",
+    "rtl/core/mosaic_csa_agu.sv",
     "rtl/core/mosaic_fpu_numeric.svh",
     "rtl/core/mosaic_vec_exec_pool.sv",
     "rtl/core/mosaic_uvrf.sv",

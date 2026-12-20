@@ -286,7 +286,33 @@ module mosaic_cluster #(
     input  logic [5:0]                             ins_aux6_tag_i  = 6'd0,
     input  logic                                   ins1_aux6_use_i = 1'b0,
     input  logic [5:0]                             ins1_aux6_tag_i = 6'd0,
-    input  logic [63:0]                            aux6_rdy_mask_i = 64'hFFFF_FFFF_FFFF_FFFF
+    input  logic [63:0]                            aux6_rdy_mask_i = 64'hFFFF_FFFF_FFFF_FFFF,
+    // W4 v3.1 Phase 4B: Dual physical flag renaming (CF + SPAZO) direct IQ wakeup/bypass
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  logic                                   dual_flags_en_i  = 1'b0,
+    input  logic                                   ins_cf_use_i     = 1'b0,
+    input  logic [5:0]                             ins_cf_tag_i     = 6'd0,
+    input  logic                                   ins_cf_rdy_i     = 1'b1,
+    input  logic                                   ins_cf_val_i     = 1'b0,
+    input  logic                                   ins_spazo_use_i  = 1'b0,
+    input  logic [5:0]                             ins_spazo_tag_i  = 6'd0,
+    input  logic                                   ins_spazo_rdy_i  = 1'b1,
+    input  logic [4:0]                             ins_spazo_val_i  = 5'd0,
+    input  logic                                   ins1_cf_use_i    = 1'b0,
+    input  logic [5:0]                             ins1_cf_tag_i    = 6'd0,
+    input  logic                                   ins1_cf_rdy_i    = 1'b1,
+    input  logic                                   ins1_cf_val_i    = 1'b0,
+    input  logic                                   ins1_spazo_use_i = 1'b0,
+    input  logic [5:0]                             ins1_spazo_tag_i = 6'd0,
+    input  logic                                   ins1_spazo_rdy_i = 1'b1,
+    input  logic [4:0]                             ins1_spazo_val_i = 5'd0,
+    input  logic [3:0]                             wb_cf_valid_i    = 4'd0,
+    input  logic [23:0]                            wb_cf_tag_i      = 24'd0,
+    input  logic [3:0]                             wb_cf_val_i      = 4'd0,
+    input  logic [3:0]                             wb_spazo_valid_i = 4'd0,
+    input  logic [23:0]                            wb_spazo_tag_i   = 24'd0,
+    input  logic [19:0]                            wb_spazo_val_i   = 20'd0
+    /* verilator lint_on UNUSEDSIGNAL */
 );
 
   // -------------------------------------------------------------------- IQ
@@ -304,6 +330,26 @@ module mosaic_cluster #(
   logic [CL_XLEN-1:0] iq_grant_c [CL_ALU_PER_CLUSTER];
   logic [CL_TAG_W-1:0] iq_grant_dst_tag [CL_ALU_PER_CLUSTER];
   logic [CL_IGEN_W-1:0] iq_grant_dst_gen [CL_ALU_PER_CLUSTER];
+  logic [CL_ALU_PER_CLUSTER-1:0]   iq_grant_cf_use;
+  logic [CL_ALU_PER_CLUSTER-1:0]   iq_grant_cf_val;
+  logic [CL_ALU_PER_CLUSTER-1:0]   iq_grant_spazo_use;
+  logic [CL_ALU_PER_CLUSTER*5-1:0] iq_grant_spazo_val;
+  logic [CL_ALU_PER_CLUSTER-1:0]   lane_flag_rd_en;
+  logic [5:0]                      lane_flag_rd_val [CL_ALU_PER_CLUSTER];
+  always_comb begin : p_lane_flag_sel
+    for (int unsigned lane = 0; lane < CL_ALU_PER_CLUSTER; lane++) begin
+      logic [4:0] sp_v;
+      sp_v = iq_grant_spazo_val[lane*5 +: 5];
+      if (dual_flags_en_i) begin
+        lane_flag_rd_en[lane]  = iq_grant_cf_use[lane] || iq_grant_spazo_use[lane];
+        // Map {CF, SPAZO={SF, PF, AF, ZF, OF}} -> {C, V(OF), Z(ZF), N(SF), P(PF), A(AF)}
+        lane_flag_rd_val[lane] = {iq_grant_cf_val[lane], sp_v[0], sp_v[1], sp_v[4], sp_v[3], sp_v[2]};
+      end else begin
+        lane_flag_rd_en[lane]  = aux6_rd_en_i[lane];
+        lane_flag_rd_val[lane] = aux6_rd_val_i[lane*6 +: 6];
+      end
+    end
+  end
   logic                    iq_kill_valid;
   logic [CL_IDX_W-1:0]     iq_kill_index;
   logic [CL_RGEN_W-1:0]    iq_kill_gen;
@@ -382,19 +428,74 @@ module mosaic_cluster #(
     for (genvar lane = 0; lane < CL_ALU_PER_CLUSTER; lane++) begin : g_alu
       logic [CL_XLEN-1:0] alu_b_eff_l;
       logic [5:0]         alu_aux6_l;
+      logic [2:0]         alu_amode_l;
+      logic [5:0]         alu_raw_op6_l;
+      logic               alu_zext32_l, alu_cmov_en_l, alu_cmov_cond_l;
+      logic [1:0]         alu_flag_sz_l;
+      logic [5:0]         alu_op_eff_l;
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic               alu_p4a_tg_fail_unused_l;
+      logic               alu_p4a_cf_unused_l;
+      logic [4:0]         alu_p4a_spazo_unused_l;
+      /* verilator lint_on UNUSEDSIGNAL */
       assign alu_b_eff_l = (((lane == 0) && iq_grant_meta[0].fus_indep_br) || iq_grant_meta[lane].fus_alu1_use_imm)
                            ? {{(CL_XLEN-12){iq_grant_meta[lane].fus_aux_imm12[11]}}, iq_grant_meta[lane].fus_aux_imm12}
                            : iq_grant_b[lane];
+      always_comb begin : p_alu_p4a_ctrl
+        /* verilator lint_off UNUSEDSIGNAL */
+        logic [5:0] rf_l;
+        /* verilator lint_on UNUSEDSIGNAL */
+        rf_l          = lane_flag_rd_val[lane];
+        alu_amode_l   = (cvm_mode_i && (iq_grant_meta[lane].class_ == mosaic_uop_pkg::UOP_ALU))
+                      ? iq_grant_meta[lane].br_funct
+                      : 3'd0;
+        alu_raw_op6_l = 6'(iq_grant_meta[lane].alu_op);
+        alu_zext32_l  = (alu_amode_l == 3'd4) || (alu_amode_l == 3'd5);
+        alu_cmov_en_l = (alu_amode_l == 3'd7) && (alu_raw_op6_l[5:4] == 2'd0);
+        case (alu_raw_op6_l[3:0])
+          4'd0:    alu_cmov_cond_l =  rf_l[3];
+          4'd1:    alu_cmov_cond_l = !rf_l[3];
+          4'd2:    alu_cmov_cond_l =  rf_l[5];
+          4'd3:    alu_cmov_cond_l = !rf_l[5];
+          4'd4:    alu_cmov_cond_l = (rf_l[2] ^ rf_l[4]);
+          4'd5:    alu_cmov_cond_l = !(rf_l[2] ^ rf_l[4]);
+          4'd6:    alu_cmov_cond_l = rf_l[3] || (rf_l[2] ^ rf_l[4]);
+          4'd7:    alu_cmov_cond_l = !rf_l[4];
+          4'd8:    alu_cmov_cond_l = !rf_l[3] && !(rf_l[2] ^ rf_l[4]);
+          4'd9:    alu_cmov_cond_l = rf_l[5] || rf_l[3];
+          4'd10:   alu_cmov_cond_l = !rf_l[5] && !rf_l[3];
+          4'd11:   alu_cmov_cond_l = rf_l[5] && !rf_l[3];
+          4'd12:   alu_cmov_cond_l = !rf_l[5] || rf_l[3];
+          4'd13:   alu_cmov_cond_l =  rf_l[2];
+          4'd14:   alu_cmov_cond_l = !rf_l[2];
+          default: alu_cmov_cond_l =  rf_l[4];
+        endcase
+        alu_flag_sz_l = (alu_amode_l == 3'd1) ? 2'd0
+                      : ((alu_amode_l == 3'd2) ? 2'd1
+                      : (((iq_grant_meta[lane].alu_op == mosaic_pkg::ALU_ADDW) ||
+                          (iq_grant_meta[lane].alu_op == mosaic_pkg::ALU_SUBW) ||
+                          alu_zext32_l) ? 2'd2 : 2'd3));
+        alu_op_eff_l  = alu_cmov_en_l ? 6'(mosaic_pkg::ALU_PASSB) : alu_raw_op6_l;
+      end
       mosaic_alu #(.XLEN(CL_XLEN)) u_alu (
-          .a      (iq_grant_a[lane]),
-          .b      (alu_b_eff_l),
-          .op     (iq_grant_meta[lane].alu_op),
-          .result (alu_result[lane]),
-          .zero   (alu_zero_unused[lane])
+          .a                (iq_grant_a[lane]),
+          .b                (alu_b_eff_l),
+          .op               (alu_op_eff_l),
+          .result           (alu_result[lane]),
+          .zero             (alu_zero_unused[lane]),
+          .zext32_i         (alu_zext32_l),
+          .cmov_en_i        (alu_cmov_en_l),
+          .cmov_cond_i      (alu_cmov_cond_l),
+          .cmov_alt_i       (iq_grant_a[lane]),
+          .tag_guard_fail_o (alu_p4a_tg_fail_unused_l),
+          .flag_size_i      (alu_flag_sz_l),
+          .alu_cf_o         (alu_p4a_cf_unused_l),
+          .alu_spazo_o      (alu_p4a_spazo_unused_l)
       );
-      // Wave 22 + Wave 23 (P1-6) + v2.6: Exact `{C, V, Z, N/S, P, A}` flag tap,
-      // sub-word (8b/16b/32b) & carry-polarity modes, 32b zero-ext ALU, 1-cycle
-      // relational set-0/1, and 16-condition aux6 select/inc/inv/neg execution.
+      // Wave 22 + Wave 23 (P1-6) + v2.6 + v3.1 Phase 4B: Exact `{C, V, Z, N/S, P, A}`
+      // flag tap, sub-word (8b/16b/32b) & carry-polarity modes, 32b zero-ext ALU,
+      // 1-cycle relational set-0/1, 16-condition CMOV/CSEL via enhanced mosaic_alu,
+      // and CF-only CLC/STC flag-set mode.
       always_comb begin : p_lane_aux6
         logic [CL_XLEN:0] sum65_v;
         logic [32:0]      sum33_v;
@@ -411,21 +512,21 @@ module mosaic_cluster #(
         logic             zext32_m_v, nborrow_m_v, f8_m_v, f16_m_v;
         logic             rel_32_v, rel_res_v;
         logic             csel_c_v;
+        logic             flag_rd_v;
         logic [5:0]       raw_op6_v;
         logic [CL_XLEN-1:0] a_v, b_v, r_v;
         a_v         = iq_grant_a[lane];
         b_v         = alu_b_eff_l;
-        rd_f_v      = aux6_rd_val_i[lane*6 +: 6];
-        amode_v     = (cvm_mode_i && (iq_grant_meta[lane].class_ == mosaic_uop_pkg::UOP_ALU))
-                    ? iq_grant_meta[lane].br_funct
-                    : 3'd0;
+        flag_rd_v   = lane_flag_rd_en[lane];
+        rd_f_v      = lane_flag_rd_val[lane];
+        amode_v     = alu_amode_l;
         f8_m_v      = (amode_v == 3'd1);
         f16_m_v     = (amode_v == 3'd2);
         nborrow_m_v = (amode_v == 3'd3) || (amode_v == 3'd5);
-        zext32_m_v  = (amode_v == 3'd4) || (amode_v == 3'd5);
-        raw_op6_v   = 6'(iq_grant_meta[lane].alu_op);
-        cin_v       = aux6_rd_en_i[lane] ? rd_f_v[5] : 1'b0;
-        sub_cin_v   = aux6_rd_en_i[lane] ? (nborrow_m_v ? rd_f_v[5] : ~rd_f_v[5]) : 1'b1;
+        zext32_m_v  = alu_zext32_l;
+        raw_op6_v   = alu_raw_op6_l;
+        cin_v       = flag_rd_v ? rd_f_v[5] : 1'b0;
+        sub_cin_v   = flag_rd_v ? (nborrow_m_v ? rd_f_v[5] : ~rd_f_v[5]) : 1'b1;
         r_v         = alu_result[lane];
         sum65_v     = {1'b0, a_v} + {1'b0, b_v} + {{CL_XLEN{1'b0}}, cin_v};
         sum33_v     = {1'b0, a_v[31:0]} + {1'b0, b_v[31:0]} + {32'd0, cin_v};
@@ -433,7 +534,7 @@ module mosaic_cluster #(
         sum9_v      = {1'b0, a_v[7:0]}  + {1'b0, b_v[7:0]}  + {8'd0,  cin_v};
         nib5_v      = {1'b0, a_v[3:0]}  + {1'b0, b_v[3:0]}  + {4'd0,  cin_v};
         fc_v = 1'b0; fv_v = 1'b0; fa_v = 1'b0; fz_v = 1'b0; fn_v = 1'b0; fp_v = 1'b0;
-        rel_32_v = 1'b0; rel_res_v = 1'b0; csel_c_v = 1'b0;
+        rel_32_v = 1'b0; rel_res_v = 1'b0; csel_c_v = alu_cmov_cond_l;
 
         if (amode_v == 3'd6) begin
           // Generic 1-cycle 32b/64b relational set-0/1
@@ -457,27 +558,9 @@ module mosaic_cluster #(
           fn_v = 1'b0;
           fp_v = ~rel_res_v;
         end else if (amode_v == 3'd7) begin
-          // Generic 1-cycle 16-condition aux6 select / inc / inv / neg
-          case (raw_op6_v[3:0])
-            4'd0:    csel_c_v =  rd_f_v[3];
-            4'd1:    csel_c_v = !rd_f_v[3];
-            4'd2:    csel_c_v =  rd_f_v[5];
-            4'd3:    csel_c_v = !rd_f_v[5];
-            4'd4:    csel_c_v = (rd_f_v[2] ^ rd_f_v[4]);
-            4'd5:    csel_c_v = !(rd_f_v[2] ^ rd_f_v[4]);
-            4'd6:    csel_c_v = rd_f_v[3] || (rd_f_v[2] ^ rd_f_v[4]);
-            4'd7:    csel_c_v = !rd_f_v[4]; // VC / JNO
-            4'd8:    csel_c_v = !rd_f_v[3] && !(rd_f_v[2] ^ rd_f_v[4]);
-            4'd9:    csel_c_v = rd_f_v[5] || rd_f_v[3];
-            4'd10:   csel_c_v = !rd_f_v[5] && !rd_f_v[3];
-            4'd11:   csel_c_v = rd_f_v[5] && !rd_f_v[3];
-            4'd12:   csel_c_v = !rd_f_v[5] || rd_f_v[3];
-            4'd13:   csel_c_v =  rd_f_v[2];
-            4'd14:   csel_c_v = !rd_f_v[2];
-            default: csel_c_v =  rd_f_v[4]; // VS / JO
-          endcase
+          // Generic 1-cycle 16-condition select (via enhanced mosaic_alu cmov_en_i) / inc / inv / neg
           case (raw_op6_v[5:4])
-            2'd0:    r_v = csel_c_v ? b_v : a_v;
+            2'd0:    r_v = alu_result[lane];
             2'd1:    r_v = csel_c_v ? a_v : (b_v + {{(CL_XLEN-1){1'b0}}, 1'b1});
             2'd2:    r_v = csel_c_v ? a_v : (~b_v);
             default: r_v = csel_c_v ? a_v : (-b_v);
@@ -488,7 +571,7 @@ module mosaic_cluster #(
         end else begin
           case (iq_grant_meta[lane].alu_op)
             mosaic_pkg::ALU_ADD: begin
-              if (aux6_rd_en_i[lane]) r_v = sum65_v[CL_XLEN-1:0];
+              if (flag_rd_v) r_v = sum65_v[CL_XLEN-1:0];
               if (f8_m_v) begin
                 fc_v = sum9_v[8];
                 fv_v = (a_v[7] == b_v[7]) && (sum9_v[7] != a_v[7]);
@@ -515,7 +598,7 @@ module mosaic_cluster #(
               sum17_v = {1'b0, a_v[15:0]} + {1'b0, ~b_v[15:0]} + {16'd0, sub_cin_v};
               sum9_v  = {1'b0, a_v[7:0]}  + {1'b0, ~b_v[7:0]}  + {8'd0,  sub_cin_v};
               nib5_v  = {1'b0, a_v[3:0]}  + {1'b0, ~b_v[3:0]}  + {4'd0,  sub_cin_v};
-              if (aux6_rd_en_i[lane]) r_v = sum65_v[CL_XLEN-1:0];
+              if (flag_rd_v) r_v = sum65_v[CL_XLEN-1:0];
               if (f8_m_v) begin
                 fc_v = nborrow_m_v ? sum9_v[8] : ~sum9_v[8];
                 fv_v = (a_v[7] == ~b_v[7]) && (sum9_v[7] != a_v[7]);
@@ -538,7 +621,7 @@ module mosaic_cluster #(
               fa_v = ~nib5_v[4];
             end
             mosaic_pkg::ALU_ADDW: begin
-              if (aux6_rd_en_i[lane]) r_v = {{(CL_XLEN-32){sum33_v[31]}}, sum33_v[31:0]};
+              if (flag_rd_v) r_v = {{(CL_XLEN-32){sum33_v[31]}}, sum33_v[31:0]};
               fc_v = sum33_v[32];
               fv_v = (a_v[31] == b_v[31]) && (sum33_v[31] != a_v[31]);
               fz_v = (sum33_v[31:0] == 32'd0);
@@ -549,7 +632,7 @@ module mosaic_cluster #(
             mosaic_pkg::ALU_SUBW: begin
               sum33_v = {1'b0, a_v[31:0]} + {1'b0, ~b_v[31:0]} + {32'd0, sub_cin_v};
               nib5_v  = {1'b0, a_v[3:0]}  + {1'b0, ~b_v[3:0]}  + {4'd0,  sub_cin_v};
-              if (aux6_rd_en_i[lane]) r_v = {{(CL_XLEN-32){sum33_v[31]}}, sum33_v[31:0]};
+              if (flag_rd_v) r_v = {{(CL_XLEN-32){sum33_v[31]}}, sum33_v[31:0]};
               fc_v = nborrow_m_v ? sum33_v[32] : ~sum33_v[32];
               fv_v = (a_v[31] == ~b_v[31]) && (sum33_v[31] != a_v[31]);
               fz_v = (sum33_v[31:0] == 32'd0);
@@ -558,19 +641,20 @@ module mosaic_cluster #(
               fa_v = ~nib5_v[4];
             end
             mosaic_pkg::ALU_CZERO_EQZ: begin
-              if (aux6_rd_en_i[lane]) r_v = rd_f_v[3] ? {CL_XLEN{1'b0}} : a_v;
+              if (flag_rd_v) r_v = rd_f_v[3] ? {CL_XLEN{1'b0}} : a_v;
               fz_v = (r_v == {CL_XLEN{1'b0}});
               fn_v = r_v[CL_XLEN-1];
               fp_v = ~(^r_v[7:0]);
             end
             mosaic_pkg::ALU_CZERO_NEZ: begin
-              if (aux6_rd_en_i[lane]) r_v = !rd_f_v[3] ? {CL_XLEN{1'b0}} : a_v;
+              if (flag_rd_v) r_v = !rd_f_v[3] ? {CL_XLEN{1'b0}} : a_v;
               fz_v = (r_v == {CL_XLEN{1'b0}});
               fn_v = r_v[CL_XLEN-1];
               fp_v = ~(^r_v[7:0]);
             end
             mosaic_pkg::ALU_PASSB: begin
-              if (aux6_rd_en_i[lane]) r_v = {{(CL_XLEN-6){1'b0}}, rd_f_v};
+              if (flag_rd_v) r_v = {{(CL_XLEN-6){1'b0}}, rd_f_v};
+              else if (f8_m_v) fc_v = b_v[0];
               fz_v = (r_v == {CL_XLEN{1'b0}});
               fn_v = r_v[CL_XLEN-1];
               fp_v = ~(^r_v[7:0]);
@@ -649,12 +733,20 @@ module mosaic_cluster #(
           end
         end
       end
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic       fus_alu2_tg_fail_unused;
+      logic       fus_alu2_cf_unused;
+      logic [4:0] fus_alu2_spazo_unused;
+      /* verilator lint_on UNUSEDSIGNAL */
       mosaic_alu #(.XLEN(CL_XLEN)) u_alu_fus (
-          .a      (fus_alu2_a_l),
-          .b      (fus_alu2_b_l),
-          .op     (fus_alu2_op_l),
-          .result (fus_alu2_res_c[fl]),
-          .zero   (fus_alu2_zero_l)
+          .a                (fus_alu2_a_l),
+          .b                (fus_alu2_b_l),
+          .op               (fus_alu2_op_l),
+          .result           (fus_alu2_res_c[fl]),
+          .zero             (fus_alu2_zero_l),
+          .tag_guard_fail_o (fus_alu2_tg_fail_unused),
+          .alu_cf_o         (fus_alu2_cf_unused),
+          .alu_spazo_o      (fus_alu2_spazo_unused)
       );
     end
   endgenerate
@@ -723,10 +815,10 @@ module mosaic_cluster #(
     logic       fc_b, fv_b, fz_b, fn_b;
     logic [1:0] bop2_b;
     bop2_b = iq_grant_meta[0].alu_op[1:0];
-    fc_b   = aux6_rd_val_i[5];
-    fv_b   = aux6_rd_val_i[4];
-    fz_b   = aux6_rd_val_i[3];
-    fn_b   = aux6_rd_val_i[2];
+    fc_b   = lane_flag_rd_val[0][5];
+    fv_b   = lane_flag_rd_val[0][4];
+    fz_b   = lane_flag_rd_val[0][3];
+    fn_b   = lane_flag_rd_val[0][2];
     case ({bop2_b[0], iq_grant_meta[0].br_funct})
       4'd0:    aux6_br_taken_c =  fz_b;
       4'd1:    aux6_br_taken_c = !fz_b;
@@ -747,7 +839,7 @@ module mosaic_cluster #(
     endcase
   end
   assign br_taken_eff = iq_grant_meta[0].fus_alu_j    ? 1'b1
-                      : (aux6_rd_en_i[0]              ? aux6_br_taken_c
+                      : (lane_flag_rd_en[0]           ? aux6_br_taken_c
                       : (iq_grant_meta[0].fus_indep_br ? br_taken
                       : (iq_grant_meta[0].fus_cmpbr    ? fus_cmp_taken_c : br_taken)));
 
@@ -907,14 +999,14 @@ module mosaic_cluster #(
       is_alu[lane] = iq_grant_meta[lane].class_ == mosaic_uop_pkg::UOP_ALU;
       iq_grant_enable[lane] = !flush && !pflush_valid_i && (purge_state == ST_RUN);
       iq_grant_ready[lane] = iq_grant_enable[lane] && is_alu[lane] && res_free[lane] &&
-                             (!aux6_rd_en_i[lane] || aux6_rd_ready_i[lane]) &&
+                             (dual_flags_en_i || !aux6_rd_en_i[lane] || aux6_rd_ready_i[lane]) &&
                              ((lane < CL_FUS_LANES)
                               ? (!(iq_grant_meta[lane].fus_alu2 && iq_grant_meta[lane].fus_dst2_v) ||
                                  fus_res_free_c[(lane < CL_FUS_LANES) ? lane : 0])
                               : !iq_grant_meta[lane].fus_alu2);
       if (lane == 0 && iq_grant_enable[lane]) begin
         if (is_branch) iq_grant_ready[lane] = res_free[lane] && rr_free &&
-                                              (!aux6_rd_en_i[0] || aux6_rd_ready_i[0]);
+                                              (dual_flags_en_i || !aux6_rd_en_i[0] || aux6_rd_ready_i[0]);
         else if (is_md) iq_grant_ready[lane] = md_req_ready;
         else if (is_fp) iq_grant_ready[lane] = fp_req_ready;
       end
@@ -1469,11 +1561,38 @@ module mosaic_cluster #(
       .o_wu_stale      (iq_unused_wu_stale),
       .o_wu_miss       (iq_wu_miss),
       .o_wu2_matched   (o_wu2_matched),
-      .ins_aux6_use_i  (ins_aux6_use_i),
-      .ins_aux6_tag_i  (ins_aux6_tag_i),
-      .ins1_aux6_use_i (ins1_aux6_use_i),
-      .ins1_aux6_tag_i (ins1_aux6_tag_i),
-      .aux6_rdy_mask_i (aux6_rdy_mask_i)
+      .ins_aux6_use_i    (ins_aux6_use_i),
+      .ins_aux6_tag_i    (ins_aux6_tag_i),
+      .ins1_aux6_use_i   (ins1_aux6_use_i),
+      .ins1_aux6_tag_i   (ins1_aux6_tag_i),
+      .aux6_rdy_mask_i   (aux6_rdy_mask_i),
+      .dual_flags_en_i   (dual_flags_en_i),
+      .ins_cf_use_i      (ins_cf_use_i),
+      .ins_cf_tag_i      (ins_cf_tag_i),
+      .ins_cf_rdy_i      (ins_cf_rdy_i),
+      .ins_cf_val_i      (ins_cf_val_i),
+      .ins_spazo_use_i   (ins_spazo_use_i),
+      .ins_spazo_tag_i   (ins_spazo_tag_i),
+      .ins_spazo_rdy_i   (ins_spazo_rdy_i),
+      .ins_spazo_val_i   (ins_spazo_val_i),
+      .ins1_cf_use_i     (ins1_cf_use_i),
+      .ins1_cf_tag_i     (ins1_cf_tag_i),
+      .ins1_cf_rdy_i     (ins1_cf_rdy_i),
+      .ins1_cf_val_i     (ins1_cf_val_i),
+      .ins1_spazo_use_i  (ins1_spazo_use_i),
+      .ins1_spazo_tag_i  (ins1_spazo_tag_i),
+      .ins1_spazo_rdy_i  (ins1_spazo_rdy_i),
+      .ins1_spazo_val_i  (ins1_spazo_val_i),
+      .wb_cf_valid_i     (wb_cf_valid_i),
+      .wb_cf_tag_i       (wb_cf_tag_i),
+      .wb_cf_val_i       (wb_cf_val_i),
+      .wb_spazo_valid_i  (wb_spazo_valid_i),
+      .wb_spazo_tag_i    (wb_spazo_tag_i),
+      .wb_spazo_val_i    (wb_spazo_val_i),
+      .grant_cf_use_o    (iq_grant_cf_use),
+      .grant_cf_val_o    (iq_grant_cf_val),
+      .grant_spazo_use_o (iq_grant_spazo_use),
+      .grant_spazo_val_o (iq_grant_spazo_val)
   );
 /* verilator lint_on PINCONNECTEMPTY */
 

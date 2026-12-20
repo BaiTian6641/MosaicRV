@@ -508,6 +508,8 @@ REGISTRY_ENTRY_TEMPLATE = {
         "rtl/core/mosaic_hier_mmu.sv",
         "rtl/core/mosaic_pmask.sv",
         "rtl/core/mosaic_mmu_v31.sv",
+        "rtl/core/mosaic_dual_flags_rename.sv",
+        "rtl/core/mosaic_csa_agu.sv",
         "rtl/core/mosaic_alu.sv",
         "rtl/core/mosaic_branch_cmp.sv",
         "rtl/core/mosaic_branch_target.sv",

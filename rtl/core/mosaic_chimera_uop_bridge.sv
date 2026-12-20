@@ -19,6 +19,7 @@ lint_off -rule PINMISSING -file "*" -match "*inj_uv_upper_mode_o*"
 lint_off -rule PINMISSING -file "*" -match "*inj_is_uexit_o*"
 lint_off -rule PINMISSING -file "*" -match "*inj_uexit_reason_o*"
 lint_off -rule PINMISSING -file "*" -match "*inj_uexit_raw_o*"
+lint_off -rule PINMISSING -file "*" -match "*inj_is_call_native_o*"
 `verilog
 `endif
 `include "mosaic_pkg.sv"
@@ -114,6 +115,7 @@ module mosaic_chimera_uop_bridge #(
     output logic [EMIT_W-1:0]           inj_is_uexit_o,
     output logic [7:0]                  inj_uexit_reason_o,
     output logic [31:0]                 inj_uexit_raw_o,
+    output logic [EMIT_W-1:0]           inj_is_call_native_o,
     output logic                        emit_ready_o
 `ifdef MOSAIC_CHIMERA_V25_EXT_PORTS
     ,
@@ -150,6 +152,7 @@ module mosaic_chimera_uop_bridge #(
     localparam logic [4:0] CAUSE_VIRTUAL_INSN = 5'd22; // RVA23 H-ext virtual-instruction VM-Exit
 
     localparam logic [5:0] SYS_OP_UEXIT       = 6'd6;  // W4 v4.0: User-mode 4-cycle CHIMERA.UEXIT
+    localparam logic [5:0] SYS_OP_CALL_NATIVE = 6'd7;  // W4 v3.1 Phase 4B: U -> U 1-cycle CALL_NATIVE (x2 <-> e6 swap)
     localparam logic [5:0] SYS_OP_CFI_LPAD    = 6'd18; // Translated CFI landing-pad check failure
     localparam logic [5:0] SYS_OP_CFI_SSPOP   = 6'd19; // Translated CFI shadow-stack check failure
 
@@ -211,6 +214,7 @@ module mosaic_chimera_uop_bridge #(
     logic [EMIT_W-1:0]           comb_inj_is_uexit_c;
     logic [7:0]                  comb_inj_uexit_reason_c;
     logic [31:0]                 comb_inj_uexit_raw_c;
+    logic [EMIT_W-1:0]           comb_inj_is_call_native_c;
     /* verilator lint_off UNUSEDSIGNAL */
     logic [EMIT_W*4-1:0]         comb_inj_guest_len_c;
     logic [EMIT_W-1:0]           comb_inj_macro_first_c;
@@ -230,6 +234,8 @@ module mosaic_chimera_uop_bridge #(
         logic                    rd_ext_v, rs1_ext_v, rs2_ext_v, rs3_ext_v;
         logic [1:0]              uv_up_v;
         logic                    is_uexit_v;
+        logic                    is_call_native_v;
+        logic [1:0]              flag_wr_mode_v;
         logic [7:0]              uexit_reason_v;
         logic [31:0]             uexit_raw_v;
         logic [5:0]              op_v;
@@ -265,9 +271,10 @@ module mosaic_chimera_uop_bridge #(
         comb_inj_tag_meta_c      = '0;
         comb_inj_reg_ext_c       = '0;
         comb_inj_uv_upper_mode_c = '0;
-        comb_inj_is_uexit_c      = '0;
-        comb_inj_uexit_reason_c  = 8'd0;
-        comb_inj_uexit_raw_c     = 32'd0;
+        comb_inj_is_uexit_c       = '0;
+        comb_inj_uexit_reason_c   = 8'd0;
+        comb_inj_uexit_raw_c      = 32'd0;
+        comb_inj_is_call_native_c = '0;
         comb_inj_guest_len_c     = '0;
         comb_inj_macro_first_c   = '0;
         comb_inj_macro_last_c    = '0;
@@ -287,6 +294,8 @@ module mosaic_chimera_uop_bridge #(
         rs3_ext_v                = 1'b0;
         uv_up_v                  = 2'd0;
         is_uexit_v               = 1'b0;
+        is_call_native_v         = 1'b0;
+        flag_wr_mode_v           = 2'b00;
         uexit_reason_v           = 8'd0;
         uexit_raw_v              = 32'd0;
         op_v                     = 6'd0;
@@ -386,8 +395,10 @@ module mosaic_chimera_uop_bridge #(
                         rs1_ext_v = ext_rat_en_i && emit_rs1_i[k*6 + 5];
                         rs2_ext_v = ext_rat_en_i && emit_rs2_i[k*6 + 5];
                         rs3_ext_v = ext_rat_en_i && emit_rs3_i[k*6 + 5];
-                        uv_up_v   = 2'd0;
+                        uv_up_v        = 2'd0;
                         is_uexit_v     = 1'b0;
+                        is_call_native_v = 1'b0;
+                        flag_wr_mode_v = 2'b00;
                         uexit_reason_v = 8'd0;
                         uexit_raw_v    = 32'd0;
                         op_v   = emit_op_i[k*6 +: 6];
@@ -495,6 +506,36 @@ module mosaic_chimera_uop_bridge #(
                                         ctl_v.uses_imm  = 1'b0;
                                         ctl_v.rs2       = 5'd0;
                                         ctl_v.reg_write = (rd_v != 5'd0);
+                                    end else if (ext_v && ((op_v == 6'd50) || (op_v == 6'd51))) begin
+                                        // W4 v3.1 Phase 4B (R01==0): Generic SPAZO-only ADD/SUB
+                                        // (preserves CF in dual-flag rename pool; e.g. INC/DEC)
+                                        ctl_v.uses_alu     = 1'b1;
+                                        ctl_v.alu_op       = (op_v == 6'd50)
+                                                           ? (f0_v ? mosaic_pkg::ALU_ADDW : mosaic_pkg::ALU_ADD)
+                                                           : (f0_v ? mosaic_pkg::ALU_SUBW : mosaic_pkg::ALU_SUB);
+                                        ctl_v.branch_funct = aux_v;
+                                        ctl_v.uses_rs1     = 1'b1;
+                                        ctl_v.uses_rs2     = !uimm_v;
+                                        ctl_v.uses_imm     = uimm_v;
+                                        ctl_v.reg_write    = (rd_v != 5'd0);
+                                        flag_wr_mode_v     = 2'b01; // SPAZO only (wr_cf=0, wr_spazo=waux_v)
+                                    end else if (ext_v && (op_v == 6'd52)) begin
+                                        // W4 v3.1 Phase 4B (R01==0): Generic CF-only set/clear
+                                        // (preserves SPAZO in dual-flag rename pool; imm[0] -> new CF)
+                                        ctl_v.uses_alu     = 1'b1;
+                                        ctl_v.alu_op       = mosaic_pkg::ALU_PASSB;
+                                        ctl_v.branch_funct = 3'd1;
+                                        ctl_v.rd           = 5'd0;
+                                        ctl_v.rs1          = 5'd0;
+                                        ctl_v.rs2          = 5'd0;
+                                        ctl_v.uses_rs1     = 1'b0;
+                                        ctl_v.uses_rs2     = 1'b0;
+                                        ctl_v.uses_imm     = 1'b1;
+                                        ctl_v.reg_write    = 1'b0;
+                                        rd_ext_v           = 1'b0;
+                                        rs1_ext_v          = 1'b0;
+                                        rs2_ext_v          = 1'b0;
+                                        flag_wr_mode_v     = 2'b10; // CF only (wr_cf=waux_v, wr_spazo=0)
                                     end else if (ext_v &&
                                                  ((op_v == 6'd49) || (op_v >= 6'd56))) begin
                                         // Generic 1-cycle 32b/64b relational set-0/1 (`branch_funct = 3'd6`)
@@ -609,11 +650,11 @@ module mosaic_chimera_uop_bridge #(
                                         end
                                         if (ext_v && (aux_v != 3'd0) && !amo_v) begin
                                             ctl_v.is_fused  = 1'b1;
-                                            ctl_v.fus_kind  = 5'd4; // Zba scaled-index + LOAD
+                                            ctl_v.fus_kind  = 5'd4; // Zba scaled-index + LOAD (1-cycle 4:2 CSA AGU + disp32)
                                             ctl_v.fus_shamt = (aux_v <= 3'd3) ? aux_v[1:0] : 2'd0;
                                             ctl_v.fus_sh_uw = (aux_v == 3'd5);
                                             ctl_v.fus_len0  = 3'd4;
-                                            ctl_v.imm       = 64'd0;
+                                            ctl_v.imm       = uimm_v ? imm_v : 64'd0;
                                         end
                                     end
                                 end
@@ -635,12 +676,12 @@ module mosaic_chimera_uop_bridge #(
                                     end
                                     if (ext_v && (aux_v != 3'd0)) begin
                                         ctl_v.is_fused  = 1'b1;
-                                        ctl_v.fus_kind  = 5'd7; // Zba scaled-index + STORE
+                                        ctl_v.fus_kind  = 5'd7; // Zba scaled-index + STORE (1-cycle 4:2 CSA AGU + disp32)
                                         ctl_v.fus_shamt = (aux_v <= 3'd3) ? aux_v[1:0] : 2'd0;
                                         ctl_v.fus_sh_uw = (aux_v == 3'd5);
                                         ctl_v.fus_len0  = 3'd4;
                                         ctl_v.uses_rs3  = 1'b1;
-                                        ctl_v.imm       = 64'd0;
+                                        ctl_v.imm       = uimm_v ? imm_v : 64'd0;
                                     end
                                 end
                                 UOP_SYSTEM: begin
@@ -664,6 +705,23 @@ module mosaic_chimera_uop_bridge #(
                                         uexit_reason_v   = imm_v[7:0];
                                         uexit_raw_v      = imm_v[39:8];
                                         squash_younger_v = uexit_en_i;
+                                    end else if (op_v == SYS_OP_CALL_NATIVE) begin
+                                        // W4 v3.1 Phase 4B: Same-privilege U -> U 1-cycle CALL_NATIVE:
+                                        // Computes native target (rs1 + imm) via ALU_ADD (rd=x0, 0 PRF alloc),
+                                        // swaps x2 <-> e6 atomically in rename, saves mode_key & ret_pc on commit.
+                                        ctl_v.uses_alu   = 1'b1;
+                                        ctl_v.alu_op     = mosaic_pkg::ALU_ADD;
+                                        ctl_v.uses_rs1   = (rs1_v != 5'd0) || rs1_ext_v;
+                                        ctl_v.uses_rs2   = 1'b0;
+                                        ctl_v.uses_imm   = 1'b1;
+                                        ctl_v.rd         = 5'd0;
+                                        ctl_v.rs2        = 5'd0;
+                                        ctl_v.imm        = uimm_v ? imm_v : 64'd0;
+                                        ctl_v.reg_write  = 1'b0;
+                                        rd_ext_v         = 1'b0;
+                                        rs2_ext_v        = 1'b0;
+                                        rs3_ext_v        = 1'b0;
+                                        is_call_native_v = 1'b1;
                                     end else begin
                                         ctl_v.is_system = 1'b1;
                                         ctl_v.is_ecall  = (op_v == 6'd0);
@@ -1052,7 +1110,8 @@ module mosaic_chimera_uop_bridge #(
                                     waux_v,
                                     mlast_v,
                                     mfirst_v,
-                                    4'd0,
+                                    flag_wr_mode_v,
+                                    2'd0,
                                     glen_v
                                 };
                                 comb_inj_pc_c[int'(cnt_v)*XLEN +: XLEN]    = pc_v[XLEN-1:0];
@@ -1067,6 +1126,7 @@ module mosaic_chimera_uop_bridge #(
                                 comb_inj_reg_ext_c[int'(cnt_v)*4 +: 4]     = {rs3_ext_v, rs2_ext_v, rs1_ext_v, rd_ext_v};
                                 comb_inj_uv_upper_mode_c[int'(cnt_v)*2 +: 2] = uv_up_v;
                                 comb_inj_is_uexit_c[int'(cnt_v)]           = is_uexit_v;
+                                comb_inj_is_call_native_c[int'(cnt_v)]     = is_call_native_v;
                                 if (is_uexit_v) begin
                                     comb_inj_uexit_reason_c = uexit_reason_v;
                                     comb_inj_uexit_raw_c    = uexit_raw_v;
@@ -1110,6 +1170,7 @@ module mosaic_chimera_uop_bridge #(
         assign inj_is_uexit_o      = comb_inj_is_uexit_c;
         assign inj_uexit_reason_o  = comb_inj_uexit_reason_c;
         assign inj_uexit_raw_o     = comb_inj_uexit_raw_c;
+        assign inj_is_call_native_o = comb_inj_is_call_native_c;
 `ifdef MOSAIC_CHIMERA_V25_EXT_PORTS
         assign inj_guest_len_o     = comb_inj_guest_len_c;
         assign inj_macro_first_o   = comb_inj_macro_first_c;
@@ -1135,6 +1196,7 @@ module mosaic_chimera_uop_bridge #(
         logic [EMIT_W-1:0]           reg_is_uexit_q;
         logic [7:0]                  reg_uexit_reason_q;
         logic [31:0]                 reg_uexit_raw_q;
+        logic [EMIT_W-1:0]           reg_is_call_native_q;
         /* verilator lint_off UNUSEDSIGNAL */
         logic [EMIT_W*4-1:0]         reg_guest_len_q;
         logic [EMIT_W-1:0]           reg_macro_first_q;
@@ -1166,6 +1228,7 @@ module mosaic_chimera_uop_bridge #(
                 reg_is_uexit_q      <= '0;
                 reg_uexit_reason_q  <= 8'd0;
                 reg_uexit_raw_q     <= 32'd0;
+                reg_is_call_native_q <= '0;
                 reg_guest_len_q     <= '0;
                 reg_macro_first_q   <= '0;
                 reg_macro_last_q    <= '0;
@@ -1192,6 +1255,7 @@ module mosaic_chimera_uop_bridge #(
                     reg_is_uexit_q      <= comb_inj_is_uexit_c;
                     reg_uexit_reason_q  <= comb_inj_uexit_reason_c;
                     reg_uexit_raw_q     <= comb_inj_uexit_raw_c;
+                    reg_is_call_native_q <= comb_inj_is_call_native_c;
                     reg_guest_len_q     <= comb_inj_guest_len_c;
                     reg_macro_first_q   <= comb_inj_macro_first_c;
                     reg_macro_last_q    <= comb_inj_macro_last_c;
@@ -1219,6 +1283,7 @@ module mosaic_chimera_uop_bridge #(
         assign inj_is_uexit_o      = reg_valid_q ? reg_is_uexit_q      : '0;
         assign inj_uexit_reason_o  = reg_valid_q ? reg_uexit_reason_q  : 8'd0;
         assign inj_uexit_raw_o     = reg_valid_q ? reg_uexit_raw_q     : 32'd0;
+        assign inj_is_call_native_o = reg_valid_q ? reg_is_call_native_q : '0;
 `ifdef MOSAIC_CHIMERA_V25_EXT_PORTS
         assign inj_guest_len_o     = reg_valid_q ? reg_guest_len_q     : '0;
         assign inj_macro_first_o   = reg_valid_q ? reg_macro_first_q   : '0;

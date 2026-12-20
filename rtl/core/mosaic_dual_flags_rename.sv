@@ -484,48 +484,49 @@ module mosaic_dual_flags_rename #(
         end
     endfunction
 
-    always_comb begin : comb_free_counts
-        logic [15:0] cf_pad_v;
-        logic [15:0] sp_pad_v;
-        logic [3:0]  cf_lo_v, cf_hi_v, sp_lo_v, sp_hi_v;
-        logic [4:0]  cf_sum16_v, sp_sum16_v;
-
-        if (CF_ENTRIES <= 16) begin
-            cf_pad_v = 16'd0;
-            cf_pad_v[CF_ENTRIES-1:0] = cf_free_mask_q;
-            cf_lo_v    = {1'b0, popcnt4(cf_pad_v[3:0])}  + {1'b0, popcnt4(cf_pad_v[7:4])};
-            cf_hi_v    = {1'b0, popcnt4(cf_pad_v[11:8])} + {1'b0, popcnt4(cf_pad_v[15:12])};
-            cf_sum16_v = {1'b0, cf_lo_v} + {1'b0, cf_hi_v};
-            cf_free_cnt_c = cf_sum16_v[CF_FCNT_W-1:0];
-        end else begin
-            cf_pad_v      = 16'd0;
-            cf_lo_v       = 4'd0;
-            cf_hi_v       = 4'd0;
-            cf_sum16_v    = 5'd0;
-            cf_free_cnt_c = '0;
-            for (int unsigned p = 0; p < CF_ENTRIES; p = p + 1) begin
-                cf_free_cnt_c = cf_free_cnt_c + {{(CF_FCNT_W-1){1'b0}}, cf_free_mask_q[p]};
+    generate
+        if (CF_ENTRIES <= 16) begin : g_cf_cnt_fast
+            always_comb begin : comb_cf_free_cnt_fast
+                logic [15:0] cf_pad_v;
+                logic [3:0]  cf_lo_v, cf_hi_v;
+                logic [4:0]  cf_sum16_v;
+                cf_pad_v                 = 16'd0;
+                cf_pad_v[CF_ENTRIES-1:0] = cf_free_mask_q;
+                cf_lo_v                  = {1'b0, popcnt4(cf_pad_v[3:0])}  + {1'b0, popcnt4(cf_pad_v[7:4])};
+                cf_hi_v                  = {1'b0, popcnt4(cf_pad_v[11:8])} + {1'b0, popcnt4(cf_pad_v[15:12])};
+                cf_sum16_v               = {1'b0, cf_lo_v} + {1'b0, cf_hi_v};
+                cf_free_cnt_c            = cf_sum16_v[CF_FCNT_W-1:0];
+            end
+        end else begin : g_cf_cnt_gen
+            always_comb begin : comb_cf_free_cnt_gen
+                cf_free_cnt_c = '0;
+                for (int unsigned p = 0; p < CF_ENTRIES; p = p + 1) begin
+                    cf_free_cnt_c = cf_free_cnt_c + {{(CF_FCNT_W-1){1'b0}}, cf_free_mask_q[p]};
+                end
             end
         end
 
-        if (SPAZO_ENTRIES <= 16) begin
-            sp_pad_v = 16'd0;
-            sp_pad_v[SPAZO_ENTRIES-1:0] = spazo_free_mask_q;
-            sp_lo_v    = {1'b0, popcnt4(sp_pad_v[3:0])}  + {1'b0, popcnt4(sp_pad_v[7:4])};
-            sp_hi_v    = {1'b0, popcnt4(sp_pad_v[11:8])} + {1'b0, popcnt4(sp_pad_v[15:12])};
-            sp_sum16_v = {1'b0, sp_lo_v} + {1'b0, sp_hi_v};
-            spazo_free_cnt_c = sp_sum16_v[SPAZO_FCNT_W-1:0];
-        end else begin
-            sp_pad_v         = 16'd0;
-            sp_lo_v          = 4'd0;
-            sp_hi_v          = 4'd0;
-            sp_sum16_v       = 5'd0;
-            spazo_free_cnt_c = '0;
-            for (int unsigned p = 0; p < SPAZO_ENTRIES; p = p + 1) begin
-                spazo_free_cnt_c = spazo_free_cnt_c + {{(SPAZO_FCNT_W-1){1'b0}}, spazo_free_mask_q[p]};
+        if (SPAZO_ENTRIES <= 16) begin : g_spazo_cnt_fast
+            always_comb begin : comb_spazo_free_cnt_fast
+                logic [15:0] sp_pad_v;
+                logic [3:0]  sp_lo_v, sp_hi_v;
+                logic [4:0]  sp_sum16_v;
+                sp_pad_v                    = 16'd0;
+                sp_pad_v[SPAZO_ENTRIES-1:0] = spazo_free_mask_q;
+                sp_lo_v                     = {1'b0, popcnt4(sp_pad_v[3:0])}  + {1'b0, popcnt4(sp_pad_v[7:4])};
+                sp_hi_v                     = {1'b0, popcnt4(sp_pad_v[11:8])} + {1'b0, popcnt4(sp_pad_v[15:12])};
+                sp_sum16_v                  = {1'b0, sp_lo_v} + {1'b0, sp_hi_v};
+                spazo_free_cnt_c            = sp_sum16_v[SPAZO_FCNT_W-1:0];
+            end
+        end else begin : g_spazo_cnt_gen
+            always_comb begin : comb_spazo_free_cnt_gen
+                spazo_free_cnt_c = '0;
+                for (int unsigned p = 0; p < SPAZO_ENTRIES; p = p + 1) begin
+                    spazo_free_cnt_c = spazo_free_cnt_c + {{(SPAZO_FCNT_W-1){1'b0}}, spazo_free_mask_q[p]};
+                end
             end
         end
-    end
+    endgenerate
 
     // -------------------------------------------------------------------------
     // Combinational: 4-Wide Dual-Pool Allocation & Intra-Bundle Forwarding
