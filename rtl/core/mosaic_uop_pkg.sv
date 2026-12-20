@@ -219,6 +219,7 @@ package mosaic_uop_pkg;
     logic              fus_alu_j;
     logic [1:0]        fus_shamt;
     logic              fus_sh_uw;
+    logic              fus_sib_en;
     logic              fus_st_uses_s3;
     logic              fus_st_wb;
     logic              fus_addi_st;

@@ -397,7 +397,9 @@ module mosaic_rename #(
   logic ckpt_seen, ckpt_at_boundary, j_overflow, j_overflow_q;
   logic j_empty_now, spec_eq_cmt;
   logic br_rec_eff;
+  /* verilator lint_off UNUSEDSIGNAL */
   logic [JSEQ_W-1:0] j_head_seq, j_head_seq_q;
+  /* verilator lint_on UNUSEDSIGNAL */
   logic [REN_ENTRIES-1:0] same_cycle_free_c;
   logic [REN_ENTRIES-1:0] s1_inflight_mask_c;
   logic [REN_ENTRIES-1:0] wb_not_active_c;
@@ -1032,6 +1034,10 @@ module mosaic_rename #(
   // post-bundle map to discover an intermediate WAW mapping. Parallel per-reg
   // update avoids chained COMMIT_LANES-deep barrel-write muxes on cmt_map_q.
   always_comb begin : commit_update
+    logic [REN_TAG_W-1:0] cur_c2_t, cur_c38_t, tmp_ct;
+    logic [EFF_GEN_W-1:0] cur_c2_g, cur_c38_g, tmp_cg;
+    cur_c2_t  = '0; cur_c38_t = '0; tmp_ct = '0;
+    cur_c2_g  = '0; cur_c38_g = '0; tmp_cg = '0;
     for (int unsigned k = 0; k < COMMIT_LANES; k++) begin
       commit_swap_eff_c[k] = HAS_SWAP_X2_E6 && commit_swap_x2_e6_i[k];
       commit_x0_dropped[k] = commit_valid[k] && !commit_swap_eff_c[k] && commit_rd_eff[k] == '0 && !commit_is_fp[k];
@@ -1061,14 +1067,10 @@ module mosaic_rename #(
       end
     end
     if (HAS_SWAP_X2_E6 && (|commit_swap_eff_c)) begin
-      logic [REN_TAG_W-1:0] cur_c2_t, cur_c38_t;
-      logic [EFF_GEN_W-1:0] cur_c2_g, cur_c38_g;
       cur_c2_t  = cmt_map[SWAP_REG_A]; cur_c2_g  = cmt_gen[SWAP_REG_A];
       cur_c38_t = cmt_map[SWAP_REG_B]; cur_c38_g = cmt_gen[SWAP_REG_B];
       for (int unsigned k = 0; k < COMMIT_LANES; k++) begin
         if (commit_swap_eff_c[k]) begin
-          logic [REN_TAG_W-1:0] tmp_ct;
-          logic [EFF_GEN_W-1:0] tmp_cg;
           tmp_ct    = cur_c2_t;  tmp_cg    = cur_c2_g;
           cur_c2_t  = cur_c38_t; cur_c2_g  = cur_c38_g;
           cur_c38_t = tmp_ct;    cur_c38_g = tmp_cg;
@@ -1714,7 +1716,9 @@ module mosaic_rename #(
     logic [REN_ENTRIES-1:0]       cmt_tag_oh_c       [0:COMMIT_LANES-1];
     logic [COMMIT_LANES-1:0]      cmt_gen_match_c;
     logic [REN_ENTRIES-1:0]       c2_rel_mask_c, c1_cmt_mask_c;
+    /* verilator lint_off UNUSEDSIGNAL */
     logic [JSEQ_W-1:0]            j_tail_pre_alloc_c;
+    /* verilator lint_on UNUSEDSIGNAL */
     logic [REN_JLEN_W-1:0]        rec_squash_cnt_c;
     logic [REN_TAG_W-1:0]         rec_spec_map_c     [INT_ARCH_REGS];
     logic [EFF_GEN_W-1:0]         rec_spec_gen_c     [INT_ARCH_REGS];
@@ -1929,6 +1933,7 @@ module mosaic_rename #(
         end
         for (int unsigned g = 0; g < N_NIB; g++) begin
           logic [3:0] nv;
+          logic [4:0] cn_v;
           logic v0, v1, v2, v3, n0, n1, n2, n3;
           nv = 4'd0;
           for (int unsigned bi = 0; bi < 4; bi++) begin
@@ -1936,16 +1941,19 @@ module mosaic_rename #(
           end
           v0 = nv[0]; v1 = nv[1]; v2 = nv[2]; v3 = nv[3];
           n0 = ~v0;   n1 = ~v1;   n2 = ~v2;   n3 = ~v3;
+          cn_v[0] = n0 & n1 & n2 & n3;
+          cn_v[1] = (v0 & n1 & n2 & n3) | (n0 & v1 & n2 & n3) |
+                    (n0 & n1 & v2 & n3) | (n0 & n1 & n2 & v3);
+          cn_v[2] = (v0 & v1 & n2 & n3) | (v0 & n1 & v2 & n3) |
+                    (v0 & n1 & n2 & v3) | (n0 & v1 & v2 & n3) |
+                    (n0 & v1 & n2 & v3) | (n0 & n1 & v2 & v3);
+          cn_v[3] = (v0 & v1 & v2 & n3) | (v0 & v1 & n2 & v3) |
+                    (v0 & n1 & v2 & v3) | (n0 & v1 & v2 & v3);
+          cn_v[4] = v0 & v1 & v2 & v3;
           c_nib[g] = '0;
-          c_nib[g][0] = n0 & n1 & n2 & n3;
-          if (1 < LANES) c_nib[g][1] = (v0 & n1 & n2 & n3) | (n0 & v1 & n2 & n3) |
-                                       (n0 & n1 & v2 & n3) | (n0 & n1 & n2 & v3);
-          if (2 < LANES) c_nib[g][2] = (v0 & v1 & n2 & n3) | (v0 & n1 & v2 & n3) |
-                                       (v0 & n1 & n2 & v3) | (n0 & v1 & v2 & n3) |
-                                       (n0 & v1 & n2 & v3) | (n0 & n1 & v2 & v3);
-          if (3 < LANES) c_nib[g][3] = (v0 & v1 & v2 & n3) | (v0 & v1 & n2 & v3) |
-                                       (v0 & n1 & v2 & v3) | (n0 & v1 & v2 & v3);
-          if (4 < LANES) c_nib[g][4] = v0 & v1 & v2 & v3;
+          for (int unsigned cl = 0; cl < LANES; cl++) begin
+            if (cl < 5) c_nib[g][cl] = cn_v[cl];
+          end
 
           loc_oh[g][0] = {n0 & n1 & n2 & v3, n0 & n1 & v2, n0 & v1, v0};
           loc_oh[g][1] = {((v0 & n1 & n2) | (n0 & v1 & n2) | (n0 & n1 & v2)) & v3,
@@ -2126,7 +2134,9 @@ module mosaic_rename #(
           for (int unsigned j = 0; j < k; j++) begin
             logic j_fp;
             j_fp = (DUAL_DST_MODE && ((j & 1) != 0)) ? 1'b0 : alloc_is_fp[j];
-            if (s1_wants_tag_c[j] && (alloc_rd_eff[j] == alloc_rd_eff[k]) && (j_fp == k_fp)) begin
+            if ((s1_wants_tag_c[j] ||
+                 (!(DUAL_DST_MODE && ((j & 1) != 0)) && !j_fp && (s1_zero_c[j] || s1_mv_c[j]))) &&
+                (alloc_rd_eff[j] == alloc_rd_eff[k]) && (j_fp == k_fp)) begin
               s1_waw_hit_c[k]  = 1'b1;
               s1_waw_lane_c[k] = LANE_IDX_W'(j);
             end
@@ -2177,11 +2187,11 @@ module mosaic_rename #(
             k_fp = (DUAL_DST_MODE && ((k & 1) != 0)) ? 1'b0 : alloc_is_fp[k];
             if (EMIT_ALLOC_OLD && !k_fp) begin
               if (alloc_rd_eff[k] == SWAP_REG_A) begin
-                s1_waw_hit_c[k]  = pa_hit && (pa_kind == 2'd0);
+                s1_waw_hit_c[k]  = pa_hit;
                 s1_waw_lane_c[k] = pa_lane;
                 s1_waw_arch_c[k] = pa_arch;
               end else if (alloc_rd_eff[k] == SWAP_REG_B) begin
-                s1_waw_hit_c[k]  = pb_hit && (pb_kind == 2'd0);
+                s1_waw_hit_c[k]  = pb_hit;
                 s1_waw_lane_c[k] = pb_lane;
                 s1_waw_arch_c[k] = pb_arch;
               end
@@ -2381,10 +2391,10 @@ module mosaic_rename #(
         if (EMIT_ALLOC_OLD) begin
           alloc_old_valid[k] = alloc_new_valid[k];
           alloc_old_tag[k]   = ren_s1_waw_hit_q[k]
-              ? s2_tag_c[ren_s1_waw_lane_q[k]]
+              ? s2_eff_tag[ren_s1_waw_lane_q[k]]
               : (ren_s1_is_fp_q[k] ? spec_map_fp[ren_s1_rd_q[k][4:0]] : spec_map[ren_s1_waw_arch_q[k]]);
           alloc_old_gen[k]   = zext_gen(ren_s1_waw_hit_q[k]
-              ? alloc_new_gen_i[ren_s1_waw_lane_q[k]]
+              ? s2_eff_gen[ren_s1_waw_lane_q[k]]
               : (ren_s1_is_fp_q[k] ? spec_gen_fp[ren_s1_rd_q[k][4:0]] : spec_gen[ren_s1_waw_arch_q[k]]));
         end else begin
           alloc_old_valid[k] = 1'b0;

@@ -947,6 +947,7 @@ module mosaic_dispatch #(
     logic                        fus_alu_j;
     logic [1:0]                  fus_shamt;
     logic                        fus_sh_uw;
+    logic                        fus_sib_en;
     logic                        fus_st_uses_s3;
     logic                        fus_st_wb;
     logic                        fus_addi_st;
@@ -1079,6 +1080,7 @@ module mosaic_dispatch #(
     logic [2:0]              br_funct;
     logic [1:0]              fus_shamt;
     logic                    fus_sh_uw;
+    logic                    fus_sib_en;
     logic                    fus_addi_st;
     logic                    fus_st_uses_s3;
     logic                    fus_st_wb;
@@ -1164,6 +1166,7 @@ module mosaic_dispatch #(
       m.fus_alu_j       = sc.fus_alu_j;
       m.fus_shamt       = sc.fus_shamt;
       m.fus_sh_uw       = sc.fus_sh_uw;
+      m.fus_sib_en      = sc.fus_sib_en;
       m.fus_st_uses_s3  = sc.fus_st_uses_s3;
       m.fus_st_wb       = sc.fus_st_wb;
       m.fus_addi_st     = sc.fus_addi_st;
@@ -1289,6 +1292,7 @@ module mosaic_dispatch #(
     a.br_funct        = sc.br_funct;
     a.fus_shamt       = sc.fus_shamt;
     a.fus_sh_uw       = sc.fus_sh_uw;
+    a.fus_sib_en      = sc.fus_sib_en;
     a.fus_addi_st     = sc.fus_addi_st;
     a.fus_st_uses_s3  = sc.fus_st_uses_s3;
     a.fus_st_wb       = sc.fus_st_wb;
@@ -2053,6 +2057,10 @@ module mosaic_dispatch #(
       new_meta[k].fus_alu_j = dec_ctl[k].is_fused && (dec_ctl[k].fus_kind == 5'd11);
       new_meta[k].fus_shamt = dec_ctl[k].fus_shamt;
       new_meta[k].fus_sh_uw = dec_ctl[k].fus_sh_uw;
+      new_meta[k].fus_sib_en = dec_ctl[k].is_fused &&
+                               ((dec_ctl[k].fus_shamt != 2'd0) ||
+                                (dec_ctl[k].fus_kind == 5'd4) ||
+                                (dec_ctl[k].fus_kind == 5'd7));
       new_meta[k].fus_cmp_free = dec_ctl[k].fus_cmp_free;
       new_meta[k].fus_st_uses_s3 = dec_ctl[k].is_fused && (dec_ctl[k].fus_kind == 5'd7);
       new_meta[k].fus_st_wb = dec_ctl[k].is_fused &&
@@ -3108,6 +3116,7 @@ module mosaic_dispatch #(
       sc_pay_v.fus_alu_j        = new_meta[k].fus_alu_j;
       sc_pay_v.fus_shamt        = new_meta[k].fus_shamt;
       sc_pay_v.fus_sh_uw        = new_meta[k].fus_sh_uw;
+      sc_pay_v.fus_sib_en       = new_meta[k].fus_sib_en;
       sc_pay_v.fus_st_uses_s3   = new_meta[k].fus_st_uses_s3;
       sc_pay_v.fus_st_wb        = new_meta[k].fus_st_wb;
       sc_pay_v.fus_addi_st      = new_meta[k].fus_addi_st;
@@ -4736,7 +4745,7 @@ module mosaic_dispatch #(
                                head1_is_mem && !head1_is_sys &&
                                !head1_is_atomic && !head1_is_cbo &&
                                h1_s1_rdy &&
-                               ((!head1_is_store && (head1_meta.fus_shamt == 2'd0) && !head1_meta.fus_ld_br && !head1_meta.fus_ld_post_alu) ||
+                               ((!head1_is_store && !head1_meta.fus_sib_en && !head1_meta.fus_ld_br && !head1_meta.fus_ld_post_alu) ||
                                 (h1_s2_rdy || h1_early_st_ok_c)) &&
                                (!(head1_meta.fus_st_uses_s3 || head1_meta.fus_st_post_alu || head1_meta.fus_st_br) ||
                                 (h1_s3_rdy || h1_early_st_s3_ok_c));
@@ -4752,7 +4761,7 @@ module mosaic_dispatch #(
                            !head1_is_atomic && !head1_is_cbo &&
                            !head1_meta.fus_ld_aux_wb &&
                            h1_s1_rdy &&
-                           ((!head1_is_store && (head1_meta.fus_shamt == 2'd0) && !head1_meta.fus_ld_br && !head1_meta.fus_ld_post_alu) ||
+                           ((!head1_is_store && !head1_meta.fus_sib_en && !head1_meta.fus_ld_br && !head1_meta.fus_ld_post_alu) ||
                             (h1_s2_rdy || h1_early_st_ok_c)) &&
                            (!(head1_meta.fus_st_uses_s3 || head1_meta.fus_st_post_alu || head1_meta.fus_st_br) ||
                             (h1_s3_rdy || h1_early_st_s3_ok_c));
@@ -5056,7 +5065,7 @@ module mosaic_dispatch #(
                                     !ent_v.s3_x0 && !ent_v.s3_const;
                   if (prefix_ok_v && !agu_active_v && !is_atomic_v && !is_cbo_v &&
                       hx_s1_rdy[e] &&
-                      ((!hx_is_store[e] && (meta_v.fus_shamt == 2'd0) && !meta_v.fus_ld_br && !meta_v.fus_ld_post_alu) ||
+                      ((!hx_is_store[e] && !meta_v.fus_sib_en && !meta_v.fus_ld_br && !meta_v.fus_ld_post_alu) ||
                        (hx_s2_rdy[e] || e_early_st_v)) &&
                       (!(meta_v.fus_st_uses_s3 || meta_v.fus_st_post_alu || meta_v.fus_st_br) ||
                        (hx_s3_rdy[e] || e_early_st_s3_v)) &&
@@ -5247,7 +5256,7 @@ module mosaic_dispatch #(
   assign agu0_mem_offer = agu_en_c && (agu_cnt_q != {DSP_AGU_CNT_W{1'b0}}) &&
                           !recovering && !pflush_valid_i &&
                           agu_h_s1_rdy_c[0] &&
-                          ((!agu0_is_store && (agu0_ent_c.fus_shamt == 2'd0) &&
+                          ((!agu0_is_store && !agu0_ent_c.fus_sib_en &&
                             !agu0_ent_c.fus_ld_br && !agu0_ent_c.fus_ld_post_alu) ||
                            agu_h_s2_rdy_c[0] || agu0_early_st_ok) &&
                           (!(agu0_ent_c.fus_st_uses_s3 ||
@@ -5270,7 +5279,7 @@ module mosaic_dispatch #(
                            (agu_cnt_q >= DSP_AGU_CNT_W'(2)) &&
                            !agu1_ent_c.fus_ld_aux_wb &&
                            agu_h_s1_rdy_c[1] &&
-                           ((!agu1_is_store && (agu1_ent_c.fus_shamt == 2'd0) &&
+                           ((!agu1_is_store && !agu1_ent_c.fus_sib_en &&
                              !agu1_ent_c.fus_ld_br && !agu1_ent_c.fus_ld_post_alu) ||
                             agu_h_s2_rdy_c[1] || agu1_early_st_ok) &&
                            (!(agu1_ent_c.fus_st_uses_s3 ||
@@ -5297,7 +5306,7 @@ module mosaic_dispatch #(
                            agu2_2l1s_ok &&
                            !agu2_ent_c.fus_ld_aux_wb &&
                            agu_h_s1_rdy_c[2] &&
-                           ((!agu2_is_store && (agu2_ent_c.fus_shamt == 2'd0) &&
+                           ((!agu2_is_store && !agu2_ent_c.fus_sib_en &&
                              !agu2_ent_c.fus_ld_br && !agu2_ent_c.fus_ld_post_alu) ||
                             agu_h_s2_rdy_c[2] || agu2_early_st_ok) &&
                            (!(agu2_ent_c.fus_st_uses_s3 ||
@@ -5760,6 +5769,7 @@ module mosaic_dispatch #(
   function automatic logic [DSP_XLEN-1:0] fus_eff_base(
       input logic [DSP_XLEN-1:0] s1v,
       input logic [DSP_XLEN-1:0] s2v,
+      input logic                sib_en,
       input logic [1:0]          shamt,
       input logic                sh_uw,
       input logic                addi_st,
@@ -5768,11 +5778,12 @@ module mosaic_dispatch #(
     logic [DSP_XLEN-1:0] idx_v, lhs_v, rhs_v, sum_v;
     idx_v = sh_uw ? {{(DSP_XLEN-32){1'b0}}, s1v[31:0]} : s1v;
     lhs_v = addi_st ? s1v
+          : ((shamt == 2'd0) ? idx_v
           : ((shamt == 2'd1) ? (idx_v << 1)
-          : ((shamt == 2'd2) ? (idx_v << 2) : (idx_v << 3)));
+          : ((shamt == 2'd2) ? (idx_v << 2) : (idx_v << 3))));
     rhs_v = addi_st ? {{(DSP_XLEN-12){imm0[11]}}, imm0} : s2v;
     sum_v = (DSP_XLEN == 64) ? dsp_add64_fast(64'(lhs_v), 64'(rhs_v))[DSP_XLEN-1:0] : (lhs_v + rhs_v);
-    fus_eff_base = (addi_st || (shamt != 2'd0)) ? sum_v : s1v;
+    fus_eff_base = (addi_st || sib_en) ? sum_v : s1v;
   endfunction
 
   function automatic logic [DSP_XLEN-1:0] fus_st_alu_fn(
@@ -5940,7 +5951,8 @@ module mosaic_dispatch #(
                                            sel_m_v.fus_aux_imm12, sel_m_v.alu_op);
     mem_ins_is_store       = sel_m_v.is_store;
     mem_ins_id             = {sel_m_v.id_hi, {DSP_UOP_W{1'b0}}};
-    mem_ins_base           = fus_eff_base(raw_s1_v, raw_s2_v, sel_m_v.fus_shamt,
+    mem_ins_base           = fus_eff_base(raw_s1_v, raw_s2_v, sel_m_v.fus_sib_en,
+                                          sel_m_v.fus_shamt,
                                           sel_m_v.fus_sh_uw,
                                           sel_m_v.fus_addi_st, sel_m_v.fus_aux_imm12);
     mem_ins_imm            = sel_imm_v;
@@ -5976,7 +5988,7 @@ module mosaic_dispatch #(
       mem_ins_agu_rs1_o   = raw_s1_v;
       mem_ins_agu_rs2_o   = {{(DSP_XLEN-12){sel_m_v.fus_aux_imm12[11]}}, sel_m_v.fus_aux_imm12};
       mem_ins_agu_scale_o = 2'd0;
-    end else if (sel_m_v.fus_shamt != 2'd0) begin
+    end else if (sel_m_v.fus_sib_en) begin
       mem_ins_agu_rs1_o   = raw_s2_v;
       mem_ins_agu_rs2_o   = sel_m_v.fus_sh_uw ? {{(DSP_XLEN-32){1'b0}}, raw_s1_v[31:0]} : raw_s1_v;
       mem_ins_agu_scale_o = sel_m_v.fus_shamt;
@@ -6056,7 +6068,8 @@ module mosaic_dispatch #(
                                           sel2_m_v.fus_aux_imm12, sel2_m_v.alu_op);
     mem_ins2_is_store     = sel2_m_v.is_store;
     mem_ins2_id           = {sel2_m_v.id_hi, {DSP_UOP_W{1'b0}}};
-    mem_ins2_base         = fus_eff_base(raw2_s1_v, raw2_s2_v, sel2_m_v.fus_shamt,
+    mem_ins2_base         = fus_eff_base(raw2_s1_v, raw2_s2_v, sel2_m_v.fus_sib_en,
+                                         sel2_m_v.fus_shamt,
                                          sel2_m_v.fus_sh_uw,
                                          sel2_m_v.fus_addi_st, sel2_m_v.fus_aux_imm12);
     mem_ins2_imm          = sel2_imm_v;
@@ -6082,7 +6095,7 @@ module mosaic_dispatch #(
       mem_ins2_agu_rs1_o   = raw2_s1_v;
       mem_ins2_agu_rs2_o   = {{(DSP_XLEN-12){sel2_m_v.fus_aux_imm12[11]}}, sel2_m_v.fus_aux_imm12};
       mem_ins2_agu_scale_o = 2'd0;
-    end else if (sel2_m_v.fus_shamt != 2'd0) begin
+    end else if (sel2_m_v.fus_sib_en) begin
       mem_ins2_agu_rs1_o   = raw2_s2_v;
       mem_ins2_agu_rs2_o   = sel2_m_v.fus_sh_uw ? {{(DSP_XLEN-32){1'b0}}, raw2_s1_v[31:0]} : raw2_s1_v;
       mem_ins2_agu_scale_o = sel2_m_v.fus_shamt;
@@ -6161,7 +6174,8 @@ module mosaic_dispatch #(
                                           sel3_m_v.fus_aux_imm12, sel3_m_v.alu_op);
     mem_ins3_is_store     = sel3_m_v.is_store;
     mem_ins3_id           = {sel3_m_v.id_hi, {DSP_UOP_W{1'b0}}};
-    mem_ins3_base         = fus_eff_base(raw3_s1_v, raw3_s2_v, sel3_m_v.fus_shamt,
+    mem_ins3_base         = fus_eff_base(raw3_s1_v, raw3_s2_v, sel3_m_v.fus_sib_en,
+                                         sel3_m_v.fus_shamt,
                                          sel3_m_v.fus_sh_uw,
                                          sel3_m_v.fus_addi_st, sel3_m_v.fus_aux_imm12);
     mem_ins3_imm          = sel3_imm_v;
@@ -6187,7 +6201,7 @@ module mosaic_dispatch #(
       mem_ins3_agu_rs1_o   = raw3_s1_v;
       mem_ins3_agu_rs2_o   = {{(DSP_XLEN-12){sel3_m_v.fus_aux_imm12[11]}}, sel3_m_v.fus_aux_imm12};
       mem_ins3_agu_scale_o = 2'd0;
-    end else if (sel3_m_v.fus_shamt != 2'd0) begin
+    end else if (sel3_m_v.fus_sib_en) begin
       mem_ins3_agu_rs1_o   = raw3_s2_v;
       mem_ins3_agu_rs2_o   = sel3_m_v.fus_sh_uw ? {{(DSP_XLEN-32){1'b0}}, raw3_s1_v[31:0]} : raw3_s1_v;
       mem_ins3_agu_scale_o = sel3_m_v.fus_shamt;
@@ -6406,7 +6420,7 @@ module mosaic_dispatch #(
                        (sc_i.class_ == mosaic_uop_pkg::UOP_LOAD) &&
                        !sc_i.class_aux[8] && !sc_i.class_aux[3] && !sc_i.class_aux[2] &&
                        !sc_i.class_aux[1] && !sc_i.class_aux[0] &&
-                       !sc_i.class_aux[12] && (sc_i.fus_shamt == 2'd0);
+                       !sc_i.class_aux[12] && !sc_i.fus_sib_en;
             if (ld_ok_v) begin
               if (qmap_ld_ret_v_i && !ent_i.s1_x0 && !ent_i.s1_const &&
                   (ent_i.s1_tag == qmap_ld_ret_tag_i) &&

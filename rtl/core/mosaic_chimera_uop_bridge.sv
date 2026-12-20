@@ -236,6 +236,9 @@ module mosaic_chimera_uop_bridge #(
         logic                    is_uexit_v;
         logic                    is_call_native_v;
         logic [1:0]              flag_wr_mode_v;
+        logic [1:0]              mem_seg_sel_v;
+        logic                    mem_addr32_v, is_mem_uop_v;
+        logic [2:0]              mem_sec_delta_v;
         logic [7:0]              uexit_reason_v;
         logic [31:0]             uexit_raw_v;
         logic [5:0]              op_v;
@@ -296,6 +299,10 @@ module mosaic_chimera_uop_bridge #(
         is_uexit_v               = 1'b0;
         is_call_native_v         = 1'b0;
         flag_wr_mode_v           = 2'b00;
+        mem_seg_sel_v            = 2'b00;
+        mem_addr32_v             = 1'b0;
+        is_mem_uop_v             = 1'b0;
+        mem_sec_delta_v          = 3'd0;
         uexit_reason_v           = 8'd0;
         uexit_raw_v              = 32'd0;
         op_v                     = 6'd0;
@@ -399,6 +406,9 @@ module mosaic_chimera_uop_bridge #(
                         is_uexit_v     = 1'b0;
                         is_call_native_v = 1'b0;
                         flag_wr_mode_v = 2'b00;
+                        mem_seg_sel_v  = 2'b00;
+                        mem_addr32_v   = 1'b0;
+                        mem_sec_delta_v = 3'd0;
                         uexit_reason_v = 8'd0;
                         uexit_raw_v    = 32'd0;
                         op_v   = emit_op_i[k*6 +: 6];
@@ -629,7 +639,13 @@ module mosaic_chimera_uop_bridge #(
                                         ctl_v.mem_kind   = amo_v ? mosaic_pkg::MEM_AMO : mosaic_pkg::MEM_LOAD;
                                         ctl_v.mem_size   = is_cas_q_v ? 3'd4
                                                          : ((msz_v <= 3'd3) ? msz_v : 3'd3);
-                                        ctl_v.mem_signed = (!amo_v && (op_v != 6'd0)) ? f1_v : !f0_v;
+                                        ctl_v.mem_signed = (!amo_v && (op_v != 6'd0) && (op_v[5:4] == 2'b00)) ? f1_v : !f0_v;
+                                        if (!amo_v && (op_v[5:4] == 2'b11)) begin
+                                            mem_seg_sel_v = op_v[1:0];
+                                            mem_addr32_v  = op_v[2] || (op_v[1:0] == 2'b11);
+                                        end else if (!amo_v && (op_v[5:4] == 2'b10)) begin
+                                            mem_sec_delta_v = op_v[2:0];
+                                        end
                                         ctl_v.amo_op     = mosaic_pkg::amo_op_e'(op_v[3:0]);
                                         ctl_v.amo_aq     = emit_amo_aq_i[k];
                                         ctl_v.amo_rl     = emit_amo_rl_i[k];
@@ -663,6 +679,12 @@ module mosaic_chimera_uop_bridge #(
                                     // NEVER aliases cbo.inval in mosaic_core/mosaic_lsu_endpoint!
                                     ctl_v.mem_kind  = mosaic_pkg::MEM_STORE;
                                     ctl_v.mem_size  = (msz_v <= 3'd3) ? msz_v : 3'd3;
+                                    if (op_v[5:4] == 2'b11) begin
+                                        mem_seg_sel_v = op_v[1:0];
+                                        mem_addr32_v  = op_v[2] || (op_v[1:0] == 2'b11);
+                                    end else if (op_v[5:4] == 2'b10) begin
+                                        mem_sec_delta_v = op_v[2:0];
+                                    end
                                     ctl_v.amo_rl    = emit_amo_rl_i[k];
                                     ctl_v.uses_rs1  = 1'b1;
                                     ctl_v.uses_rs2  = 1'b1;
@@ -1100,17 +1122,18 @@ module mosaic_chimera_uop_bridge #(
                                 cnt_v                                      = cnt_v + CNT_W'(1);
                                 squash_younger_v                           = 1'b1;
                             end else begin
+                                is_mem_uop_v = ((cls_v == UOP_LOAD) && !amo_v) || (cls_v == UOP_STORE);
                                 meta_bits_v = {
                                     16'h4348,
-                                    ((cls_v == UOP_VEC) && vec_vlen256_en_i && f1_v),
-                                    ((cls_v == UOP_ALU) && ext_v && uimm_v && f1_v && (op_v == 6'd60) && !emit_rd_i[k*6 + 5] && (emit_rs2_i[k*6 +: 6] == 6'd0)),
-                                    ((cls_v == UOP_ALU) && ext_v && uimm_v && (op_v == 6'd59) && (emit_rd_i[k*6 +: 6] == 6'd0) && (emit_rs2_i[k*6 +: 6] == 6'd0)),
+                                    (is_mem_uop_v ? mem_sec_delta_v[2] : ((cls_v == UOP_VEC) && vec_vlen256_en_i && f1_v)),
+                                    (is_mem_uop_v ? mem_sec_delta_v[1] : ((cls_v == UOP_ALU) && ext_v && uimm_v && f1_v && (op_v == 6'd60) && !emit_rd_i[k*6 + 5] && (emit_rs2_i[k*6 +: 6] == 6'd0))),
+                                    (is_mem_uop_v ? mem_sec_delta_v[0] : ((cls_v == UOP_ALU) && ext_v && uimm_v && (op_v == 6'd59) && (emit_rd_i[k*6 +: 6] == 6'd0) && (emit_rs2_i[k*6 +: 6] == 6'd0))),
                                     emit_no_irq_i[k],
-                                    raux_v,
+                                    (is_mem_uop_v ? mem_addr32_v : raux_v),
                                     waux_v,
                                     mlast_v,
                                     mfirst_v,
-                                    flag_wr_mode_v,
+                                    (is_mem_uop_v ? mem_seg_sel_v : flag_wr_mode_v),
                                     2'd0,
                                     glen_v
                                 };

@@ -540,6 +540,7 @@ module mosaic_wcb #(
     logic [IDX_W-1:0]                  urgent_idx_v;
     logic                              found_full_v;
     logic [IDX_W-1:0]                  full_idx_v;
+    logic                              has_strict_next_v;
     logic [LINE_BYTES-1:0]             merged_be_v;
 
     // 1. Start from current registered state
@@ -652,9 +653,12 @@ module mosaic_wcb #(
       end
     end
 
+    has_strict_next_v = |(valid_next_c & strict_next_c);
+
     if (cnt_next_c != {CNT_W{1'b0}}) begin
-      if (drain_all_i || enq_strict_wait_c) begin
-        // Strict FIFO age order drain for coherence barriers & waiting strict stores
+      if (drain_all_i || enq_strict_wait_c || has_strict_next_v) begin
+        // Strict FIFO age order drain for coherence barriers, waiting strict stores,
+        // or any resident strict (AQ/RL/NC/IO/Ztso) entry so younger lines never overtake!
         pick_valid_v = 1'b1;
         pick_idx_v   = order_next_c[0];
       end else if (found_urgent_v) begin

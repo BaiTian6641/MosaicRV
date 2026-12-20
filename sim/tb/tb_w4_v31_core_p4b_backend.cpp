@@ -107,6 +107,7 @@ void CheckEq(uint64_t got, uint64_t exp, const std::string& msg) {
 // ============================================================================
 constexpr uint16_t CSR_SSTATUS             = 0x100;
 constexpr uint16_t CSR_STVEC               = 0x105;
+constexpr uint16_t CSR_SENVCFG             = 0x10A;
 constexpr uint16_t CSR_SEPC                = 0x141;
 constexpr uint16_t CSR_SATP                = 0x180;
 constexpr uint16_t CSR_VSSTATUS            = 0x200;
@@ -147,6 +148,8 @@ constexpr uint64_t kUexitHdlPa   = 0x80043000ULL;
 constexpr uint64_t kGuestDataPa  = 0x80050000ULL;
 constexpr uint64_t kSlowDataPa   = 0x80064000ULL;
 constexpr uint64_t kTargetDataPa = 0x80065000ULL;
+constexpr uint64_t kSlow2DataPa  = 0x80066000ULL;
+constexpr uint64_t kTgt2DataPa   = 0x80067000ULL;
 
 constexpr uint64_t kGuestCodeVa  = 0x00040000ULL;
 constexpr uint64_t kNativeFnVa   = 0x00042000ULL;
@@ -155,6 +158,8 @@ constexpr uint64_t kGuestDataVa  = 0x00050000ULL;
 constexpr uint64_t kUnmapAfterVa = 0x00051000ULL;  // Intentionally UNMAPPED!
 constexpr uint64_t kSlowDataVa   = 0x00064000ULL;
 constexpr uint64_t kTargetDataVa = 0x00065000ULL;
+constexpr uint64_t kSlow2DataVa  = 0x00066000ULL;
+constexpr uint64_t kTgt2DataVa   = 0x00067000ULL;
 
 // Page tables
 constexpr uint64_t kPtL3         = 0x80100000ULL;
@@ -277,10 +282,11 @@ class RvAsm {
   void HfenceGvma()  { W(0x62000073u); }
   void Nop()         { Addi(0, 0, 0); }
 
-  // Zba & Zicond
+  // Zba & Zicond & FP move
   void Sh2Add(uint32_t rd, uint32_t rs1, uint32_t rs2)   { W(R(0x10, rs2, rs1, 4, rd, 0x33)); }
   void CzeroEqz(uint32_t rd, uint32_t rs1, uint32_t rs2) { W(R(0x07, rs2, rs1, 5, rd, 0x33)); }
   void CzeroNez(uint32_t rd, uint32_t rs1, uint32_t rs2) { W(R(0x07, rs2, rs1, 7, rd, 0x33)); }
+  void FmvDX(uint32_t fd, uint32_t rs1)                  { W(R(0x79, 0, rs1, 0, fd, 0x53)); }
 
   // W4 v3.1 Phase 4B custom-0 atomic x2 <-> e6 stack swap mode switches
   void ChimeraCallNative(uint32_t rs1) { W(R(0x00, 0, rs1, 0, 0, 0x0B)); }
@@ -419,6 +425,17 @@ void MapGStageSv48x4(SparseRam* ram, uint64_t gpa, uint64_t hpa, uint64_t flags)
 // ============================================================================
 // Full-Core Simulation Harness
 // ============================================================================
+struct ExtraTpl {
+  uint8_t  tpl_id;
+  uint64_t tpl_word;
+  uint8_t  op_byte;
+  uint8_t  insn_len;
+  uint64_t lut_desc;
+  bool     imm_valid = false;
+  uint8_t  imm_slot  = 0;
+  uint64_t lut_sw2   = 0;
+};
+
 struct SimOpts {
   bool     load_pack          = false;
   bool     linmem_guard       = false;
@@ -428,21 +445,30 @@ struct SimOpts {
   uint64_t max_cycles         = 120000ULL;
   uint64_t slow_pa            = 0ULL;
   uint64_t slow_delay         = 32ULL;
+  bool     slow_beat0_only    = false;
   // Optional live snoop injector triggered after slow_pa read begins
   bool     snoop_on_slow      = false;
   uint64_t snoop_delay_cyc    = 8ULL;
   uint64_t snoop_target_pa    = 0ULL;
   uint64_t snoop_new_val      = 0ULL;
+  // Optional second slow/snoop pair (for same-run mixed-mode uop.ztso=1 -> uop.ztso=0!)
+  uint64_t slow2_pa           = 0ULL;
+  uint64_t slow2_delay        = 48ULL;
+  bool     snoop_on_slow2     = false;
+  uint64_t snoop2_delay_cyc   = 18ULL;
+  uint64_t snoop2_target_pa   = 0ULL;
+  uint64_t snoop2_new_val     = 0ULL;
   // Optional WCB snoop injector triggered after N cycles of active WCB writes
   bool     snoop_on_wcb       = false;
   uint64_t wcb_snoop_pa       = 0ULL;
+  // Optional dmem write-order watch & backpressure stall (P0-3 WCB TSO ordering check!)
+  uint64_t stall_dmem_on_pa   = 0ULL;
+  uint64_t stall_dmem_cycles  = 0ULL;
+  uint64_t watch_wr_lo        = 0ULL;
+  uint64_t watch_wr_hi        = 0ULL;
   // Optional watch for forbidden bus access (66b I08 wrap guard!)
   uint64_t watch_forbid_pa    = 0ULL;
-  // Optional Trap-5 paired-op chimera_inj_en_i test mode
-  bool     inject_trap5       = false;
-  bool     inject_trap5_store = false;
-  // Optional mixed-ROB per-uop uop.ztso injection test
-  bool     inject_mixed_ztso  = false;
+  std::vector<ExtraTpl> extra_tpls;
 };
 
 struct SimRes {
@@ -459,22 +485,13 @@ struct SimRes {
   uint32_t df_cf_free_final   = 0;
   uint32_t df_sp_free_final   = 0;
   uint32_t wcb_alloc_ctr      = 0;
+  uint32_t wcb_alloc_pre_trap = 0;
   uint32_t wcb_hit_ctr        = 0;
   uint32_t wcb_snoop_flush    = 0;
   bool     snoop_fired        = false;
-  uint64_t trap5_cause        = 0;
-  uint64_t trap5_epc          = 0;
-  uint64_t trap5_tval         = 0;
-  uint64_t mixed_ztso_rob_seen = 0;
+  bool     snoop2_fired       = false;
+  std::vector<uint64_t> dmem_wr_order;
 };
-
-// Helper to pack a decoded control word for direct chimera_inj_en_i Trap-5 / mixed-ROB tests
-// We use standard guest programs via CVM for Tests 1,2,3,4a,4c,5a,5b-native, and for T4b
-// (Trap-5 2nd-op sec_pc_delta) and T5b-mixed we verify direct core injection cleanly via
-// `Vw4_chimera_mpu_top` ports (`chimera_inj_*`)!
-void SetInjWord(VlWide<12>& dst, int lane, const uint32_t* w3, int words_per_lane = 3) {
-  (void)dst; (void)lane; (void)w3; (void)words_per_lane;
-}
 
 SimRes RunCoreSim(SparseRam* ram, const SimOpts& opts) {
   auto ctx = std::make_unique<VerilatedContext>();
@@ -678,6 +695,16 @@ SimRes RunCoreSim(SparseRam* ram, const SimOpts& opts) {
     PulseCfg(4, 0xFF, 1, 0);
     PulseCfg(4, 0xFF, 2, 0);
 
+    // Optional test-specific extra templates (SIB scale=0, LOOP_MASK LDP/STP, chained macros, etc.)
+    for (const auto& et : opts.extra_tpls) {
+      PulseCfg(2, et.tpl_id, 0, et.tpl_word);
+      if (et.op_byte != 0u) {
+        PulseCfg(4, et.op_byte, 0, PackLutSw0(et.insn_len, et.tpl_id, false, 0, et.imm_valid, et.imm_slot));
+        PulseCfg(4, et.op_byte, 1, et.lut_desc);
+        PulseCfg(4, et.op_byte, 2, et.lut_sw2);
+      }
+    }
+
     for (int i = 0; i < 8; ++i) RawTick();
     PulseXcmd(2, 0);  // VALIDATE
     PulseXcmd(3, 0);  // ACTIVATE
@@ -693,6 +720,10 @@ SimRes RunCoreSim(SparseRam* ram, const SimOpts& opts) {
   int drain = 0;
   uint64_t slow_seen_cyc = 0;
   bool slow_armed = false;
+  uint64_t slow2_seen_cyc = 0;
+  bool slow2_armed = false;
+  uint64_t dmem_stall_until = 0;
+  bool dmem_stall_armed = false;
   int wcb_snoop_armed_cyc = -1;
   int snoop_pulse = 0;
   uint64_t snoop_addr_latched = 0;
@@ -700,7 +731,7 @@ SimRes RunCoreSim(SparseRam* ram, const SimOpts& opts) {
   for (uint64_t cyc = 0; cyc < opts.max_cycles; ++cyc) {
     dut->clk_i = 0;
     dut->imem_req_ready_i = (im_q.size() < 4u) ? 1 : 0;
-    dut->dmem_req_ready_i = (dm_q.size() < 4u) ? 1 : 0;
+    dut->dmem_req_ready_i = ((dm_q.size() < 4u) && (cyc >= dmem_stall_until)) ? 1 : 0;
     if (snoop_pulse > 0) {
       dut->snoop_inv_valid_i = 1;
       dut->snoop_inv_all_i   = 0;
@@ -761,7 +792,10 @@ SimRes RunCoreSim(SparseRam* ram, const SimOpts& opts) {
     if (trap_now) ++res.trap_cnt;
     if (br_rec_now) ++res.br_rec_cnt;
     if (dual_st_now) ++res.dual_store_cyc;
-    if (wcb_alloc_now) ++res.wcb_alloc_ctr;
+    if (wcb_alloc_now) {
+      ++res.wcb_alloc_ctr;
+      if (res.trap_cnt == 0ULL) ++res.wcb_alloc_pre_trap;
+    }
     if (wcb_hit_now) ++res.wcb_hit_ctr;
     if (wcb_snoop_now) ++res.wcb_snoop_flush;
 
@@ -771,6 +805,13 @@ SimRes RunCoreSim(SparseRam* ram, const SimOpts& opts) {
       snoop_addr_latched = opts.snoop_target_pa;
       snoop_pulse = 2;
       res.snoop_fired = true;
+    }
+    if (opts.snoop_on_slow2 && slow2_armed && !res.snoop2_fired &&
+        (cyc >= slow2_seen_cyc + opts.snoop2_delay_cyc)) {
+      ram->Write64(opts.snoop2_target_pa, opts.snoop2_new_val);
+      snoop_addr_latched = opts.snoop2_target_pa;
+      snoop_pulse = 2;
+      res.snoop2_fired = true;
     }
 
     if (opts.snoop_on_wcb && !res.snoop_fired) {
@@ -796,15 +837,35 @@ SimRes RunCoreSim(SparseRam* ram, const SimOpts& opts) {
         ++res.watch_forbid_hits;
       }
       uint64_t delay = 1;
-      if (!dm_we && opts.slow_pa != 0 && ((dm_a & ~63ULL) == (opts.slow_pa & ~63ULL))) {
+      if (!dm_we && opts.slow_pa != 0 &&
+          (opts.slow_beat0_only ? ((dm_a & ~7ULL) == (opts.slow_pa & ~7ULL))
+                                : ((dm_a & ~63ULL) == (opts.slow_pa & ~63ULL)))) {
         delay = opts.slow_delay;
         if (!slow_armed) {
           slow_armed = true;
           slow_seen_cyc = cyc;
         }
       }
+      if (!dm_we && opts.slow2_pa != 0 && ((dm_a & ~63ULL) == (opts.slow2_pa & ~63ULL))) {
+        delay = opts.slow2_delay;
+        if (!slow2_armed) {
+          slow2_armed = true;
+          slow2_seen_cyc = cyc;
+        }
+      }
+      if (dm_we && opts.stall_dmem_on_pa != 0 && !dmem_stall_armed &&
+          ((dm_a & ~63ULL) == (opts.stall_dmem_on_pa & ~63ULL))) {
+        dmem_stall_armed = true;
+        dmem_stall_until = cyc + opts.stall_dmem_cycles;
+      }
       uint64_t rdata = 0;
       if (dm_we) {
+        if (opts.watch_wr_hi > opts.watch_wr_lo && dm_a >= opts.watch_wr_lo && dm_a < opts.watch_wr_hi) {
+          const uint64_t line_pa = dm_a & ~63ULL;
+          if (res.dmem_wr_order.empty() || res.dmem_wr_order.back() != line_pa) {
+            res.dmem_wr_order.push_back(line_pa);
+          }
+        }
         ram->Write64(dm_a, dm_w, dm_s);
       } else {
         rdata = ram->Read64(dm_a);
@@ -845,6 +906,8 @@ void SetupSv48UserEnv(SparseRam* ram, bool map_unmap_page = false) {
   MapSv48(ram, false, kGuestDataVa,  kGuestDataPa,  RV_V|RV_R|RV_W|RV_U|RV_A|RV_D);
   MapSv48(ram, false, kSlowDataVa,   kSlowDataPa,   RV_V|RV_R|RV_W|RV_U|RV_A|RV_D);
   MapSv48(ram, false, kTargetDataVa, kTargetDataPa, RV_V|RV_R|RV_W|RV_U|RV_A|RV_D);
+  MapSv48(ram, false, kSlow2DataVa,  kSlow2DataPa,  RV_V|RV_R|RV_W|RV_U|RV_A|RV_D);
+  MapSv48(ram, false, kTgt2DataVa,   kTgt2DataPa,   RV_V|RV_R|RV_W|RV_U|RV_A|RV_D);
   if (map_unmap_page) {
     MapSv48(ram, false, kUnmapAfterVa, kGuestDataPa + 0x1000ULL, RV_V|RV_R|RV_W|RV_U|RV_A|RV_D);
   }
@@ -1549,6 +1612,429 @@ void RunTest5PerUopZtso() {
   RunZtsoProbe(false);
 }
 
+// ============================================================================
+// TEST 6: Hostile Red-Team Hardening Regressions (P0-1..P0-5, P1-1..P1-6)
+// ============================================================================
+void RunTest6RedTeamHardening() {
+  std::printf("[TEST 6] Red-Team Hardening (P0-1..P0-5, P1-3..P1-6: Mode Guards, scale=0 SIB, WCB-TSO, Paired LDP/STP, RMW Replay, PMLEN/TagGuard, Mixed-Run Ztso)\n");
+
+  // --- T6a (P0-1 + P1-3): Invalid CALL_NATIVE/RET guards + saved_mode clear + non-sticky ovl_skip ---
+  {
+    // T6a-1: CALL_NATIVE in U-mode with mode_key==0 (native) MUST trap mcause=2 with ZERO x2/CSR mutation!
+    SparseRam ram; SetupSv48UserEnv(&ram); EmitTrapHandlerLogAndExit(&ram);
+    RvAsm b(&ram, kResetPa);
+    EmitPmpAndSv48Boot(b, 0x0ULL, kNativeFnVa, 0ULL);
+    b.Li64(2, 0xAAAABBBBCCCCDDDDULL);
+    b.Li64(10, kUexitHdlVa);
+    b.Mret();
+    RvAsm u(&ram, kNativeFnPa);
+    u.ChimeraCallNative(10);
+    u.Ecall();
+    const SimRes r = RunCoreSim(&ram, SimOpts{});
+    Check(r.halted, "T6a-1: halted");
+    CheckEq(ram.Read64(kResultPa + 0), 2ULL, "T6a-1(P0-1): CALL_NATIVE with mode_key==0 traps mcause=2");
+    CheckEq(ram.Read64(kResultPa + 24), 0xAAAABBBBCCCCDDDDULL, "T6a-1(P0-1): x2 NOT swapped");
+  }
+  {
+    // T6a-2: Unmatched CHIMERA.RET (saved_mode==0) MUST trap mcause=2 with ZERO x2 mutation!
+    SparseRam ram; SetupSv48UserEnv(&ram); EmitTrapHandlerLogAndExit(&ram);
+    RvAsm b(&ram, kResetPa);
+    EmitPmpAndSv48Boot(b, 0x1ULL, kNativeFnVa, 0ULL);
+    b.Li64(2, 0x5555666677778888ULL);
+    b.Mret();
+    RvAsm u(&ram, kNativeFnPa);
+    u.ChimeraRet(0);
+    u.Ecall();
+    const SimRes r = RunCoreSim(&ram, SimOpts{});
+    Check(r.halted, "T6a-2: halted");
+    CheckEq(ram.Read64(kResultPa + 0), 2ULL, "T6a-2(P0-1): unmatched CHIMERA.RET traps mcause=2");
+    CheckEq(ram.Read64(kResultPa + 24), 0x5555666677778888ULL, "T6a-2(P0-1): x2 NOT swapped");
+  }
+  {
+    // T6a-3: Double-nested CALL_NATIVE (saved_mode!=0) MUST trap mcause=2 leaving saved_mode=0x41 & x2 intact!
+    SparseRam ram; SetupSv48UserEnv(&ram); EmitTrapHandlerLogAndExit(&ram);
+    RvAsm b(&ram, kResetPa);
+    EmitPmpAndSv48Boot(b, (0x41ULL << 3) | 0x3ULL | (1ULL << 13), kGuestCodeVa, 0ULL);
+    b.Li64(2,  0x1111111111111111ULL);
+    b.Li64(16, 0x2222222222222222ULL);
+    b.Li64(10, kNativeFnVa);
+    b.Li64(11, kUexitHdlVa);
+    b.Mret();
+    ram.Write32(kGuestCodePa + 0x00, Guest4(0x10, 38, 16, 0));
+    ram.Write32(kGuestCodePa + 0x04, Guest4(0x92, 0,  10, 0));
+    ram.Write32(kGuestCodePa + 0x08, Guest4(0xFF, 0,  0,  0));
+    RvAsm fn(&ram, kNativeFnPa);
+    fn.ChimeraCallNative(11);  // Illegal 2nd nested CALL_NATIVE!
+    fn.Ecall();
+    SimOpts opts; opts.load_pack = true;
+    const SimRes r = RunCoreSim(&ram, opts);
+    Check(r.halted, "T6a-3: halted");
+    CheckEq(ram.Read64(kResultPa + 0), 2ULL, "T6a-3(P0-1): double-nested CALL_NATIVE traps mcause=2");
+    CheckEq(ram.Read64(kResultPa + 24), 0x2222222222222222ULL, "T6a-3(P0-1): swapped x2 untouched on nested trap");
+  }
+  {
+    // T6a-4 (P0-1 + P1-3): Valid CALL_NATIVE -> CHIMERA.RET clears saved_mode==0, AND subsequent
+    // entry into overlay mode properly restores f0 -> e0 (chimera_ret_ovl_skip_q did NOT stick high!).
+    SparseRam ram; SetupSv48UserEnv(&ram);
+    // Custom M-mode handler: on 1st ECALL (x12==1), read saved_mode -> x10, write f0=0xCAFE00F0,
+    // enable overlay mode (scfg[12]=1), and MRET to kGuestCodeVa + 0x10; on 2nd ECALL, log & exit!
+    RvAsm t(&ram, kTrapMPa);
+    t.Li32(28, static_cast<uint32_t>(kResultPa));
+    t.Li32(29, 1u);
+    const uint64_t b_exit = t.pc();
+    t.Bne(12, 29, 0);  // patched to exit
+    t.Csrrs(29, CSR_UCHIMERA_SAVED_MODE, 0);
+    t.Sd(29, 28, 64);  // [64] = saved_mode after CHIMERA.RET (MUST be 0!)
+    t.Li64(29, 0x00001234CAFE00F0ULL);
+    t.FmvDX(0, 29);    // f0 = sentinel!
+    t.Li64(29, (1ULL << 12) | (1ULL << 13) | (0x41ULL << 3) | 0x3ULL);
+    t.Csrrw(0, CSR_SCFG_CHIMERA, 29);
+    t.Li64(29, kGuestCodeVa + 0x10ULL);
+    t.Csrrw(0, CSR_MEPC, 29);
+    t.Li32(12, 2u);
+    t.Mret();
+    t.Patch(b_exit, RvAsm::B(static_cast<int32_t>(t.pc() - b_exit), 29, 12, 1));
+    t.Csrrs(29, CSR_MCAUSE, 0); t.Sd(29, 28, 0);
+    t.Sd(10, 28, 32);
+    t.EmitFlushAndExit(kResultPa, 4, 1);
+
+    RvAsm b(&ram, kResetPa);
+    EmitPmpAndSv48Boot(b, (0x41ULL << 3) | 0x3ULL | (1ULL << 13), kGuestCodeVa, 0ULL);
+    b.Li64(2,  kGuestDataVa + 0x800ULL);
+    b.Li64(16, kGuestDataVa + 0xC00ULL);
+    b.Li64(10, kNativeFnVa);
+    b.Li32(12, 1u);
+    b.Mret();
+    // Guest +0x00..+0x0C: CALL_NATIVE -> RET -> ECALL #1 (non-overlay!)
+    ram.Write32(kGuestCodePa + 0x00, Guest4(0x10, 38, 16, 0));
+    ram.Write32(kGuestCodePa + 0x04, Guest4(0x92, 0,  10, 0));
+    ram.Write32(kGuestCodePa + 0x08, Guest4(0xFF, 0,  0,  0));
+    ram.Write32(kGuestCodePa + 0x0C, Guest4(0x10, 0,  0,  0));
+    // Guest +0x10: Now in overlay mode! Read e0 (reg 32) -> x10, ECALL #2
+    ram.Write32(kGuestCodePa + 0x10, Guest4(0x10, 10, 32, 0));
+    ram.Write32(kGuestCodePa + 0x14, Guest4(0xFF, 0,  0,  0));
+    RvAsm fn(&ram, kNativeFnPa);
+    fn.ChimeraRet(0);
+
+    SimOpts opts; opts.load_pack = true;
+    const SimRes r = RunCoreSim(&ram, opts);
+    Check(r.halted, "T6a-4: halted");
+    CheckEq(ram.Read64(kResultPa + 64), 0ULL, "T6a-4(P0-1): CHIMERA.RET cleared CSR_UCHIMERA_SAVED_MODE == 0");
+    CheckEq(ram.Read64(kResultPa + 32), 0x00001234CAFE00F0ULL, "T6a-4(P1-3): non-sticky ovl_skip restored f0 -> e0 on later overlay entry!");
+  }
+
+  // --- T6b (P0-2): Unscaled scale=0 Guest SIB Loads (aux_v=4 and aux_v=5 zext32(idx)*1) ---
+  {
+    SparseRam ram; SetupSv48UserEnv(&ram); EmitTrapHandlerLogAndExit(&ram);
+    ram.Write64(kGuestDataPa + 0x100ULL + 0x00ULL + 16ULL, 0xBAD00000BAD00000ULL);
+    ram.Write64(kGuestDataPa + 0x100ULL + 0x40ULL + 16ULL, 0x778899AABBCCDDEEULL);
+    ram.Write64(kGuestDataPa + 0x100ULL + 0x50ULL + 16ULL, 0x13572468ACE0BDF1ULL);
+    RvAsm b(&ram, kResetPa);
+    EmitPmpAndSv48Boot(b, (0x41ULL << 3) | 0x3ULL, kGuestCodeVa, 0ULL);
+    b.Li64(6, kGuestDataVa + 0x100ULL);              // base (rs2)
+    b.Li64(7, 0x40ULL);                              // idx (rs1) for aux_v=4
+    b.Li64(8, 0xFFFFFFFF00000050ULL);                // hi-dirty idx for aux_v=5 (zext32 -> 0x50!)
+    b.Mret();
+
+    SimOpts opts; opts.load_pack = true;
+    // tpl 20 (op 0x40): SIB scale=0 (aux_v=4, disp=16)
+    opts.extra_tpls.push_back({20, PackTplWord(10, 0, 1, true, false, true, false, false, true, false, false, 0, 4, false, 0, false, 16), 0x40, 4, PackLutDesc(PackBf16(8, 24, false, 0))});
+    // tpl 21 (op 0x41): SIB scale=0 zext32(idx) (aux_v=5, disp=16)
+    opts.extra_tpls.push_back({21, PackTplWord(10, 0, 1, true, false, true, false, false, true, false, false, 0, 5, false, 0, false, 16), 0x41, 4, PackLutDesc(PackBf16(8, 24, false, 0))});
+    ram.Write32(kGuestCodePa + 0x00, Guest4(0x40, 10, 7, 6));
+    ram.Write32(kGuestCodePa + 0x04, Guest4(0x41, 11, 8, 6));
+    ram.Write32(kGuestCodePa + 0x08, Guest4(0xFF, 0,  0, 0));
+
+    const SimRes r = RunCoreSim(&ram, opts);
+    Check(r.halted, "T6b: halted");
+    CheckEq(ram.Read64(kResultPa + 32), 0x778899AABBCCDDEEULL, "T6b(P0-2): scale=0 SIB (aux_v=4) preserved index reg");
+    CheckEq(ram.Read64(kResultPa + 40), 0x13572468ACE0BDF1ULL, "T6b(P0-2): scale=0 zext32 SIB (aux_v=5) preserved zext32(idx)");
+  }
+
+  // --- T6c (P0-3): Default-ON mosaic_wcb Must Bypass & Preserve FIFO Order for pack_ztso=1 Stores ---
+  {
+    SparseRam ram; SetupSv48UserEnv(&ram); EmitTrapHandlerLogAndExit(&ram);
+    RvAsm b(&ram, kResetPa);
+    EmitPmpAndSv48Boot(b, (0x41ULL << 3) | 0x3ULL, kGuestCodeVa, 0ULL);
+    b.Li64(5, kGuestDataPa);            b.CboFlush(5);
+    b.Li64(6, kGuestDataPa + 0x40ULL);  b.CboFlush(6);
+    b.Li64(7, kGuestDataPa + 0x100ULL); b.CboFlush(7);
+    b.Fence();
+    b.Li64(5, kGuestDataVa);
+    b.Li64(6, kGuestDataVa + 0x40ULL);
+    b.Li64(14, kGuestDataVa + 0x100ULL);
+    b.Li64(8, 0x1111222233334444ULL);
+    b.Li64(9, 0x9999AAAABBBBCCCCULL);
+    b.Mret();
+
+    uint64_t pc = kGuestCodePa;
+    ram.Write32(pc, Guest4(0x12, 7, 14, 0x40)); pc += 4;
+    ram.Write32(pc, Guest4(0x20, 7, 7,  7));    pc += 4;
+    ram.Write32(pc, Guest4(0x11, 14, 14, 7));   pc += 4;
+    ram.Write32(pc, Guest4(0x11, 5,  5,  7));   pc += 4;
+    ram.Write32(pc, Guest4(0x11, 6,  6,  7));   pc += 4;
+    ram.Write32(pc, Guest4(0x13, 0,  14, 8));   pc += 4;  // Blocker Line 0
+    ram.Write32(pc, Guest4(0x13, 8,  14, 8));   pc += 4;
+    ram.Write32(pc, Guest4(0x13, 0,  5,  8));   pc += 4;  // OLDER Line A (1 word)
+    for (uint8_t off = 0; off < 64; off += 8) {
+      ram.Write32(pc, Guest4(0x13, off, 6, 9)); pc += 4;  // YOUNGER Line B (full 8 words)
+    }
+    for (int n = 0; n < 32; ++n) { ram.Write32(pc, Guest4(0x10, 0, 0, 0)); pc += 4; }
+    ram.Write32(pc, Guest4(0xFF, 0, 0, 0));
+
+    SimOpts opts;
+    opts.load_pack         = true;
+    opts.pack_ztso         = true;
+    opts.slow_pa           = kGuestDataPa + 0x100ULL;
+    opts.slow_delay        = 40ULL;
+    opts.stall_dmem_on_pa  = kGuestDataPa + 0x100ULL;
+    opts.stall_dmem_cycles = 36ULL;
+    opts.watch_wr_lo       = kGuestDataPa;
+    opts.watch_wr_hi       = kGuestDataPa + 0x80ULL;
+    const SimRes r = RunCoreSim(&ram, opts);
+    Check(r.halted, "T6c: halted");
+    CheckEq(r.wcb_alloc_pre_trap, 0ULL, "T6c(P0-3): pack_ztso=1 stores MUST NOT allocate in mosaic_wcb");
+    const bool reordered = !r.dmem_wr_order.empty() && (r.dmem_wr_order[0] == (kGuestDataPa + 0x40ULL));
+    Check(!reordered, "T6c(P0-3): younger Line B MUST NOT drain before older Line A");
+  }
+
+  // --- T6d (P0-4): Single-PC Paired LDP/STP Atomicity + Live CVM sec_pc_delta ---
+  {
+    // T6d-1: Single-PC 2-uop paired LDP (OMNI_OP_LOOP_MASK) straddling mapped -> unmapped page
+    SparseRam ram; SetupSv48UserEnv(&ram); EmitTrapHandlerLogAndExit(&ram);
+    ram.Write64(kGuestDataPa + 0xFF8ULL, 0xCAFE1234567890ABULL);
+    RvAsm b(&ram, kResetPa);
+    EmitPmpAndSv48Boot(b, (0x41ULL << 3) | 0x3ULL, kGuestCodeVa, 0ULL);
+    b.Li64(2, kGuestDataVa + 0xFF8ULL);
+    b.Li64(10, 0x00000000DEADBEEFULL);
+    b.Li64(11, 0x00000000CAFEBABEULL);
+    b.Mret();
+    SimOpts opts; opts.load_pack = true;
+    opts.extra_tpls.push_back({22, PackTplWord(6, 0, 0, false, false, false, false, false, true, true, false, 62, 3), 0x50, 4, PackLutDesc(PackBf16(8, 16, false, 0)), true, 1, 0x0C00ULL});
+    ram.Write32(kGuestCodePa + 0x00, Guest4(0x50, 0, 2, 0));
+    ram.Write32(kGuestCodePa + 0x04, Guest4(0xFF, 0, 0, 0));
+    const SimRes r = RunCoreSim(&ram, opts);
+    Check(r.halted, "T6d-1: paired LDP halted");
+    CheckEq(ram.Read64(kResultPa + 0), 13ULL, "T6d-1(P0-4): paired LDP mcause=13");
+    CheckEq(ram.Read64(kResultPa + 8), kGuestCodeVa, "T6d-1(P0-4): paired LDP mepc == guest PC");
+    CheckEq(ram.Read64(kResultPa + 16), kUnmapAfterVa, "T6d-1(P0-4): paired LDP mtval == unmapped 2nd half");
+    CheckEq(ram.Read64(kResultPa + 32), 0x00000000DEADBEEFULL, "T6d-1(P0-4): paired LDP Uop 0 did NOT mutate x10!");
+  }
+  {
+    // T6d-2: Single-PC 2-uop paired STP (OMNI_OP_LOOP_MASK) straddling mapped -> unmapped page
+    SparseRam ram; SetupSv48UserEnv(&ram); EmitTrapHandlerLogAndExit(&ram, /*flush_guest_data=*/true);
+    ram.Write64(kGuestDataPa + 0xFF8ULL, 0x0123456789ABCDEFULL);
+    RvAsm b(&ram, kResetPa);
+    EmitPmpAndSv48Boot(b, (0x41ULL << 3) | 0x3ULL, kGuestCodeVa, 0ULL);
+    b.Li64(2, kGuestDataVa + 0xFF8ULL);
+    b.Li64(10, 0xBAD5704EBAD5704EULL);
+    b.Li64(11, 0xBAD5704E22222222ULL);
+    b.Mret();
+    SimOpts opts; opts.load_pack = true;
+    opts.extra_tpls.push_back({24, PackTplWord(6, 0, 0, false, false, false, false, false, true, true, true, 62, 3), 0x51, 4, PackLutDesc(PackBf16(8, 16, false, 0)), true, 1, 0x0C00ULL});
+    ram.Write32(kGuestCodePa + 0x00, Guest4(0x51, 0, 2, 0));
+    ram.Write32(kGuestCodePa + 0x04, Guest4(0xFF, 0, 0, 0));
+    const SimRes r = RunCoreSim(&ram, opts);
+    Check(r.halted, "T6d-2: paired STP halted");
+    CheckEq(ram.Read64(kResultPa + 0), 15ULL, "T6d-2(P0-4): paired STP mcause=15");
+    CheckEq(ram.Read64(kResultPa + 8), kGuestCodeVa, "T6d-2(P0-4): paired STP mepc == guest PC");
+    CheckEq(ram.Read64(kResultPa + 16), kUnmapAfterVa, "T6d-2(P0-4): paired STP mtval == unmapped 2nd half");
+    CheckEq(ram.Read64(kGuestDataPa + 0xFF8ULL), 0x0123456789ABCDEFULL, "T6d-2(P0-4): paired STP Uop 0 did NOT mutate RAM!");
+  }
+  {
+    // T6d-3: Live CVM UOP_LOAD with op_v[5:4]==2'b10 (sec_pc_delta=4 -> op_v=0x24) reports mepc == pc+4!
+    SparseRam ram; SetupSv48UserEnv(&ram); EmitTrapHandlerLogAndExit(&ram);
+    RvAsm b(&ram, kResetPa);
+    EmitPmpAndSv48Boot(b, (0x41ULL << 3) | 0x3ULL, kGuestCodeVa, 0ULL);
+    b.Li64(5, kUnmapAfterVa);
+    b.Mret();
+    SimOpts opts; opts.load_pack = true;
+    opts.extra_tpls.push_back({25, PackTplWord(10, 0, 1, true, false, false, false, false, false, false, false, 0x24, 3), 0x52, 4, PackLutDesc(PackBf16(8, 16, false, 0))});
+    ram.Write32(kGuestCodePa + 0x00, Guest4(0x52, 10, 5, 0));
+    ram.Write32(kGuestCodePa + 0x04, Guest4(0xFF, 0,  0, 0));
+    const SimRes r = RunCoreSim(&ram, opts);
+    Check(r.halted, "T6d-3: live CVM sec_pc_delta halted");
+    CheckEq(ram.Read64(kResultPa + 0), 13ULL, "T6d-3(P0-4): mcause=13");
+    CheckEq(ram.Read64(kResultPa + 8), kGuestCodeVa + 4ULL, "T6d-3(P0-4): live CVM rob_sec_op_fault_q added exact +4 sec_pc_delta!");
+  }
+
+  // --- T6e (P0-5): RMW Scratch mfirst (NO double-exec!) vs Strictly Idempotent Non-RMW mfirst (speculative replay!) ---
+  {
+    constexpr uint64_t kOldVal = 0x1111222233334444ULL, kNewVal = 0xCAFEBABEDEADBEEFULL;
+    for (int idemp = 0; idemp < 2; ++idemp) {
+      SparseRam ram; SetupSv48UserEnv(&ram); EmitTrapHandlerLogAndExit(&ram);
+      ram.Write64(kSlowDataPa,             0x5555555555555555ULL);
+      ram.Write64(kTargetDataPa + 0x00ULL, kOldVal);
+      ram.Write64(kTargetDataPa + 0x08ULL, 0xDEADC0DEDEADC0DEULL);
+
+      RvAsm b(&ram, kResetPa);
+      EmitPmpAndSv48Boot(b, (1ULL << 13) | (0x41ULL << 3) | 0x3ULL, kGuestCodeVa, 0ULL);
+      b.Li64(5, kTargetDataPa); b.Ld(6, 5, 0);
+      b.Li64(7, kSlowDataPa);   b.CboFlush(7); b.Fence();
+      b.Li64(5, kTargetDataVa);
+      b.Li64(7, kSlowDataVa);
+      b.Mret();
+
+      SimOpts opts;
+      opts.load_pack       = true;
+      opts.pack_ztso       = true;
+      opts.omni_cfg        = (1u << 24);
+      opts.slow_pa         = kSlowDataPa;
+      opts.slow_delay      = 60ULL;
+      opts.slow_beat0_only = true;
+      opts.snoop_on_slow   = true;
+      opts.snoop_delay_cyc = 50ULL;
+      opts.snoop_target_pa = kTargetDataPa;
+      opts.snoop_new_val   = kNewVal;
+      // 2-uop single-PC macro op 0x60:
+      //   idemp==0 (RMW!):    {ADDI e8, e8, +8; LD x0, [e8+0]}  -> mid_macro KEPT (no double-exec, e8==0x65000!)
+      //   idemp==1 (non-RMW): {ADDI e8, x5, +0; LD e8, [e8+0]}  -> mid_macro LIFTED (replays & loads kNewVal!)
+      opts.extra_tpls.push_back({26, PackTplWord(14, 0, 0, true, true, true, false, false, false, false, false, 0, 0), 0x60, 4, PackLutDesc(PackBf16(8, 16, false, 0), PackBf16(24, 8, true, 1)), true, 3, (1ULL << 20)});
+      opts.extra_tpls.push_back({27, PackTplWord(10, 0, 1, (idemp == 1), false, true, false, false, false, false, false, 0, 3, false, 0, false, 0u), 0, 0, 0});
+
+      uint64_t pc = kGuestCodePa;
+      ram.Write32(pc, Guest4(0x12, 6,  5, 0));    pc += 4;
+      ram.Write32(pc, Guest4(0x12, 8,  7, 64));   pc += 4;
+      ram.Write32(pc, Guest4(0x11, 6,  6, 8));    pc += 4;
+      ram.Write32(pc, Guest4(0x20, 6,  6, 6));    pc += 4;
+      ram.Write32(pc, Guest4(0x11, 7,  7, 6));    pc += 4;
+      ram.Write32(pc, Guest4(0x11, 5,  5, 6));    pc += 4;
+      ram.Write32(pc, Guest4(0x10, 40, 5, 0xF8)); pc += 4;  // e8 = kTargetDataVa - 8
+      ram.Write32(pc, Guest4(0x12, 10, 7, 0));    pc += 4;  // Slow miss
+      ram.Write32(pc, Guest4(0x10, 0,  0, 0));    pc += 4;
+      ram.Write32(pc, Guest4(0x10, 0,  0, 0));    pc += 4;
+      if (idemp == 0) {
+        ram.Write32(pc, Guest4(0x60, 40, 40, 8)); pc += 4;  // RMW: e8 = e8 + 8; LD x0, [e8]
+      } else {
+        ram.Write32(pc, Guest4(0x60, 40, 5,  0)); pc += 4;  // Non-RMW: e8 = x5 + 0; LD e8, [e8]
+      }
+      ram.Write32(pc, Guest4(0x10, 11, 40, 0));   pc += 4;  // x11 = e8
+      ram.Write32(pc, Guest4(0xFF, 0,  0,  0));   pc += 4;
+
+      const SimRes r = RunCoreSim(&ram, opts);
+      Check(r.halted, idemp ? "T6e-idemp: halted" : "T6e-rmw: halted");
+      if (idemp == 1) {
+        Check(r.ztso_replay_ctr >= 1ULL, "T6e-idemp(P0-5): strictly idempotent non-RMW macro speculated & replayed cleanly!");
+        CheckEq(ram.Read64(kResultPa + 40), kNewVal, "T6e-idemp(P0-5): replayed idempotent macro loaded fresh kNewVal!");
+      } else {
+        CheckEq(ram.Read64(kResultPa + 40), kTargetDataVa, "T6e-rmw(P0-5): RMW e8 executed ONCE (no double-exec!)");
+        CheckEq(r.ztso_replay_ctr, 0ULL, "T6e-rmw(P0-5): RMW macro serialized safely at ROB head (0 double-exec replay)");
+      }
+    }
+  }
+
+  // --- T6f (P1-4 + P1-5): TAG_GUARD_EQ V=0 -> mcause=2 & PMLEN=7 Load/Store OOB mtval consistency ---
+  {
+    SparseRam ram; SetupSv48UserEnv(&ram); EmitTrapHandlerLogAndExit(&ram);
+    RvAsm b(&ram, kResetPa);
+    EmitPmpAndSv48Boot(b, (0x41ULL << 3) | 0x3ULL, kGuestCodeVa, 0ULL);
+    b.Li64(5, 0ULL); b.Csrrw(0, CSR_UCHIMERA_HANDLER, 5);  // uexit_hw_en_c == 0!
+    b.Li64(9, 0x1234ULL);
+    b.Mret();
+    ram.Write32(kGuestCodePa + 0x00, Guest4(0x30, 0, 9, 0));
+    ram.Write32(kGuestCodePa + 0x04, Guest4(0xFF, 0, 0, 0));
+    SimOpts opts; opts.load_pack = true;
+    const SimRes r = RunCoreSim(&ram, opts);
+    Check(r.halted, "T6f-1: halted");
+    CheckEq(ram.Read64(kResultPa + 0), 2ULL, "T6f-1(P1-4): TAG_GUARD_EQ with handler==0 in V=0 raises EXC_ILLEGAL_INSN(2)");
+    CheckEq(ram.Read64(kResultPa + 16), 0x55ULL, "T6f-1(P1-4): TAG_GUARD_EQ mtval == deopt_id 0x55");
+  }
+  {
+    uint64_t tvals[2] = {0ULL, 0ULL};
+    uint64_t causes[2] = {0ULL, 0ULL};
+    for (int is_st = 0; is_st < 2; ++is_st) {
+      SparseRam ram; SetupSv48UserEnv(&ram); EmitTrapHandlerLogAndExit(&ram);
+      RvAsm b(&ram, kResetPa);
+      EmitPmpAndSv48Boot(b, (0x41ULL << 3) | 0x3ULL, kGuestCodeVa, 0ULL);
+      b.Li64(5, 2ULL << 32); b.Csrrw(0, CSR_SENVCFG, 5);  // PMLEN=7!
+      b.Li64(5, kGuestDataVa); b.Csrrw(0, CSR_SLINMEM_BASE, 5);
+      b.Li64(5, 0x1000ULL);    b.Csrrw(0, CSR_SLINMEM_LIMIT, 5);
+      b.Li64(8, 0xAA00000000002000ULL);
+      b.Li64(9, 0xDEADBEEFULL);
+      b.Mret();
+      if (!is_st) {
+        ram.Write32(kGuestCodePa + 0x00, Guest4(0x18, 0, 0, 0));
+        ram.Write32(kGuestCodePa + 0x04, Guest4(0x14, 0, 0, 0));
+      } else {
+        ram.Write32(kGuestCodePa + 0x00, Guest4(0x18, 0, 0, 0));
+        ram.Write32(kGuestCodePa + 0x04, Guest4(0x18, 1, 0, 0));
+        ram.Write32(kGuestCodePa + 0x08, Guest4(0x15, 0, 0, 0));
+      }
+      SimOpts opts; opts.load_pack = true; opts.linmem_guard = true; opts.stack_rat = true;
+      const SimRes r = RunCoreSim(&ram, opts);
+      Check(r.halted, is_st ? "T6f-2-st: halted" : "T6f-2-ld: halted");
+      causes[is_st] = ram.Read64(kResultPa + 0);
+      tvals[is_st]  = ram.Read64(kResultPa + 16);
+    }
+    CheckEq(causes[0], 5ULL, "T6f-2(P1-5): PMLEN=7 I08 OOB load mcause=5");
+    CheckEq(causes[1], 7ULL, "T6f-2(P1-5): PMLEN=7 I08 OOB store mcause=7");
+    CheckEq(tvals[0], tvals[1], "T6f-2(P1-5): PMLEN=7 I08 OOB load & store report identical masked mtval!");
+    CheckEq(tvals[0], kGuestDataVa + 0x2000ULL, "T6f-2(P1-5): masked mtval stripped top 7 tag bits");
+  }
+
+  // --- T6g (P1-6 + Mixed Same-Run): Guest(uop.ztso=1, VA!=PA snoop) -> CALL_NATIVE -> Native(uop.ztso=0) -> RET ---
+  {
+    constexpr uint64_t kOld1 = 0x1111222233334444ULL, kNew1 = 0xCAFEBABEDEADBEEFULL;
+    constexpr uint64_t kOld2 = 0x2222333344445555ULL, kNew2 = 0xFEEDFACE01234567ULL;
+    SparseRam ram; SetupSv48UserEnv(&ram); EmitTrapHandlerLogAndExit(&ram);
+    ram.Write64(kSlowDataPa,   0xAAAA0001ULL);
+    ram.Write64(kTargetDataPa, kOld1);
+    ram.Write64(kSlow2DataPa,  0xBBBB0002ULL);
+    ram.Write64(kTgt2DataPa,   kOld2);
+
+    RvAsm b(&ram, kResetPa);
+    EmitPmpAndSv48Boot(b, (0x41ULL << 3) | 0x3ULL, kGuestCodeVa, 0ULL);
+    b.Li64(5, kTargetDataPa); b.Ld(6, 5, 0);
+    b.Li64(5, kTgt2DataPa);   b.Ld(6, 5, 0);
+    b.Li64(7, kSlowDataPa);   b.CboFlush(7);
+    b.Li64(7, kSlow2DataPa);  b.CboFlush(7);
+    b.Fence();
+    b.Li64(5,  kTargetDataVa);
+    b.Li64(7,  kSlowDataVa);
+    b.Li64(14, kTgt2DataVa);
+    b.Li64(15, kSlow2DataVa);
+    b.Li64(16, kNativeFnVa);
+    b.Mret();
+
+    uint64_t pc = kGuestCodePa;
+    ram.Write32(pc, Guest4(0x12, 6,  5,  0));  pc += 4;
+    ram.Write32(pc, Guest4(0x12, 8,  7,  64)); pc += 4;
+    ram.Write32(pc, Guest4(0x11, 6,  6,  8));  pc += 4;
+    ram.Write32(pc, Guest4(0x20, 6,  6,  6));  pc += 4;
+    ram.Write32(pc, Guest4(0x11, 7,  7,  6));  pc += 4;
+    ram.Write32(pc, Guest4(0x11, 5,  5,  6));  pc += 4;
+    ram.Write32(pc, Guest4(0x12, 9,  7,  0));  pc += 4;  // slow1 miss
+    ram.Write32(pc, Guest4(0x12, 10, 5,  0));  pc += 4;  // uop.ztso=1 -> MUST replay on PA snoop -> kNew1!
+    ram.Write32(pc, Guest4(0x92, 0,  16, 0));  pc += 4;  // CALL_NATIVE(kNativeFnVa)
+    ram.Write32(pc, Guest4(0xFF, 0,  0,  0));  pc += 4;
+
+    RvAsm n(&ram, kNativeFnPa);
+    n.Ld(6, 14, 0);  n.Ld(8, 15, 64);
+    n.Add(6, 6, 8);  n.Sub(6, 6, 6);
+    n.Add(15, 15, 6); n.Add(14, 14, 6);
+    n.Ld(9,  15, 0);  // slow2 miss
+    n.Ld(11, 14, 0);  // uop.ztso=0 -> MUST NOT replay -> kOld2!
+    n.ChimeraRet(0);
+
+    SimOpts opts;
+    opts.load_pack        = true;
+    opts.pack_ztso        = true;
+    opts.slow_pa          = kSlowDataPa;   opts.slow_delay       = 48ULL;
+    opts.snoop_on_slow    = true;          opts.snoop_delay_cyc  = 18ULL;
+    opts.snoop_target_pa  = kTargetDataPa; opts.snoop_new_val    = kNew1;
+    opts.slow2_pa         = kSlow2DataPa;  opts.slow2_delay      = 48ULL;
+    opts.snoop_on_slow2   = true;          opts.snoop2_delay_cyc = 18ULL;
+    opts.snoop2_target_pa = kTgt2DataPa;   opts.snoop2_new_val   = kNew2;
+
+    const SimRes r = RunCoreSim(&ram, opts);
+    Check(r.halted, "T6g: mixed-mode same-run halted");
+    Check(r.snoop_fired && r.snoop2_fired, "T6g: both guest & native PA snoops fired");
+    CheckEq(r.ztso_replay_ctr, 1ULL, "T6g(P1-6): EXACTLY 1 replay (guest uop.ztso=1 caught PA snoop, native uop.ztso=0 ignored!)");
+    CheckEq(ram.Read64(kResultPa + 32), kNew1, "T6g(P1-6): guest TSO load observed kNew1");
+    CheckEq(ram.Read64(kResultPa + 40), kOld2, "T6g(P1-6): native RVWMO load kept kOld2 locklessly");
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1559,6 +2045,7 @@ int main(int argc, char** argv) {
   RunTest3AluAndCsaAgu();
   RunTest4PairedLsuAndWcb();
   RunTest5PerUopZtso();
+  RunTest6RedTeamHardening();
   std::printf("=== SUMMARY: pass=%d fail=%d parity=0x%016llx ===\n",
               g_pass, g_fail, static_cast<unsigned long long>(g_parity));
   return (g_fail == 0) ? 0 : 1;

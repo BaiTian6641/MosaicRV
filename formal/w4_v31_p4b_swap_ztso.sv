@@ -635,15 +635,23 @@ module w4_v31_p4b_swap_ztso #(
         a1_id_c.uop_index = 2'd0;
       end
 
-      // Keep addresses cacheline-aligned in normal RAM range so loads issue cleanly
+      // VA != PA translation check (P1-6): virtual base is in 0x8001_0xx0 while translated
+      // physical address is in 0x8000_0xx0 (strictly VA[63:6] != PA[63:6]). External snoop
+      // may target EITHER PA space (bit[12]==0) OR VA space (bit[12]==1) so formal proves
+      // exact PA matching (100% catch on PA, 0 false positives on VA)!
       logic [63:0] a0_base_c, a1_base_c, snoop_pa_c;
-      assign a0_base_c  = {52'h0000_0000_8000_0, lq_alloc0_base_i[11:6], 6'd0};
-      assign a1_base_c  = {52'h0000_0000_8000_0, lq_alloc1_base_i[11:6], 6'd0};
-      assign snoop_pa_c = {52'h0000_0000_8000_0, lq_snoop_pa_i[11:6], 6'd0};
+      logic [63:0] iss0_pa_c, iss1_pa_c;
+      assign a0_base_c  = {55'h0000_0000_8001_00, lq_alloc0_base_i[8:6], 6'd0};
+      assign a1_base_c  = {55'h0000_0000_8001_00, lq_alloc1_base_i[8:6], 6'd0};
+      assign snoop_pa_c = lq_snoop_pa_i[12]
+                        ? {55'h0000_0000_8001_00, lq_snoop_pa_i[8:6], 6'd0}
+                        : {55'h0000_0000_8000_00, lq_snoop_pa_i[8:6], 6'd0};
 
       logic lq_a0_rdy, lq_a1_rdy;
       logic lq_req0_v, lq_req1_v;
       mosaic_uop_pkg::lsu_req_t lq_req0, lq_req1;
+      assign iss0_pa_c  = {55'h0000_0000_8000_00, lq_req0.base[8:6], 6'd0};
+      assign iss1_pa_c  = {55'h0000_0000_8000_00, lq_req1.base[8:6], 6'd0};
       logic lq_rsp0_rdy, lq_rsp1_rdy;
       mosaic_uop_pkg::lsu_rsp_t lq_rsp0_c, lq_rsp1_c;
       logic lq_res0_v, lq_res1_v;
@@ -667,10 +675,10 @@ module w4_v31_p4b_swap_ztso #(
       logic              lq_ztso_viol_v;
       mosaic_uop_pkg::uop_id_t lq_ztso_viol_id;
 
-      // Track every live rob_index in LQ: valid, ztso, oob, base, issued/completed, replayed
+      // Track every live rob_index in LQ: valid, ztso, oob, line[8:6], issued/completed, replayed
       logic [7:0]  trk_live_q, trk_ztso_q, trk_oob_q, trk_issued_q, trk_done_q, trk_repl_q;
       logic [7:0]  in_lq_rob_c;
-      logic [63:0] trk_pa_q [0:7];
+      logic [2:0]  trk_line_q [0:7];
 
       // Only allocate rob indices not already live in LQ (standard ROB uniqueness)
       logic a0_fire_c, a1_fire_c;
@@ -785,6 +793,10 @@ module w4_v31_p4b_swap_ztso #(
           .result2_fault_o        (lq_res1_fault),
           .result2_fwd_mask_o     (lq_res1_fmask),
           .ooo_wb_en_i            (1'b1),
+          .issue0_pa_valid_i      (1'b1),
+          .issue0_pa_i            (iss0_pa_c),
+          .issue1_pa_valid_i      (1'b1),
+          .issue1_pa_i            (iss1_pa_c),
           .alloc_ztso_i           (lq_alloc0_ztso_i),
           .alloc2_ztso_i          (lq_alloc1_ztso_i),
           .alloc_oob_fault_i      (lq_alloc0_oob_i),
@@ -812,7 +824,9 @@ module w4_v31_p4b_swap_ztso #(
           inf1_v_q     <= 1'b0;
           inf0_id_q    <= '0;
           inf1_id_q    <= '0;
-          for (int i = 0; i < 8; i++) trk_pa_q[i] <= 64'd0;
+          for (int i = 0; i < 8; i++) begin
+            trk_line_q[i] <= 3'd0;
+          end
         end else begin
           // Retire completed results ONLY when no longer resident in LQ (i.e. not replaying)
           if (lq_res0_v && lq_res0_ready_i && !in_lq_rob_c[lq_res0_id.rob_index]) begin
@@ -869,7 +883,7 @@ module w4_v31_p4b_swap_ztso #(
             trk_issued_q[a0_id_c.rob_index] <= 1'b0;
             trk_done_q[a0_id_c.rob_index]   <= 1'b0;
             trk_repl_q[a0_id_c.rob_index]   <= 1'b0;
-            trk_pa_q[a0_id_c.rob_index]     <= a0_base_c;
+            trk_line_q[a0_id_c.rob_index]   <= a0_base_c[8:6];
             if (a1_fire_c) begin
               trk_live_q[a1_id_c.rob_index]   <= 1'b1;
               trk_ztso_q[a1_id_c.rob_index]   <= lq_alloc1_ztso_i;
@@ -877,7 +891,7 @@ module w4_v31_p4b_swap_ztso #(
               trk_issued_q[a1_id_c.rob_index] <= 1'b0;
               trk_done_q[a1_id_c.rob_index]   <= 1'b0;
               trk_repl_q[a1_id_c.rob_index]   <= 1'b0;
-              trk_pa_q[a1_id_c.rob_index]     <= a1_base_c;
+              trk_line_q[a1_id_c.rob_index]   <= a1_base_c[8:6];
               next_rob_q <= next_rob_q + 3'd2;
             end else begin
               next_rob_q <= next_rob_q + 3'd1;
@@ -903,7 +917,7 @@ module w4_v31_p4b_swap_ztso #(
           for (int i = 0; i < 8; i++) begin
             if (in_lq_rob_c[i] && trk_live_q[i] && !trk_oob_q[i] && !trk_repl_q[i] &&
                 (trk_issued_q[i] || trk_done_q[i]) &&
-                (lq_snoop_all_i || (trk_pa_q[i][63:6] == snoop_pa_c[63:6]))) begin
+                (lq_snoop_all_i || (!lq_snoop_pa_i[12] && (trk_line_q[i] == snoop_pa_c[8:6])))) begin
               if (trk_ztso_q[i]) exp_ztso_hit_c  = 1'b1;
               else               any_rvwmo_hit_c = 1'b1;
             end
@@ -934,16 +948,16 @@ module w4_v31_p4b_swap_ztso #(
             assert (trk_ztso_q[lq_ztso_viol_id.rob_index] == 1'b1);
           end
 
-          // B4b: OOB-faulted loads retire with exact EXC_LOAD_ACCESS (5) & base tval
+          // B4b: OOB-faulted loads retire with exact EXC_LOAD_ACCESS (5) & VA tval
           if (lq_res0_v && trk_oob_q[lq_res0_id.rob_index]) begin
             assert (lq_res0_fault == 1'b1);
             assert (lq_res0_cause == 64'd5);
-            assert (lq_res0_tval  == trk_pa_q[lq_res0_id.rob_index]);
+            assert (lq_res0_tval  == {55'h0000_0000_8001_00, trk_line_q[lq_res0_id.rob_index], 6'd0});
           end
           if (lq_res1_v && trk_oob_q[lq_res1_id.rob_index]) begin
             assert (lq_res1_fault == 1'b1);
             assert (lq_res1_cause == 64'd5);
-            assert (lq_res1_tval  == trk_pa_q[lq_res1_id.rob_index]);
+            assert (lq_res1_tval  == {55'h0000_0000_8001_00, trk_line_q[lq_res1_id.rob_index], 6'd0});
           end
         end
       end

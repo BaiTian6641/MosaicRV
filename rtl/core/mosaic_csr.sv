@@ -3601,6 +3601,7 @@ module mosaic_csr #(
     end else if (ENABLE_W22_CSRS && chimera_ret_commit_i &&
         !trap_valid_i && !mret_valid_i && !sret_valid_i && !uexit_commit_i) begin
       scfg_chimera_d[10:3]  = uchimera_saved_mode_q;
+      uchimera_saved_mode_d = 8'd0;
     end
 
     `ifdef MOSAIC_CSR_MUTANT_MIE_KEPT

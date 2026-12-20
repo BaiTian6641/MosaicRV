@@ -268,6 +268,10 @@ module mosaic_load_queue #(
   dyn_pay_t           dyn_pay_q    [0:ENTRIES-1];
   fwd_src_t           fwd_src_q    [0:ENTRIES-1];
   slot_ctrl_t         ctrl_q       [0:ENTRIES-1];
+  // W4 v3.1 Phase 4B (P1-6): Per-slot translated PA latch for exact PA-vs-PA Ztso external snoops.
+  logic [XLEN-1:0]    entry_pa_q       [0:ENTRIES-1];
+  logic [ENTRIES-1:0] entry_pa_valid_q, entry_pa_valid_d, entry_pa_we_c;
+  logic [XLEN-1:0]    entry_pa_wdata_c [0:ENTRIES-1];
   slot_ctrl_t         ctrl_rsp_d   [0:ENTRIES-1];
   slot_ctrl_t         ctrl_pre_d   [0:ENTRIES-1];
   slot_ctrl_t         ctrl_post_d  [0:ENTRIES-1];
@@ -1501,16 +1505,21 @@ module mosaic_load_queue #(
       logic [IDX_W-1:0]   ztso_viol_pidx_v;
       phys_ztso_viol_m = '0;
       for (int unsigned p = 0; p < ENTRIES; p++) begin
-        logic line_hit_v, cross_hit_v;
-        line_hit_v  = (alloc_desc_q[p].ea[XLEN-1:6] == ztso_ext_snoop_pa_i[XLEN-1:6]);
-        cross_hit_v = (alloc_desc_q[p].ea[5:3] == 3'b111) && (|alloc_desc_q[p].ea[2:0]) &&
-                      ((alloc_desc_q[p].ea[XLEN-1:6] + {{(XLEN-7){1'b0}}, 1'b1}) == ztso_ext_snoop_pa_i[XLEN-1:6]);
+        logic line_hit_v, cross_hit_v, pa_hit_v;
+        line_hit_v  = entry_pa_valid_q[p] &&
+                      (entry_pa_q[p][XLEN-1:6] == ztso_ext_snoop_pa_i[XLEN-1:6]);
+        cross_hit_v = entry_pa_valid_q[p] &&
+                      (entry_pa_q[p][5:3] == 3'b111) && (|entry_pa_q[p][2:0]) &&
+                      ((entry_pa_q[p][XLEN-1:6] + {{(XLEN-7){1'b0}}, 1'b1}) == ztso_ext_snoop_pa_i[XLEN-1:6]);
+        // Fail-closed under VA!=PA translation if PA has not been supplied yet:
+        // unknown PA conservatively matches external PA snoops so no TSO invalidation is missed.
+        pa_hit_v    = line_hit_v || cross_hit_v || !entry_pa_valid_q[p];
         if (ztso_ext_snoop_valid_i && !flush_valid_i && !pflush_valid_i &&
             slot_valid_q[p] && alloc_desc_q[p].uop_ztso &&
             (ctrl_q[p].issued || ctrl_q[p].done) &&
             !ctrl_q[p].serial && !alloc_desc_q[p].is_dev && !lq_atomic_c[p] &&
             !ctrl_q[p].resp_fault && !ctrl_q[p].replay_pending && !snoop_viol_q[p] &&
-            (ztso_ext_snoop_all_i || line_hit_v || cross_hit_v)) begin
+            (ztso_ext_snoop_all_i || pa_hit_v)) begin
           phys_ztso_viol_m[p] = 1'b1;
         end
       end
@@ -2297,10 +2306,12 @@ module mosaic_load_queue #(
       ge_head_d[p] = (IDX_W'(p) >= head_d);
     end
 
-    alloc_we_c   = '0;
-    dyn_we_c     = '0;
-    fwd_src_we_c = '0;
-    is_a1_v      = 1'b0;
+    alloc_we_c       = '0;
+    dyn_we_c         = '0;
+    fwd_src_we_c     = '0;
+    entry_pa_we_c    = '0;
+    entry_pa_valid_d = entry_pa_valid_q;
+    is_a1_v          = 1'b0;
     is_a2_v      = 1'b0;
     is_iss0_v    = 1'b0;
     is_iss1_v    = 1'b0;
@@ -2332,6 +2343,21 @@ module mosaic_load_queue #(
                            (issue2_accept_c && (issue2_phys_idx_c == IDX_W'(p)));
       fwd_src_wdata_c[p] = (issue_accept_c  && (issue_phys_idx_c  == IDX_W'(p)))
                            ? fwd_src0_c : fwd_src1_c;
+
+      entry_pa_we_c[p]    = (is_iss0_v && (issue0_pa_valid_i || fast_sq_fwd_ok_i)) ||
+                            (is_iss1_v && (issue1_pa_valid_i || fast_sq_fwd_ok_i));
+      entry_pa_wdata_c[p] = is_iss0_v
+                            ? (issue0_pa_valid_i ? issue0_pa_i : alloc_desc_q[p].ea)
+                            : (issue1_pa_valid_i ? issue1_pa_i : alloc_desc_q[p].ea);
+      if (is_a1_v || is_a2_v || !slot_valid_d[p] || snoop_viol_q[p]) begin
+        entry_pa_valid_d[p] = 1'b0;
+      end else if (is_iss0_v) begin
+        entry_pa_valid_d[p] = issue0_pa_valid_i || fast_sq_fwd_ok_i;
+      end else if (is_iss1_v) begin
+        entry_pa_valid_d[p] = issue1_pa_valid_i || fast_sq_fwd_ok_i;
+      end else begin
+        entry_pa_valid_d[p] = entry_pa_valid_q[p];
+      end
 
       if (is_a1_v) begin
         ctrl_d[p] = '0;
@@ -2367,8 +2393,9 @@ module mosaic_load_queue #(
 
   always_ff @(posedge clk) begin : ff_dyn_pay_storage
     for (int unsigned p = 0; p < ENTRIES; p++) begin
-      if (dyn_we_c[p])     dyn_pay_q[p] <= dyn_wdata_c[p];
-      if (fwd_src_we_c[p]) fwd_src_q[p] <= fwd_src_wdata_c[p];
+      if (dyn_we_c[p])      dyn_pay_q[p]  <= dyn_wdata_c[p];
+      if (fwd_src_we_c[p])  fwd_src_q[p]  <= fwd_src_wdata_c[p];
+      if (entry_pa_we_c[p]) entry_pa_q[p] <= entry_pa_wdata_c[p];
     end
     for (int unsigned j = 0; j < SQ_ENTRIES; j++) begin
       if (sq_res_raw_c[j]) prev_sq_ahash_q[j] <= sq_ahash_c[j];
@@ -2382,6 +2409,7 @@ module mosaic_load_queue #(
       tail_q             <= '0;
       count_q            <= '0;
       slot_valid_q       <= '0;
+      entry_pa_valid_q   <= '0;
       ge_head_q          <= {ENTRIES{1'b1}};
       l1_iss0_v_q        <= 1'b0;
       l1_iss1_v_q        <= 1'b0;
@@ -2423,6 +2451,7 @@ module mosaic_load_queue #(
       tail_q           <= tail_d;
       count_q          <= count_d;
       slot_valid_q     <= slot_valid_d;
+      entry_pa_valid_q <= flush_valid_i ? '0 : entry_pa_valid_d;
       ge_head_q        <= ge_head_d;
       prev_sq_v_q      <= prev_sq_v_d;
       prev_sq_id0_q    <= prev_sq_id0_d;
