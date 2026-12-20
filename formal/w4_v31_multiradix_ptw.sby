@@ -1,0 +1,107 @@
+[tasks]
+bmc_canon_bounds
+prove_canon_bounds
+bmc_x86_wp_pat
+bmc_la64
+bmc_v1_pgsz_gstage
+cover_v31
+cover_v31_v1
+mutant_pae32_highbits_ok
+mutant_sv57_noncanon_ok
+mutant_x86_wp_ignored
+mutant_arm_ttbr1_mix
+mutant_v1_pgsz_max
+mutant_pat_ignored
+
+[options]
+bmc_canon_bounds: mode bmc
+bmc_canon_bounds: depth 12
+prove_canon_bounds: mode prove
+prove_canon_bounds: depth 4
+bmc_x86_wp_pat: mode bmc
+bmc_x86_wp_pat: depth 18
+bmc_la64: mode bmc
+bmc_la64: depth 18
+bmc_v1_pgsz_gstage: mode bmc
+bmc_v1_pgsz_gstage: depth 24
+cover_v31: mode cover
+cover_v31: depth 16
+cover_v31_v1: mode cover
+cover_v31_v1: depth 24
+mutant_pae32_highbits_ok: mode bmc
+mutant_pae32_highbits_ok: depth 8
+mutant_pae32_highbits_ok: expect fail
+mutant_sv57_noncanon_ok: mode bmc
+mutant_sv57_noncanon_ok: depth 8
+mutant_sv57_noncanon_ok: expect fail
+mutant_x86_wp_ignored: mode bmc
+mutant_x86_wp_ignored: depth 14
+mutant_x86_wp_ignored: expect fail
+mutant_arm_ttbr1_mix: mode bmc
+mutant_arm_ttbr1_mix: depth 8
+mutant_arm_ttbr1_mix: expect fail
+mutant_v1_pgsz_max: mode bmc
+mutant_v1_pgsz_max: depth 24
+mutant_v1_pgsz_max: expect fail
+mutant_pat_ignored: mode bmc
+mutant_pat_ignored: depth 14
+mutant_pat_ignored: expect fail
+
+[engines]
+bmc_canon_bounds: smtbmc --nopresat z3
+prove_canon_bounds: smtbmc --nopresat z3
+bmc_x86_wp_pat: smtbmc --nopresat z3
+bmc_la64: smtbmc --nopresat z3
+bmc_v1_pgsz_gstage: smtbmc --nopresat z3
+cover_v31: smtbmc --nopresat z3
+cover_v31_v1: smtbmc --nopresat z3
+mutant_pae32_highbits_ok: smtbmc --nopresat z3
+mutant_sv57_noncanon_ok: smtbmc --nopresat z3
+mutant_x86_wp_ignored: smtbmc --nopresat z3
+mutant_arm_ttbr1_mix: smtbmc --nopresat z3
+mutant_v1_pgsz_max: smtbmc --nopresat z3
+mutant_pat_ignored: smtbmc --nopresat z3
+
+[script]
+--pycode-begin--
+import os
+from pathlib import Path
+local_slang = Path.home() / "mosaic-ref/eda/yosys-slang/build/slang.so"
+output("plugin -i " + os.environ.get("YOSYS_SLANG_SO", str(local_slang) if local_slang.is_file() else "slang"))
+--pycode-end--
+bmc_canon_bounds: read_slang --single-unit -I. -DFORMAL_SLICE_CANON_BOUNDS --top w4_v31_canon_bounds mosaic_pkg.sv mosaic_pmask.sv mosaic_ptw.sv w4_v31_multiradix_ptw.sv
+prove_canon_bounds: read_slang --single-unit -I. -DFORMAL_SLICE_CANON_BOUNDS -DFORMAL_PROVE --top w4_v31_canon_bounds mosaic_pkg.sv mosaic_pmask.sv mosaic_ptw.sv w4_v31_multiradix_ptw.sv
+bmc_x86_wp_pat: read_slang --single-unit -I. -DFORMAL_SLICE_X86_WP_PAT --top w4_v31_x86_wp_pat mosaic_pkg.sv mosaic_ptw.sv w4_v31_multiradix_ptw.sv
+bmc_la64: read_slang --single-unit -I. -DFORMAL_SLICE_LA64 --top w4_v31_la64 mosaic_pkg.sv mosaic_ptw.sv w4_v31_multiradix_ptw.sv
+bmc_v1_pgsz_gstage: read_slang --single-unit -I. -DFORMAL_SLICE_V1_PGSZ_GSTAGE --top w4_v31_v1_pgsz_gstage mosaic_pkg.sv mosaic_ptw.sv mosaic_ptw2.sv w4_v31_multiradix_ptw.sv
+cover_v31: read_slang --single-unit -I. -DFORMAL_SLICE_COVER --top w4_v31_cover mosaic_pkg.sv mosaic_ptw.sv mosaic_ptw2.sv w4_v31_multiradix_ptw.sv
+cover_v31_v1: read_slang --single-unit -I. -DFORMAL_SLICE_COVER -DFORMAL_COVER_V1 --top w4_v31_cover mosaic_pkg.sv mosaic_ptw.sv mosaic_ptw2.sv w4_v31_multiradix_ptw.sv
+mutant_pae32_highbits_ok: read_slang --single-unit -I. -DFORMAL_SLICE_CANON_BOUNDS -DMOSAIC_PTW_MUTANT_PAE32_HIGHBITS_OK --top w4_v31_canon_bounds mosaic_pkg.sv mosaic_pmask.sv mosaic_ptw.sv w4_v31_multiradix_ptw.sv
+mutant_sv57_noncanon_ok: read_slang --single-unit -I. -DFORMAL_SLICE_CANON_BOUNDS -DMOSAIC_PTW_MUTANT_SV57_NONCANON_OK --top w4_v31_canon_bounds mosaic_pkg.sv mosaic_pmask.sv mosaic_ptw.sv w4_v31_multiradix_ptw.sv
+mutant_x86_wp_ignored: read_slang --single-unit -I. -DFORMAL_SLICE_X86_WP_PAT -DMOSAIC_PTW_MUTANT_X86_WP_IGNORED --top w4_v31_x86_wp_pat mosaic_pkg.sv mosaic_ptw.sv w4_v31_multiradix_ptw.sv
+mutant_arm_ttbr1_mix: read_slang --single-unit -I. -DFORMAL_SLICE_CANON_BOUNDS -DMOSAIC_PTW_MUTANT_ARM_TTBR1_MIX --top w4_v31_canon_bounds mosaic_pkg.sv mosaic_pmask.sv mosaic_ptw.sv w4_v31_multiradix_ptw.sv
+mutant_v1_pgsz_max: read_slang --single-unit -I. -DFORMAL_SLICE_V1_PGSZ_GSTAGE -DMOSAIC_PTW_MUTANT_V1_PGSZ_MAX --top w4_v31_v1_pgsz_gstage mosaic_pkg.sv mosaic_ptw.sv mosaic_ptw2.sv w4_v31_multiradix_ptw.sv
+mutant_pat_ignored: read_slang --single-unit -I. -DFORMAL_SLICE_X86_WP_PAT -DMOSAIC_PTW_MUTANT_PAT_IGNORED --top w4_v31_x86_wp_pat mosaic_pkg.sv mosaic_ptw.sv w4_v31_multiradix_ptw.sv
+bmc_canon_bounds: prep -flatten -top w4_v31_canon_bounds
+prove_canon_bounds: prep -flatten -top w4_v31_canon_bounds
+bmc_x86_wp_pat: prep -flatten -top w4_v31_x86_wp_pat
+bmc_la64: prep -flatten -top w4_v31_la64
+bmc_v1_pgsz_gstage: prep -flatten -top w4_v31_v1_pgsz_gstage
+cover_v31: prep -flatten -top w4_v31_cover
+cover_v31_v1: prep -flatten -top w4_v31_cover
+mutant_pae32_highbits_ok: prep -flatten -top w4_v31_canon_bounds
+mutant_sv57_noncanon_ok: prep -flatten -top w4_v31_canon_bounds
+mutant_x86_wp_ignored: prep -flatten -top w4_v31_x86_wp_pat
+mutant_arm_ttbr1_mix: prep -flatten -top w4_v31_canon_bounds
+mutant_v1_pgsz_max: prep -flatten -top w4_v31_v1_pgsz_gstage
+mutant_pat_ignored: prep -flatten -top w4_v31_x86_wp_pat
+memory_map
+opt -full
+
+[files]
+build/p3/rtl/mosaic_cfg_pkg.svh
+rtl/core/mosaic_pkg.sv
+rtl/core/mosaic_pmask.sv
+rtl/core/mosaic_ptw.sv
+rtl/core/mosaic_ptw2.sv
+formal/w4_v31_multiradix_ptw.sv
