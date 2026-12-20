@@ -60,6 +60,7 @@
 `verilator_config
 lint_off -rule PINMISSING -file "*" -match "*xl_pg_sz_o*"
 lint_off -rule PINMISSING -file "*" -match "*xl_g_pg_sz_o*"
+lint_off -rule PINMISSING -file "*" -match "*xl_pg_sz_clamped_o*"
 lint_off -rule PINMISSING -file "*" -match "*xl_va_width_o*"
 `verilog
 `endif
@@ -148,6 +149,7 @@ module mosaic_ptw2 #(
     output logic        xl_bare_o,
     output logic [2:0]  xl_pg_sz_o,
     output logic [2:0]  xl_g_pg_sz_o,
+    output logic        xl_pg_sz_clamped_o,
     output logic [1:0]  xl_va_width_o,
     output logic [1:0]  xl_level_o,
     // Exact combined two-stage metadata exported to `mosaic_tlb` for V=1 caching.
@@ -365,6 +367,7 @@ module mosaic_ptw2 #(
   logic        g_active_q;
   logic [1:0]  vs_level_q;
   logic [2:0]  vs_pg_sz_q;
+  logic        vs_pg_sz_clamped_q;
   logic [1:0]  vs_va_width_q;
   logic [3:0]  vs_perms_q;
   logic [2:0]  vs_attr_q;
@@ -376,6 +379,7 @@ module mosaic_ptw2 #(
   logic [63:0] vpte_wdata_q;
   logic [7:0]  vpte_wstrb_q;
   logic        vpte_sent_q;
+  logic        vpte_req_offered_q;
   logic        cancel_vs_direct_q;
   logic        cancel_vpte_rd_q;
 
@@ -388,6 +392,7 @@ module mosaic_ptw2 #(
   logic [1:0]  rsp_pbmt_q;
   logic [2:0]  rsp_pg_sz_q;
   logic [2:0]  rsp_g_pg_sz_q;
+  logic        rsp_pg_sz_clamped_q;
   logic [1:0]  rsp_va_width_q;
   logic [1:0]  rsp_level_q;
   logic        rsp_eff_pg16k_q;
@@ -413,6 +418,7 @@ module mosaic_ptw2 #(
   logic [2:0]  vs_attr;
   logic [1:0]  vs_pbmt;
   logic [2:0]  vs_pg_sz;
+  logic        vs_pg_sz_clamped;
   logic [1:0]  vs_va_width;
   logic        vs_pte_req_valid, vs_pte_req_ready, vs_pte_req_we;
   logic [63:0] vs_pte_req_addr, vs_pte_req_wdata;
@@ -435,6 +441,7 @@ module mosaic_ptw2 #(
   logic [2:0]  g_attr;
   logic [1:0]  g_pbmt;
   logic [2:0]  g_pg_sz;
+  logic        g_pg_sz_clamped;
   logic [1:0]  g_va_width;
   logic        g_pte_req_valid, g_pte_req_ready, g_pte_req_we;
   logic [63:0] g_pte_req_addr, g_pte_req_wdata;
@@ -570,7 +577,7 @@ module mosaic_ptw2 #(
         c_pte_wstrb     = g_pte_req_wstrb;
       end
       S_VPTE_RD: begin
-        if (!vpte_sent_q) begin
+        if (!vpte_sent_q && (!c_cancel || vpte_req_offered_q)) begin
           c_pte_req_valid = 1'b1;
           c_pte_we        = vpte_we_q;
           c_pte_addr      = vpte_pa_q;
@@ -579,7 +586,15 @@ module mosaic_ptw2 #(
         end
       end
       S_CANCEL_DRAIN: begin
-        if (!cancel_vpte_rd_q) begin
+        if (cancel_vpte_rd_q) begin
+          if (!vpte_sent_q) begin
+            c_pte_req_valid = 1'b1;
+            c_pte_we        = vpte_we_q;
+            c_pte_addr      = vpte_pa_q;
+            c_pte_wdata     = vpte_wdata_q;
+            c_pte_wstrb     = vpte_wstrb_q;
+          end
+        end else begin
           if (cancel_vs_direct_q && vs_busy) begin
             c_pte_req_valid = vs_pte_req_valid;
             c_pte_we        = vs_pte_req_we;
@@ -637,9 +652,10 @@ module mosaic_ptw2 #(
   assign xl_attr_o      = v ? rsp_attr_q   : vs_attr;
   assign xl_pbmt_o      = v ? rsp_pbmt_q     : vs_pbmt;
   assign xl_bare_o      = v ? rsp_bare_q     : vs_bare;
-  assign xl_pg_sz_o     = v ? rsp_pg_sz_q    : vs_pg_sz;
-  assign xl_g_pg_sz_o   = v ? rsp_g_pg_sz_q  : 3'd0;
-  assign xl_va_width_o  = v ? rsp_va_width_q : vs_va_width;
+  assign xl_pg_sz_o         = v ? rsp_pg_sz_q         : vs_pg_sz;
+  assign xl_g_pg_sz_o       = v ? rsp_g_pg_sz_q       : 3'd0;
+  assign xl_pg_sz_clamped_o = v ? rsp_pg_sz_clamped_q : vs_pg_sz_clamped;
+  assign xl_va_width_o      = v ? rsp_va_width_q      : vs_va_width;
   /* verilator lint_off UNUSEDSIGNAL */
   logic [63:0] vs_last_fault_cause;
   logic [63:0] g_last_fault_cause;
@@ -733,8 +749,9 @@ module mosaic_ptw2 #(
       .xl_attr_o        (vs_attr),
       .xl_pbmt_o        (vs_pbmt),
       .xl_bare_o        (vs_bare),
-      .xl_pg_sz_o       (vs_pg_sz),
-      .xl_va_width_o    (vs_va_width),
+      .xl_pg_sz_o         (vs_pg_sz),
+      .xl_pg_sz_clamped_o (vs_pg_sz_clamped),
+      .xl_va_width_o      (vs_va_width),
       .pte_req_valid_o (vs_pte_req_valid),
       .pte_req_ready_i (vs_pte_req_ready),
       .pte_req_we_o    (vs_pte_req_we),
@@ -816,8 +833,9 @@ module mosaic_ptw2 #(
       .xl_attr_o        (g_attr),
       .xl_pbmt_o        (g_pbmt),
       .xl_bare_o        (),
-      .xl_pg_sz_o       (g_pg_sz),
-      .xl_va_width_o    (g_va_width),
+      .xl_pg_sz_o         (g_pg_sz),
+      .xl_pg_sz_clamped_o (g_pg_sz_clamped),
+      .xl_va_width_o      (g_va_width),
       .pte_req_valid_o (g_pte_req_valid),
       .pte_req_ready_i (g_pte_req_ready),
       .pte_req_we_o    (g_pte_req_we),
@@ -879,6 +897,7 @@ module mosaic_ptw2 #(
       g_active_q           <= 1'b0;
       vs_level_q           <= 2'd0;
       vs_pg_sz_q           <= 3'd0;
+      vs_pg_sz_clamped_q   <= 1'b0;
       vs_va_width_q        <= 2'd0;
       vs_perms_q           <= 4'hF;
       vs_attr_q       <= 3'b011;
@@ -889,7 +908,8 @@ module mosaic_ptw2 #(
       vpte_we_q       <= 1'b0;
       vpte_wdata_q    <= 64'd0;
       vpte_wstrb_q    <= 8'd0;
-      vpte_sent_q     <= 1'b0;
+      vpte_sent_q        <= 1'b0;
+      vpte_req_offered_q <= 1'b0;
       cancel_vs_direct_q <= 1'b0;
       cancel_vpte_rd_q   <= 1'b0;
       rsp_valid_q     <= 1'b0;
@@ -904,9 +924,10 @@ module mosaic_ptw2 #(
       rsp_perms_q     <= 4'd0;
       rsp_attr_q      <= 3'd0;
       rsp_pbmt_q      <= 2'd0;
-      rsp_pg_sz_q     <= 3'd0;
-      rsp_g_pg_sz_q   <= 3'd0;
-      rsp_va_width_q  <= 2'd0;
+      rsp_pg_sz_q         <= 3'd0;
+      rsp_g_pg_sz_q       <= 3'd0;
+      rsp_pg_sz_clamped_q <= 1'b0;
+      rsp_va_width_q      <= 2'd0;
       rsp_level_q     <= 2'd0;
       rsp_eff_pg16k_q <= 1'b0;
       rsp_eff_level_q <= 2'd0;
@@ -950,6 +971,7 @@ module mosaic_ptw2 #(
             vs_paged_q           <= (xl_vsatp_mode_i != MODE_BARE);
             vs_level_q           <= 2'd3;
             vs_pg_sz_q           <= 3'd7;
+            vs_pg_sz_clamped_q   <= 1'b0;
             vs_va_width_q        <= 2'd0;
             vs_perms_q           <= 4'hF;
             vs_attr_q            <= 3'b011;
@@ -962,6 +984,7 @@ module mosaic_ptw2 #(
             rsp_pbmt_q           <= 2'd0;
             rsp_pg_sz_q          <= 3'd0;
             rsp_g_pg_sz_q        <= 3'd0;
+            rsp_pg_sz_clamped_q  <= 1'b0;
             rsp_va_width_q       <= 2'd0;
             rsp_level_q          <= 2'd0;
             rsp_eff_pg16k_q <= 1'b0;
@@ -1052,26 +1075,28 @@ module mosaic_ptw2 #(
               rsp_valid_q <= 1'b1;
               state_q     <= S_DONE;
             end else begin
-              gpa_q         <= vs_pa;
-              vs_level_q    <= vs_leaf_lvl_c;
-              vs_pg_sz_q    <= vs_pg_sz;
-              vs_va_width_q <= vs_va_width;
-              vs_perms_q    <= vs_perms;
-              vs_attr_q     <= vs_attr;
-              vs_pbmt_q     <= vs_pbmt;
+              gpa_q              <= vs_pa;
+              vs_level_q         <= vs_leaf_lvl_c;
+              vs_pg_sz_q         <= vs_pg_sz;
+              vs_pg_sz_clamped_q <= vs_pg_sz_clamped;
+              vs_va_width_q      <= vs_va_width;
+              vs_perms_q         <= vs_perms;
+              vs_attr_q          <= vs_attr;
+              vs_pbmt_q          <= vs_pbmt;
               if (g_active_q) begin
                 state_q <= S_G_DATA;
               end else begin
                 // G stage Bare: the GPA is the supervisor physical address.
-                rsp_pa_q        <= vs_pa;
-                rsp_fault_q     <= 1'b0;
-                rsp_cause_q     <= 5'd0;
-                rsp_perms_q     <= vs_perms;
-                rsp_attr_q      <= vs_attr;
-                rsp_pbmt_q      <= vs_pbmt;
-                rsp_pg_sz_q     <= vs_pg_sz;
-                rsp_g_pg_sz_q   <= 3'd7;
-                rsp_va_width_q  <= vs_va_width;
+                rsp_pa_q            <= vs_pa;
+                rsp_fault_q         <= 1'b0;
+                rsp_cause_q         <= 5'd0;
+                rsp_perms_q         <= vs_perms;
+                rsp_attr_q          <= vs_attr;
+                rsp_pbmt_q          <= vs_pbmt;
+                rsp_pg_sz_q         <= vs_pg_sz;
+                rsp_g_pg_sz_q       <= 3'd7;
+                rsp_pg_sz_clamped_q <= vs_pg_sz_clamped;
+                rsp_va_width_q      <= vs_va_width;
                 rsp_level_q     <= vs_leaf_lvl_c;
                 rsp_eff_pg16k_q <= vs_pg16k_q;
                 rsp_eff_level_q <= vs_leaf_lvl_c;
@@ -1157,36 +1182,58 @@ module mosaic_ptw2 #(
               rsp_valid_q <= 1'b1;
               state_q     <= S_DONE;
             end else begin
-              vpte_pa_q   <= g_pa;
-              vpte_sent_q <= 1'b0;
-              state_q     <= S_VPTE_RD;
+              vpte_pa_q          <= g_pa;
+              vpte_sent_q        <= 1'b0;
+              vpte_req_offered_q <= 1'b0;
+              state_q            <= S_VPTE_RD;
             end
           end
         end
 
         // ------------------------------------------------------------------
-        // The physical read of the VS-level PTE at its host physical address.
+        // The physical read/write of the VS-level PTE at its host physical address.
         // Its response is fed back to `u_vs` combinationally above.
         S_VPTE_RD: begin
           if (c_cancel) begin
             if (vpte_sent_q && !pte_rsp_valid_i) begin
+              vpte_req_offered_q <= 1'b0;
+              cancel_vs_direct_q <= 1'b0;
+              cancel_vpte_rd_q   <= 1'b1;
+              state_q            <= S_CANCEL_DRAIN;
+            end else if (!vpte_sent_q && c_pte_req_valid && pte_req_ready_i) begin
+              vpte_sent_q        <= 1'b1;
+              vpte_req_offered_q <= 1'b0;
+              cancel_vs_direct_q <= 1'b0;
+              cancel_vpte_rd_q   <= 1'b1;
+              state_q            <= S_CANCEL_DRAIN;
+            end else if (!vpte_sent_q && vpte_req_offered_q && !pte_req_ready_i) begin
+              vpte_sent_q        <= 1'b0;
+              vpte_req_offered_q <= 1'b1;
               cancel_vs_direct_q <= 1'b0;
               cancel_vpte_rd_q   <= 1'b1;
               state_q            <= S_CANCEL_DRAIN;
             end else if (vs_busy) begin
               vpte_sent_q        <= 1'b0;
+              vpte_req_offered_q <= 1'b0;
               cancel_vs_direct_q <= 1'b0;
               cancel_vpte_rd_q   <= 1'b0;
               state_q            <= S_CANCEL_DRAIN;
             end else begin
-              vpte_sent_q <= 1'b0;
-              state_q     <= S_IDLE;
+              vpte_sent_q        <= 1'b0;
+              vpte_req_offered_q <= 1'b0;
+              state_q            <= S_IDLE;
             end
           end else if (!vpte_sent_q) begin
-            if (pte_req_ready_i) vpte_sent_q <= 1'b1;
+            if (pte_req_ready_i) begin
+              vpte_sent_q        <= 1'b1;
+              vpte_req_offered_q <= 1'b0;
+            end else if (c_pte_req_valid) begin
+              vpte_req_offered_q <= 1'b1;
+            end
           end else if (pte_rsp_valid_i) begin
-            vpte_sent_q <= 1'b0;
-            state_q     <= S_VS_WAIT;
+            vpte_sent_q        <= 1'b0;
+            vpte_req_offered_q <= 1'b0;
+            state_q            <= S_VS_WAIT;
           end
         end
 
@@ -1236,11 +1283,12 @@ module mosaic_ptw2 #(
               vs_span_v = 6'd0;
               g_span_v  = 6'd0;
               if (!vs_paged_q) begin
-                comb_lvl_v      = g_leaf_lvl_c;
-                rsp_eff_pg16k_q <= g_pg16k_q;
-                rsp_eff_level_q <= g_leaf_lvl_c;
-                rsp_pg_sz_q     <= g_pg_sz;
-                rsp_va_width_q  <= g_va_width;
+                comb_lvl_v          = g_leaf_lvl_c;
+                rsp_eff_pg16k_q     <= g_pg16k_q;
+                rsp_eff_level_q     <= g_leaf_lvl_c;
+                rsp_pg_sz_q         <= g_pg_sz;
+                rsp_pg_sz_clamped_q <= g_pg_sz_clamped;
+                rsp_va_width_q      <= g_va_width;
               end else begin
 `ifdef MOSAIC_PTW2_MUTANT_MAX_LEVEL
                 // NEGATIVE CONTROL: uses max(vs_level, g_level) instead of min!
@@ -1265,7 +1313,8 @@ module mosaic_ptw2 #(
 `else
                 rsp_pg_sz_q     <= min_pg_sz(vs_pg_sz_q, g_pg_sz);
 `endif
-                rsp_va_width_q  <= vs_va_width_q;
+                rsp_pg_sz_clamped_q <= vs_pg_sz_clamped_q || g_pg_sz_clamped;
+                rsp_va_width_q      <= vs_va_width_q;
               end
               rsp_pa_q       <= g_pa;
               rsp_fault_q    <= 1'b0;
@@ -1312,9 +1361,19 @@ module mosaic_ptw2 #(
 
         S_CANCEL_DRAIN: begin
           if (cancel_vpte_rd_q) begin
-            if (pte_rsp_valid_i) begin
-              vpte_sent_q      <= 1'b0;
-              cancel_vpte_rd_q <= 1'b0;
+            if (!vpte_sent_q) begin
+              if (pte_req_ready_i) begin
+                vpte_sent_q        <= 1'b1;
+                vpte_req_offered_q <= 1'b0;
+              end
+            end else if (pte_rsp_valid_i) begin
+              vpte_sent_q        <= 1'b0;
+              vpte_req_offered_q <= 1'b0;
+              cancel_vpte_rd_q   <= 1'b0;
+              if (!vs_busy && !g_busy) begin
+                cancel_vs_direct_q <= 1'b0;
+                state_q            <= S_IDLE;
+              end
             end
           end else if (!vs_busy && !g_busy) begin
             cancel_vs_direct_q <= 1'b0;

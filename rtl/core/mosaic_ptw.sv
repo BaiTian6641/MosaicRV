@@ -194,6 +194,7 @@
 `ifdef VERILATOR
 `verilator_config
 lint_off -rule PINMISSING -file "*" -match "*xl_pg_sz_o*"
+lint_off -rule PINMISSING -file "*" -match "*xl_pg_sz_clamped_o*"
 lint_off -rule PINMISSING -file "*" -match "*xl_va_width_o*"
 `verilog
 `endif
@@ -316,6 +317,7 @@ module mosaic_ptw #(
     //   xl_pg_sz_o:    0=4K, 1=16K, 2=64K, 3=2M, 4=32M, 5=1G, 6=512M, 7=512G
     //   xl_va_width_o: 0=39b, 1=48b, 2=57b, 3=32b unsigned (PAE32)
     output logic [2:0]  xl_pg_sz_o,
+    output logic        xl_pg_sz_clamped_o,
     output logic [1:0]  xl_va_width_o,
 
     // ------------------------------------------------------------ the PTE port
@@ -539,6 +541,7 @@ module mosaic_ptw #(
   logic [1:0]  pbmt_q;
   logic        bare_q;
   logic [2:0]  pg_sz_q;
+  logic        pg_sz_clamped_q;
   logic [1:0]  va_width_q;
 
   // ---------------------------------------------------------------- counters
@@ -588,7 +591,6 @@ module mosaic_ptw #(
   logic        is_5lvl_capable_c;
   logic        eff_level4_c;
   logic        eff_lut_en_c;
-  logic        x86_pat_ps_en_c;
 
   assign ufmt_c            = decode_ufmt(gstage_q, guest_fmt_q, cfg_fmt_ext_c);
   assign rv_is_any_c       = (ufmt_c == UFMT_RV);
@@ -601,8 +603,7 @@ module mosaic_ptw #(
   assign is_5lvl_capable_c = (rv_is_any_c && sv57_q && !pg16k_q) ||
                              x86_is_pml5_c || la_is_any_c;
   assign eff_level4_c      = level4_q && is_5lvl_capable_c;
-  assign eff_lut_en_c      = cfg_mem_attr_lut_en_c || (cfg_mem_attr_lut_c != 16'd0);
-  assign x86_pat_ps_en_c   = eff_lut_en_c || x86_is_pml5_c || x86_is_pae32_c;
+  assign eff_lut_en_c      = cfg_mem_attr_lut_en_c;
 
   // LoongArch64 PWCL / PWCH active level base & width extraction
   logic [5:0]  la_w0_c, la_w1_c, la_w2_c, la_w3_c, la_w4_c;
@@ -680,6 +681,7 @@ module mosaic_ptw #(
   logic [3:0]  page_cause_c;
   logic [3:0]  access_cause_c;
   logic [2:0]  eff_pg_sz_c;
+  logic        eff_pg_sz_clamped_c;
 
   always_comb begin
     case (kind_q)
@@ -741,7 +743,7 @@ module mosaic_ptw #(
       // Hardware 16 KiB page granule (`PG16K`): 14-bit page offset, 11-bit
       // VPN index per level (2048 x 8B PTE per 16 KiB page table).
       case (level_q)
-        2'd3:    vpn_13b_c = gstage_q ? (sv57_q ? {2'd0, va_q[57:47]} : {10'd0, va_q[49:47]})
+        2'd3:    vpn_13b_c = gstage_q ? (sv57_q ? {1'd0, va_q[58:47]} : {10'd0, va_q[49:47]})
                                       : (sv57_q ? {3'd0, va_q[56:47]} : {12'd0, va_q[47]});
         2'd2:    vpn_13b_c = (sv48_q || sv57_q)
                              ? {2'd0, va_q[46:36]}
@@ -770,7 +772,12 @@ module mosaic_ptw #(
     if (la_is_any_c || (arm_is_any_c && (cfg_arm_granule_c != 2'd0))) begin
       pte_addr_c = {8'd0, table_ppn_q, 12'd0} + {48'd0, vpn_13b_c, 3'd0};
     end else if (pg16k_q) begin
-      pte_addr_c = {8'd0, table_ppn_q[43:2], 14'd0} | {48'd0, vpn_13b_c, 3'd0};
+      if (gstage_q && sv57_q && (level_q == 2'd3)) begin
+        // Sv57x4 + PG16K uses a 32 KiB (4096-entry, 12-bit index) root table to cover full 59-bit GPA.
+        pte_addr_c = {8'd0, table_ppn_q[43:3], 15'd0} | {48'd0, vpn_13b_c, 3'd0};
+      end else begin
+        pte_addr_c = {8'd0, table_ppn_q[43:2], 14'd0} | {48'd0, vpn_13b_c, 3'd0};
+      end
     end else begin
       pte_addr_c = {8'd0, table_ppn_q,       12'd0} | {48'd0, vpn_13b_c, 3'd0};
     end
@@ -844,13 +851,13 @@ module mosaic_ptw #(
         end
         2'd2: begin
           ppn_eff_c   = {pte_ppn_q[43:18], va_q[29:12]};
-          align_bad_c = (x86_is_any_c && x86_pat_ps_en_c)
+          align_bad_c = x86_is_any_c
                         ? (pte_ppn_q[17:1] != 17'd0)
                         : (pte_ppn_q[17:0] != 18'd0);
         end
         2'd1: begin
           ppn_eff_c   = {pte_ppn_q[43:9], va_q[20:12]};
-          align_bad_c = (x86_is_any_c && x86_pat_ps_en_c)
+          align_bad_c = x86_is_any_c
                         ? (pte_ppn_q[8:1] != 8'd0)
                         : (pte_ppn_q[8:0] != 9'd0);
         end
@@ -862,31 +869,60 @@ module mosaic_ptw #(
     end
   end
 
-  // Canonical page-size encoding for the current leaf
+  // Canonical page-size encoding and clamping indicator for the current leaf.
+  // `eff_pg_sz_clamped_c` is asserted whenever the architectural leaf covers a
+  // span strictly larger than `eff_pg_sz_c` (e.g., PG16K 64G/128T, Sv57 256T,
+  // or non-native/oversized LA64 Huge spans), so TLBs never cache sub-granule
+  // slices that could miss base-VA SFENCE.VMA / HFENCE.GVMA invalidation.
   always_comb begin
-    eff_pg_sz_c = PGSZ_4K;
+    eff_pg_sz_c         = PGSZ_4K;
+    eff_pg_sz_clamped_c = 1'b0;
     if (la_is_any_c) begin
-      if (la_cur_base_c >= 6'd39)      eff_pg_sz_c = PGSZ_512G;
-      else if (la_cur_base_c >= 6'd30) eff_pg_sz_c = PGSZ_1G;
-      else if (la_cur_base_c >= 6'd29) eff_pg_sz_c = PGSZ_512M;
-      else if (la_cur_base_c >= 6'd25) eff_pg_sz_c = PGSZ_32M;
-      else if (la_cur_base_c >= 6'd21) eff_pg_sz_c = PGSZ_2M;
-      else if (la_cur_base_c >= 6'd16) eff_pg_sz_c = PGSZ_64K;
-      else if (la_cur_base_c >= 6'd14) eff_pg_sz_c = PGSZ_16K;
-      else                             eff_pg_sz_c = PGSZ_4K;
+      if (la_cur_base_c >= 6'd39) begin
+        eff_pg_sz_c         = PGSZ_512G;
+        eff_pg_sz_clamped_c = (la_cur_base_c != 6'd39);
+      end else if (la_cur_base_c >= 6'd30) begin
+        eff_pg_sz_c         = PGSZ_1G;
+        eff_pg_sz_clamped_c = (la_cur_base_c != 6'd30);
+      end else if (la_cur_base_c >= 6'd29) begin
+        eff_pg_sz_c         = PGSZ_512M;
+        eff_pg_sz_clamped_c = (la_cur_base_c != 6'd29);
+      end else if (la_cur_base_c >= 6'd25) begin
+        eff_pg_sz_c         = PGSZ_32M;
+        eff_pg_sz_clamped_c = (la_cur_base_c != 6'd25);
+      end else if (la_cur_base_c >= 6'd21) begin
+        eff_pg_sz_c         = PGSZ_2M;
+        eff_pg_sz_clamped_c = (la_cur_base_c != 6'd21);
+      end else if (la_cur_base_c >= 6'd16) begin
+        eff_pg_sz_c         = PGSZ_64K;
+        eff_pg_sz_clamped_c = (la_cur_base_c != 6'd16);
+      end else if (la_cur_base_c >= 6'd14) begin
+        eff_pg_sz_c         = PGSZ_16K;
+        eff_pg_sz_clamped_c = (la_cur_base_c != 6'd14);
+      end else begin
+        eff_pg_sz_c         = PGSZ_4K;
+        eff_pg_sz_clamped_c = (la_cur_base_c != 6'd12);
+      end
     end else if (arm_is_any_c && (cfg_arm_granule_c == 2'd2)) begin
       eff_pg_sz_c = (level_q == 2'd1) ? PGSZ_512M : PGSZ_64K;
     end else if (arm_is_any_c && (cfg_arm_granule_c == 2'd1)) begin
       eff_pg_sz_c = (level_q == 2'd1) ? PGSZ_32M : PGSZ_16K;
     end else if (rv_is_any_c && pg16k_q) begin
       case (level_q)
-        2'd3:    eff_pg_sz_c = PGSZ_512G;
-        2'd2:    eff_pg_sz_c = PGSZ_1G;
+        2'd3: begin
+          eff_pg_sz_c         = PGSZ_512G;
+          eff_pg_sz_clamped_c = 1'b1; // 128 TiB > 512 GiB
+        end
+        2'd2: begin
+          eff_pg_sz_c         = PGSZ_1G;
+          eff_pg_sz_clamped_c = 1'b1; // 64 GiB > 1 GiB
+        end
         2'd1:    eff_pg_sz_c = PGSZ_32M;
         default: eff_pg_sz_c = napot_c ? PGSZ_64K : PGSZ_16K;
       endcase
     end else if (eff_level4_c) begin
-      eff_pg_sz_c = PGSZ_512G;
+      eff_pg_sz_c         = PGSZ_512G;
+      eff_pg_sz_clamped_c = 1'b1; // 256 TiB > 512 GiB
     end else begin
       case (level_q)
         2'd3:    eff_pg_sz_c = PGSZ_512G;
@@ -1038,7 +1074,9 @@ module mosaic_ptw #(
                           (!eff_level4_c && !x86_is_pae32_c && (level_q == 2'd2) && pte_q[7]);
   assign x64_reserved_c = (eff_level4_c && pte_q[7]) ||
                           (!eff_level4_c && (level_q == 2'd3) && pte_q[7]) ||
-                          (!eff_level4_c && x86_is_pae32_c && (level_q == 2'd2) && pte_q[7]);
+                          (!eff_level4_c && x86_is_pae32_c && (level_q == 2'd2) &&
+                           (pte_q[7] || (pte_q[63:52] != 12'd0) ||
+                            (pte_q[8:5] != 4'd0) || (pte_q[2:1] != 2'd0)));
   assign x64_r_c        = 1'b1;
   assign x64_w_c        = x64_rw_acc_q & pte_q[1];
   assign x64_u_c        = x64_us_acc_q & pte_q[2];
@@ -1249,22 +1287,40 @@ module mosaic_ptw #(
   assign req_la_w4_c = la_pwch_i[23:18];
 
   always_comb begin
-    req_la_top_bit_c = 7'd0;
-    if (req_la_w4_c != 6'd0)      req_la_top_bit_c = {1'b0, req_la_b4_c} + {1'b0, req_la_w4_c};
-    else if (req_la_w3_c != 6'd0) req_la_top_bit_c = {1'b0, req_la_b3_c} + {1'b0, req_la_w3_c};
-    else if (req_la_w2_c != 6'd0) req_la_top_bit_c = {1'b0, req_la_b2_c} + {1'b0, req_la_w2_c};
-    else if (req_la_w1_c != 6'd0) req_la_top_bit_c = {1'b0, req_la_b1_c} + {1'b0, req_la_w1_c};
-    else                          req_la_top_bit_c = {1'b0, req_la_b0_c} + {1'b0, req_la_w0_c};
-
-    req_la_cfg_ok_c = (la_pwcl_i[31:30] == 2'd0) &&
-                      (req_la_w0_c != 6'd0) && (req_la_w0_c <= 6'd13) &&
-                      (req_la_b0_c >= 6'd12) &&
-                      (({1'b0, req_la_b0_c} + {1'b0, req_la_w0_c}) <= 7'd57) &&
-                      ((req_la_w1_c == 6'd0) || ((req_la_w1_c <= 6'd13) && (req_la_b1_c >= 6'd12) && (({1'b0, req_la_b1_c} + {1'b0, req_la_w1_c}) <= 7'd57))) &&
-                      ((req_la_w2_c == 6'd0) || ((req_la_w2_c <= 6'd13) && (req_la_b2_c >= 6'd12) && (({1'b0, req_la_b2_c} + {1'b0, req_la_w2_c}) <= 7'd57))) &&
-                      ((req_la_w3_c == 6'd0) || ((req_la_w3_c <= 6'd13) && (req_la_b3_c >= 6'd12) && (({1'b0, req_la_b3_c} + {1'b0, req_la_w3_c}) <= 7'd57))) &&
-                      ((req_la_w4_c == 6'd0) || ((req_la_w4_c <= 6'd13) && (req_la_b4_c >= 6'd12) && (({1'b0, req_la_b4_c} + {1'b0, req_la_w4_c}) <= 7'd57))) &&
-                      (req_la_top_bit_c >= 7'd21) && (req_la_top_bit_c <= 7'd57);
+    logic [6:0] la_prev_top_v;
+    logic       la_mono_ok_v;
+    la_mono_ok_v  = (req_la_w0_c != 6'd0) && (req_la_w0_c <= 6'd13) &&
+                    (req_la_b0_c >= 6'd12) &&
+                    (({1'b0, req_la_b0_c} + {1'b0, req_la_w0_c}) <= 7'd57);
+    la_prev_top_v = {1'b0, req_la_b0_c} + {1'b0, req_la_w0_c};
+    if (req_la_w1_c != 6'd0) begin
+      la_mono_ok_v  = la_mono_ok_v && (req_la_w1_c <= 6'd13) &&
+                      ({1'b0, req_la_b1_c} == la_prev_top_v) &&
+                      (({1'b0, req_la_b1_c} + {1'b0, req_la_w1_c}) <= 7'd57);
+      la_prev_top_v = {1'b0, req_la_b1_c} + {1'b0, req_la_w1_c};
+    end
+    if (req_la_w2_c != 6'd0) begin
+      la_mono_ok_v  = la_mono_ok_v && (req_la_w2_c <= 6'd13) &&
+                      ({1'b0, req_la_b2_c} == la_prev_top_v) &&
+                      (({1'b0, req_la_b2_c} + {1'b0, req_la_w2_c}) <= 7'd57);
+      la_prev_top_v = {1'b0, req_la_b2_c} + {1'b0, req_la_w2_c};
+    end
+    if (req_la_w3_c != 6'd0) begin
+      la_mono_ok_v  = la_mono_ok_v && (req_la_w3_c <= 6'd13) &&
+                      ({1'b0, req_la_b3_c} == la_prev_top_v) &&
+                      (({1'b0, req_la_b3_c} + {1'b0, req_la_w3_c}) <= 7'd57);
+      la_prev_top_v = {1'b0, req_la_b3_c} + {1'b0, req_la_w3_c};
+    end
+    if (req_la_w4_c != 6'd0) begin
+      la_mono_ok_v  = la_mono_ok_v && (req_la_w4_c <= 6'd13) &&
+                      ({1'b0, req_la_b4_c} == la_prev_top_v) &&
+                      (({1'b0, req_la_b4_c} + {1'b0, req_la_w4_c}) <= 7'd57);
+      la_prev_top_v = {1'b0, req_la_b4_c} + {1'b0, req_la_w4_c};
+    end
+    req_la_top_bit_c = la_prev_top_v;
+    req_la_cfg_ok_c  = (la_pwcl_i[31:30] == 2'd0) &&
+                       la_mono_ok_v &&
+                       (req_la_top_bit_c >= 7'd21) && (req_la_top_bit_c <= 7'd57);
 
     req_la_sbit_tmp_c  = ((req_ufmt_c == UFMT_LA64) && (req_la_top_bit_c != 7'd0))
                          ? (xl_va_i >> (req_la_top_bit_c - 7'd1)) : 64'd0;
@@ -1310,7 +1366,9 @@ module mosaic_ptw #(
 `ifdef MOSAIC_PTW_MUTANT_G_ROOT_UNALIGNED
       req_root_ppn_c = xl_satp_ppn_i;
 `else
-      req_root_ppn_c = {xl_satp_ppn_i[43:2], 2'b00};
+      req_root_ppn_c = (req_pg16k_c && req_is_sv57_c)
+                       ? {xl_satp_ppn_i[43:3], 3'b000}
+                       : {xl_satp_ppn_i[43:2], 2'b00};
 `endif
     end else begin
       case (req_ufmt_c)
@@ -1459,8 +1517,9 @@ module mosaic_ptw #(
   assign xl_attr_o      = attr_q;
   assign xl_pbmt_o      = pbmt_q;
   assign xl_bare_o      = bare_q;
-  assign xl_pg_sz_o     = pg_sz_q;
-  assign xl_va_width_o  = va_width_q;
+  assign xl_pg_sz_o         = pg_sz_q;
+  assign xl_pg_sz_clamped_o = pg_sz_clamped_q;
+  assign xl_va_width_o      = va_width_q;
 
   // Reads are offered while `ST_READ` still needs its beat; under Svadu
   // (`adue_en_i=1`), `ST_AD_CMP` issues an atomic compare-read (`we=0`,
@@ -1596,6 +1655,7 @@ module mosaic_ptw #(
       pbmt_q           <= 2'd0;
       bare_q           <= 1'b0;
       pg_sz_q          <= PGSZ_4K;
+      pg_sz_clamped_q  <= 1'b0;
       va_width_q       <= VAW_39B;
       level_q          <= 2'd2;
       level4_q         <= 1'b0;
@@ -1696,6 +1756,7 @@ module mosaic_ptw #(
             attr_q            <= 3'd0;
             pbmt_q            <= 2'd0;
             pg_sz_q           <= PGSZ_4K;
+            pg_sz_clamped_q   <= 1'b0;
             va_width_q        <= VAW_39B;
             walk_ctr_q        <= walk_ctr_q + 32'd1;
 
@@ -2126,9 +2187,10 @@ module mosaic_ptw #(
             perms_q      <= eff_perms_c;
             attr_q       <= eff_attr_c;
             pbmt_q       <= eff_pbmt_c;
-            bare_q       <= 1'b0;
-            pg_sz_q      <= eff_pg_sz_c;
-            va_width_q   <= req_va_width_q;
+            bare_q          <= 1'b0;
+            pg_sz_q         <= eff_pg_sz_c;
+            pg_sz_clamped_q <= eff_pg_sz_clamped_c;
+            va_width_q      <= req_va_width_q;
             leaf_level_q <= napot_c ? 2'd0 : (eff_level4_c ? 2'd3 : level_q);
             rsp_valid_q  <= 1'b1;
             state_q      <= ST_DONE;

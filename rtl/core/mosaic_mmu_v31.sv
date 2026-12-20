@@ -427,7 +427,7 @@ module mosaic_mmu_v31 #(
       .va_in_i      (i_va_i),
       .pmlen_i      (i_pmlen_i),
       .paged_mode_i (i_pmask_paged_c),
-      .enable_i     (i_pmask_en_i),
+      .enable_i     (i_pmask_en_i && (i_priv_i != HTLB_PRIV_M)),
       .va_out_o     (i_va_masked_c),
       .masked_o     (i_va_is_masked_c)
   );
@@ -519,6 +519,7 @@ module mosaic_mmu_v31 #(
   logic        ptw2_xl_bare;
   logic [2:0]  ptw2_xl_pg_sz;
   logic [2:0]  ptw2_xl_g_pg_sz;
+  logic        ptw2_xl_pg_sz_clamped;
   logic [1:0]  ptw2_xl_va_width;
   logic [63:0] ptw2_xl_gpa;
   logic [3:0]  ptw2_xl_vs_perms, ptw2_xl_g_perms;
@@ -819,6 +820,7 @@ module mosaic_mmu_v31 #(
       .ptw_rsp_g_pg_sz_i       (ptw2_xl_g_pg_sz),
       .ptw_rsp_va_width_i      (ptw_fill_va_width_c),
       .ptw_rsp_va_width_valid_i(ptw_fill_va_width_valid_c),
+      .ptw_rsp_no_install_i    (ptw2_xl_pg_sz_clamped),
       .ptw_rsp_gpa_i           (ptw2_xl_gpa),
       .ptw_rsp_perms_i         (ptw2_xl_vs_perms),
       .ptw_rsp_attr_i          (ptw2_xl_vs_attr),
@@ -955,9 +957,10 @@ module mosaic_mmu_v31 #(
       .xl_attr_o         (ptw2_xl_attr),
       .xl_pbmt_o         (ptw2_xl_pbmt),
       .xl_bare_o         (ptw2_xl_bare),
-      .xl_pg_sz_o        (ptw2_xl_pg_sz),
-      .xl_g_pg_sz_o      (ptw2_xl_g_pg_sz),
-      .xl_va_width_o     (ptw2_xl_va_width),
+      .xl_pg_sz_o         (ptw2_xl_pg_sz),
+      .xl_g_pg_sz_o       (ptw2_xl_g_pg_sz),
+      .xl_pg_sz_clamped_o (ptw2_xl_pg_sz_clamped),
+      .xl_va_width_o      (ptw2_xl_va_width),
       .xl_level_o        (),
       .xl_eff_pg16k_o    (),
       .xl_eff_level_o    (),

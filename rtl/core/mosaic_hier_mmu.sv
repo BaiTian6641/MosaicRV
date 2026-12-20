@@ -225,6 +225,7 @@ module mosaic_hier_mmu #(
     input  logic [2:0]  ptw_rsp_g_pg_sz_i,
     input  logic [1:0]  ptw_rsp_va_width_i       = 2'd0,
     input  logic        ptw_rsp_va_width_valid_i = 1'b0,
+    input  logic        ptw_rsp_no_install_i     = 1'b0,
     input  logic [63:0] ptw_rsp_gpa_i,
     input  logic [3:0]  ptw_rsp_perms_i,
     input  logic [2:0]  ptw_rsp_attr_i,      // {G, A, D}
@@ -1116,7 +1117,8 @@ module mosaic_hier_mmu #(
                                 (!invalidate_any_c &&
                                  ((ptw_owner_q ? d0_req_gen_q : i_req_gen_q) == gen_q));
   assign ptw_install_want_c   = (ptw_rsp_for_i_c || ptw_rsp_for_d0_c) &&
-                                !ptw_rsp_fault_i && !ptw_rsp_bare_i && ptw_owner_gen_ok_c;
+                                !ptw_rsp_fault_i && !ptw_rsp_bare_i &&
+                                !ptw_rsp_no_install_i && ptw_owner_gen_ok_c;
   assign ptw_rsp_ready_o      = !ptw_install_want_c || l2_fill_ready;
   assign ptw_rsp_take_c       = (ptw_rsp_for_i_c || ptw_rsp_for_d0_c) && ptw_rsp_ready_o;
   assign ptw_install_ok_c     = ptw_install_want_c && ptw_rsp_ready_o;
@@ -1299,8 +1301,26 @@ module mosaic_hier_mmu #(
     end
   end
 
-  // Combined two-stage PBMT for PTW walk completion (matches L1/L2 hit rule)
+  // Combined two-stage PBMT and PMP-in-TLB check for PTW walk completion (matches L1/L2 hit rule)
   logic [1:0] i_ptw_pbmt_c, d0_ptw_pbmt_c;
+  logic       i_ptw_pmp_allow_c, d0_ptw_pmp_allow_c;
+  logic       i_ptw_pmp_deny_c,  d0_ptw_pmp_deny_c;
+  assign i_ptw_pmp_allow_c  = (!PMP_IN_TLB_EN || !HAS_PMP) ? 1'b1
+                              : htlb_pmp_allow(HAS_PMP, ptw_rsp_pmp_m_i, ptw_rsp_pmp_l_i,
+                                               ptw_rsp_pmp_rwx_i, HTLB_KIND_FETCH,
+                                               HTLB_KIND_FETCH, i_priv_q);
+  assign i_ptw_pmp_deny_c   = PMP_IN_TLB_EN && HAS_PMP &&
+                              !ptw_rsp_fault_i && !ptw_rsp_bare_i &&
+                              ptw_rsp_pmp_valid_i && !i_ptw_pmp_allow_c;
+  assign d0_ptw_pmp_allow_c = (!PMP_IN_TLB_EN || !HAS_PMP) ? 1'b1
+                              : htlb_pmp_allow(HAS_PMP, ptw_rsp_pmp_m_i, ptw_rsp_pmp_l_i,
+                                               ptw_rsp_pmp_rwx_i, d0_kind_q,
+                                               (d0_perm_kind_q == 2'b11) ? d0_kind_q
+                                                                         : d0_perm_kind_q,
+                                               d0_priv_q);
+  assign d0_ptw_pmp_deny_c  = PMP_IN_TLB_EN && HAS_PMP &&
+                              !ptw_rsp_fault_i && !ptw_rsp_bare_i &&
+                              ptw_rsp_pmp_valid_i && !d0_ptw_pmp_allow_c;
   always_comb begin : comb_ptw_pbmt
     if (!i_v_q) begin
       i_ptw_pbmt_c = ptw_rsp_pbmt_i;
@@ -1438,7 +1458,7 @@ module mosaic_hier_mmu #(
         ptw_busy_q <= 1'b0;
       end else if (ptw_rsp_take_c) begin
         ptw_busy_q <= 1'b0;
-        if (!ptw_rsp_fault_i && !ptw_rsp_bare_i && !ptw_owner_gen_ok_c) begin
+        if (!ptw_rsp_fault_i && !ptw_rsp_bare_i && !ptw_rsp_no_install_i && !ptw_owner_gen_ok_c) begin
           stale_drop_ctr_q <= stale_drop_ctr_q + 32'd1;
         end
       end else if (ptw_grant_valid_c && ptw_req_ready_i) begin
@@ -1635,8 +1655,9 @@ module mosaic_hier_mmu #(
             cancel_ctr_q <= cancel_ctr_q + 32'd1;
           end else if (ptw_rsp_for_i_c && ptw_rsp_ready_o) begin
             i_rsp_pa_q        <= ptw_rsp_pa_i;
-            i_rsp_fault_q     <= ptw_rsp_fault_i;
-            i_rsp_cause_q     <= ptw_rsp_cause_i;
+            i_rsp_fault_q     <= ptw_rsp_fault_i || i_ptw_pmp_deny_c;
+            i_rsp_cause_q     <= ptw_rsp_fault_i  ? ptw_rsp_cause_i :
+                                 i_ptw_pmp_deny_c ? htlb_access_cause(HTLB_KIND_FETCH) : 5'd0;
             i_rsp_tval_q      <= ptw_rsp_tval_i;
             i_rsp_pbmt_q      <= i_ptw_pbmt_c;
             i_rsp_perms_q     <= ptw_rsp_perms_i;
@@ -1649,10 +1670,7 @@ module mosaic_hier_mmu #(
             i_rsp_pg_sz_q     <= ptw_rsp_pg_sz_i;
             i_rsp_va_width_q  <= ptw_rsp_va_width_valid_i ? ptw_rsp_va_width_i : i_va_width_q;
             i_rsp_pmp_known_q <= ptw_rsp_pmp_valid_i;
-            i_rsp_pmp_allow_q <= (!PMP_IN_TLB_EN || !HAS_PMP) ? 1'b1
-                               : htlb_pmp_allow(HAS_PMP, ptw_rsp_pmp_m_i, ptw_rsp_pmp_l_i,
-                                                ptw_rsp_pmp_rwx_i, HTLB_KIND_FETCH,
-                                                HTLB_KIND_FETCH, i_priv_q);
+            i_rsp_pmp_allow_q <= i_ptw_pmp_allow_c;
             i_rsp_hit_level_q <= HIT_LVL_PTW;
             i_state_q         <= CH_RSP;
           end
@@ -1848,8 +1866,9 @@ module mosaic_hier_mmu #(
             cancel_ctr_q <= cancel_ctr_q + 32'd1;
           end else if (ptw_rsp_for_d0_c && ptw_rsp_ready_o) begin
             d0_rsp_pa_q        <= ptw_rsp_pa_i;
-            d0_rsp_fault_q     <= ptw_rsp_fault_i;
-            d0_rsp_cause_q     <= ptw_rsp_cause_i;
+            d0_rsp_fault_q     <= ptw_rsp_fault_i || d0_ptw_pmp_deny_c;
+            d0_rsp_cause_q     <= ptw_rsp_fault_i   ? ptw_rsp_cause_i :
+                                  d0_ptw_pmp_deny_c ? htlb_access_cause(d0_kind_q) : 5'd0;
             d0_rsp_tval_q      <= ptw_rsp_tval_i;
             d0_rsp_pbmt_q      <= d0_ptw_pbmt_c;
             d0_rsp_perms_q     <= ptw_rsp_perms_i;
@@ -1862,12 +1881,7 @@ module mosaic_hier_mmu #(
             d0_rsp_pg_sz_q     <= ptw_rsp_pg_sz_i;
             d0_rsp_va_width_q  <= ptw_rsp_va_width_valid_i ? ptw_rsp_va_width_i : d0_va_width_q;
             d0_rsp_pmp_known_q <= ptw_rsp_pmp_valid_i;
-            d0_rsp_pmp_allow_q <= (!PMP_IN_TLB_EN || !HAS_PMP) ? 1'b1
-                                : htlb_pmp_allow(HAS_PMP, ptw_rsp_pmp_m_i, ptw_rsp_pmp_l_i,
-                                                 ptw_rsp_pmp_rwx_i, d0_kind_q,
-                                                 (d0_perm_kind_q == 2'b11) ? d0_kind_q
-                                                                           : d0_perm_kind_q,
-                                                 d0_priv_q);
+            d0_rsp_pmp_allow_q <= d0_ptw_pmp_allow_c;
             d0_rsp_hit_level_q <= HIT_LVL_PTW;
             d0_state_q         <= CH_RSP;
           end

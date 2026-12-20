@@ -1003,4 +1003,381 @@ module w4_v31_mmu_stale_l2 (
 endmodule
 `endif
 
+// ============================================================================
+// SLICE 4 (P0-1): mosaic_ptw2 V=1 S_VPTE_RD Cancel Protocol & Zero-Orphan Proof
+// Proves valid/ready stability, single-outstanding-beat discipline, zero
+// orphaned PTE responses across arbitrary cancel/backpressure, and zero
+// cancelled-on-entry Svadu writes.
+// ============================================================================
+`ifdef FORMAL_SLICE_VPTE_CANCEL
+module w4_v31_ptw2_vpte_cancel (
+    input  logic        clk,
+    input  logic        rst,
+    input  logic        xl_req_valid_i,
+    input  logic [63:0] xl_va_i,
+    input  logic [1:0]  xl_kind_i,
+    input  logic [1:0]  xl_priv_i,
+    input  logic        xl_cancel_i,
+    input  logic        xl_rsp_ready_i,
+    input  logic        adue_en_i,
+    input  logic        vs_adue_en_i,
+    input  logic        pte_req_ready_i,
+    input  logic        pte_rsp_valid_i,
+    input  logic [63:0] pte_rsp_rdata_i,
+    input  logic        pte_rsp_fault_i
+);
+  logic        xl_req_ready_o;
+  logic        xl_rsp_valid_o;
+  logic        pte_req_valid_o;
+  logic        pte_req_we_o;
+  logic [63:0] pte_req_addr_o;
+  logic [63:0] pte_req_wdata_o;
+  logic [7:0]  pte_req_wstrb_o;
+  logic        o_busy;
+
+  /* verilator lint_off PINCONNECTEMPTY */
+  mosaic_ptw2 #(
+      .ENABLE_PG16K (1'b0)
+  ) u_ptw2 (
+      .clk                (clk),
+      .rst                (rst),
+      .xl_req_valid_i     (xl_req_valid_i),
+      .xl_req_ready_o     (xl_req_ready_o),
+      .xl_va_i            (xl_va_i),
+      .xl_kind_i          (xl_kind_i),
+      .xl_priv_i          (xl_priv_i),
+      .xl_satp_mode_i     (4'd0),
+      .xl_satp_ppn_i      (44'd0),
+      .xl_v_i             (1'b1),
+      .xl_vsatp_mode_i    (4'd8),
+      .xl_vsatp_ppn_i     (44'h00001),
+      .xl_hgatp_mode_i    (4'd8),
+      .xl_hgatp_ppn_i     (44'h00010),
+      .xl_sum_i           (1'b0),
+      .xl_mxr_i           (1'b0),
+      .xl_vs_sum_i        (1'b0),
+      .xl_vs_mxr_i        (1'b0),
+      .xl_pbmte_i         (1'b1),
+      .xl_vs_pbmte_i      (1'b1),
+      .xl_cancel_i        (xl_cancel_i),
+      .xl_perm_kind_i     (2'b11),
+      .pg16k_en_i         (1'b0),
+      .pg16k_split_en_i   (1'b0),
+      .hs_pg16k_en_i      (1'b0),
+      .vs_pg16k_en_i      (1'b0),
+      .g_pg16k_en_i       (1'b0),
+      .adue_en_i          (adue_en_i),
+      .vs_adue_en_i       (vs_adue_en_i),
+      .svvptc_en_i        (1'b1),
+      .sse_en_i           (1'b0),
+      .vs_sse_en_i        (1'b0),
+      .xl_ss_op_i         (1'b0),
+      .hptw_guest_fmt_i   (2'b00),
+      .hptw_fmt_ext_i     (3'd0),
+      .x86_cr0_wp_i       (1'b1),
+      .arm_granule_i      (2'd0),
+      .arm_ttbr1_en_i     (1'b0),
+      .arm_ttbr1_ppn_i    (44'd0),
+      .arm_t0sz_i         (6'd16),
+      .arm_t1sz_i         (6'd16),
+      .mem_attr_lut_i     (16'd0),
+      .mem_attr_lut_en_i  (1'b0),
+      .la_pwcl_i          (32'd0),
+      .la_pwch_i          (32'd0),
+
+      .xl_rsp_valid_o     (xl_rsp_valid_o),
+      .xl_rsp_ready_i     (xl_rsp_ready_i),
+      .xl_pa_o            (),
+      .xl_fault_o         (),
+      .xl_cause_o         (),
+      .xl_tval_o          (),
+      .xl_perms_o         (),
+      .xl_attr_o          (),
+      .xl_pbmt_o          (),
+      .xl_bare_o          (),
+      .xl_pg_sz_o         (),
+      .xl_g_pg_sz_o       (),
+      .xl_pg_sz_clamped_o (),
+      .xl_va_width_o      (),
+      .xl_level_o         (),
+      .xl_eff_pg16k_o     (),
+      .xl_eff_level_o     (),
+      .xl_g_level_o       (),
+      .xl_gpa_o           (),
+      .xl_vs_perms_o      (),
+      .xl_vs_attr_o       (),
+      .xl_vs_pbmt_o       (),
+      .xl_g_perms_o       (),
+      .xl_g_attr_o        (),
+      .xl_g_pbmt_o        (),
+      .xl_guest_o         (),
+      .xl_htval_o         (),
+      .xl_htinst_o        (),
+
+      .pte_req_valid_o    (pte_req_valid_o),
+      .pte_req_ready_i    (pte_req_ready_i),
+      .pte_req_we_o       (pte_req_we_o),
+      .pte_req_addr_o     (pte_req_addr_o),
+      .pte_req_wdata_o    (pte_req_wdata_o),
+      .pte_req_wstrb_o    (pte_req_wstrb_o),
+      .pte_rsp_valid_i    (pte_rsp_valid_i),
+      .pte_rsp_ready_o    (),
+      .pte_rsp_rdata_i    (pte_rsp_rdata_i),
+      .pte_rsp_fault_i    (pte_rsp_fault_i),
+
+      .o_busy             (o_busy),
+      .o_walk_ctr         (),
+      .o_guest_fault_ctr  (),
+      .o_leaf_ctr         (),
+      .o_fault_ctr        (),
+      .o_ad_fault_ctr     (),
+      .o_cancel_ctr       (),
+      .f_v_eff_o          (),
+      .f_vs_paged_o       (),
+      .f_g_paged_o        (),
+      .f_vs_pg16k_o       (),
+      .f_g_pg16k_o        (),
+      .f_vs_level_o       ()
+  );
+  /* verilator lint_on PINCONNECTEMPTY */
+
+  logic        init_q = 1'b1;
+  logic        beat_inflight_q;
+  logic        prev_stalled_q;
+  logic        prev_we_q;
+  logic [63:0] prev_addr_q;
+  logic [63:0] prev_wdata_q;
+  logic [7:0]  prev_wstrb_q;
+  logic        saw_post_offer_cancel_q;
+
+  always @(*) begin
+    if (init_q) assume(rst == 1'b1);
+    else        assume(rst == 1'b0);
+    assume(xl_kind_i != 2'b11);
+    assume((xl_priv_i == 2'b00) || (xl_priv_i == 2'b01));
+    // Standard single-beat memory port: responses only arrive for accepted beats
+    if (!beat_inflight_q) assume(!pte_rsp_valid_i);
+  end
+
+  always @(posedge clk) begin
+    init_q <= 1'b0;
+    if (rst) begin
+      beat_inflight_q         <= 1'b0;
+      prev_stalled_q          <= 1'b0;
+      prev_we_q               <= 1'b0;
+      prev_addr_q             <= 64'd0;
+      prev_wdata_q            <= 64'd0;
+      prev_wstrb_q            <= 8'd0;
+      saw_post_offer_cancel_q <= 1'b0;
+    end else begin
+      // (1) Valid/Ready stability: an offered stalled beat MUST stay valid with identical payload
+      if (prev_stalled_q) begin
+        assert(pte_req_valid_o);
+        assert(pte_req_we_o    == prev_we_q);
+        assert(pte_req_addr_o  == prev_addr_q);
+        assert(pte_req_wdata_o == prev_wdata_q);
+        assert(pte_req_wstrb_o == prev_wstrb_q);
+      end
+      // (2) Single-outstanding-beat discipline: never issue a new beat while one is in flight
+      assert(!(beat_inflight_q && pte_req_valid_o));
+      // (3) Zero orphaned PTE responses: returning to IDLE guarantees 0 in-flight beats
+      if (!o_busy) begin
+        assert(!beat_inflight_q);
+      end
+      // (4) Cancel-on-entry at S_VPTE_RD never issues a new bus beat (incl. Svadu writes)
+      if ((u_ptw2.state_q == 4'd5) && !u_ptw2.vpte_sent_q &&
+          !u_ptw2.vpte_req_offered_q && xl_cancel_i) begin
+        assert(!pte_req_valid_o);
+      end
+
+      if (pte_req_valid_o && pte_req_ready_i) begin
+        beat_inflight_q <= 1'b1;
+      end else if (beat_inflight_q && pte_rsp_valid_i) begin
+        beat_inflight_q <= 1'b0;
+      end
+
+      prev_stalled_q <= pte_req_valid_o && !pte_req_ready_i;
+      prev_we_q      <= pte_req_we_o;
+      prev_addr_q    <= pte_req_addr_o;
+      prev_wdata_q   <= pte_req_wdata_o;
+      prev_wstrb_q   <= pte_req_wstrb_o;
+
+      if ((u_ptw2.state_q == 4'd5) && !u_ptw2.vpte_sent_q &&
+          u_ptw2.vpte_req_offered_q && !pte_req_ready_i && xl_cancel_i) begin
+        saw_post_offer_cancel_q <= 1'b1;
+      end
+
+`ifdef FORMAL_COVER_VPTE_CANCEL
+      // Cover 1: entry-cycle cancel at S_VPTE_RD (beats suppressed cleanly)
+      cover((u_ptw2.state_q == 4'd5) && !u_ptw2.vpte_sent_q &&
+            !u_ptw2.vpte_req_offered_q && xl_cancel_i);
+      // Cover 2: post-offer stalled-ready cancel at S_VPTE_RD -> drained cleanly to IDLE
+      cover(saw_post_offer_cancel_q && !o_busy && !beat_inflight_q);
+`endif
+    end
+  end
+endmodule
+`endif
+
+// ============================================================================
+// SLICE 5 (P0-5): LoongArch64 PWCL / PWCH Strict Monotonicity & Contiguity Proof
+// Over completely unconstrained 32-bit la_pwcl_i and la_pwch_i, proves that ANY
+// non-monotonic, overlapping, gapped, or out-of-range configuration faults
+// cleanly with ZERO PTE memory reads.
+// ============================================================================
+`ifdef FORMAL_SLICE_LA64_MONO
+module w4_v31_la64_monotonic (
+    input  logic        clk,
+    input  logic        rst,
+    input  logic        xl_req_valid_i,
+    input  logic [63:0] xl_va_i,
+    input  logic [1:0]  xl_kind_i,
+    input  logic [1:0]  xl_priv_i,
+    input  logic [31:0] la_pwcl_i,
+    input  logic [31:0] la_pwch_i
+);
+  logic xl_req_ready_o;
+  logic xl_rsp_valid_o;
+  logic xl_fault_o;
+  logic xl_bare_o;
+  logic pte_req_valid_o;
+  logic o_busy;
+
+  /* verilator lint_off PINCONNECTEMPTY */
+  mosaic_ptw #(
+      .ENABLE_PG16K (1'b0)
+  ) u_ptw (
+      .clk                (clk),
+      .rst                (rst),
+      .xl_req_valid_i     (xl_req_valid_i),
+      .xl_req_ready_o     (xl_req_ready_o),
+      .xl_va_i            (xl_va_i),
+      .xl_kind_i          (xl_kind_i),
+      .xl_priv_i          (xl_priv_i),
+      .xl_satp_mode_i     (4'd8),
+      .xl_satp_ppn_i      (44'h00001),
+      .xl_gstage_i        (1'b0),
+      .xl_perm_kind_i     (2'b11),
+      .xl_sum_i           (1'b0),
+      .xl_mxr_i           (1'b0),
+      .xl_pbmte_i         (1'b1),
+      .pg16k_en_i         (1'b0),
+      .adue_en_i          (1'b0),
+      .svvptc_en_i        (1'b1),
+      .sse_en_i           (1'b0),
+      .xl_ss_op_i         (1'b0),
+      .hptw_guest_fmt_i   (2'b00),
+      .hptw_fmt_ext_i     (3'd5),
+      .x86_cr0_wp_i       (1'b1),
+      .arm_granule_i      (2'd0),
+      .arm_ttbr1_en_i     (1'b0),
+      .arm_ttbr1_ppn_i    (44'd0),
+      .arm_t0sz_i         (6'd16),
+      .arm_t1sz_i         (6'd16),
+      .mem_attr_lut_i     (16'd0),
+      .mem_attr_lut_en_i  (1'b0),
+      .la_pwcl_i          (la_pwcl_i),
+      .la_pwch_i          (la_pwch_i),
+      .xl_cancel_i        (1'b0),
+      .xl_rsp_valid_o     (xl_rsp_valid_o),
+      .xl_rsp_ready_i     (1'b1),
+      .xl_pa_o            (),
+      .xl_fault_o         (xl_fault_o),
+      .xl_cause_o         (),
+      .xl_tval_o          (),
+      .xl_perms_o         (),
+      .xl_attr_o          (),
+      .xl_pbmt_o          (),
+      .xl_bare_o          (xl_bare_o),
+      .xl_pg_sz_o         (),
+      .xl_pg_sz_clamped_o (),
+      .xl_va_width_o      (),
+      .pte_req_valid_o    (pte_req_valid_o),
+      .pte_req_ready_i    (1'b1),
+      .pte_req_we_o       (),
+      .pte_req_addr_o     (),
+      .pte_req_wdata_o    (),
+      .pte_req_wstrb_o    (),
+      .pte_rsp_valid_i    (1'b0),
+      .pte_rsp_ready_o    (),
+      .pte_rsp_rdata_i    (64'd0),
+      .pte_rsp_fault_i    (1'b0),
+      .o_busy             (o_busy),
+      .o_walk_ctr         (),
+      .o_bare_ctr         (),
+      .o_leaf_ctr         (),
+      .o_fault_ctr        (),
+      .o_ad_fault_ctr     (),
+      .o_cancel_ctr       (),
+      .o_last_fault_cause (),
+      .o_last_fault_tval  (),
+      .f_state_o          (),
+      .f_adue_o           (),
+      .f_is_store_o       (),
+      .f_pte_a_o          (),
+      .f_pte_d_o          ()
+  );
+  /* verilator lint_on PINCONNECTEMPTY */
+
+  // Independent pairwise monotonicity + contiguity spec over all 5 levels
+  function automatic logic ref_la_cfg_valid(input logic [31:0] pwcl, input logic [31:0] pwch);
+    logic [5:0] b [0:4];
+    logic [5:0] w [0:4];
+    logic [6:0] expected_b;
+    logic       ok;
+    b[0] = {1'b0, pwcl[4:0]};   w[0] = {1'b0, pwcl[9:5]};
+    b[1] = {1'b0, pwcl[14:10]}; w[1] = {1'b0, pwcl[19:15]};
+    b[2] = {1'b0, pwcl[24:20]}; w[2] = {1'b0, pwcl[29:25]};
+    b[3] = pwch[5:0];           w[3] = pwch[11:6];
+    b[4] = pwch[17:12];         w[4] = pwch[23:18];
+    ok = (pwcl[31:30] == 2'd0) && (w[0] != 6'd0) && (w[0] <= 6'd13) && (b[0] >= 6'd12);
+    expected_b = {1'b0, b[0]} + {1'b0, w[0]};
+    for (int k = 1; k < 5; k++) begin
+      if (w[k] != 6'd0) begin
+        if ((w[k] > 6'd13) || ({1'b0, b[k]} != expected_b)) ok = 1'b0;
+        expected_b = {1'b0, b[k]} + {1'b0, w[k]};
+      end
+    end
+    ref_la_cfg_valid = ok && (expected_b >= 7'd21) && (expected_b <= 7'd57);
+  endfunction
+
+  logic        init_q = 1'b1;
+  logic [31:0] ref_pwcl_q, ref_pwch_q;
+  logic        ref_cfg_bad_q;
+
+  always @(*) begin
+    if (init_q) assume(rst == 1'b1);
+    else        assume(rst == 1'b0);
+    assume(xl_kind_i != 2'b11);
+    assume((xl_priv_i == 2'b00) || (xl_priv_i == 2'b01));
+    if (o_busy) begin
+      assume(la_pwcl_i == ref_pwcl_q);
+      assume(la_pwch_i == ref_pwch_q);
+    end
+  end
+
+  always @(posedge clk) begin
+    init_q <= 1'b0;
+    if (rst) begin
+      ref_pwcl_q    <= 32'd0;
+      ref_pwch_q    <= 32'd0;
+      ref_cfg_bad_q <= 1'b0;
+    end else begin
+      if (xl_req_valid_i && xl_req_ready_o) begin
+        ref_pwcl_q    <= la_pwcl_i;
+        ref_pwch_q    <= la_pwch_i;
+        ref_cfg_bad_q <= !ref_la_cfg_valid(la_pwcl_i, la_pwch_i);
+      end
+      // Any malformed / non-monotonic / overlapping / gapped PWCL/PWCH NEVER issues a PTE read
+      if (o_busy && ref_cfg_bad_q) begin
+        assert(!pte_req_valid_o);
+      end
+      if (xl_rsp_valid_o && ref_cfg_bad_q) begin
+        assert(xl_fault_o && !xl_bare_o);
+      end
+    end
+  end
+endmodule
+`endif
+
 `default_nettype wire

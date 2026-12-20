@@ -617,7 +617,7 @@ void RunX64Pml5Suite(PtwHarness& h) {
   const uint64_t base = (1ull << 48) | (2ull << 39) | (3ull << 30) | (4ull << 21);
   WalkReq r;
   r.fmt_ext = FEXT_PML5; r.satp_mode = MODE_SV57; r.satp_root_pa = pml5;
-  r.mem_attr_lut = pat_lut; r.priv = PRIV_U; r.adue = true;
+  r.mem_attr_lut = pat_lut; r.mem_attr_lut_en = true; r.priv = PRIV_U; r.adue = true;
 
   // 1. 5-level load on PT[0] sets A=1 on ALL 5 levels (4 non-leafs + 1 leaf = 5 writes!), PAT bit 7 -> IO(2)
   r.va = base | (0ull << 12) | 0x456ull; r.kind = KIND_LOAD;
@@ -720,7 +720,7 @@ void RunX86Pae32Suite(PtwHarness& h) {
   const uint16_t pat_lut = MakeAttrLut(0, 0, 1, 2, 1, 2, 0, 0);
   WalkReq r;
   r.fmt_ext = FEXT_PAE32; r.satp_mode = MODE_SV39; r.satp_root_pa = pdpt;
-  r.mem_attr_lut = pat_lut; r.priv = PRIV_U; r.adue = true;
+  r.mem_attr_lut = pat_lut; r.mem_attr_lut_en = true; r.priv = PRIV_U; r.adue = true;
 
   // 1. 4K U-mode store: PDPT[0] had RW=0,US=0,A=0 -> MUST succeed & NEVER write PDPT[0]!
   r.va = (0ull << 30) | (2ull << 21) | (5ull << 12) | 0x789ull;
@@ -801,7 +801,7 @@ void RunArmv8ExtendedSuite(PtwHarness& h) {
 
   WalkReq r;
   r.fmt_ext = FEXT_ARMV8; r.satp_mode = MODE_SV48; r.satp_root_pa = a16_l0;
-  r.arm_granule = 1; r.mem_attr_lut = mair_lut; r.priv = PRIV_U; r.adue = true;
+  r.arm_granule = 1; r.mem_attr_lut = mair_lut; r.mem_attr_lut_en = true; r.priv = PRIV_U; r.adue = true;
 
   r.va = (2ull << 36) | (3ull << 25) | (5ull << 14) | 0x3ABCull; r.kind = KIND_STORE;
   auto res = h.Walk(r);
@@ -1038,7 +1038,7 @@ void RunLoongArch64Suite(PtwHarness& h) {
   const uint64_t la4_d3 = 0x710000ull;
   h.Write64(la4_d3 + 511 * 8, MakeLaDir(la_d2)); // negative canonical kernel VA!
   r.satp_root_pa = la4_d3; r.la_pwcl = pwcl_4l_4k; r.la_pwch = pwch_4l_4k;
-  r.mem_attr_lut = MakeAttrLut(1, 2, 0, 0, 0, 0, 0, 0); // MAT=1->IO(2) via custom LUT!
+  r.mem_attr_lut = MakeAttrLut(1, 2, 0, 0, 0, 0, 0, 0); r.mem_attr_lut_en = true; // MAT=1->IO(2) via custom LUT!
   r.va = 0xFFFF800000000000ull | (511ull << 39) | (1ull << 30) | (2ull << 21) | (4ull << 12) | 0x888ull;
   r.priv = PRIV_S; r.kind = KIND_LOAD;
   res = h.Walk(r);
@@ -1060,7 +1060,7 @@ void RunLoongArch64Suite(PtwHarness& h) {
   h.Write64(la16_d1 + 4 * 8, MakeLaLeaf(0x94000000ull, LA_V | LA_P | LA_D | LA_W | LA_PLV3 | LA_HUGE | LA_MAT_CC));
 
   r.satp_root_pa = la16_d3; r.la_pwcl = pwcl_3l_16k; r.la_pwch = pwch_3l_16k;
-  r.mem_attr_lut = 0; r.priv = PRIV_U; r.kind = KIND_LOAD;
+  r.mem_attr_lut = 0; r.mem_attr_lut_en = false; r.priv = PRIV_U; r.kind = KIND_LOAD;
   r.va = (1ull << 36) | (2ull << 25) | (3ull << 14) | 0x3456ull;
   res = h.Walk(r);
   Check(res.ok && !res.fault && res.pa == 0x91007456ull && res.pg_sz == PGSZ_16K &&
@@ -1122,7 +1122,7 @@ void RunTwoStageV1Suite(PtwHarness& h) {
   WalkReq gr;
   gr.v = true; gr.fmt_ext = FEXT_PML5; gr.satp_mode = MODE_SV57; gr.satp_root_pa = gp5;
   gr.hgatp_mode = MODE_SV48; gr.hgatp_root_pa = g_l3;
-  gr.mem_attr_lut = MakeAttrLut(0, 0, 0, 0, 1, 0, 0, 0); // idx 4 -> NC(1)
+  gr.mem_attr_lut = MakeAttrLut(0, 0, 0, 0, 1, 0, 0, 0); gr.mem_attr_lut_en = true; // idx 4 -> NC(1)
   gr.priv = PRIV_U; gr.kind = KIND_LOAD; gr.vs_adue = true; gr.adue = false;
   gr.va = 0x0000000000000456ull;
 

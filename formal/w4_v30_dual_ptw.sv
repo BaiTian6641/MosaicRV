@@ -412,8 +412,8 @@ module w4_v30_dual_ptw (
           assume(ref_last_lvl_q != 2'd3);
           if ((ref_last_lvl_q == 2'd1) || (ref_last_lvl_q == 2'd2))
             assume(ref_last_pte_q[7] == 1'b1);
-          if (ref_last_lvl_q == 2'd1) assume(ref_last_pte_q[20:12] == 9'd0);
-          if (ref_last_lvl_q == 2'd2) assume(ref_last_pte_q[29:12] == 18'd0);
+          if (ref_last_lvl_q == 2'd1) assume(ref_last_pte_q[20:13] == 8'd0);
+          if (ref_last_lvl_q == 2'd2) assume(ref_last_pte_q[29:13] == 17'd0);
           assume(u_dut.perms_q[1] == 1'b1);
           assume(u_dut.perms_q[2] == (ref_x64_rw_q & ref_last_pte_q[1]));
           assume(u_dut.perms_q[0] == (ref_x64_us_q & ref_last_pte_q[2]));
@@ -517,9 +517,9 @@ module w4_v30_dual_ptw (
         if ((ref_last_lvl_q == 2'd1) || (ref_last_lvl_q == 2'd2)) begin
           assert(ref_last_pte_q[7] == 1'b1);
         end
-        // Superpage alignment
-        if (ref_last_lvl_q == 2'd1) assert(ref_last_pte_q[20:12] == 9'd0);
-        if (ref_last_lvl_q == 2'd2) assert(ref_last_pte_q[29:12] == 18'd0);
+        // Superpage alignment (bit 12 is architectural PAT on x86-64 2M/1G PS leaves)
+        if (ref_last_lvl_q == 2'd1) assert(ref_last_pte_q[20:13] == 8'd0);
+        if (ref_last_lvl_q == 2'd2) assert(ref_last_pte_q[29:13] == 17'd0);
         // Hierarchical permissions
         assert(xl_perms_o[1] == 1'b1);
         assert(xl_perms_o[2] == (ref_x64_rw_q & ref_last_pte_q[1]));
@@ -549,8 +549,8 @@ module w4_v30_dual_ptw (
         if ((ref_last_lvl_q == 2'd1) || (ref_last_lvl_q == 2'd2)) begin
           assert(ref_last_pte_q[7] == 1'b1);
         end
-        if (ref_last_lvl_q == 2'd1) assert(ref_last_pte_q[20:12] == 9'd0);
-        if (ref_last_lvl_q == 2'd2) assert(ref_last_pte_q[29:12] == 18'd0);
+        if (ref_last_lvl_q == 2'd1) assert(ref_last_pte_q[20:13] == 8'd0);
+        if (ref_last_lvl_q == 2'd2) assert(ref_last_pte_q[29:13] == 17'd0);
         if (ref_priv_q == 2'b00) assert(x64_wr_u_v);
         if ((ref_priv_q == 2'b01) && x64_wr_u_v) assert((ref_kind_q != 2'd2) && ref_sum_q);
         if (ref_kind_q == 2'd1) assert(x64_wr_w_v);

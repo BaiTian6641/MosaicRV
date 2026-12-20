@@ -279,6 +279,16 @@ struct Harness {
   uint64_t peer_race_addr = 0;
   uint64_t peer_race_val = 0;
 
+  // Optional PTE-port backpressure & continuous valid/ready protocol monitor
+  bool     force_pte_ready_low = false;
+  bool     prev_pte_valid = false;
+  bool     prev_pte_ready = false;
+  bool     prev_pte_we = false;
+  uint64_t prev_pte_addr = 0;
+  uint64_t prev_pte_wdata = 0;
+  uint8_t  prev_pte_wstrb = 0;
+  uint32_t proto_violations = 0;
+
   Harness(int argc, char** argv) : ctx(), dut(&ctx) {
     ctx.commandArgs(argc, argv);
     reset_dut();
@@ -410,8 +420,24 @@ struct Harness {
       dut.pte_rsp_rdata_i = 0;
       dut.pte_rsp_fault_i = 0;
     }
-    dut.pte_req_ready_i = mem_inflight ? 0 : 1;
+    dut.pte_req_ready_i = (mem_inflight || force_pte_ready_low) ? 0 : 1;
     dut.eval();
+
+    if (!dut.rst && prev_pte_valid && !prev_pte_ready) {
+      if (!dut.pte_req_valid_o ||
+          (dut.pte_req_we_o != (prev_pte_we ? 1 : 0)) ||
+          (dut.pte_req_addr_o != prev_pte_addr) ||
+          (dut.pte_req_wdata_o != prev_pte_wdata) ||
+          (dut.pte_req_wstrb_o != prev_pte_wstrb)) {
+        ++proto_violations;
+      }
+    }
+    prev_pte_valid = !dut.rst && (dut.pte_req_valid_o != 0);
+    prev_pte_ready = (dut.pte_req_ready_i != 0);
+    prev_pte_we    = (dut.pte_req_we_o != 0);
+    prev_pte_addr  = dut.pte_req_addr_o;
+    prev_pte_wdata = dut.pte_req_wdata_o;
+    prev_pte_wstrb = dut.pte_req_wstrb_o;
 
     bool req_acc  = dut.pte_req_valid_o && dut.pte_req_ready_i;
     bool rsp_done = dut.pte_rsp_valid_i && dut.pte_rsp_ready_o;
@@ -467,6 +493,9 @@ struct Harness {
     mem_inflight = false;
     mem_cnt = 0;
     inject_peer_race = false;
+    force_pte_ready_low = false;
+    prev_pte_valid = false;
+    prev_pte_ready = false;
     dut.rst = 1;
     for (int i = 0; i < 3; ++i) tick();
     dut.rst = 0;
@@ -1685,6 +1714,432 @@ struct Harness {
             std::string("S6: mid-walk cancel (") + (is_v1 ? "V=1" : "V=0") +
                 ") drains PTE beat cleanly with 0 deadlock & 0 install");
     }
+  }
+
+  // ==========================================================================
+  // Suite 7: Permanent Red-Team Remediation Regressions (All 11 Findings)
+  //   P0-1: S_VPTE_RD cancel-on-entry, post-offer stalled-ready cancel, cancelled Svadu write
+  //   P0-2: 59-bit Sv57x4 GPA[58:55]!=0 L2->L1 refill + HFENCE.GVMA
+  //   P0-3: Sv57x4 + PG16K bit-58 full 59-bit GPA (zero aliasing + upper-half translation)
+  //   P0-4: Clamped superpages non-install (64G PG16K, 256T Sv57, oversized LA64 Huge)
+  //   P0-5: LoongArch64 PWCL/PWCH monotonicity & contiguity (reversed/overlap/gap fault)
+  //   P1-1: x86-32 PAE32 PDPTE reserved bits (all 7 + PS fault)
+  //   P1-2: M-mode instruction fetch pointer masking bypass
+  //   P1-3: Global G=1 cross-ASID & V=1 VS-Bare fill dedup (zero D=0 shadow thrash)
+  //   P2-1: x86-64 PML4 2M & 1G _PAGE_PAT_LARGE (bit 12) valid with LUT=0
+  //   P2-2: PTW-completion PMP denial consistency (cold store/fetch access faults)
+  //   P2-3: mem_attr_lut_en_i=0 override with nonzero mem_attr_lut_i
+  // ==========================================================================
+  void suite7_redteam_regressions() {
+    // --- R1 (P0-1): S_VPTE_RD entry cancel, post-offer stalled-ready cancel, cancelled Svadu write ---
+    {
+      // 1a & 1b: entry cancel (post_offer=false) AND post-offer stalled-ready cancel (post_offer=true)
+      for (int post_offer = 0; post_offer < 2; ++post_offer) {
+        ram.clear();
+        reset_dut();
+        mem_lat = 5;
+        const uint64_t g_l2  = 0x01000000ull;
+        const uint64_t vs_l2 = 0x00100000ull;
+        const uint64_t hs_l2 = 0x00200000ull;
+        const uint64_t pa_secret = 0x0000000080000000ull;
+        const uint64_t pa_legit  = 0x0000000040000000ull;
+        Write64(g_l2,  MakeRvPte(0x00000000ull, RV_V | RV_R | RV_W | RV_X | RV_U | RV_A | RV_D));
+        Write64(vs_l2, MakeRvPte(pa_secret,     RV_V | RV_R | RV_W | RV_X | RV_U | RV_A | RV_D));
+        Write64(hs_l2, MakeRvPte(pa_legit,      RV_V | RV_R | RV_W | RV_X | RV_U | RV_A | RV_D));
+
+        CsrState c;
+        c.satp_mode = MODE_SV39; c.satp_root_pa = hs_l2; c.satp_asid = 1;
+        c.vsatp_mode = MODE_SV39; c.vsatp_root_pa = vs_l2; c.vsatp_asid = 1;
+        c.hgatp_mode = MODE_SV39; c.hgatp_root_pa = g_l2; c.hgatp_vmid = 1;
+        apply_csrs(c);
+
+        Req ri; ri.va = 0x1000ull; ri.kind = KIND_FETCH; ri.priv = PRIV_U; ri.v = true;
+        Req rd; rd.va = 0x5000ull; rd.kind = KIND_LOAD;  rd.priv = PRIV_U; rd.v = false;
+        drive_i(ri, true); tick(); drive_i(ri, false);
+        drive_d0(rd, true); tick(); drive_d0(rd, false);
+
+        bool cancelled = false;
+        bool d0_done = false;
+        uint64_t d0_pa = 0;
+        bool d0_fault = true;
+        for (int k = 0; k < 120; ++k) {
+          dut.eval();
+          if (!cancelled && dut.pte_req_valid_o && dut.pte_req_addr_o == vs_l2) {
+            if (post_offer) {
+              // First cycle: stall ready so vpte_req_offered_q latches 1
+              force_pte_ready_low = true;
+              tick();
+              // Next cycle: cancel while ready stays low for 2 cycles, then release!
+              dut.i_cancel_i = 1;
+              tick();
+              dut.i_cancel_i = 0;
+              tick();
+              force_pte_ready_low = false;
+            } else {
+              dut.i_cancel_i = 1;
+              tick();
+              dut.i_cancel_i = 0;
+            }
+            cancelled = true;
+            continue;
+          }
+          if (dut.d0_rsp_valid_o) {
+            d0_done = true;
+            d0_pa = dut.d0_rsp_pa_o;
+            d0_fault = (dut.d0_rsp_fault_o != 0);
+            tick();
+            break;
+          }
+          tick();
+        }
+        mem_lat = 1;
+        force_pte_ready_low = false;
+        check(cancelled && d0_done && !d0_fault && d0_pa == (pa_legit + 0x5000ull),
+              std::string("S7-P0-1: S_VPTE_RD cancel (") +
+                  (post_offer ? "post-offer stalled-ready" : "entry-cycle") +
+                  ") has zero orphan cross-channel poisoning");
+      }
+
+      // 1c: Entry-cycle cancel on V=1 Svadu PTE write beat -> 0 writes, A bit untouched
+      ram.clear();
+      reset_dut();
+      mem_lat = 2;
+      const uint64_t g_l2 = 0x01000000ull, vs_l2 = 0x00100000ull;
+      Write64(g_l2,  MakeRvPte(0x00000000ull, RV_V | RV_R | RV_W | RV_X | RV_U | RV_A | RV_D));
+      Write64(vs_l2, MakeRvPte(0x00000000ull, RV_V | RV_R | RV_W | RV_X | RV_U)); // A=0
+      CsrState c;
+      c.vsatp_mode = MODE_SV39; c.vsatp_root_pa = vs_l2;
+      c.hgatp_mode = MODE_SV39; c.hgatp_root_pa = g_l2;
+      c.adue = true; c.vs_adue = true;
+      apply_csrs(c);
+
+      uint32_t wr0 = total_pte_writes;
+      Req rd; rd.va = 0x1000ull; rd.kind = KIND_LOAD; rd.priv = PRIV_U; rd.v = true;
+      drive_d0(rd, true); tick(); drive_d0(rd, false);
+      bool saw_we = false;
+      for (int k = 0; k < 80; ++k) {
+        dut.eval();
+        if (!saw_we && dut.pte_req_valid_o && dut.pte_req_we_o && dut.pte_req_addr_o == vs_l2) {
+          saw_we = true;
+          dut.d0_cancel_i = 1;
+          tick();
+          dut.d0_cancel_i = 0;
+          break;
+        }
+        tick();
+      }
+      for (int k = 0; k < 10; ++k) tick();
+      mem_lat = 1;
+      check(saw_we && total_pte_writes == wr0 && (Read64(vs_l2) & RV_A) == 0,
+            "S7-P0-1: cancelled S_VPTE_RD Svadu write issues 0 memory writes");
+    }
+
+    // --- R2 (P0-2): 59-bit Sv57x4 GPA[58:55]!=0 L2->L1 refill + HFENCE.GVMA ---
+    {
+      ram.clear();
+      reset_dut();
+      const uint64_t va = 0x3000ull;
+      const uint64_t gpa = 0x0080000000003000ull; // bit 55=1 (gpa[58:55]=1)
+      const uint64_t pa_old = 0x40003000ull, pa_new = 0x50003000ull;
+      const uint64_t g_l4 = 0x01000000ull, g_l3_lo = 0x01010000ull, g_l2_lo = 0x01020000ull;
+      const uint64_t g_l3_hi = 0x01030000ull, g_l2_hi = 0x01040000ull;
+      const uint64_t g_l1_hi = 0x01050000ull, g_l0_hi = 0x01060000ull;
+      Write64(g_l4 + 0, MakeRvPte(g_l3_lo, RV_V));
+      Write64(g_l3_lo + 0, MakeRvPte(g_l2_lo, RV_V));
+      Write64(g_l2_lo + 0, MakeRvPte(0x0ull, RV_V | RV_R | RV_W | RV_X | RV_U | RV_A | RV_D));
+      uint64_t gv4 = (gpa >> 48) & 0x7FFull;
+      Write64(g_l4 + gv4 * 8, MakeRvPte(g_l3_hi, RV_V));
+      Write64(g_l3_hi + 0, MakeRvPte(g_l2_hi, RV_V));
+      Write64(g_l2_hi + 0, MakeRvPte(g_l1_hi, RV_V));
+      Write64(g_l1_hi + 0, MakeRvPte(g_l0_hi, RV_V));
+      Write64(g_l0_hi + 3 * 8, MakeRvPte(pa_old, RV_V | RV_R | RV_W | RV_X | RV_U | RV_A | RV_D));
+
+      const uint64_t vs_l4 = 0x00100000ull, vs_l3 = 0x00110000ull, vs_l2 = 0x00120000ull;
+      const uint64_t vs_l1 = 0x00130000ull, vs_l0 = 0x00140000ull;
+      Write64(vs_l4 + 0, MakeRvPte(vs_l3, RV_V));
+      Write64(vs_l3 + 0, MakeRvPte(vs_l2, RV_V));
+      Write64(vs_l2 + 0, MakeRvPte(vs_l1, RV_V));
+      Write64(vs_l1 + 0, MakeRvPte(vs_l0, RV_V));
+      Write64(vs_l0 + 3 * 8, MakeRvPte(gpa, RV_V | RV_R | RV_W | RV_X | RV_U | RV_A | RV_D));
+
+      CsrState c;
+      c.vsatp_mode = MODE_SV57; c.vsatp_root_pa = vs_l4; c.vsatp_asid = 1;
+      c.hgatp_mode = MODE_SV57; c.hgatp_root_pa = g_l4;  c.hgatp_vmid = 5;
+      apply_csrs(c);
+
+      Req rd; rd.va = va; rd.kind = KIND_LOAD; rd.priv = PRIV_U; rd.v = true;
+      Req ri; ri.va = va; ri.kind = KIND_FETCH; ri.priv = PRIV_U; ri.v = true;
+      auto r1 = run_d0(rd);
+      check(r1.valid && !r1.fault && r1.pa == pa_old && r1.hit_level == HIT_PTW,
+            "S7-P0-2: 59b Sv57x4 GPA[58:55]!=0 initial walk");
+      auto r2 = run_i(ri);
+      check(r2.valid && !r2.fault && r2.pa == pa_old && r2.hit_level == HIT_L2 && r2.l2_sup,
+            "S7-P0-2: 59b Sv57x4 GPA[58:55]!=0 hits L2 SupCAM (full 47b GPA preserved)");
+      Write64(g_l0_hi + 3 * 8, MakeRvPte(pa_new, RV_V | RV_R | RV_W | RV_X | RV_U | RV_A | RV_D));
+      (void)fire_hfence_gvma(true, gpa, true, 5);
+      auto r3 = run_i(ri);
+      check(r3.valid && !r3.fault && r3.pa == pa_new && r3.hit_level == HIT_PTW,
+            "S7-P0-2: HFENCE.GVMA invalidates 59b Sv57x4 GPA refilled from L2->L1");
+    }
+
+    // --- R3 (P0-3): Sv57x4 + PG16K full 59-bit GPA bit-58 support ---
+    {
+      ram.clear();
+      reset_dut();
+      const uint64_t g_l3 = 0x01000000ull; // 32 KiB aligned root (4096 entries)
+      const uint64_t g_l2_lo = 0x01010000ull, g_l1_lo = 0x01020000ull, g_l0_lo = 0x01030000ull;
+      const uint64_t g_l2_hi = 0x01040000ull, g_l1_hi = 0x01050000ull, g_l0_hi = 0x01060000ull;
+      Write64(g_l3 + 0 * 8, MakeRvPte(g_l2_lo, RV_V));
+      Write64(g_l2_lo + 0, MakeRvPte(g_l1_lo, RV_V));
+      Write64(g_l1_lo + 0, MakeRvPte(g_l0_lo, RV_V));
+      Write64(g_l0_lo + 1 * 8, MakeRvPte(0x20004000ull, RV_V | RV_R | RV_W | RV_U | RV_A | RV_D));
+
+      CsrState c;
+      c.pg16k_split = true; c.g_pg16k = true;
+      c.vsatp_mode = MODE_BARE; c.hgatp_mode = MODE_SV57;
+      c.hgatp_root_pa = g_l3; c.hgatp_vmid = 3;
+      apply_csrs(c);
+
+      const uint64_t gpa0 = 0x0000000000004000ull;
+      const uint64_t gpa1 = 0x0400000000004000ull; // bit 58 = 1 -> root index 2048
+      Req r; r.kind = KIND_LOAD; r.priv = PRIV_U; r.v = true;
+      r.va = gpa0;
+      auto res0 = run_d0(r);
+      check(res0.valid && !res0.fault && res0.pa == 0x20004000ull,
+            "S7-P0-3: Sv57x4+PG16K bit58=0 translates");
+      r.va = gpa1;
+      auto res1 = run_d0(r);
+      check(res1.valid && res1.fault && res1.guest && res1.cause == 21 && res1.htval == (gpa1 >> 2),
+            "S7-P0-3: Sv57x4+PG16K unmapped bit58=1 faults with zero aliasing");
+
+      // Now map root index 2048 -> distinct PA 0x30004000!
+      Write64(g_l3 + 2048 * 8, MakeRvPte(g_l2_hi, RV_V));
+      Write64(g_l2_hi + 0, MakeRvPte(g_l1_hi, RV_V));
+      Write64(g_l1_hi + 0, MakeRvPte(g_l0_hi, RV_V));
+      Write64(g_l0_hi + 1 * 8, MakeRvPte(0x30004000ull, RV_V | RV_R | RV_W | RV_U | RV_A | RV_D));
+      auto res2 = run_d0(r);
+      check(res2.valid && !res2.fault && res2.pa == 0x30004000ull,
+            "S7-P0-3: Sv57x4+PG16K mapped bit58=1 translates via 32 KiB root index 2048");
+    }
+
+    // --- R4 (P0-4): Clamped superpages non-install (64G PG16K, 256T Sv57, 4M LA64 Huge) ---
+    {
+      // 4a: 64G PG16K G-stage L2 leaf
+      ram.clear();
+      reset_dut();
+      const uint64_t g_l3 = 0x01000000ull, g_l2 = 0x01010000ull;
+      Write64(g_l3 + 0, MakeRvPte(g_l2, RV_V));
+      Write64(g_l2 + 0, MakeRvPte(0x0ull, RV_V | RV_R | RV_W | RV_U | RV_A | RV_D));
+      CsrState c;
+      c.pg16k_split = true; c.g_pg16k = true;
+      c.vsatp_mode = MODE_BARE; c.hgatp_mode = MODE_SV48;
+      c.hgatp_root_pa = g_l3; c.hgatp_vmid = 4;
+      apply_csrs(c);
+      Req r; r.va = 0x0000000040004000ull; r.kind = KIND_LOAD; r.priv = PRIV_U; r.v = true;
+      auto a1 = run_d0(r);
+      check(a1.valid && !a1.fault && a1.pa == r.va && a1.hit_level == HIT_PTW,
+            "S7-P0-4a: 64G PG16K G-leaf returns exact PA");
+      Write64(g_l2 + 0, 0ull);
+      (void)fire_hfence_gvma(true, 0ull, true, 4);
+      auto a2 = run_d0(r);
+      check(a2.valid && a2.fault && a2.guest && a2.cause == 21,
+            "S7-P0-4a: 64G PG16K non-install prevents HFENCE.GVMA bypass");
+
+      // 4b: 256T Sv57 L4 leaf
+      ram.clear();
+      reset_dut();
+      const uint64_t l4 = 0x01000000ull;
+      Write64(l4 + 0, MakeRvPte(0x0ull, RV_V | RV_R | RV_W | RV_U | RV_A | RV_D));
+      CsrState c2; c2.satp_mode = MODE_SV57; c2.satp_root_pa = l4; c2.satp_asid = 2;
+      apply_csrs(c2);
+      Req r2; r2.va = 0x0000008000001000ull; r2.kind = KIND_LOAD; r2.priv = PRIV_U;
+      auto b1 = run_d0(r2);
+      check(b1.valid && !b1.fault && b1.pa == r2.va && b1.hit_level == HIT_PTW,
+            "S7-P0-4b: 256T Sv57 L4 leaf returns exact PA");
+      Write64(l4 + 0, 0ull);
+      (void)fire_sfence(true, 0ull, false, 0);
+      auto b2 = run_d0(r2);
+      check(b2.valid && b2.fault && b2.cause == 13,
+            "S7-P0-4b: 256T Sv57 non-install prevents SFENCE.VMA bypass");
+
+      // 4c: Oversized/non-native LA64 4 MiB Huge leaf (b1=22, clamped to 2M)
+      ram.clear();
+      reset_dut();
+      const uint64_t la_d1 = 0x00100000ull;
+      Write64(la_d1 + 0, MakeLaLeaf(0x40000000ull, LA_V | LA_P | LA_D | LA_W | LA_PLV3 | LA_HUGE | LA_MAT_CC));
+      CsrState c3;
+      c3.fmt_ext = FEXT_LA64; c3.satp_mode = MODE_SV39; c3.satp_root_pa = la_d1;
+      c3.la_pwcl = MakePwcl(12, 10, 22, 10, 0, 0); // PT=12/10 (top=22), Dir1=22/10 (4M Huge!)
+      apply_csrs(c3);
+      Req r3; r3.va = 0x00201000ull; r3.kind = KIND_LOAD; r3.priv = PRIV_U; // +2M inside 4M Huge
+      auto l1 = run_d0(r3);
+      check(l1.valid && !l1.fault && l1.pa == 0x40201000ull,
+            "S7-P0-4c: LA64 non-native 4M Huge returns exact PA");
+      Write64(la_d1 + 0, 0ull);
+      (void)fire_sfence(true, 0ull, false, 0);
+      auto l2 = run_d0(r3);
+      check(l2.valid && l2.fault && l2.cause == 13,
+            "S7-P0-4c: LA64 non-native 4M Huge non-install prevents SFENCE bypass");
+    }
+
+    // --- R5 (P0-5): LoongArch64 non-monotonic / overlapping / gapped PWCL faults with 0 reads ---
+    {
+      ram.clear();
+      reset_dut();
+      CsrState c;
+      c.fmt_ext = FEXT_LA64; c.satp_mode = MODE_SV39; c.satp_root_pa = 0x00100000ull;
+      const uint32_t bad_pwcls[3] = {
+          MakePwcl(21, 9, 12, 9, 0, 0), // reversed (b0=21 > b1=12)
+          MakePwcl(12, 9, 18, 9, 0, 0), // overlapping (top0=21 > b1=18)
+          MakePwcl(12, 9, 22, 9, 0, 0)  // gapped (top0=21 < b1=22)
+      };
+      Req r; r.va = 0x1000ull; r.kind = KIND_LOAD; r.priv = PRIV_U;
+      for (int i = 0; i < 3; ++i) {
+        c.la_pwcl = bad_pwcls[i];
+        apply_csrs(c);
+        auto res = run_d0(r);
+        check(res.valid && res.fault && res.cause == 13 && res.pte_reads == 0,
+              "S7-P0-5: malformed LA64 PWCL case " + std::to_string(i) + " faults with 0 PTE reads");
+      }
+    }
+
+    // --- R6 (P1-1): x86-32 PAE32 PDPTE reserved bits (all 7 + PS) fault ---
+    {
+      ram.clear();
+      reset_dut();
+      const uint64_t pdpt = 0x00100000ull, pd = 0x00110000ull, pt = 0x00120000ull;
+      Write64(pd + 0, MakeX86Entry(pt, X86_P | X86_RW | X86_US | X86_A));
+      Write64(pt + 8, MakeX86Entry(0x00501000ull, X86_P | X86_RW | X86_US | X86_A | X86_D));
+      CsrState c;
+      c.fmt_ext = FEXT_PAE32; c.satp_mode = MODE_SV39; c.satp_root_pa = pdpt;
+      apply_csrs(c);
+      const uint64_t rsvd_bits[8] = {
+          1ull << 63, 1ull << 52, 1ull << 8, 1ull << 7,
+          1ull << 6,  1ull << 5,  1ull << 2, 1ull << 1
+      };
+      Req r; r.va = 0x1000ull; r.kind = KIND_LOAD; r.priv = PRIV_U;
+      bool all_faulted = true;
+      for (uint64_t m : rsvd_bits) {
+        (void)fire_sfence(false, 0, false, 0);
+        Write64(pdpt + 0, MakeX86Entry(pd, X86_P) | m);
+        auto res = run_d0(r);
+        if (!(res.valid && res.fault && res.cause == 13)) all_faulted = false;
+      }
+      check(all_faulted, "S7-P1-1: all 8 PAE32 PDPTE reserved bits fault cleanly");
+    }
+
+    // --- R7 (P1-2): M-mode instruction fetch pointer masking bypass ---
+    {
+      ram.clear();
+      reset_dut();
+      CsrState c; c.satp_mode = MODE_SV39; c.satp_root_pa = 0x00100000ull;
+      apply_csrs(c);
+      Req ri;
+      ri.va = 0x8000000000001000ull; ri.kind = KIND_FETCH; ri.priv = PRIV_M;
+      ri.pmask_en = true; ri.pmlen = 7;
+      auto res = run_i(ri);
+      check(res.valid && !res.fault && res.bare && res.pa == ri.va && !res.va_masked,
+            "S7-P1-2: M-mode instruction fetch never pointer-masked");
+    }
+
+    // --- R8 (P1-3): Global G=1 cross-ASID & V=1 VS-Bare fill dedup ---
+    {
+      ram.clear();
+      reset_dut();
+      const uint64_t l2 = 0x00100000ull, l1 = 0x00110000ull, l0 = 0x00120000ull;
+      Write64(l2 + 0, MakeRvPte(l1, RV_V));
+      Write64(l1 + 0, MakeRvPte(l0, RV_V));
+      Write64(l0 + 2 * 8, MakeRvPte(0x00502000ull, RV_V | RV_R | RV_W | RV_U | RV_G | RV_A)); // D=0
+      CsrState c; c.satp_mode = MODE_SV39; c.satp_root_pa = l2; c.satp_asid = 1; c.adue = true;
+      apply_csrs(c);
+      Req rd; rd.va = 0x2000ull; rd.kind = KIND_LOAD; rd.priv = PRIV_U;
+      auto g1 = run_d0(rd);
+      check(g1.valid && !g1.fault && g1.hit_level == HIT_PTW, "S7-P1-3: initial G=1 D=0 load");
+      c.satp_asid = 2; apply_csrs(c);
+      rd.kind = KIND_STORE;
+      auto g2 = run_d0(rd);
+      check(g2.valid && !g2.fault && g2.hit_level == HIT_PTW, "S7-P1-3: ASID=2 store upgrades D=1");
+      auto g3 = run_d0(rd);
+      c.satp_asid = 1; apply_csrs(c);
+      auto g4 = run_d0(rd);
+      check(g3.valid && !g3.fault && g3.hit_level == HIT_L1 &&
+            g4.valid && !g4.fault && g4.hit_level == HIT_L1,
+            "S7-P1-3: Global G=1 dedup overwrites D=0 slot across ASIDs (L1 hits on ASID 2 & 1)");
+
+      // V=1 VS-Bare + G-paged cross-ASID D=0->D=1 dedup
+      const uint64_t gl2 = 0x01000000ull;
+      Write64(gl2 + 0, MakeRvPte(0x40000000ull, RV_V | RV_R | RV_W | RV_U | RV_A)); // G 1G D=0
+      c.vsatp_mode = MODE_BARE; c.vsatp_asid = 1;
+      c.hgatp_mode = MODE_SV39; c.hgatp_root_pa = gl2; c.hgatp_vmid = 3;
+      apply_csrs(c);
+      Req rv; rv.va = 0x3000ull; rv.kind = KIND_LOAD; rv.priv = PRIV_U; rv.v = true;
+      (void)run_d0(rv);
+      c.vsatp_asid = 2; apply_csrs(c);
+      rv.kind = KIND_STORE;
+      (void)run_d0(rv);
+      auto rv_hit = run_d0(rv);
+      check(rv_hit.valid && !rv_hit.fault && rv_hit.hit_level == HIT_L1,
+            "S7-P1-3: V=1 VS-Bare dedup ignores ASID and overwrites D=0 slot in place");
+    }
+
+    // --- R9 (P2-1) & R11 (P2-3): x86-64 PML4 2M/1G PAT(bit12) with LUT=0 + LUT override ---
+    {
+      ram.clear();
+      reset_dut();
+      const uint64_t pml4 = 0x00100000ull, pdpt = 0x00110000ull, pd = 0x00120000ull;
+      Write64(pml4 + 0, MakeX86Entry(pdpt, X86_P | X86_RW | X86_US | X86_A));
+      Write64(pdpt + 0, MakeX86Entry(pd,   X86_P | X86_RW | X86_US | X86_A));
+      Write64(pd   + 0, MakeX86Entry(0x00400000ull, X86_P | X86_RW | X86_US | X86_A | X86_D | X86_PS | X86_PAT_PS));
+      Write64(pdpt + 1 * 8, MakeX86Entry(0x80000000ull, X86_P | X86_RW | X86_US | X86_A | X86_D | X86_PS | X86_PAT_PS));
+
+      CsrState c;
+      c.fmt_ext = FEXT_PML4; c.satp_mode = MODE_SV48; c.satp_root_pa = pml4;
+      c.mem_attr_lut_en = false;
+      c.mem_attr_lut = 0xAAAAu; // ALL entries IO(2), MUST BE IGNORED when lut_en=0!
+      apply_csrs(c);
+
+      Req r; r.kind = KIND_LOAD; r.priv = PRIV_U;
+      r.va = 0x00001234ull;
+      auto p2m = run_d0(r);
+      check(p2m.valid && !p2m.fault && p2m.pa == 0x00401234ull && p2m.pg_sz == PG_2M && p2m.pbmt == 0,
+            "S7-P2-1/P2-3: x86-64 PML4 2M PAT(bit12)=1 succeeds & LUT=0xAAAA ignored when lut_en=0");
+      r.va = 0x40005678ull;
+      auto p1g = run_d0(r);
+      check(p1g.valid && !p1g.fault && p1g.pa == 0x80005678ull && p1g.pg_sz == PG_1G && p1g.pbmt == 0,
+            "S7-P2-1/P2-3: x86-64 PML4 1G PAT(bit12)=1 succeeds & LUT=0xAAAA ignored when lut_en=0");
+    }
+
+    // --- R10 (P2-2): Cold PTW-completion PMP denial consistency (Store cause=7, Fetch cause=1) ---
+    {
+      ram.clear();
+      reset_dut();
+      const uint64_t l2 = 0x00100000ull, l1 = 0x00110000ull, l0 = 0x00120000ull;
+      Write64(l2 + 0, MakeRvPte(l1, RV_V));
+      Write64(l1 + 0, MakeRvPte(l0, RV_V));
+      Write64(l0 + 1 * 8, MakeRvPte(0x00601000ull, RV_V | RV_R | RV_W | RV_X | RV_U | RV_A | RV_D));
+      Write64(l0 + 2 * 8, MakeRvPte(0x00602000ull, RV_V | RV_R | RV_W | RV_X | RV_U | RV_A | RV_D));
+      CsrState c; c.satp_mode = MODE_SV39; c.satp_root_pa = l2; c.satp_asid = 1;
+      apply_csrs(c);
+
+      // PMP R-only (rwx=3'b001, m=1, valid=1)
+      dut.pmp_fill_valid_i = 1; dut.pmp_fill_rwx_i = 1; dut.pmp_fill_m_i = 1; dut.pmp_fill_l_i = 0;
+      Req rs; rs.va = 0x1000ull; rs.kind = KIND_STORE; rs.priv = PRIV_U;
+      auto r_st = run_d0(rs);
+      check(r_st.valid && r_st.fault && r_st.cause == 7 && r_st.hit_level == HIT_PTW,
+            "S7-P2-2: cold PTW store to R-only PMP raises Store Access Fault (cause=7)");
+      Req rf; rf.va = 0x2000ull; rf.kind = KIND_FETCH; rf.priv = PRIV_U;
+      auto r_if = run_i(rf);
+      check(r_if.valid && r_if.fault && r_if.cause == 1 && r_if.hit_level == HIT_PTW,
+            "S7-P2-2: cold PTW fetch to R-only PMP raises Fetch Access Fault (cause=1)");
+      // Subsequent load to page 1 hits L1 cleanly with R-only PMP!
+      rs.kind = KIND_LOAD;
+      auto r_ld = run_d0(rs);
+      check(r_ld.valid && !r_ld.fault && r_ld.hit_level == HIT_L1 && r_ld.pa == 0x00601000ull,
+            "S7-P2-2: subsequent load to cached R-only PMP entry hits L1 cleanly");
+      dut.pmp_fill_rwx_i = 7;
+    }
+
+    check(proto_violations == 0, "S7: zero PTE valid/ready protocol violations across all 7 suites");
 
     // Fold final architectural counters into FNV-1a parity signature
     hash_mix(dut.o_l1i_hit_ctr);
@@ -1717,6 +2172,7 @@ int main(int argc, char** argv) {
   h.suite4_loongarch64();
   h.suite5_v1_clamping_attack_and_gro_trap();
   h.suite6_fences_stale_cancel_dualport();
+  h.suite7_redteam_regressions();
 
   std::printf("W4_V31_MMU_E2E: checks=%d fails=%d cycles=%llu parity_hash=0x%016llx\n",
               h.checks, h.fails,

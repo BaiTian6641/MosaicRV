@@ -747,7 +747,9 @@ module mosaic_l2_stlb #(
                                 : (fill_vs_paged_i ? fill_vs_pg16k_i : fill_g_pg16k_i))
                              : fill_vs_pg16k_i);
   assign fill_is_sup_c    = (fill_pg_sz_i >= PG_SZ_64K) ||
-                            ((fill_pg_sz_i == PG_SZ_16K) && !fill_idx_pg16k_c);
+                            ((fill_pg_sz_i == PG_SZ_16K) && !fill_idx_pg16k_c) ||
+                            (fill_v_i && fill_vs_paged_i && fill_g_paged_i &&
+                             (fill_gpa_i[46:43] != 4'd0));
   assign fill_set_c       = (fill_pg_sz_i == PG_SZ_16K) ? fill_vpn_i[2 +: SET_W]
                                                         : fill_vpn_i[SET_W-1:0];
   // Direct 1-bit lookup on fill_set_c decouples SRAM CEB/WEB from inv_sram_re_c/comb_meta_read
@@ -1049,11 +1051,12 @@ module mosaic_l2_stlb #(
                    (!tid_tag_en_i || (w_tid == fill_tid_q)) &&
                    (w_pg16k == fill_pg16k_base_q) &&
                    (w_vsp == fill_vs_paged_q) && (w_gp == fill_g_paged_q) &&
-                   (w_va_w == fill_va_width_q) &&
+                   ((fill_v_q && !fill_vs_paged_q) || (w_va_w == fill_va_width_q)) &&
                    (!fill_v_q || (w_vmid == fill_vmid_q)) &&
                    (!fill_v_q || !fill_g_paged_q || (w_g_va_w == fill_g_va_width_q)) &&
-                   (w_asid == fill_asid_q) &&
-                   (w_vsp16 == fill_vs_pg16k_q) && (w_gp16 == fill_g_pg16k_q) &&
+                   ((fill_v_q && !fill_vs_paged_q) || fill_g_q || (w_asid == fill_asid_q)) &&
+                   ((fill_v_q && !fill_vs_paged_q) || (w_vsp16 == fill_vs_pg16k_q)) &&
+                   (!fill_v_q || !fill_g_paged_q || (w_gp16 == fill_g_pg16k_q)) &&
                    vpn_eq;
       free_vec[w] = !fill_meta_valid_q[w];
     end
@@ -1237,8 +1240,10 @@ module mosaic_l2_stlb #(
 
       gvma_vpn_m_4k  = htlb_vpn_match(w_vpn_4k,  inv_addr_q, w_g_pg_sz);
       gvma_vpn_m_16k = htlb_vpn_match(w_vpn_16k, inv_addr_q, w_g_pg_sz);
-      gvma_addr_m    = w_vsp ? htlb_gpa43_match(w_gpa43, inv_addr_q[42:0], w_g_pg_sz)
-                             : (w_pg16k ? gvma_vpn_m_16k : gvma_vpn_m_4k);
+      gvma_addr_m    = w_vsp
+                       ? ((inv_addr_q[46:43] == 4'd0) &&
+                          htlb_gpa43_match(w_gpa43, inv_addr_q[42:0], w_g_pg_sz))
+                       : (w_pg16k ? gvma_vpn_m_16k : gvma_vpn_m_4k);
 
       if (((inv_state_q == INV_SINGLE_CHK) || (inv_state_q == INV_SWEEP)) &&
           inv_meta_valid_q[w]) begin
@@ -1646,10 +1651,13 @@ module mosaic_l2_stlb #(
                    (!tid_tag_en_i || (sup_tid_q[i] == fill_tid_i)) &&
                    (sup_vs_paged_q[i] == (fill_v_i ? fill_vs_paged_i : 1'b1)) &&
                    (sup_g_paged_q[i]  == (fill_v_i ? fill_g_paged_i  : 1'b0)) &&
-                   (sup_va_width_q[i] == fill_va_width_i) &&
+                   ((fill_v_i && !fill_vs_paged_i) || (sup_va_width_q[i] == fill_va_width_i)) &&
+                   (!fill_v_i || !fill_g_paged_i || (sup_g_va_width_q[i] == fill_g_va_width_i)) &&
                    (!fill_v_i || (sup_vmid_q[i] == fill_vmid_i)) &&
-                   (sup_asid_q[i] == fill_asid_i) &&
+                   ((fill_v_i && !fill_vs_paged_i) || fill_g_i || (sup_asid_q[i] == fill_asid_i)) &&
                    (sup_g_q[i] == fill_g_i) &&
+                   ((fill_v_i && !fill_vs_paged_i) || (sup_vs_pg16k_q[i] == (ENABLE_PG16K && fill_vs_pg16k_i))) &&
+                   (!fill_v_i || !fill_g_paged_i || (sup_g_pg16k_q[i] == (ENABLE_PG16K && fill_g_pg16k_i))) &&
                    (sup_pg_sz_q[i] == fill_pg_sz_i) &&
                    htlb_vpn_match(sup_vpn_q[i], fill_vpn_i, fill_pg_sz_i);
       free_vec[i] = !sup_valid_q[i];

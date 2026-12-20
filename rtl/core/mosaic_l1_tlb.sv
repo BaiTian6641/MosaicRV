@@ -851,12 +851,13 @@ module mosaic_l1_tlb #(
                    (!tid_tag_en_i || (ent_tid_q[i] == fill_tid_i)) &&
                    (ent_vs_paged_q[i] == fill_vs_paged_i) &&
                    (ent_g_paged_q[i]  == fill_g_paged_i) &&
-                   (ent_va_width_q[i] == fill_va_width_i) &&
+                   ((fill_v_i && !fill_vs_paged_i) || (ent_va_width_q[i] == fill_va_width_i)) &&
+                   (!fill_v_i || !fill_g_paged_i || (ent_g_va_width_q[i] == fill_g_va_width_i)) &&
                    (!fill_v_i || (ent_vmid_q[i] == fill_vmid_i)) &&
-                   (ent_asid_q[i] == fill_asid_i) &&
+                   ((fill_v_i && !fill_vs_paged_i) || fill_g_i || (ent_asid_q[i] == fill_asid_i)) &&
                    (ent_g_q[i] == fill_g_i) &&
-                   (ent_vs_pg16k_q[i] == (ENABLE_PG16K && fill_vs_pg16k_i)) &&
-                   (ent_g_pg16k_q[i]  == (ENABLE_PG16K && fill_g_pg16k_i)) &&
+                   ((fill_v_i && !fill_vs_paged_i) || (ent_vs_pg16k_q[i] == (ENABLE_PG16K && fill_vs_pg16k_i))) &&
+                   (!fill_v_i || !fill_g_paged_i || (ent_g_pg16k_q[i] == (ENABLE_PG16K && fill_g_pg16k_i))) &&
                    (ent_pg_sz_q[i] == fill_pg_sz_i) &&
                    htlb_vpn_match(ent_vpn_q[i], fill_vpn_i, fill_pg_sz_i);
       free_vec[i] = !ent_valid_q[i];
