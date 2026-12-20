@@ -47,7 +47,7 @@ endif
 INC_FLAGS    := $(SKU_DEFS) -I$(GEN_RTL_DIR) -I$(COMM_RTL_DIR) -I$(CORE_RTL_DIR) -Irtl -Ibus
 VLIB_FLAGS   := -y $(CORE_RTL_DIR) -y $(COMM_RTL_DIR)
 
-CORE_PKGS    := $(CORE_RTL_DIR)/mosaic_pkg.sv $(CORE_RTL_DIR)/mosaic_uop_pkg.sv
+CORE_PKGS    := $(CORE_RTL_DIR)/mosaic_pkg.sv $(CORE_RTL_DIR)/mosaic_uop_pkg.sv $(CORE_RTL_DIR)/mosaic_htlb_pkg.sv
 PROD_PKG     := rtl/w4_chimera_mpu_pkg.sv
 PROD_TOP     := rtl/w4_chimera_mpu_top.sv
 
@@ -111,12 +111,15 @@ CORE_RTL     := $(CORE_RTL_DIR)/mosaic_ztso_snoop.sv \
                 $(CORE_RTL_DIR)/mosaic_fp_unit.sv \
                 $(CORE_RTL_DIR)/mosaic_fpu.sv \
                 $(CORE_RTL_DIR)/mosaic_h_exec.sv \
+                $(CORE_RTL_DIR)/mosaic_hier_mmu.sv \
                 $(CORE_RTL_DIR)/mosaic_icache.sv \
                 $(CORE_RTL_DIR)/mosaic_idec_queue.sv \
                 $(CORE_RTL_DIR)/mosaic_imc.sv \
                 $(CORE_RTL_DIR)/mosaic_interrupt.sv \
                 $(CORE_RTL_DIR)/mosaic_iq.sv \
                 $(CORE_RTL_DIR)/mosaic_l1_cache_path.sv \
+                $(CORE_RTL_DIR)/mosaic_l1_tlb.sv \
+                $(CORE_RTL_DIR)/mosaic_l2_stlb.sv \
                 $(CORE_RTL_DIR)/mosaic_lane_broker.sv \
                 $(CORE_RTL_DIR)/mosaic_llb.sv \
                 $(CORE_RTL_DIR)/mosaic_load_queue.sv \
@@ -126,11 +129,13 @@ CORE_RTL     := $(CORE_RTL_DIR)/mosaic_ztso_snoop.sv \
                 $(CORE_RTL_DIR)/mosaic_lt_classifier.sv \
                 $(CORE_RTL_DIR)/mosaic_macro_desc.sv \
                 $(CORE_RTL_DIR)/mosaic_md_unit.sv \
+                $(CORE_RTL_DIR)/mosaic_mmu_v31.sv \
                 $(CORE_RTL_DIR)/mosaic_mpp_gate.sv \
                 $(CORE_RTL_DIR)/mosaic_postdec_mpp.sv \
                 $(CORE_RTL_DIR)/mosaic_mshr.sv \
                 $(CORE_RTL_DIR)/mosaic_muldiv.sv \
                 $(CORE_RTL_DIR)/mosaic_owner_fsm.sv \
+                $(CORE_RTL_DIR)/mosaic_pmask.sv \
                 $(CORE_RTL_DIR)/mosaic_pmp.sv \
                 $(CORE_RTL_DIR)/mosaic_predictor.sv \
                 $(CORE_RTL_DIR)/mosaic_prefetch.sv \

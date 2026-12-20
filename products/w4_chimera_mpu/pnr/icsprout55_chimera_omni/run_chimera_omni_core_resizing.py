@@ -187,7 +187,7 @@ read_slang --std 1800-2017 --single-unit --libraries-inherit-macros --keep-hiera
   -Y .sv -y rtl/core -y rtl/common -y products/w4_chimera_mpu/nodes/icsprout55 \\
   --top w4_chimera_mpu_top \\
   rtl/common/mosaic_icg.sv \\
-  rtl/core/mosaic_pkg.sv rtl/core/mosaic_uop_pkg.sv \\
+  rtl/core/mosaic_pkg.sv rtl/core/mosaic_uop_pkg.sv rtl/core/mosaic_htlb_pkg.sv \\
   products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv \\
   products/w4_chimera_mpu/nodes/icsprout55/w4_sram_1rw_ics55.sv \\
   products/w4_chimera_mpu/nodes/icsprout55/w4_tile_l0_data_ics55.sv \\
@@ -666,12 +666,13 @@ def run_whole_core_vu47p() -> dict:
     core_svs = sorted(
         str(p.relative_to(c.REPO_ROOT))
         for p in (c.REPO_ROOT / "rtl" / "core").glob("*.sv")
-        if p.name not in ("mosaic_pkg.sv", "mosaic_uop_pkg.sv")
+        if p.name not in ("mosaic_pkg.sv", "mosaic_uop_pkg.sv", "mosaic_htlb_pkg.sv")
     )
     common_svs = sorted(str(p.relative_to(c.REPO_ROOT)) for p in (c.REPO_ROOT / "rtl" / "common").glob("*.sv"))
     srcs = [
         "rtl/core/mosaic_pkg.sv",
         "rtl/core/mosaic_uop_pkg.sv",
+        "rtl/core/mosaic_htlb_pkg.sv",
         "products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv",
     ] + common_svs + core_svs + ["products/w4_chimera_mpu/rtl/w4_chimera_mpu_top.sv"]
     seen = set()

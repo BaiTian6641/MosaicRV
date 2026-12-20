@@ -166,7 +166,8 @@ def build_case(profile: str, case_id: str, entry: dict) -> Tuple[str, Dict[str, 
     # makes every package type look undeclared -- the same failure the linter had,
     # and for the same reason.
     rtl = entry.get("rtl", [])
-    packages = [p for p in rtl if os.path.basename(p) == "mosaic_pkg.sv"]
+    packages = [p for p in rtl if os.path.basename(p) in (
+        "mosaic_pkg.sv", "mosaic_uop_pkg.sv", "mosaic_htlb_pkg.sv")]
     rest = [p for p in rtl if p not in packages]
     sources = [os.path.join(REPO_ROOT, p)
                for p in (packages + rest + entry.get("sv", [])

@@ -384,10 +384,15 @@ module mosaic_core #(
     // Wave 27 Phase 27.3 Track 27.3A: Controlled minimal remote-ALU steer A/B
     // (default 1'b0 = 100% bit-exact preservation of Phase 27.1 & 27.2B).
 `ifdef W27_POD_REMOTE_ALU_EN_OVERRIDE
-    parameter bit          W27_POD_REMOTE_ALU_EN   = (`W27_POD_REMOTE_ALU_EN_OVERRIDE != 0)
+    parameter bit          W27_POD_REMOTE_ALU_EN   = (`W27_POD_REMOTE_ALU_EN_OVERRIDE != 0),
 `else
-    parameter bit          W27_POD_REMOTE_ALU_EN   = 1'b0
+    parameter bit          W27_POD_REMOTE_ALU_EN   = 1'b0,
 `endif
+    // W4 Chimera-Omni v3.1 Phase 1D: Unified Hierarchical MMU (32I + 32D 2-port +
+    // 512-entry 4-way SRAM L2-STLB + 16-entry Superpage Bypass CAM + Multi-Radix PTW2
+    // + per-channel Pointer Masking). Opt-in via CORE_W4_CHIMERA so p0..p3 & W1.5
+    // keep legacy mosaic_tlb 100% untouched.
+    parameter bit          HIER_MMU_V31_EN         = CORE_W4_CHIMERA
 ) (
     input  logic                        clk,
     input  logic                        rst,
@@ -1432,6 +1437,12 @@ module mosaic_core #(
   logic                                        lq_wb_uv_blk_c, lq2_wb_uv_blk_c;
   logic [63:0] csr_slinmem_base, csr_slinmem_limit;
   logic [1:0]  csr_hptw_guest_fmt, csr_hptw_guest_fmt_prev_q;
+  logic [63:0] csr_hptw_cfg, csr_hptw_cfg_prev_q;
+  logic [63:0] csr_hptw_ttbr1, csr_hptw_ttbr1_prev_q;
+  logic [63:0] csr_hptw_la_pwc, csr_hptw_la_pwc_prev_q;
+  logic        mmu_v31_inv_busy;
+  logic [63:0] mmu_d0_rsp_tval_c;
+  logic [63:0] st_r0_tval_q;
   logic [1:0]  csr_ml2uoc_cfg;
   logic [63:0] csr_ml2uoc_base, csr_ml2uoc_mask;
   logic [31:0] cvm_l2uoc_mac_err_ctr_w;
@@ -17278,7 +17289,10 @@ module mosaic_core #(
     assign md0_clk = clk;
   end
 
-  mosaic_md_unit #(.HART_ID(HART_ID)) u_md_unit (
+  mosaic_md_unit #(
+      .HART_ID     (HART_ID),
+      .PIPE_MUL_4S (CORE_W4_CHIMERA)
+  ) u_md_unit (
       .clk             (md0_clk),
       .rst             (rst),
       .req_valid       (md_req_valid),
@@ -17444,7 +17458,8 @@ module mosaic_core #(
   mosaic_fp_unit #(
       .HART_ID       (HART_ID),
       .FAST_DIV_SQRT (CORE_L1D_NB_EN && !POD_F2_LEAN),
-      .PIPE_FMA_DEEP ((CORE_ALLOC_N >= 4) && !POD_F2_LEAN)
+      .PIPE_FMA_DEEP ((CORE_ALLOC_N >= 4) && !POD_F2_LEAN),
+      .FP80_EN       (CORE_W4_CHIMERA)
   ) u_fp (
       .clk             (fp0_clk),
       .rst             (rst),
@@ -17509,7 +17524,10 @@ module mosaic_core #(
         assign md1_clk = clk;
       end
 
-      mosaic_md_unit #(.HART_ID(HART_ID)) u_md_unit1 (
+      mosaic_md_unit #(
+          .HART_ID     (HART_ID),
+          .PIPE_MUL_4S (CORE_W4_CHIMERA)
+      ) u_md_unit1 (
           .clk             (md1_clk),
           .rst             (rst),
           .req_valid       (md1_req_valid),
@@ -17573,7 +17591,8 @@ module mosaic_core #(
       mosaic_fp_unit #(
           .HART_ID       (HART_ID),
           .FAST_DIV_SQRT (CORE_L1D_NB_EN),
-          .PIPE_FMA_DEEP (CORE_ALLOC_N >= 4)
+          .PIPE_FMA_DEEP (CORE_ALLOC_N >= 4),
+          .FP80_EN       (CORE_W4_CHIMERA)
       ) u_fp1 (
           .clk             (fp1_clk),
           .rst             (rst),
@@ -20927,6 +20946,7 @@ module mosaic_core #(
       .MHARTID_VALUE      (CORE_MHARTID_VALUE),
       .PMM_PMLEN16_EN     (PMM_PMLEN16_EN),
       .ENABLE_PG16K       (ENABLE_PG16K),
+      .ENABLE_SV57        (HIER_MMU_V31_EN),
       .ENABLE_W22_CSRS    (ENABLE_W22_CSRS)
   ) u_csr (
       .clk_i              (clk),
@@ -21091,7 +21111,10 @@ module mosaic_core #(
       .o_uchimera_exit_pc_o  (csr_uchimera_exit_pc),
       .o_uchimera_exit_info_o(csr_uchimera_exit_info),
       .o_mstatus_fs_o        (csr_mstatus_fs),
-      .o_mstatus_vs_o        (csr_mstatus_vs)
+      .o_mstatus_vs_o        (csr_mstatus_vs),
+      .o_hptw_cfg_o          (csr_hptw_cfg),
+      .o_hptw_ttbr1_o        (csr_hptw_ttbr1),
+      .o_hptw_la_pwc_o       (csr_hptw_la_pwc)
   );
   // Wave 13B-5 / Wave 19B / Wave 22: Dynamic per-hart Ztso enable hook (0 on reset = default RVWMO
   // with 0% overhead; OR-ed with Chimera guest-profile chimera_ztso_en_i & scfg_chimera.ztso_en).
@@ -21337,7 +21360,8 @@ module mosaic_core #(
   // not execute under. Draining the memory path before the write executes, and
   // refusing younger memory macros while it is staged (below), is what makes the
   // sampled value the architectural one.
-  assign fence_mem_ok = (!fence_like_q && !sys_priv_wr_q) || mem_path_idle;
+  assign fence_mem_ok = (!fence_like_q && !sys_priv_wr_q) ||
+                        (mem_path_idle && (!HIER_MMU_V31_EN || !mmu_v31_inv_busy));
 `endif
 
 `ifdef MOSAIC_CORE_MUTANT_FENCE_ACCESS_PAST
@@ -21433,6 +21457,9 @@ module mosaic_core #(
       csr_v_prev_q              <= 1'b0;
       pg16k_cfg_prev_q          <= 4'd0;
       csr_hptw_guest_fmt_prev_q <= 2'b00;
+      csr_hptw_cfg_prev_q       <= 64'd0;
+      csr_hptw_ttbr1_prev_q     <= 64'd0;
+      csr_hptw_la_pwc_prev_q    <= 64'd0;
       cvm_scfg_ext_ovl_prev_q   <= 2'b00;
       cvm_omni_ext_ovl_prev_q   <= 2'b00;
     end else begin
@@ -21442,6 +21469,9 @@ module mosaic_core #(
       csr_v_prev_q              <= csr_v;
       pg16k_cfg_prev_q          <= pg16k_cfg_c;
       csr_hptw_guest_fmt_prev_q <= csr_hptw_guest_fmt;
+      csr_hptw_cfg_prev_q       <= csr_hptw_cfg;
+      csr_hptw_ttbr1_prev_q     <= csr_hptw_ttbr1;
+      csr_hptw_la_pwc_prev_q    <= csr_hptw_la_pwc;
       cvm_scfg_ext_ovl_prev_q   <= csr_scfg_chimera[13:12];
       cvm_omni_ext_ovl_prev_q   <= cvm_active_omni_cfg_w[24:23];
     end
@@ -21509,7 +21539,10 @@ module mosaic_core #(
   // MUST NOT flush the 64-entry V-tagged TLB!
   assign tlb_satp_write   = ((!csr_v && !csr_v_prev_q) && (csr_satp != csr_satp_prev_q)) ||
                             (pg16k_cfg_c != pg16k_cfg_prev_q) ||
-                            (csr_hptw_guest_fmt != csr_hptw_guest_fmt_prev_q);
+                            (csr_hptw_guest_fmt != csr_hptw_guest_fmt_prev_q) ||
+                            (csr_hptw_cfg != csr_hptw_cfg_prev_q) ||
+                            (csr_hptw_ttbr1 != csr_hptw_ttbr1_prev_q) ||
+                            (csr_hptw_la_pwc != csr_hptw_la_pwc_prev_q);
   assign tlb_sfence_va    = sys_src1_q;
   assign tlb_sfence_asid  = sys_src2_q[15:0];
 
@@ -22097,7 +22130,9 @@ module mosaic_core #(
                           sys_csr_addr_q == 12'h10a || sys_csr_addr_q == 12'h180 ||
                           sys_csr_addr_q == 12'h280 || sys_csr_addr_q == 12'h680 ||
                           sys_csr_addr_q == 12'h7c1 || sys_csr_addr_q == 12'h7c2 ||
-                          sys_csr_addr_q == 12'h6c0 || sys_csr_addr_q == 12'h747 ||
+                          sys_csr_addr_q == 12'h6c0 || sys_csr_addr_q == 12'h6c1 ||
+                          sys_csr_addr_q == 12'h6c2 || sys_csr_addr_q == 12'h6c3 ||
+                          sys_csr_addr_q == 12'h6c4 || sys_csr_addr_q == 12'h747 ||
                           sys_csr_addr_q == 12'h5c0 || sys_csr_addr_q == 12'h5c1 ||
                           sys_csr_addr_q == 12'h5c2 || sys_csr_addr_q == 12'h5c3 ||
                           sys_csr_addr_q == 12'h5c4 || sys_csr_addr_q == 12'h011);
@@ -22516,6 +22551,9 @@ module mosaic_core #(
                                 (sys_csr_addr_q == 12'h7c2) ||
                                 (sys_csr_addr_q == 12'h6c0) ||
                                 (sys_csr_addr_q == 12'h6c1) ||
+                                (sys_csr_addr_q == 12'h6c2) ||
+                                (sys_csr_addr_q == 12'h6c3) ||
+                                (sys_csr_addr_q == 12'h6c4) ||
                                 (sys_csr_addr_q == 12'h5c0));
 `ifdef MOSAIC_CORE_MUTANT_FENCEI_SKIP
   // NEGATIVE CONTROL: FENCE.I resumes one instruction too far, so the first
@@ -22869,7 +22907,8 @@ module mosaic_core #(
         sys_trap_q       <= 1'b1;
         sys_trap_cause_q <= store0_xl_fault_c ? {59'd0, st_cause0_c}
                                               : mosaic_pkg::EXC_STORE_ACCESS;
-        sys_trap_tval_q  <= store_pmp_trap_addr_c;
+        sys_trap_tval_q  <= (HIER_MMU_V31_EN && store0_xl_fault_c && st_r0_fault_q)
+                          ? st_r0_tval_q : store_pmp_trap_addr_c;
         // M53: a store translation guest-page fault carries its GPA; a PMP
         // refusal is an access fault and carries none.
         sys_trap_htval_q <= store0_xl_fault_c ? st_r0_htval_q : 64'd0;
@@ -23801,7 +23840,505 @@ module mosaic_core #(
   logic [31:0] tlb_unused_perm_fault_ctr, tlb_unused_evict_ctr,
                tlb_unused_cancel_ctr, tlb_unused_leaf_ctr, tlb_unused_fault_ctr,
                tlb_unused_ad_fault_ctr, tlb_unused_walk_cancel_ctr;
-  mosaic_tlb #(
+  logic [63:0]  itlb_unused_tval;
+  logic [3:0]   itlb_unused_perms;
+  logic [2:0]   itlb_unused_attr;
+  logic         itlb_unused_bare, itlb_busy;
+  logic [15:0]  itlb_unused_gen;
+  logic [31:0]  itlb_unused_miss_ctr, itlb_unused_perm_fault_ctr,
+                itlb_unused_evict_ctr, itlb_unused_stale_ctr,
+                itlb_unused_satp_flush_ctr, itlb_unused_cancel_ctr,
+                itlb_unused_walk_ctr, itlb_unused_leaf_ctr,
+                itlb_unused_fault_ctr, itlb_unused_ad_fault_ctr,
+                itlb_unused_walk_cancel_ctr;
+  logic         mmu_v31_ptw_pmp_valid;
+  logic [63:0]  mmu_v31_ptw_pa_for_pmp;
+  logic [2:0]   mmu_v31_ptw_pg_sz_for_pmp;
+  logic         mmu_v31_pmp_fill_valid;
+  logic [2:0]   mmu_v31_pmp_fill_rwx;
+  logic         mmu_v31_pmp_fill_m, mmu_v31_pmp_fill_l;
+  logic         mmu_v31_i_comb_pmp_known, mmu_v31_i_comb_pmp_allow;
+
+  generate
+    if (HIER_MMU_V31_EN) begin : g_mmu_v31
+      // W4 Chimera-Omni v3.1 Phase 1D Unified Hierarchical MMU:
+      // ONE unified u_mmu_v31 (32I + 32D 2-port + 512 4-way SRAM L2-STLB +
+      // 16-entry Superpage Bypass CAM + Multi-Radix Two-Stage PTW2 + per-channel
+      // RVA23/TBI pointer masking) replacing BOTH legacy u_tlb and u_itlb.
+      logic        mmu_i_req_valid_c, mmu_i_cancel_c;
+      logic        mmu_i_rsp_pmp_known_w, mmu_i_rsp_pmp_allow_w;
+      logic        mmu_d0_rsp_pmp_known_w, mmu_d0_rsp_pmp_allow_w;
+      logic        mmu_i_comb_hit_w;
+      logic [63:0] mmu_i_comb_pa_w;
+      logic [1:0]  mmu_i_comb_pbmt_w;
+      logic [3:0]  mmu_vsatp_mode_eff_c;
+      logic [1:0]  mmu_d0_pmm_c, mmu_d1_pmm_c;
+      logic        mmu_i_pmask_en_c, mmu_d0_pmask_en_c, mmu_d1_pmask_en_c;
+      logic [4:0]  mmu_i_pmlen_c, mmu_d0_pmlen_c, mmu_d1_pmlen_c;
+      logic [4:0]  mmu_i_rsp_cause_w, mmu_d0_rsp_cause_w;
+      logic        mmu_i_rsp_guest_w, mmu_d0_rsp_guest_w;
+      logic        mmu_d0_rsp_bare_w, mmu_d0_rsp_pte_ss_w;
+      logic        mmu_d1_comb_hit_w, mmu_d1_comb_perm_fault_w;
+      logic        mmu_d1_comb_noncanon_w, mmu_d1_comb_pmp_known_w, mmu_d1_comb_pmp_allow_w;
+      logic [63:0] mmu_d1_comb_pa_w;
+      logic [1:0]  mmu_d1_comb_pbmt_w;
+      logic        mmu_ptw_busy_w;
+      logic [31:0] mmu_l1i_hit_ctr_w, mmu_l1d_hit_ctr_w, mmu_l2_hit_ctr_w;
+      logic [31:0] mmu_l2_miss_ctr_w, mmu_ptw_walk_ctr_w, mmu_ptw2_leaf_ctr_w;
+      logic [31:0] mmu_stale_drop_ctr_w, mmu_sfence_ctr_w;
+      logic [31:0] mmu_satp_flush_ctr_q;
+      logic [15:0] mmu_gen_w;
+      logic [1:0]  mmu_d1_priv_c;
+      logic [5:0]  mmu_arm_t0sz_c, mmu_arm_t1sz_c;
+
+      function automatic logic [4:0] mmu_pmm_to_len(input logic [1:0] pmm_v);
+        case (pmm_v)
+          2'b01:   mmu_pmm_to_len = 5'd8;   // ARMv8 TBI (8-bit tag)
+          2'b10:   mmu_pmm_to_len = 5'd7;   // RVA23 Supm/Ssnpm/Smnpm PMLEN=7
+          2'b11:   mmu_pmm_to_len = 5'd16;  // RVA23 PMLEN=16
+          default: mmu_pmm_to_len = 5'd0;
+        endcase
+      endfunction
+
+      // Single-shot Channel-I request valid (FX_IDLE only for native fetch, CVM_ITLB_REQ for Chimera VM)
+      assign mmu_i_req_valid_c = cvm_active_c
+                               ? cvm_itlb_req_valid_c
+                               : ((fetch_xl_state_q == FX_IDLE) && fetch_xlate_active_c &&
+                                  !itlb_hit_c && fetch_xl_want_c);
+      assign mmu_i_cancel_c    = cvm_active_c
+                               ? (cvm_itlb_cancel_c || (fetch_xl_state_q == FX_WALK))
+                               : (fetch_xl_cancel_c || cvm_itlb_cancel_c || csr_pmp_or_sec_we_c);
+
+      // Hold HLV/HSV !h_guest_vs_active vsatp=Bare cleanly across the entire D0 walk
+      assign mmu_vsatp_mode_eff_c =
+          (ptw_xl_req_valid && ptw_xl_v)
+            ? ptw_xl_vs_mode
+            : ((ptw_busy_q && (ptw_owner_q == 2'd0) && lq_v_q)
+                 ? lq_vs_mode_q
+                 : ((ptw_busy_q && (ptw_owner_q == 2'd1) && h_store_c && !h_guest_vs_active)
+                      ? 4'd0 : csr_vsatp[63:60]));
+
+      // Per-channel pointer masking policy (M-mode fetch is NEVER masked; native RVA23
+      // fetch is never masked; guest 8-bit TBI via csr_hptw_cfg[9:8]==2'b01).
+      assign mmu_d1_priv_c = ((csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_M) &&
+                              (o_csr_mstatus[17] == 1'b1))
+                           ? o_csr_mstatus[12:11] : csr_priv;
+
+      assign mmu_i_pmask_en_c = (csr_hptw_cfg[9:8] == 2'b01) &&
+                                (csr_priv != mosaic_csr_pkg::MOSAIC_PRIV_M);
+      assign mmu_i_pmlen_c    = mmu_i_pmask_en_c ? 5'd8 : 5'd0;
+
+      always_comb begin : comb_mmu_v31_pmm
+        if (ptw_sel_st_c && h_store_c) begin
+          mmu_d0_pmm_c = h_guest_pmm;
+        end else if (ptw_sel_lq_c && lq_v_q && !data_v_xl) begin
+          mmu_d0_pmm_c = h_guest_pmm;
+        end else if ((csr_hptw_cfg[9:8] != 2'b00) &&
+                     (ptw_xl_priv != mosaic_csr_pkg::MOSAIC_PRIV_M)) begin
+          mmu_d0_pmm_c = csr_hptw_cfg[9:8];
+        end else if (ptw_xl_priv == mosaic_csr_pkg::MOSAIC_PRIV_U) begin
+          mmu_d0_pmm_c = csr_senvcfg[33:32];
+        end else if (ptw_xl_priv == mosaic_csr_pkg::MOSAIC_PRIV_S) begin
+          mmu_d0_pmm_c = ptw_xl_v ? csr_henvcfg[33:32] : csr_menvcfg[33:32];
+        end else begin
+          mmu_d0_pmm_c = ENABLE_W22_CSRS ? csr_mseccfg[33:32] : 2'b00;
+        end
+
+        if ((csr_hptw_cfg[9:8] != 2'b00) &&
+            (mmu_d1_priv_c != mosaic_csr_pkg::MOSAIC_PRIV_M)) begin
+          mmu_d1_pmm_c = csr_hptw_cfg[9:8];
+        end else if (mmu_d1_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_U) begin
+          mmu_d1_pmm_c = csr_senvcfg[33:32];
+        end else if (mmu_d1_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_S) begin
+          mmu_d1_pmm_c = csr_v_xl ? csr_henvcfg[33:32] : csr_menvcfg[33:32];
+        end else begin
+          mmu_d1_pmm_c = ENABLE_W22_CSRS ? csr_mseccfg[33:32] : 2'b00;
+        end
+      end
+      assign mmu_d0_pmask_en_c = (mmu_d0_pmm_c != 2'b00);
+      assign mmu_d0_pmlen_c    = mmu_pmm_to_len(mmu_d0_pmm_c);
+      assign mmu_d1_pmask_en_c = (mmu_d1_pmm_c != 2'b00);
+      assign mmu_d1_pmlen_c    = mmu_pmm_to_len(mmu_d1_pmm_c);
+
+      assign mmu_arm_t0sz_c = (csr_hptw_cfg[16:11] == 6'd0) ? 6'd16 : csr_hptw_cfg[16:11];
+      assign mmu_arm_t1sz_c = (csr_hptw_cfg[22:17] == 6'd0) ? 6'd16 : csr_hptw_cfg[22:17];
+
+      always_ff @(posedge clk) begin : ff_mmu_v31_satp_ctr
+        if (rst) mmu_satp_flush_ctr_q <= 32'd0;
+        else if (tlb_satp_write) mmu_satp_flush_ctr_q <= mmu_satp_flush_ctr_q + 32'd1;
+      end
+
+      /* verilator lint_off PINCONNECTEMPTY */
+      mosaic_mmu_v31 #(
+          .L1I_ENTRIES    (32),
+          .L1D_ENTRIES    (32),
+          .L2_SETS        (128),
+          .L2_WAYS        (4),
+          .L2_SUP_ENTRIES (16),
+          .USE_HARD_SRAM  (USE_ICS55_HARD_SRAM),
+          .PMP_IN_TLB_EN  (1'b1),
+          .HAS_PMP        (CORE_HAS_PMP),
+          .ENABLE_PG16K   (ENABLE_PG16K)
+      ) u_mmu_v31 (
+          .clk                     (clk),
+          .rst                     (rst),
+          .satp_mode_i             (csr_satp[63:60]),
+          .satp_ppn_i              (csr_satp[43:0]),
+          .satp_asid_i             (csr_satp[59:44]),
+          .vsatp_mode_i            (mmu_vsatp_mode_eff_c),
+          .vsatp_ppn_i             (csr_vsatp[43:0]),
+          .vsatp_asid_i            (csr_vsatp[59:44]),
+          .hgatp_mode_i            (csr_hgatp[63:60]),
+          .hgatp_ppn_i             (csr_hgatp[43:0]),
+          .hgatp_vmid_i            (csr_hgatp[57:44]),
+          .pg16k_en_i              (pg16k_eff_c),
+          .pg16k_split_en_i        (pg16k_split_en_c),
+          .hs_pg16k_en_i           (hs_pg16k_eff_c),
+          .vs_pg16k_en_i           (vs_pg16k_eff_c),
+          .g_pg16k_en_i            (g_pg16k_eff_c),
+          .adue_en_i               (csr_menvcfg[61]),
+          .vs_adue_en_i            (csr_menvcfg[61] && csr_henvcfg[61]),
+          .svvptc_en_i             (1'b1),
+          .sse_en_i                (ENABLE_W22_CSRS && csr_menvcfg[3]),
+          .vs_sse_en_i             (ENABLE_W22_CSRS && csr_menvcfg[3] && csr_henvcfg[3]),
+          .hptw_guest_fmt_i        (csr_hptw_guest_fmt),
+          .hptw_fmt_ext_i          (csr_hptw_cfg[2:0]),
+          .x86_cr0_wp_i            (~csr_hptw_cfg[3]),
+          .arm_granule_i           (csr_hptw_cfg[5:4]),
+          .arm_ttbr1_en_i          (csr_hptw_cfg[6]),
+          .arm_ttbr1_ppn_i         (csr_hptw_ttbr1[43:0]),
+          .arm_t0sz_i              (mmu_arm_t0sz_c),
+          .arm_t1sz_i              (mmu_arm_t1sz_c),
+          .mem_attr_lut_i          (csr_hptw_cfg[39:24]),
+          .mem_attr_lut_en_i       (csr_hptw_cfg[7]),
+          .la_pwcl_i               (csr_hptw_la_pwc[31:0]),
+          .la_pwch_i               (csr_hptw_la_pwc[63:32]),
+          .tval_preserve_tag_i     (csr_hptw_cfg[10]),
+
+          // Channel I (Fetch / Chimera VM ITLB)
+          .i_req_valid_i           (mmu_i_req_valid_c),
+          .i_req_ready_o           (itlb_xl_req_ready),
+          .i_va_i                  (cvm_active_c ? cvm_itlb_req_va_c : fetch_xl_va_c),
+          .i_priv_i                (csr_priv),
+          .i_v_i                   (csr_v_xl),
+          .i_tid_i                 (1'b0),
+          .i_sum_i                 (o_csr_mstatus[18]),
+          .i_mxr_i                 (o_csr_mstatus[19]),
+          .i_vs_sum_i              (csr_vsstatus[18]),
+          .i_vs_mxr_i              (csr_vsstatus[19]),
+          .i_pbmte_i               (h_pbmte_s),
+          .i_vs_pbmte_i            (h_pbmte_vs),
+          .i_pmask_en_i            (mmu_i_pmask_en_c),
+          .i_pmlen_i               (mmu_i_pmlen_c),
+          .i_cancel_i              (mmu_i_cancel_c),
+
+          .i_rsp_valid_o           (itlb_xl_rsp_valid),
+          .i_rsp_ready_i           (itlb_xl_rsp_ready),
+          .i_rsp_pa_o              (itlb_xl_pa),
+          .i_rsp_fault_o           (itlb_xl_fault),
+          .i_rsp_cause_o           (mmu_i_rsp_cause_w),
+          .i_rsp_tval_o            (itlb_unused_tval),
+          .i_rsp_raw_va_o          (),
+          .i_rsp_masked_va_o       (),
+          .i_rsp_va_masked_o       (),
+          .i_rsp_pbmt_o            (itlb_xl_pbmt),
+          .i_rsp_perms_o           (),
+          .i_rsp_bare_o            (itlb_unused_bare),
+          .i_rsp_pte_ss_o          (),
+          .i_rsp_guest_o           (mmu_i_rsp_guest_w),
+          .i_rsp_htval_o           (itlb_xl_htval),
+          .i_rsp_htinst_o          (itlb_xl_htinst),
+          .i_rsp_pg_sz_o           (),
+          .i_rsp_va_width_o        (),
+          .i_rsp_pmp_known_o       (mmu_i_rsp_pmp_known_w),
+          .i_rsp_pmp_allow_o       (mmu_i_rsp_pmp_allow_w),
+          .i_rsp_hit_level_o       (),
+          .i_comb_hit_o            (mmu_i_comb_hit_w),
+          .i_comb_pa_o             (mmu_i_comb_pa_w),
+          .i_comb_pbmt_o           (mmu_i_comb_pbmt_w),
+          .i_comb_pmp_known_o      (mmu_v31_i_comb_pmp_known),
+          .i_comb_pmp_allow_o      (mmu_v31_i_comb_pmp_allow),
+
+          // Channel D0 (LSU / Store / VecLSU / Zicfiss CFI Main Port)
+          .d0_req_valid_i          (ptw_xl_req_valid),
+          .d0_req_ready_o          (ptw_xl_req_ready),
+          .d0_va_i                 (ptw_xl_va),
+          .d0_kind_i               (ptw_xl_kind),
+          .d0_perm_kind_i          (ptw_xl_perm_kind_c),
+          .d0_priv_i               (ptw_xl_priv),
+          .d0_v_i                  (ptw_xl_v),
+          .d0_tid_i                (1'b0),
+          .d0_sum_i                (ptw_xl_sum),
+          .d0_mxr_i                (ptw_xl_mxr),
+          .d0_vs_sum_i             (ptw_xl_vs_sum),
+          .d0_vs_mxr_i             (ptw_xl_vs_mxr),
+          .d0_pbmte_i              (ptw_xl_pbmte_c),
+          .d0_vs_pbmte_i           (ptw_xl_vs_pbmte_c),
+          .d0_ss_op_i              (ptw_xl_ss_op_c),
+          .d0_pmask_en_i           (mmu_d0_pmask_en_c),
+          .d0_pmlen_i              (mmu_d0_pmlen_c),
+          .d0_cancel_i             (ptw_xl_cancel),
+
+          .d0_rsp_valid_o          (ptw_xl_rsp_valid),
+          .d0_rsp_ready_i          (ptw_xl_rsp_ready),
+          .d0_rsp_pa_o             (ptw_xl_pa),
+          .d0_rsp_fault_o          (ptw_xl_fault),
+          .d0_rsp_cause_o          (mmu_d0_rsp_cause_w),
+          .d0_rsp_tval_o           (mmu_d0_rsp_tval_c),
+          .d0_rsp_raw_va_o         (),
+          .d0_rsp_masked_va_o      (),
+          .d0_rsp_va_masked_o      (),
+          .d0_rsp_pbmt_o           (ptw_xl_pbmt),
+          .d0_rsp_perms_o          (),
+          .d0_rsp_bare_o           (mmu_d0_rsp_bare_w),
+          .d0_rsp_pte_ss_o         (mmu_d0_rsp_pte_ss_w),
+          .d0_rsp_guest_o          (mmu_d0_rsp_guest_w),
+          .d0_rsp_htval_o          (ptw_xl_htval),
+          .d0_rsp_htinst_o         (ptw_xl_htinst),
+          .d0_rsp_pg_sz_o          (),
+          .d0_rsp_va_width_o       (),
+          .d0_rsp_pmp_known_o      (mmu_d0_rsp_pmp_known_w),
+          .d0_rsp_pmp_allow_o      (mmu_d0_rsp_pmp_allow_w),
+          .d0_rsp_hit_level_o      (),
+
+          // Channel D1 (Parallel L1-DTLB Probe Port 1)
+          .d1_req_valid_i          (uc_tlb_probe_valid),
+          .d1_va_i                 (uc_tlb_probe_va),
+          .d1_kind_i               (2'd0),
+          .d1_perm_kind_i          (2'd0),
+          .d1_priv_i               (mmu_d1_priv_c),
+          .d1_v_i                  (csr_v_xl),
+          .d1_tid_i                (1'b0),
+          .d1_sum_i                (o_csr_mstatus[18]),
+          .d1_mxr_i                (o_csr_mstatus[19]),
+          .d1_vs_sum_i             (csr_vsstatus[18]),
+          .d1_vs_mxr_i             (csr_vsstatus[19]),
+          .d1_pbmte_i              (h_pbmte_s),
+          .d1_vs_pbmte_i           (h_pbmte_vs),
+          .d1_pmask_en_i           (mmu_d1_pmask_en_c),
+          .d1_pmlen_i              (mmu_d1_pmlen_c),
+
+          .d1_rsp_valid_o          (),
+          .d1_rsp_hit_o            (),
+          .d1_rsp_miss_o           (),
+          .d1_rsp_perm_fault_o     (),
+          .d1_rsp_noncanon_o       (),
+          .d1_rsp_bypass_o         (),
+          .d1_rsp_pa_o             (),
+          .d1_rsp_cause_o          (),
+          .d1_rsp_tval_o           (),
+          .d1_rsp_raw_va_o         (),
+          .d1_rsp_masked_va_o      (),
+          .d1_rsp_va_masked_o      (),
+          .d1_rsp_pbmt_o           (),
+          .d1_rsp_perms_o          (),
+          .d1_rsp_pte_ss_o         (),
+          .d1_rsp_pg_sz_o          (),
+          .d1_rsp_pmp_known_o      (),
+          .d1_rsp_pmp_allow_o      (),
+          .d1_comb_hit_o           (mmu_d1_comb_hit_w),
+          .d1_comb_perm_fault_o    (mmu_d1_comb_perm_fault_w),
+          .d1_comb_noncanon_o      (mmu_d1_comb_noncanon_w),
+          .d1_comb_pa_o            (mmu_d1_comb_pa_w),
+          .d1_comb_pbmt_o          (mmu_d1_comb_pbmt_w),
+          .d1_comb_pmp_known_o     (mmu_d1_comb_pmp_known_w),
+          .d1_comb_pmp_allow_o     (mmu_d1_comb_pmp_allow_w),
+
+          // PMP-in-TLB Fill Sideband (computed via shared u_pmp + pmp_uc below)
+          .o_ptw_pmp_valid         (mmu_v31_ptw_pmp_valid),
+          .o_ptw_pa_for_pmp        (mmu_v31_ptw_pa_for_pmp),
+          .o_ptw_pg_sz_for_pmp     (mmu_v31_ptw_pg_sz_for_pmp),
+          .pmp_fill_valid_i        (mmu_v31_pmp_fill_valid),
+          .pmp_fill_rwx_i          (mmu_v31_pmp_fill_rwx),
+          .pmp_fill_l_i            (mmu_v31_pmp_fill_l),
+          .pmp_fill_m_i            (mmu_v31_pmp_fill_m),
+
+          // Unified Shared Physical PTE Port (Full Svadu CAS + Snoop Abort)
+          .pte_req_valid_o         (ptw_mem_req_raw),
+          .pte_req_ready_i         (ptw_mem_ready_raw),
+          .pte_req_we_o            (ptw_mem_we),
+          .pte_req_addr_o          (ptw_mem_addr),
+          .pte_req_wdata_o         (ptw_mem_wdata),
+          .pte_req_wstrb_o         (ptw_mem_wstrb),
+          .pte_rsp_valid_i         (ptw_mem_rsp_valid || ptw_pmp_fault_rsp_q || ptw_cas_abort_rsp_q),
+          .pte_rsp_ready_o         (ptw_mem_rsp_ready),
+          .pte_rsp_rdata_i         ((ptw_pmp_fault_rsp_q || ptw_cas_abort_rsp_q) ? 64'd0 : ptw_mem_rdata),
+          .pte_rsp_fault_i         (ptw_cas_abort_rsp_q ? 1'b0 : (ptw_mem_fault || ptw_pmp_fault_rsp_q)),
+          .pte_rsp_cas_abort_i     (ptw_cas_abort_rsp_q),
+
+          // Shared Invalidations
+          .tid_tag_en_i            (CORE_NUM_THREADS > 1),
+          .sfence_valid_i          (tlb_sfence_valid),
+          .sfence_va_i             (tlb_sfence_va),
+          .sfence_has_va_i         (sys_sfence_has_va_q),
+          .sfence_asid_i           (tlb_sfence_asid),
+          .sfence_has_asid_i       (sys_sfence_has_asid_q),
+          .hfence_vvma_valid_i     (tlb_hfence_vvma_valid),
+          .hfence_vvma_va_i        (tlb_sfence_va),
+          .hfence_vvma_has_va_i    (sys_sfence_has_va_q),
+          .hfence_vvma_asid_i      (tlb_sfence_asid),
+          .hfence_vvma_has_asid_i  (sys_sfence_has_asid_q),
+          .hfence_vvma_vmid_i      (csr_hgatp[57:44]),
+          .hfence_gvma_valid_i     (tlb_hfence_gvma_valid),
+          .hfence_gvma_gpa_i       ({tlb_sfence_va[61:0], 2'b00}),
+          .hfence_gvma_has_gpa_i   (sys_sfence_has_va_q),
+          .hfence_gvma_vmid_i      (sys_src2_q[13:0]),
+          .hfence_gvma_has_vmid_i  (sys_sfence_has_asid_q),
+          .satp_write_i            (tlb_satp_write),
+          .pmp_csr_flush_i         (csr_pmp_or_sec_we_c),
+          .tid_flush_valid_i       (1'b0),
+          .tid_flush_id_i          (1'b0),
+          .flush_all_i             (1'b0),
+
+          // Observability & Counters
+          .o_inv_busy              (mmu_v31_inv_busy),
+          .o_ptw_busy              (mmu_ptw_busy_w),
+          .o_gen                   (mmu_gen_w),
+          .o_l2_c0_accept          (),
+          .o_l2_c1_accept          (),
+          .o_l2_rsp_valid          (),
+          .o_l2_rsp_client         (),
+          .o_l2_rsp_hit            (),
+          .o_l2_rsp_from_sup       (),
+          .o_l1i_hit_ctr           (mmu_l1i_hit_ctr_w),
+          .o_l1d_hit_ctr           (mmu_l1d_hit_ctr_w),
+          .o_l2_hit_ctr            (mmu_l2_hit_ctr_w),
+          .o_l2_sup_hit_ctr        (),
+          .o_l2_miss_ctr           (mmu_l2_miss_ctr_w),
+          .o_ptw_walk_ctr          (mmu_ptw_walk_ctr_w),
+          .o_ptw2_walk_ctr         (),
+          .o_ptw2_leaf_ctr         (mmu_ptw2_leaf_ctr_w),
+          .o_ptw2_fault_ctr        (),
+          .o_ptw2_guest_fault_ctr  (),
+          .o_ptw2_ad_fault_ctr     (),
+          .o_stale_drop_ctr        (mmu_stale_drop_ctr_w),
+          .o_cancel_ctr            (),
+          .o_sfence_ctr            (mmu_sfence_ctr_w)
+      );
+      /* verilator lint_on PINCONNECTEMPTY */
+
+      // Map 5-bit architectural cause (20/21/23 when guest=1 -> 12/13/15 + guest=1)
+      // to the core's 4-bit cause class + 1-bit guest convention.
+      always_comb begin
+        if (mmu_d0_rsp_guest_w) begin
+          case (mmu_d0_rsp_cause_w)
+            5'd20:   ptw_xl_cause = 4'd12;
+            5'd21:   ptw_xl_cause = 4'd13;
+            5'd23:   ptw_xl_cause = 4'd15;
+            default: ptw_xl_cause = mmu_d0_rsp_cause_w[3:0];
+          endcase
+        end else begin
+          ptw_xl_cause = mmu_d0_rsp_cause_w[3:0];
+        end
+        if (mmu_i_rsp_guest_w) begin
+          case (mmu_i_rsp_cause_w)
+            5'd20:   itlb_xl_cause = 4'd12;
+            5'd21:   itlb_xl_cause = 4'd13;
+            5'd23:   itlb_xl_cause = 4'd15;
+            default: itlb_xl_cause = mmu_i_rsp_cause_w[3:0];
+          endcase
+        end else begin
+          itlb_xl_cause = mmu_i_rsp_cause_w[3:0];
+        end
+      end
+
+      assign ptw_xl_guest   = mmu_d0_rsp_guest_w;
+      assign ptw_xl_pte_ss  = mmu_d0_rsp_pte_ss_w;
+      assign itlb_xl_guest  = mmu_i_rsp_guest_w;
+
+      // Explicit lint-clean sink for legacy-only dual-TLB signals unused when HIER_MMU_V31_EN=1
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic unused_legacy_tlb_sigs_c;
+      assign unused_legacy_tlb_sigs_c = &{1'b0,
+          itlb_xl_req_valid, iptw_mem_fault,
+          ptw_xl_mode, ptw_xl_ppn, ptw_xl_hg_mode, ptw_xl_vs_ppn, ptw_xl_hg_ppn,
+          dtlb_pmp_fill_valid_c, itlb_pmp_fill_valid_c, pmp_shared_sup_uni_w};
+      /* verilator lint_on UNUSEDSIGNAL */
+
+      // D1 parallel 0-cycle probe mapping (exact match to post-decode MPP timing)
+      assign uc_tlb_probe_hit     = mmu_d1_comb_hit_w &&
+                                    (!CORE_HAS_PMP || !mmu_d1_comb_pmp_known_w || mmu_d1_comb_pmp_allow_w);
+      assign uc_tlb_probe_pa      = mmu_d1_comb_pa_w;
+      assign uc_tlb_probe_perm_ok = mmu_d1_comb_hit_w && !mmu_d1_comb_perm_fault_w &&
+                                    !mmu_d1_comb_noncanon_w;
+      assign uc_tlb_probe_a_ok    = mmu_d1_comb_hit_w;
+      assign uc_tlb_probe_pbmt    = mmu_d1_comb_pbmt_w;
+
+      // Unused legacy second IPTW bus port (u_mmu_v31 shares single PTE port on ptw_mem_*)
+      assign iptw_mem_req_raw   = 1'b0;
+      assign iptw_mem_we        = 1'b0;
+      assign iptw_mem_addr      = 64'd0;
+      assign iptw_mem_wdata     = 64'd0;
+      assign iptw_mem_wstrb     = 8'd0;
+      assign iptw_mem_rsp_ready = 1'b1;
+
+      // Busy, PMP bypass fallback, 0-cycle ITLB fast-hit, and core counter exports
+      assign dtlb_busy            = mmu_ptw_busy_w;
+      assign itlb_busy            = 1'b0;
+      assign itlb_hit_c           = !cvm_active_c && mmu_i_comb_hit_w;
+      assign itlb_hit_pa          = mmu_i_comb_pa_w;
+      assign itlb_hit_pbmt        = mmu_i_comb_pbmt_w;
+      assign tlb_unused_tval      = mmu_d0_rsp_tval_c;
+      assign tlb_unused_bare      = mmu_d0_rsp_bare_w;
+      assign tlb_unused_perms     = (mmu_d0_rsp_pmp_known_w && mmu_d0_rsp_pmp_allow_w && !pmp_smepmp_active_c)
+                                  ? 4'b1110 : 4'b0000;
+      assign tlb_unused_attr      = 3'd0;
+      assign tlb_unused_hit       = 1'b0;
+      assign tlb_unused_hit_pa    = 64'd0;
+      assign tlb_unused_hit_pbmt  = 2'd0;
+      assign tlb_unused_perm_fault_ctr = 32'd0;
+      assign tlb_unused_evict_ctr      = 32'd0;
+      assign tlb_unused_cancel_ctr     = 32'd0;
+      assign tlb_unused_leaf_ctr       = 32'd0;
+      assign tlb_unused_fault_ctr      = 32'd0;
+      assign tlb_unused_ad_fault_ctr   = 32'd0;
+      assign tlb_unused_walk_cancel_ctr = 32'd0;
+      assign itlb_unused_perms    = (mmu_i_rsp_pmp_known_w && mmu_i_rsp_pmp_allow_w && !pmp_smepmp_active_c)
+                                  ? 4'b1110 : 4'b0000;
+      assign itlb_unused_attr     = 3'd0;
+      assign itlb_unused_gen      = mmu_gen_w;
+      assign itlb_unused_miss_ctr       = 32'd0;
+      assign itlb_unused_perm_fault_ctr = 32'd0;
+      assign itlb_unused_evict_ctr      = 32'd0;
+      assign itlb_unused_stale_ctr      = 32'd0;
+      assign itlb_unused_satp_flush_ctr = 32'd0;
+      assign itlb_unused_cancel_ctr     = 32'd0;
+      assign itlb_unused_walk_ctr       = 32'd0;
+      assign itlb_unused_leaf_ctr       = 32'd0;
+      assign itlb_unused_fault_ctr      = 32'd0;
+      assign itlb_unused_ad_fault_ctr   = 32'd0;
+      assign itlb_unused_walk_cancel_ctr = 32'd0;
+      assign uc_itlb_unused_probe_hit     = 1'b0;
+      assign uc_itlb_unused_probe_pa      = 64'd0;
+      assign uc_itlb_unused_probe_perm_ok = 1'b0;
+      assign uc_itlb_unused_probe_a_ok    = 1'b0;
+      assign uc_itlb_unused_probe_pbmt    = 2'd0;
+
+      assign o_tlb_hit_ctr        = mmu_l1d_hit_ctr_w + mmu_l2_hit_ctr_w;
+      assign o_tlb_miss_ctr       = mmu_l2_miss_ctr_w;
+      assign o_tlb_install_ctr    = mmu_ptw2_leaf_ctr_w;
+      assign o_tlb_stale_ctr      = mmu_stale_drop_ctr_w;
+      assign o_tlb_sfence_ctr     = mmu_sfence_ctr_w;
+      assign o_tlb_satp_flush_ctr = mmu_satp_flush_ctr_q;
+      assign o_tlb_gen            = mmu_gen_w;
+      assign o_tlb_walk_ctr       = mmu_ptw_walk_ctr_w;
+      assign o_itlb_hit_ctr       = mmu_l1i_hit_ctr_w;
+      assign o_itlb_install_ctr   = mmu_ptw2_leaf_ctr_w;
+      assign o_itlb_sfence_ctr    = mmu_sfence_ctr_w;
+    end else begin : g_legacy_tlb
+      assign mmu_v31_inv_busy         = 1'b0;
+      assign mmu_d0_rsp_tval_c        = 64'd0;
+      assign mmu_v31_ptw_pmp_valid    = 1'b0;
+      assign mmu_v31_ptw_pa_for_pmp   = 64'd0;
+      assign mmu_v31_ptw_pg_sz_for_pmp = 3'd0;
+      assign mmu_v31_i_comb_pmp_known = 1'b0;
+      assign mmu_v31_i_comb_pmp_allow = 1'b0;
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic unused_mmu_v31_pmp_c;
+      assign unused_mmu_v31_pmp_c = &{1'b0, mmu_v31_pmp_fill_valid,
+          mmu_v31_pmp_fill_rwx, mmu_v31_pmp_fill_m, mmu_v31_pmp_fill_l};
+      /* verilator lint_on UNUSEDSIGNAL */
+      mosaic_tlb #(
       .ENABLE_PG16K       (ENABLE_PG16K),
       .PMP_IN_TLB_EN      (1'b1),
       .TLB_SETS           (CORE_TLB_SETS),
@@ -23937,17 +24474,6 @@ module mosaic_core #(
   );
   assign ptw_xl_pte_ss = tlb_unused_tval[0];
 
-  logic [63:0]  itlb_unused_tval;
-  logic [3:0]   itlb_unused_perms;
-  logic [2:0]   itlb_unused_attr;
-  logic         itlb_unused_bare, itlb_busy;
-  logic [15:0]  itlb_unused_gen;
-  logic [31:0]  itlb_unused_miss_ctr, itlb_unused_perm_fault_ctr,
-                itlb_unused_evict_ctr, itlb_unused_stale_ctr,
-                itlb_unused_satp_flush_ctr, itlb_unused_cancel_ctr,
-                itlb_unused_walk_ctr, itlb_unused_leaf_ctr,
-                itlb_unused_fault_ctr, itlb_unused_ad_fault_ctr,
-                itlb_unused_walk_cancel_ctr;
   mosaic_tlb #(
       .ENABLE_PG16K       (ENABLE_PG16K),
       .PMP_IN_TLB_EN      (1'b1),
@@ -24078,6 +24604,8 @@ module mosaic_core #(
       .probe_tid_i           (1'b0),
       .hptw_guest_fmt_i      (csr_hptw_guest_fmt)
   );
+    end
+  endgenerate
 
   // --------------------------------------------------------- the PTE/dmem merge
   // One transaction outstanding on `dmem` at a time, owned by a register. The
@@ -24388,9 +24916,9 @@ module mosaic_core #(
           ptw_cas_snooped_q <= 1'b1;
         end
         if ((ptw_mem_rsp_valid &&
-             (dmem_rsp.fault || ptw_xl_cancel ||
+             (dmem_rsp.fault || (!HIER_MMU_V31_EN && ptw_xl_cancel) ||
               (ptw_inflight_cas_cmp_q && (ptw_mem_rdata != ptw_cas_exp_q)))) ||
-            ((mem_owner_q == MEM_OWN_NONE) && (!dtlb_busy || ptw_pmp_fault_rsp_q || ptw_xl_cancel))) begin
+            ((mem_owner_q == MEM_OWN_NONE) && (!dtlb_busy || ptw_pmp_fault_rsp_q || (!HIER_MMU_V31_EN && ptw_xl_cancel)))) begin
           ptw_cas_lock_q    <= 2'd0;
           ptw_cas_snooped_q <= 1'b0;
         end
@@ -25432,11 +25960,15 @@ module mosaic_core #(
   // gates combinational udtlb lookup with zero 1-cycle PMP/TLB window and zero combinational loops.
   assign udtlb_flush_c = !xlate_active_c || pg16k_eff_c || tlb_sfence_valid || tlb_satp_write ||
                          csr_pmp_or_sec_we_c || csr_v || data_v_xl ||
+                         (csr_hptw_guest_fmt != 2'b00) || (csr_hptw_cfg[2:0] != 3'd0) ||
+                         (csr_hptw_cfg[9:8] != 2'b00) ||
                          (eff_priv_c != udtlb_priv_q) ||
                          ({o_csr_mstatus[19:18], h_pbmte_s, pg16k_eff_c} != udtlb_ctx_q) ||
                          (csr_satp[59:44] != udtlb_asid_q);
   assign udtlb_lookup_blk_c = !xlate_active_c || pg16k_eff_c || sys_head || tlb_satp_write ||
                               csr_v || data_v_xl ||
+                              (csr_hptw_guest_fmt != 2'b00) || (csr_hptw_cfg[2:0] != 3'd0) ||
+                              (csr_hptw_cfg[9:8] != 2'b00) ||
                               (eff_priv_c != udtlb_priv_q) ||
                               ({o_csr_mstatus[19:18], h_pbmte_s, pg16k_eff_c} != udtlb_ctx_q) ||
                               (csr_satp[59:44] != udtlb_asid_q);
@@ -25956,6 +26488,7 @@ module mosaic_core #(
       lq_xl_htval_gen_q <= {CORE_RGEN_W{1'b0}};
       st_r0_htval_q     <= 64'd0;
       st_r0_htinst_q <= 64'd0;
+      st_r0_tval_q   <= 64'd0;
       st_req_vpn_q      <= 52'd0;
       st_req_v_q        <= 1'b0;
       udtlb_v_q         <= 8'd0;
@@ -26097,6 +26630,9 @@ module mosaic_core #(
           end else if (ptw_xl_rsp_valid && ptw_xl_rsp_ready && (ptw_owner_q == 2'd0)) begin
             lq_xl_wait_q <= 1'b0;
             if (ptw_xl_fault || cfi_ord_store_ss_fault_c) begin
+              if (HIER_MMU_V31_EN && ptw_xl_fault) begin
+                lq_hold_tval_q <= mmu_d0_rsp_tval_c;
+              end
               lq_xl_cause_q       <= ptw_xl_fault ? (ptw_xl_cause + (ptw_xl_guest ? 5'd8 : 5'd0)) : 5'd15;
               lq_xl_htval_q       <= (ptw_xl_fault && ptw_xl_guest) ? ptw_xl_htval : 64'd0;
               lq_xl_htinst_q      <= (ptw_xl_fault && ptw_xl_guest) ? ptw_xl_htinst : 64'd0;
@@ -26145,6 +26681,7 @@ module mosaic_core #(
         st_r0_cause_q  <= ptw_xl_fault ? (ptw_xl_cause + (ptw_xl_guest ? 5'd8 : 5'd0)) : 5'd15;
         st_r0_htval_q  <= (ptw_xl_fault && ptw_xl_guest) ? ptw_xl_htval : 64'd0;
         st_r0_htinst_q <= (ptw_xl_fault && ptw_xl_guest) ? ptw_xl_htinst : 64'd0;
+        st_r0_tval_q   <= HIER_MMU_V31_EN ? mmu_d0_rsp_tval_c : sq_pay0_addr;
       end
       if (csr_pmp_or_sec_we_c) begin
         st_r0_valid_q <= 1'b0;
@@ -26924,6 +27461,22 @@ module mosaic_core #(
   assign dtlb_eff_pmp_c = dtlb_walk_pmp_valid_q ? dtlb_walk_pmp_q : tlb_unused_perms;
   assign itlb_eff_pmp_c = itlb_walk_pmp_valid_q ? itlb_walk_pmp_q : itlb_unused_perms;
 
+  // Phase 1D u_mmu_v31 PMP-in-TLB micro-cache lookup (combined with shared u_pmp
+  // cold-fill arbitration below so every page-uniform 4K/16K PTW install populates
+  // PMP-in-TLB directly on its fill cycle; non-uniform/superpage/Smepmp fall through
+  // to canonical shared u_pmp).
+  logic [5:0] mmu_v31_pmp_uc_c;
+  logic       mmu_v31_pmp_base_pg_c;
+  assign mmu_v31_pmp_base_pg_c  = pg16k_pmp_eff_c ? (mmu_v31_ptw_pg_sz_for_pmp == 3'd1)
+                                                  : (mmu_v31_ptw_pg_sz_for_pmp == 3'd0);
+  assign mmu_v31_pmp_uc_c       = core_pmp_uc_lookup(
+                                      mmu_v31_ptw_pa_for_pmp, 4'd8, pg16k_pmp_eff_c,
+                                      pmp_uc_valid_q, pmp_uc_pfn_q[0], pmp_uc_pfn_q[1],
+                                      pmp_uc_pfn_q[2], pmp_uc_pfn_q[3],
+                                      pmp_uc_rwx_q[0], pmp_uc_rwx_q[1],
+                                      pmp_uc_rwx_q[2], pmp_uc_rwx_q[3],
+                                      pmp_uc_m_q, pmp_uc_l_q);
+
   // ---------------------------------------------------------------------------
   // P0-NEW-2: D-PTW & I-PTW implicit PTE read PMP check (`PRIV_S`, 8B, R=1)
   // ---------------------------------------------------------------------------
@@ -27054,6 +27607,10 @@ module mosaic_core #(
       assign vec_drain_idle_c  = !vec_dc_inflight_q && (mem_owner_q != MEM_OWN_VEC);
 
       assign vec_tlc_hit_c = vec_tlc_valid_q && (vec_tlc_we_q == vec_mem_req_we) &&
+                             (csr_satp[63:60] != 4'd10) &&
+                             (csr_hptw_guest_fmt == 2'd0) &&
+                             (csr_hptw_cfg[2:0] == 3'd0) &&
+                             (csr_hptw_cfg[9:8] == 2'd0) &&
                              (pg16k_eff_c ? (vec_tlc_vpn_q[35:2] == vec_elem_va_c[47:14])
                                           : (vec_tlc_vpn_q       == vec_elem_va_c[47:12])) &&
                              (vec_xl_need_c && ((csr_satp[63:60] == 4'd9)
@@ -27468,6 +28025,7 @@ module mosaic_core #(
                                (((fetch_xl_state_q == FX_READY) && fetch_xl_match_c) ||
                                 ((fetch_xl_state_q == FX_IDLE) && itlb_hit_c)));
   assign fe_tlb_fast_hit_c = fetch_xlate_active_c && (fetch_xl_state_q == FX_IDLE) && itlb_hit_c &&
+                             (!HIER_MMU_V31_EN || (mmu_v31_i_comb_pmp_known && mmu_v31_i_comb_pmp_allow)) &&
                              !pmp_smepmp_active_c &&
                              !core_pmp_cross_base_page(fetch_xl_pa_c, fe_f1_bytes_req_c, pg16k_pmp_eff_c);
   assign fe_tlb_rdy_hit_c  = fetch_xlate_active_c && (fetch_xl_state_q == FX_READY) &&
@@ -27532,9 +28090,13 @@ module mosaic_core #(
   logic        pmp_cnt_data_matched_c, pmp_cnt_data_deny_c, pmp_cnt_data_locked_c, pmp_cnt_fetch_deny_c;
   logic        unused_pmp_f2_l0_w;
 
-  assign dtlb_fill_want_c = CORE_HAS_PMP && fe_lbuf_pmp_any_en_c &&
-                            ptw_xl_rsp_valid && tlb_unused_attr[2];
-  assign itlb_fill_want_c = CORE_HAS_PMP && fe_lbuf_pmp_any_en_c &&
+  assign dtlb_fill_want_c = HIER_MMU_V31_EN
+                          ? (CORE_HAS_PMP && fe_lbuf_pmp_any_en_c && !pmp_smepmp_active_c &&
+                             mmu_v31_ptw_pmp_valid && mmu_v31_pmp_base_pg_c && !mmu_v31_pmp_uc_c[5] &&
+                             (mmu_v31_ptw_pa_for_pmp[63:56] == 8'd0))
+                          : (CORE_HAS_PMP && fe_lbuf_pmp_any_en_c &&
+                             ptw_xl_rsp_valid && tlb_unused_attr[2]);
+  assign itlb_fill_want_c = !HIER_MMU_V31_EN && CORE_HAS_PMP && fe_lbuf_pmp_any_en_c &&
                             itlb_xl_rsp_valid && itlb_unused_attr[2];
 
   always_comb begin
@@ -27568,7 +28130,9 @@ module mosaic_core #(
       pmp_mux_priv_c  = mosaic_csr_pkg::MOSAIC_PRIV_S;
     end else if (dtlb_fill_want_c) begin
       pmp_gnt_dtlb_c    = 1'b1;
-      pmp_mux_addr_c    = {ptw_xl_pa[63:14], pg16k_pmp_eff_c ? 2'b00 : ptw_xl_pa[13:12], 12'd0};
+      pmp_mux_addr_c    = HIER_MMU_V31_EN
+                        ? {mmu_v31_ptw_pa_for_pmp[63:14], pg16k_pmp_eff_c ? 2'b00 : mmu_v31_ptw_pa_for_pmp[13:12], 12'd0}
+                        : {ptw_xl_pa[63:14], pg16k_pmp_eff_c ? 2'b00 : ptw_xl_pa[13:12], 12'd0};
       pmp_mux_bytes_c   = 4'd8;
       pmp_mux_r_c       = (ptw_xl_perm_kind_c == 2'd0);
       pmp_mux_w_c       = (ptw_xl_kind == 2'd1);
@@ -27668,6 +28232,12 @@ module mosaic_core #(
                                  pmp_gnt_ep_c || pmp_gnt_vec_c || pmp_gnt_cfi_c ||
                                  pmp_gnt_fe1_c || pmp_gnt_fe2_c || pmp_gnt_cvm_c;
   assign pmp_shared_raw_rwx_w  = {pmp_raw_x_w, pmp_raw_w_w, pmp_raw_r_w};
+  assign mmu_v31_pmp_fill_valid = HIER_MMU_V31_EN && CORE_HAS_PMP && fe_lbuf_pmp_any_en_c &&
+                                  !pmp_smepmp_active_c && mmu_v31_pmp_base_pg_c &&
+                                  (mmu_v31_pmp_uc_c[5] || (pmp_gnt_dtlb_c && pmp_shared_base_uni_w));
+  assign mmu_v31_pmp_fill_rwx   = mmu_v31_pmp_uc_c[5] ? mmu_v31_pmp_uc_c[4:2] : pmp_shared_raw_rwx_w;
+  assign mmu_v31_pmp_fill_m     = mmu_v31_pmp_uc_c[5] ? mmu_v31_pmp_uc_c[1]   : pmp_shared_matched_w;
+  assign mmu_v31_pmp_fill_l     = mmu_v31_pmp_uc_c[5] ? mmu_v31_pmp_uc_c[0]   : pmp_shared_locked_w;
 
   always_ff @(posedge clk) begin
     if (rst || csr_pmp_or_sec_we_c || (pg16k_cfg_c != pg16k_cfg_prev_q)) begin
@@ -27745,10 +28315,10 @@ module mosaic_core #(
         if (!dup_v) pmp_uc_rr_q <= pmp_uc_rr_q + 2'd1;
       end
 
-      // D-TLB & I-TLB walk PMP-fill latches
+      // D-TLB & I-TLB walk PMP-fill latches (legacy dual-TLB only)
       if (ptw_xl_cancel || (ptw_xl_rsp_valid && ptw_xl_rsp_ready)) begin
         dtlb_walk_pmp_valid_q <= 1'b0;
-      end else if (pmp_gnt_dtlb_c) begin
+      end else if (!HIER_MMU_V31_EN && pmp_gnt_dtlb_c) begin
         dtlb_walk_pmp_valid_q <= 1'b1;
         dtlb_walk_pmp_q       <= (!pmp_smepmp_active_c && pmp_shared_base_uni_w)
                                ? {1'b1, pmp_shared_allow_w, pmp_shared_matched_w, pmp_shared_locked_w}
@@ -27757,7 +28327,7 @@ module mosaic_core #(
 
       if (fetch_xl_cancel_c || (itlb_xl_rsp_valid && itlb_xl_rsp_ready)) begin
         itlb_walk_pmp_valid_q <= 1'b0;
-      end else if (pmp_gnt_itlb_c) begin
+      end else if (!HIER_MMU_V31_EN && pmp_gnt_itlb_c) begin
         itlb_walk_pmp_valid_q <= 1'b1;
         itlb_walk_pmp_q       <= (!pmp_smepmp_active_c && pmp_shared_base_uni_w)
                                ? {1'b1, pmp_shared_allow_w, pmp_shared_matched_w, pmp_shared_locked_w}
@@ -29986,29 +30556,37 @@ module mosaic_core #(
   // pointer_mask.supm_ssnpm's vector scenario names it.
   assign vec_pmm_i = 2'b00;
 `else
-  // Wave 19B: Match scalar Smnpm/Ssnpm effective-privilege PMM selection
-  // (S/HS -> menvcfg.PMM, VS -> henvcfg.PMM, U/VU -> senvcfg.PMM).
-  assign vec_pmm_i = (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_S)
-                     ? (csr_v ? csr_henvcfg[PMM_LSB +: 2] : csr_menvcfg[PMM_LSB +: 2])
-                     : csr_senvcfg[PMM_LSB +: 2];
+  // Wave 19B + W4 v3.1: Match scalar Smmpm/Smnpm/Ssnpm effective-privilege PMM selection
+  // (M -> mseccfg.PMM, S/HS -> menvcfg.PMM, VS -> henvcfg.PMM, U/VU -> senvcfg.PMM).
+  assign vec_pmm_i = (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_M)
+                     ? (ENABLE_W22_CSRS ? csr_mseccfg[PMM_LSB +: 2] : 2'b00)
+                     : ((eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_S)
+                        ? (csr_v ? csr_henvcfg[PMM_LSB +: 2] : csr_menvcfg[PMM_LSB +: 2])
+                        : csr_senvcfg[PMM_LSB +: 2]);
 `endif
   assign vec_pmm_priv_c = (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_U) ||
-                          (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_S);
+                          (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_S) ||
+                          (ENABLE_W22_CSRS && (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_M) &&
+                           (csr_mseccfg[PMM_LSB +: 2] != 2'b00));
 
   always_comb begin
     // base + imm is the effective address; it is carried as base alone with a
     // zero immediate so both queues and the early store check see one value.
     // mosaic_pkg::pmm_data_addr is the one ignore rule (Zpm 17.1.2.2), shared
     // across loads, stores, CBOs, LR/SC, Zabha, Zacas, Zalasr, and vectors.
-    // Wave 13B-5: supports both Ssnpm/Supm (senvcfg.PMM in U) and Smnpm
-    // (menvcfg.PMM in S/HS; henvcfg.PMM in VS).
+    // Wave 13B-5 + W4 v3.1: supports Ssnpm/Supm (senvcfg.PMM in U), Smnpm
+    // (menvcfg.PMM in S/HS; henvcfg.PMM in VS), and Smmpm (mseccfg.PMM in M).
     logic [1:0] eff_pmm_sel_v;
     logic       eff_pmm_priv_v;
-    eff_pmm_sel_v = (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_S)
-                    ? (csr_v ? csr_henvcfg[PMM_LSB +: 2] : csr_menvcfg[PMM_LSB +: 2])
-                    : csr_senvcfg[PMM_LSB +: 2];
+    eff_pmm_sel_v = (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_M)
+                    ? (ENABLE_W22_CSRS ? csr_mseccfg[PMM_LSB +: 2] : 2'b00)
+                    : ((eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_S)
+                       ? (csr_v ? csr_henvcfg[PMM_LSB +: 2] : csr_menvcfg[PMM_LSB +: 2])
+                       : csr_senvcfg[PMM_LSB +: 2]);
     eff_pmm_priv_v = (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_U) ||
-                     (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_S);
+                     (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_S) ||
+                     (ENABLE_W22_CSRS && (eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_M) &&
+                      (csr_mseccfg[PMM_LSB +: 2] != 2'b00));
     disp_mem_base_pm = mosaic_pkg::pmm_data_addr(
         disp_mem_base + disp_mem_imm,
         h_guest_mem[disp_mem_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]]
@@ -36106,7 +36684,8 @@ module mosaic_core #(
               .clk_i                 (clk),
               .rst_i                 (rst),
               .en_i                  (l0_en_c && fe_fast_fetch_en_i && CORE_L1D_NB_EN && CORE_L1D_DUAL_BANK),
-              .spec_off_i            (1'b0),
+              .spec_off_i            ((csr_satp[63:60] == 4'd10) || (csr_hptw_guest_fmt != 2'd0) ||
+                                      (csr_hptw_cfg[2:0] != 3'd0) || (csr_hptw_cfg[9:8] != 2'd0)),
               .flush_i               (rob_flush_pulse),
               .br_rec_fire_i         (br_rec_fire_c),
               .br_inflight_i         (br_inflight || (bot_cnt_q != '0)),

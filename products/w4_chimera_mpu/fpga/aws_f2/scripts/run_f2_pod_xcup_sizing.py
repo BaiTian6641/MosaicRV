@@ -96,6 +96,7 @@ def R(rel: str) -> str:
 CORE_PKGS = [
     R("rtl/core/mosaic_pkg.sv"),
     R("rtl/core/mosaic_uop_pkg.sv"),
+    R("rtl/core/mosaic_htlb_pkg.sv"),
 ]
 PROD_PKG = R("products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv")
 PROD_TOP = R("products/w4_chimera_mpu/rtl/w4_chimera_mpu_top.sv")
@@ -143,12 +144,15 @@ SLICE_CORE_RTL = [
     R("rtl/core/mosaic_fp_unit.sv"),
     R("rtl/core/mosaic_fpu.sv"),
     R("rtl/core/mosaic_h_exec.sv"),
+    R("rtl/core/mosaic_hier_mmu.sv"),
     R("rtl/core/mosaic_icache.sv"),
     R("rtl/core/mosaic_idec_queue.sv"),
     R("rtl/core/mosaic_imc.sv"),
     R("rtl/core/mosaic_interrupt.sv"),
     R("rtl/core/mosaic_iq.sv"),
     R("rtl/core/mosaic_l1_cache_path.sv"),
+    R("rtl/core/mosaic_l1_tlb.sv"),
+    R("rtl/core/mosaic_l2_stlb.sv"),
     R("rtl/core/mosaic_lane_broker.sv"),
     R("rtl/core/mosaic_llb.sv"),
     R("rtl/core/mosaic_load_queue.sv"),
@@ -158,11 +162,13 @@ SLICE_CORE_RTL = [
     R("rtl/core/mosaic_lt_classifier.sv"),
     R("rtl/core/mosaic_macro_desc.sv"),
     R("rtl/core/mosaic_md_unit.sv"),
+    R("rtl/core/mosaic_mmu_v31.sv"),
     R("rtl/core/mosaic_mpp_gate.sv"),
     R("rtl/core/mosaic_postdec_mpp.sv"),
     R("rtl/core/mosaic_mshr.sv"),
     R("rtl/core/mosaic_muldiv.sv"),
     R("rtl/core/mosaic_owner_fsm.sv"),
+    R("rtl/core/mosaic_pmask.sv"),
     R("rtl/core/mosaic_pmp.sv"),
     R("rtl/core/mosaic_predictor.sv"),
     R("rtl/core/mosaic_prefetch.sv"),

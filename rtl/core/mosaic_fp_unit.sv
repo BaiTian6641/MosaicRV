@@ -97,7 +97,9 @@ module mosaic_fp_unit #(
     // Wave 13C-1: enable the 3-stage pipelined unified FMA datapath by default.
     parameter bit          PIPE_FMA      = 1'b1,
     // Wave 15A-3: enable the deep-pipelined FMA datapath on W4+ cores.
-    parameter bit          PIPE_FMA_DEEP = 1'b0
+    parameter bit          PIPE_FMA_DEEP = 1'b0,
+    // W4 v3.1 Phase 3A: Native x87 FP80 shared FPU & integer borrow enable.
+    parameter bit          FP80_EN       = 1'b0
 ) (
     input  logic                            clk,
     input  logic                            rst,
@@ -697,7 +699,8 @@ module mosaic_fp_unit #(
           .FAST_DIV_SQRT (FAST_DIV_SQRT),
           .PIPE_FMA      (PIPE_FMA),
           .PIPE_FMA_DEEP (PIPE_FMA_DEEP),
-          .ROB_N         (FPU_ROB_N)
+          .ROB_N         (FPU_ROB_N),
+          .FP80_EN       (FP80_EN)
       ) u_fpu (
           .clk_i            (clk),
           .rst_i            (rst),
@@ -732,9 +735,20 @@ module mosaic_fp_unit #(
           .fast_div_en_i    (fast_div_en_i),
           .req_fmt_ext_en_i (req_fmt_ext_en_i),
           .req_fmt_ext_i    (req_fmt_ext_i),
-          .pflush_valid_i   (pflush_valid_i && FPU_FLUSH_ENABLE),
-          .pflush_head_i    (pflush_head_i),
-          .pflush_keep_i    (pflush_keep_i)
+          .pflush_valid_i        (pflush_valid_i && FPU_FLUSH_ENABLE),
+          .pflush_head_i         (pflush_head_i),
+          .pflush_keep_i         (pflush_keep_i),
+          .req_fp80_en_i         (1'b0),
+          .req_a_hi16_i          (16'd0),
+          .req_b_hi16_i          (16'd0),
+          .req_c_hi16_i          (16'd0),
+          .req_fp80_pc_i         (2'b11),
+          .req_fp80_aux_op_i     (2'd0),
+          .req_fp80_to_narrow_i  (1'b0),
+          .res_data_hi16_o       (),
+          .res_fp80_cc_o         (),
+          .req_int_borrow_en_i   (1'b0),
+          .req_int_borrow_op_i   (3'd0)
       );
 /* verilator lint_on PINCONNECTEMPTY */
     end

@@ -1131,20 +1131,29 @@ module mosaic_l2_stlb #(
   end
 
   // Instantiate 4 parallel ways:
-  //   - Production SETS=128: 4 ways x 3x `w4_sram_1rw_ics55(128, 64)` = 12 official
-  //     `ics55_ecos_sram_128x64_m4_vt2` hard SRAM macros (or behavioral fallback).
+  //   - Production SETS=128 with USE_HARD_SRAM=1 (or USE_ICS55_SRAM_MACROS):
+  //     4 ways x 3x `w4_sram_1rw_ics55(128, 64)` = 12 official
+  //     `ics55_ecos_sram_128x64_m4_vt2` hard SRAM macros.
+  //   - Production SETS=128 with USE_HARD_SRAM=0:
+  //     Bit-exact 1-cycle sync-read 1RW 128x192b behavioral array (zero external
+  //     ICS55 wrapper dependency for H0 / FPGA / lint builds).
   //   - Formal SETS!=128: behavioral 1-cycle sync-read 1RW array with identical semantics.
+`ifdef USE_ICS55_SRAM_MACROS
+  localparam bit L2_HARD_SRAM = 1'b1;
+`else
+  localparam bit L2_HARD_SRAM = USE_HARD_SRAM;
+`endif
   generate
     for (genvar w = 0; w < WAYS; w++) begin : g_way
       logic way_ce_c, way_we_c;
       assign way_we_c = sram_we_way_c[w];
       assign way_ce_c = (|sram_we_way_c) ? way_we_c : sram_ce_c;
 
-      if (IS_STD_128) begin : g_ics55_128
+      if (IS_STD_128 && L2_HARD_SRAM) begin : g_ics55_128
         w4_sram_1rw_ics55 #(
             .DEPTH         (128),
             .DATA_W        (64),
-            .USE_HARD_SRAM (USE_HARD_SRAM)
+            .USE_HARD_SRAM (1'b1)
         ) u_sram_w0 (
             .clk_i   (clk),
             .ce_i    (way_ce_c),
@@ -1158,7 +1167,7 @@ module mosaic_l2_stlb #(
         w4_sram_1rw_ics55 #(
             .DEPTH         (128),
             .DATA_W        (64),
-            .USE_HARD_SRAM (USE_HARD_SRAM)
+            .USE_HARD_SRAM (1'b1)
         ) u_sram_w1 (
             .clk_i   (clk),
             .ce_i    (way_ce_c),
@@ -1172,7 +1181,7 @@ module mosaic_l2_stlb #(
         w4_sram_1rw_ics55 #(
             .DEPTH         (128),
             .DATA_W        (64),
-            .USE_HARD_SRAM (USE_HARD_SRAM)
+            .USE_HARD_SRAM (1'b1)
         ) u_sram_w2 (
             .clk_i   (clk),
             .ce_i    (way_ce_c),
@@ -1182,6 +1191,17 @@ module mosaic_l2_stlb #(
             .wdata_i (sram_wdata_c[191:128]),
             .rdata_o (sram_rdata_w[w][191:128])
         );
+        assign sram_vpn_lo_w[w] = 7'd0;
+      end else if (IS_STD_128) begin : g_behav_128
+        (* ram_style = "block" *) logic [191:0] mem_q [0:127];
+        logic [191:0] rdata_q;
+        always_ff @(posedge clk) begin : ff_behav_128_1rw
+          if (way_ce_c) begin
+            if (way_we_c) mem_q[sram_addr_c] <= sram_wdata_c[191:0];
+            else          rdata_q <= mem_q[sram_addr_c];
+          end
+        end
+        assign sram_rdata_w[w]  = rdata_q;
         assign sram_vpn_lo_w[w] = 7'd0;
       end else begin : g_behav_small
         (* ram_style = "block" *) logic [SRAM_W-1:0] mem_q [0:SETS-1];

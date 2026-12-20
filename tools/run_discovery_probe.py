@@ -502,6 +502,12 @@ REGISTRY_ENTRY_TEMPLATE = {
     "rtl": [
         "rtl/core/mosaic_pkg.sv",
         "rtl/core/mosaic_uop_pkg.sv",
+        "rtl/core/mosaic_htlb_pkg.sv",
+        "rtl/core/mosaic_l1_tlb.sv",
+        "rtl/core/mosaic_l2_stlb.sv",
+        "rtl/core/mosaic_hier_mmu.sv",
+        "rtl/core/mosaic_pmask.sv",
+        "rtl/core/mosaic_mmu_v31.sv",
         "rtl/core/mosaic_alu.sv",
         "rtl/core/mosaic_branch_cmp.sv",
         "rtl/core/mosaic_branch_target.sv",

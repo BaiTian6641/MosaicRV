@@ -159,6 +159,9 @@ lint_off -rule PINMISSING -file "*" -match "*o_uchimera_exit_pc_o*"
 lint_off -rule PINMISSING -file "*" -match "*o_uchimera_exit_info_o*"
 lint_off -rule PINMISSING -file "*" -match "*o_mstatus_fs_o*"
 lint_off -rule PINMISSING -file "*" -match "*o_mstatus_vs_o*"
+lint_off -rule PINMISSING -file "*" -match "*o_hptw_cfg_o*"
+lint_off -rule PINMISSING -file "*" -match "*o_hptw_ttbr1_o*"
+lint_off -rule PINMISSING -file "*" -match "*o_hptw_la_pwc_o*"
 `verilog
 `endif
 
@@ -200,6 +203,7 @@ module mosaic_csr #(
     /* verilator lint_off UNUSEDPARAM */
     parameter bit          ENABLE_PG16K   = 1'b1,
     parameter bit          ENABLE_SV48    = (mosaic_cfg_pkg::MOSAIC_RENAME_WIDTH >= 4),
+    parameter bit          ENABLE_SV57    = 1'b0,
     // Wave 22: Optional extended virtualization/security/Chimera CSR suite
     // (`mcfg_mmu` split bits, `hcfg_mmu` 0x6C0, `menvcfg`/`henvcfg` ADUE/LPE/SSE,
     // `hgatp` 14b VMID, `mseccfg` 0x747, `seed` 0x015, `ssp` 0x011, and S-mode
@@ -505,7 +509,11 @@ module mosaic_csr #(
     output logic [63:0]            o_uchimera_exit_pc_o,
     output logic [63:0]            o_uchimera_exit_info_o,
     output logic [1:0]             o_mstatus_fs_o,
-    output logic [1:0]             o_mstatus_vs_o
+    output logic [1:0]             o_mstatus_vs_o,
+    // W4 v3.1 Phase 1D Multi-Radix MMU Descriptor CSRs (0x6C2..0x6C4, HS/M RW, reset 0)
+    output logic [63:0]            o_hptw_cfg_o,
+    output logic [63:0]            o_hptw_ttbr1_o,
+    output logic [63:0]            o_hptw_la_pwc_o
 );
 
 /* verilator lint_on UNUSEDSIGNAL */
@@ -618,6 +626,17 @@ module mosaic_csr #(
   // W4 v3.0 OS-Ready & Secure L2-UOC custom CSRs (zero collision with 0x5C0..0x5C4,
   // 0x6C0, 0x7C0..0x7C3, or unimplemented probe 0x7FF):
   localparam logic [11:0] CSR_HPTW_GUEST_FMT   = 12'h6C1; // H/M RW [1:0]
+  // W4 v3.1 Multi-Radix MMU Descriptor CSRs (HS/M RW; V=1 -> EXC_VIRTUAL_INSN; U -> EXC_ILLEGAL_INSN; reset 0):
+  //   0x6C2 hptw_cfg:    [2:0]=hptw_fmt_ext, [3]=x86_cr0_wp_dis (0=>WP=1),
+  //                      [5:4]=arm_granule (0=4K,1=16K,2=64K), [6]=arm_ttbr1_en,
+  //                      [7]=mem_attr_lut_en, [9:8]=guest_pmm_mode (0=RVA23,1=8b TBI,2=7b,3=16b),
+  //                      [10]=tval_preserve_tag, [16:11]=arm_t0sz (0=>16),
+  //                      [22:17]=arm_t1sz (0=>16), [39:24]=mem_attr_lut[15:0]
+  //   0x6C3 hptw_ttbr1:  [43:0]=arm_ttbr1_ppn
+  //   0x6C4 hptw_la_pwc: [31:0]=la_pwcl, [63:32]=la_pwch
+  localparam logic [11:0] CSR_HPTW_CFG         = 12'h6C2;
+  localparam logic [11:0] CSR_HPTW_TTBR1       = 12'h6C3;
+  localparam logic [11:0] CSR_HPTW_LA_PWC      = 12'h6C4;
   localparam logic [11:0] CSR_SGUEST_BASE0     = 12'h5C5; // S/M RW 64b (FS / TPIDR_EL0)
   localparam logic [11:0] CSR_SGUEST_BASE1     = 12'h5C6; // S/M RW 64b (GS / TPIDR_EL1)
   localparam logic [11:0] CSR_SGUEST_BASE1_ALT = 12'h5C7; // S/M RW 64b (KERNEL_GS_BASE)
@@ -706,6 +725,10 @@ module mosaic_csr #(
   logic [63:0] ssys_intercept_q, ssys_intercept_d;
   // W4 v3.0 OS-Ready & Secure L2-UOC CSR state
   logic [1:0]  hptw_guest_fmt_q, hptw_guest_fmt_d;
+  // W4 v3.1 Multi-Radix MMU Descriptor CSR state (reset 0)
+  logic [39:0] hptw_cfg_q, hptw_cfg_d;
+  logic [43:0] hptw_ttbr1_q, hptw_ttbr1_d;
+  logic [63:0] hptw_la_pwc_q, hptw_la_pwc_d;
   logic [63:0] sguest_base0_q, sguest_base0_d;
   logic [63:0] sguest_base1_q, sguest_base1_d;
   logic [63:0] sguest_base1_alt_q, sguest_base1_alt_d;
@@ -1299,8 +1322,12 @@ module mosaic_csr #(
         addr_impl = 1'b1;
         wr_legal  = 1'b1;
       end
-      // W4 v3.0: H/M-mode dual-format PTW selector (`hptw_guest_fmt`, 0x6C1)
-      if (ENABLE_W22_CSRS && (csr_addr_i == CSR_HPTW_GUEST_FMT)) begin
+      // W4 v3.0/v3.1: H/M-mode multi-radix PTW descriptor CSRs (0x6C1..0x6C4)
+      if (ENABLE_W22_CSRS &&
+          ((csr_addr_i == CSR_HPTW_GUEST_FMT) ||
+           (csr_addr_i == CSR_HPTW_CFG) ||
+           (csr_addr_i == CSR_HPTW_TTBR1) ||
+           (csr_addr_i == CSR_HPTW_LA_PWC))) begin
         addr_impl = 1'b1;
         wr_legal  = 1'b1;
       end
@@ -1956,6 +1983,9 @@ module mosaic_csr #(
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_HGATP[7:0]:      rdata_h_c = hgatp_q;
       CSR_HCFG_MMU[7:0]:                               rdata_h_c = (ENABLE_W22_CSRS && ENABLE_PG16K) ? {62'd0, g_pg16k_en_q, vs_pg16k_en_q} : 64'd0;
       CSR_HPTW_GUEST_FMT[7:0]:                         rdata_h_c = ENABLE_W22_CSRS ? {62'd0, hptw_guest_fmt_q} : 64'd0;
+      CSR_HPTW_CFG[7:0]:                               rdata_h_c = ENABLE_W22_CSRS ? {24'd0, hptw_cfg_q}       : 64'd0;
+      CSR_HPTW_TTBR1[7:0]:                             rdata_h_c = ENABLE_W22_CSRS ? {20'd0, hptw_ttbr1_q}     : 64'd0;
+      CSR_HPTW_LA_PWC[7:0]:                            rdata_h_c = ENABLE_W22_CSRS ? hptw_la_pwc_q             : 64'd0;
 `endif
 `ifdef MOSAIC_CSR_HAS_STATEEN
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_HSTATEEN0[7:0]:  rdata_h_c = hstateen0_view;
@@ -2172,7 +2202,9 @@ module mosaic_csr #(
     logic [63:0] merged;
     begin
       merged = (q & ~mask) | (w & mask);
-      vsatp_warled = ((merged[63:60] == 4'd8) || (ENABLE_SV48 && (merged[63:60] == 4'd9)))
+      vsatp_warled = ((merged[63:60] == 4'd8) ||
+                      (ENABLE_SV48 && (merged[63:60] == 4'd9)) ||
+                      (ENABLE_SV57 && (merged[63:60] == 4'd10)))
                      ? merged : {4'd0, merged[59:0]};
     end
   endfunction
@@ -2183,7 +2215,9 @@ module mosaic_csr #(
     begin
       eff_mask = mosaic_csr_pkg::MOSAIC_CSR_WMASK_HGATP | W22_HGATP_EXTRA;
       merged = (q & ~eff_mask) | (w & eff_mask);
-      hgatp_warled = ((merged[63:60] == 4'd8) || (ENABLE_SV48 && (merged[63:60] == 4'd9)))
+      hgatp_warled = ((merged[63:60] == 4'd8) ||
+                      (ENABLE_SV48 && (merged[63:60] == 4'd9)) ||
+                      (ENABLE_SV57 && (merged[63:60] == 4'd10)))
                      ? merged : {4'd0, merged[59:0]};
     end
   endfunction
@@ -2657,6 +2691,9 @@ module mosaic_csr #(
     slinmem_limit_d  = slinmem_limit_q;
     ssys_intercept_d = ssys_intercept_q;
     hptw_guest_fmt_d   = hptw_guest_fmt_q;
+    hptw_cfg_d         = hptw_cfg_q;
+    hptw_ttbr1_d       = hptw_ttbr1_q;
+    hptw_la_pwc_d      = hptw_la_pwc_q;
     sguest_base0_d     = sguest_base0_q;
     sguest_base1_d     = sguest_base1_q;
     sguest_base1_alt_d = sguest_base1_alt_q;
@@ -3142,7 +3179,8 @@ module mosaic_csr #(
 `endif
             if ((csr_op_result[63:60] == 4'd0) ||
                 (csr_op_result[63:60] == 4'd8) ||
-                (ENABLE_SV48 && (csr_op_result[63:60] == 4'd9))) begin
+                (ENABLE_SV48 && (csr_op_result[63:60] == 4'd9)) ||
+                (ENABLE_SV57 && (csr_op_result[63:60] == 4'd10))) begin
               satp_d = csr_op_result;
             end else begin
               satp_d = satp_q;
@@ -3467,17 +3505,33 @@ module mosaic_csr #(
         CSR_HPTW_GUEST_FMT: if (ENABLE_W22_CSRS) begin
           hptw_guest_fmt_d = csr_op_result[1:0];
         end
+        // W4 v3.1: H/M-mode multi-radix MMU descriptor CSRs (0x6C2..0x6C4).
+        CSR_HPTW_CFG: if (ENABLE_W22_CSRS) begin
+          hptw_cfg_d        = {csr_op_result[39:24], 1'b0, csr_op_result[22:0]};
+          // WARL arm_granule[5:4]: 2'd3 canonicalizes to 2'd0 (4 KiB).
+          if (csr_op_result[5:4] == 2'd3) begin
+            hptw_cfg_d[5:4] = 2'd0;
+          end
+        end
+        CSR_HPTW_TTBR1: if (ENABLE_W22_CSRS) begin
+          hptw_ttbr1_d = csr_op_result[43:0];
+        end
+        CSR_HPTW_LA_PWC: if (ENABLE_W22_CSRS) begin
+          hptw_la_pwc_d = csr_op_result;
+        end
         `endif
-        // Wave 22: Smepmp `mseccfg` (0x747): MML/MMWP sticky once set; RLB sticky-0
-        // whenever any locked PMP entry exists and RLB is currently 0.
+        // Wave 22 + W4 v3.1: Smepmp + Smmpm `mseccfg` (0x747): MML/MMWP sticky once set;
+        // RLB sticky-0 whenever any locked PMP entry exists and RLB is currently 0;
+        // PMM[33:32] WARL via canonical_pmm (00=Off, 10=7b, 11=16b when PMM_PMLEN16_EN).
         CSR_MSECCFG: if (ENABLE_W22_CSRS) begin
-          mseccfg_d     = 64'd0;
-          mseccfg_d[0]  = mseccfg_q[0] | csr_op_result[0];
-          mseccfg_d[1]  = mseccfg_q[1] | csr_op_result[1];
-          mseccfg_d[2]  = (pmp_any_locked_i && !mseccfg_q[2]) ? 1'b0 : csr_op_result[2];
-          mseccfg_d[8]  = csr_op_result[8];
-          mseccfg_d[9]  = csr_op_result[9];
-          mseccfg_d[10] = csr_op_result[10];
+          mseccfg_d        = 64'd0;
+          mseccfg_d[0]     = mseccfg_q[0] | csr_op_result[0];
+          mseccfg_d[1]     = mseccfg_q[1] | csr_op_result[1];
+          mseccfg_d[2]     = (pmp_any_locked_i && !mseccfg_q[2]) ? 1'b0 : csr_op_result[2];
+          mseccfg_d[8]     = csr_op_result[8];
+          mseccfg_d[9]     = csr_op_result[9];
+          mseccfg_d[10]    = csr_op_result[10];
+          mseccfg_d[33:32] = canonical_pmm(csr_op_result[33:32]);
         end
         // Wave 22: Zkr `seed` (0x015) — advance conditioned 16-bit Galois LFSR on access.
         CSR_SEED: if (ENABLE_W22_CSRS) begin
@@ -3740,6 +3794,9 @@ module mosaic_csr #(
       slinmem_limit_q  <= 64'd0;
       ssys_intercept_q <= 64'd0;
       hptw_guest_fmt_q   <= 2'b00;
+      hptw_cfg_q         <= 40'd0;
+      hptw_ttbr1_q       <= 44'd0;
+      hptw_la_pwc_q      <= 64'd0;
       sguest_base0_q     <= 64'd0;
       sguest_base1_q     <= 64'd0;
       sguest_base1_alt_q <= 64'd0;
@@ -3873,6 +3930,9 @@ module mosaic_csr #(
       slinmem_limit_q  <= slinmem_limit_d;
       ssys_intercept_q <= ssys_intercept_d;
       hptw_guest_fmt_q   <= hptw_guest_fmt_d;
+      hptw_cfg_q         <= hptw_cfg_d;
+      hptw_ttbr1_q       <= hptw_ttbr1_d;
+      hptw_la_pwc_q      <= hptw_la_pwc_d;
       sguest_base0_q     <= sguest_base0_d;
       sguest_base1_q     <= sguest_base1_d;
       sguest_base1_alt_q <= sguest_base1_alt_d;
@@ -4176,6 +4236,9 @@ module mosaic_csr #(
   assign o_uchimera_exit_info_o = ENABLE_W22_CSRS ? uchimera_exit_info_q : 64'd0;
   assign o_mstatus_fs_o         = mstatus_q[14:13];
   assign o_mstatus_vs_o         = mstatus_q[10:9];
+  assign o_hptw_cfg_o           = ENABLE_W22_CSRS ? {24'd0, hptw_cfg_q}   : 64'd0;
+  assign o_hptw_ttbr1_o         = ENABLE_W22_CSRS ? {20'd0, hptw_ttbr1_q} : 64'd0;
+  assign o_hptw_la_pwc_o        = ENABLE_W22_CSRS ? hptw_la_pwc_q         : 64'd0;
 
 endmodule : mosaic_csr
 

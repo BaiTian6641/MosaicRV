@@ -25,6 +25,14 @@
 `ifndef MOSAIC_MMU_V31_SV_
 `define MOSAIC_MMU_V31_SV_
 
+`ifdef VERILATOR
+`verilator_config
+lint_off -rule PINMISSING -file "*" -match "*i_comb_*"
+lint_off -rule PINMISSING -file "*" -match "*d1_comb_*"
+lint_off -rule PINMISSING -file "*" -match "*o_ptw_pmp_valid*"
+`verilog
+`endif
+
 `default_nettype none
 
 `include "mosaic_pkg.sv"
@@ -124,6 +132,12 @@ module mosaic_mmu_v31 #(
     output logic        i_rsp_pmp_known_o,
     output logic        i_rsp_pmp_allow_o,
     output logic [1:0]  i_rsp_hit_level_o,  // 0=L1, 1=L2, 2=PTW, 3=Bypass/Fault
+    // 0-cycle combinational L1-ITLB fast-hit outputs
+    output logic        i_comb_hit_o,
+    output logic [63:0] i_comb_pa_o,
+    output logic [1:0]  i_comb_pbmt_o,
+    output logic        i_comb_pmp_known_o,
+    output logic        i_comb_pmp_allow_o,
 
     // ------------------------------------------- Channel D0 (L1-DTLB Main Port)
     input  logic        d0_req_valid_i,
@@ -202,8 +216,17 @@ module mosaic_mmu_v31 #(
     output logic [2:0]  d1_rsp_pg_sz_o,
     output logic        d1_rsp_pmp_known_o,
     output logic        d1_rsp_pmp_allow_o,
+    // 0-cycle combinational D1 L1-DTLB probe outputs (parallel post-decode MPP)
+    output logic        d1_comb_hit_o,
+    output logic        d1_comb_perm_fault_o,
+    output logic        d1_comb_noncanon_o,
+    output logic [63:0] d1_comb_pa_o,
+    output logic [1:0]  d1_comb_pbmt_o,
+    output logic        d1_comb_pmp_known_o,
+    output logic        d1_comb_pmp_allow_o,
 
     // ----------------------------------- External PMP-in-TLB Fill Sideband
+    output logic        o_ptw_pmp_valid,
     output logic [63:0] o_ptw_pa_for_pmp,
     output logic [2:0]  o_ptw_pg_sz_for_pmp,
     input  logic        pmp_fill_valid_i    = 1'b0,
@@ -692,6 +715,11 @@ module mosaic_mmu_v31 #(
       .i_rsp_pmp_known_o       (i_rsp_pmp_known_o),
       .i_rsp_pmp_allow_o       (i_rsp_pmp_allow_o),
       .i_rsp_hit_level_o       (i_rsp_hit_level_o),
+      .i_comb_hit_o            (i_comb_hit_o),
+      .i_comb_pa_o             (i_comb_pa_o),
+      .i_comb_pbmt_o           (i_comb_pbmt_o),
+      .i_comb_pmp_known_o      (i_comb_pmp_known_o),
+      .i_comb_pmp_allow_o      (i_comb_pmp_allow_o),
 
       // Channel D0
       .d0_req_valid_i          (d0_req_valid_i),
@@ -780,6 +808,13 @@ module mosaic_mmu_v31 #(
       .d1_rsp_pg_sz_o          (d1_rsp_pg_sz_o),
       .d1_rsp_pmp_known_o      (d1_rsp_pmp_known_o),
       .d1_rsp_pmp_allow_o      (d1_rsp_pmp_allow_o),
+      .d1_comb_hit_o           (d1_comb_hit_o),
+      .d1_comb_perm_fault_o    (d1_comb_perm_fault_o),
+      .d1_comb_noncanon_o      (d1_comb_noncanon_o),
+      .d1_comb_pa_o            (d1_comb_pa_o),
+      .d1_comb_pbmt_o          (d1_comb_pbmt_o),
+      .d1_comb_pmp_known_o     (d1_comb_pmp_known_o),
+      .d1_comb_pmp_allow_o     (d1_comb_pmp_allow_o),
 
       // Shared PTW walk port -> u_ptw2
       .ptw_req_valid_o         (hier_ptw_req_valid),
@@ -1024,6 +1059,7 @@ module mosaic_mmu_v31 #(
   assign d1_rsp_masked_va_o = d1_masked_va_q;
   assign d1_rsp_va_masked_o = d1_was_masked_q;
 
+  assign o_ptw_pmp_valid     = ptw2_xl_rsp_valid && !ptw2_xl_fault && !ptw2_xl_bare;
   assign o_ptw_pa_for_pmp    = ptw2_xl_pa;
   assign o_ptw_pg_sz_for_pmp = ptw2_xl_pg_sz;
   assign o_ptw_busy          = walk_active_q || ptw2_busy;

@@ -165,6 +165,7 @@ def main() -> int:
     pkgs = [
         os.path.join(core_dir, "mosaic_pkg.sv"),
         os.path.join(core_dir, "mosaic_uop_pkg.sv"),
+        os.path.join(core_dir, "mosaic_htlb_pkg.sv"),
         os.path.join(w4_rtl, "w4_chimera_mpu_pkg.sv"),
     ]
     chimera_rtl = [

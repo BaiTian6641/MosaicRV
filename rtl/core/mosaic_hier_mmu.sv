@@ -30,6 +30,8 @@
 `verilator_config
 lint_off -rule PINMISSING -file "*" -match "*i_rsp_va_width_o*"
 lint_off -rule PINMISSING -file "*" -match "*d0_rsp_va_width_o*"
+lint_off -rule PINMISSING -file "*" -match "*i_comb_*"
+lint_off -rule PINMISSING -file "*" -match "*d1_comb_*"
 `verilog
 `endif
 
@@ -96,6 +98,12 @@ module mosaic_hier_mmu #(
     output logic        i_rsp_pmp_known_o,
     output logic        i_rsp_pmp_allow_o,
     output logic [1:0]  i_rsp_hit_level_o,  // 0=L1, 1=L2, 2=PTW, 3=Bypass/Fault
+    // 0-cycle combinational L1-ITLB fast-hit outputs (for zero-bubble fetch hits)
+    output logic        i_comb_hit_o,
+    output logic [63:0] i_comb_pa_o,
+    output logic [1:0]  i_comb_pbmt_o,
+    output logic        i_comb_pmp_known_o,
+    output logic        i_comb_pmp_allow_o,
 
     // ------------------------------------------- Channel D0 (L1-DTLB Main Port)
     input  logic        d0_req_valid_i,
@@ -184,6 +192,14 @@ module mosaic_hier_mmu #(
     output logic [2:0]  d1_rsp_pg_sz_o,
     output logic        d1_rsp_pmp_known_o,
     output logic        d1_rsp_pmp_allow_o,
+    // 0-cycle combinational D1 L1-DTLB probe outputs (parallel post-decode MPP)
+    output logic        d1_comb_hit_o,
+    output logic        d1_comb_perm_fault_o,
+    output logic        d1_comb_noncanon_o,
+    output logic [63:0] d1_comb_pa_o,
+    output logic [1:0]  d1_comb_pbmt_o,
+    output logic        d1_comb_pmp_known_o,
+    output logic        d1_comb_pmp_allow_o,
 
     // ----------------------------------------- External PTW Walk Port (Phase 1C)
     output logic        ptw_req_valid_o,
@@ -735,19 +751,19 @@ module mosaic_hier_mmu #(
       .p1_sse_en_i              (d1_sse_en_i),
       .p1_vs_sse_en_i           (d1_vs_sse_en_i),
       .p1_bypass_pbmt_chk_i     (d1_bypass_pbmt_chk_i),
-      .p1_comb_hit_o            (),
+      .p1_comb_hit_o            (d1_comb_hit_o),
       .p1_comb_miss_o           (),
-      .p1_comb_perm_fault_o     (),
-      .p1_comb_noncanon_o       (),
+      .p1_comb_perm_fault_o     (d1_comb_perm_fault_o),
+      .p1_comb_noncanon_o       (d1_comb_noncanon_o),
       .p1_comb_bypass_o         (),
-      .p1_comb_pa_o             (),
+      .p1_comb_pa_o             (d1_comb_pa_o),
       .p1_comb_cause_o          (),
-      .p1_comb_pbmt_o           (),
+      .p1_comb_pbmt_o           (d1_comb_pbmt_o),
       .p1_comb_perms_o          (),
       .p1_comb_pte_ss_o         (),
       .p1_comb_pg_sz_o          (),
-      .p1_comb_pmp_known_o      (),
-      .p1_comb_pmp_allow_o      (),
+      .p1_comb_pmp_known_o      (d1_comb_pmp_known_o),
+      .p1_comb_pmp_allow_o      (d1_comb_pmp_allow_o),
       .p1_rsp_valid_o           (d1_rsp_valid_o),
       .p1_rsp_hit_o             (d1_rsp_hit_o),
       .p1_rsp_miss_o            (d1_rsp_miss_o),
@@ -1917,6 +1933,14 @@ module mosaic_hier_mmu #(
   assign i_rsp_pmp_known_o  = i_rsp_pmp_known_q;
   assign i_rsp_pmp_allow_o  = i_rsp_pmp_allow_q;
   assign i_rsp_hit_level_o  = i_rsp_hit_level_q;
+  assign i_comb_hit_o       = (i_state_q == CH_IDLE) && !invalidate_any_c &&
+                              l1i_comb_hit && !l1i_comb_bypass &&
+                              !l1i_comb_noncanon && !l1i_comb_perm_fault &&
+                              (!PMP_IN_TLB_EN || !HAS_PMP || !l1i_comb_pmp_known || l1i_comb_pmp_allow);
+  assign i_comb_pa_o        = l1i_comb_pa;
+  assign i_comb_pbmt_o      = l1i_comb_pbmt;
+  assign i_comb_pmp_known_o = l1i_comb_pmp_known;
+  assign i_comb_pmp_allow_o = l1i_comb_pmp_allow;
 
   assign d0_rsp_valid_o     = (d0_state_q == CH_RSP);
   assign d0_rsp_pa_o        = d0_rsp_pa_q;

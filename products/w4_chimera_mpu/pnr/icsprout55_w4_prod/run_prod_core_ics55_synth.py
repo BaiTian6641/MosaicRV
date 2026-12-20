@@ -105,7 +105,7 @@ def collect_rtl_files() -> list[str]:
     core_svs = sorted(
         str(p.relative_to(REPO_ROOT))
         for p in (REPO_ROOT / "rtl" / "core").glob("*.sv")
-        if p.name not in ("mosaic_pkg.sv", "mosaic_uop_pkg.sv", "mosaic_icg.sv")
+        if p.name not in ("mosaic_pkg.sv", "mosaic_uop_pkg.sv", "mosaic_htlb_pkg.sv", "mosaic_icg.sv")
     )
     common_svs = sorted(
         str(p.relative_to(REPO_ROOT))
@@ -118,6 +118,7 @@ def collect_rtl_files() -> list[str]:
     top_svs = [
         "rtl/core/mosaic_pkg.sv",
         "rtl/core/mosaic_uop_pkg.sv",
+        "rtl/core/mosaic_htlb_pkg.sv",
         "products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv",
         "products/w4_chimera_mpu/rtl/w4_chimera_mpu_top.sv",
     ]
@@ -125,6 +126,7 @@ def collect_rtl_files() -> list[str]:
     ordered = [
         "rtl/core/mosaic_pkg.sv",
         "rtl/core/mosaic_uop_pkg.sv",
+        "rtl/core/mosaic_htlb_pkg.sv",
         "products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv",
     ] + common_svs + wrapper_svs + core_svs + [
         "products/w4_chimera_mpu/rtl/w4_chimera_mpu_top.sv",
@@ -180,7 +182,7 @@ read_liberty -lib {yosys_lib}"""
             f"-Iproducts/w4_chimera_mpu/nodes/icsprout55 "
             f"-Y .sv -y rtl/core -y rtl/common -y products/w4_chimera_mpu/nodes/icsprout55 "
             f"--top w4_chimera_mpu_top "
-            f"rtl/core/mosaic_pkg.sv rtl/core/mosaic_uop_pkg.sv "
+            f"rtl/core/mosaic_pkg.sv rtl/core/mosaic_uop_pkg.sv rtl/core/mosaic_htlb_pkg.sv "
             f"products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv "
             f"products/w4_chimera_mpu/nodes/icsprout55/w4_sram_1rw_ics55.sv "
             f"products/w4_chimera_mpu/nodes/icsprout55/w4_tile_l0_data_ics55.sv "
