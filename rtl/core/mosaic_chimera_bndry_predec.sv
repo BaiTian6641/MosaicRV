@@ -4,9 +4,12 @@
 // Boundary Predecoder & 8 KiB 2-Bank Sideband Tag Array
 // (`rtl/core/mosaic_chimera_bndry_predec.sv`)
 // ============================================================================
-// Accepts 16B/cycle L2 -> L1I refills across beats 0..3 with ZERO L2 refill
-// bubbles while hitting <= 35 kGE stdcell area and >= 240 MHz SS on 55nm 9T SVT:
-//   - FIXED32 / FIXED16 / FIXED32_BE: commits immediately on beat 3 (0 drain).
+// Accepts 16B/cycle L2 -> L1I 4-beat refills across beats 0..3 while hitting
+// <= 37 kGE stdcell area and >= 240 MHz SS on 55nm 9T SVT:
+//   - FIXED32 / FIXED16 / FIXED32_BE: commits immediately on beat 3 (0 drain),
+//     including while a prior VAR_LUT scan is still draining (1-cycle S1/S2
+//     commit hold resolves same-cycle `var_commit && fixed_commit` collision
+//     with zero silent drops).
 //   - VAR_LUT: captures beat 0 directly into a 128b active-beat shifter and
 //     beats 1..3 into a compact 3x128b buffer, streaming 1B/cycle (bytes 0..63)
 //     through 2 balanced low-fanout stages:
@@ -19,13 +22,28 @@
 //         arbitrary boundaries, shifting into a 63b shift accumulator and
 //         committing 64b `bndry_bits` into 2-bank 8 KiB SRAM
 //         (`2x ics55_ecos_sram_512x64_m4`) on byte 63.
+//   - Back-to-Back VAR_LUT Refill Policy (`refill_ready_o` / `refill_drop_o`):
+//     * `refill_ready_o` is high when idle and ready to start a new VAR_LUT
+//       scan without skipping.
+//     * If an active-slot VAR_LUT beat-0 arrives while a prior scan is still
+//       running, beat-0 STILL executes capacity-eviction invalidation & epoch
+//       bump (clearing `bndry_valid_q[refill_line_idx_i]` so the new line can
+//       NEVER alias stale bits), preserves the in-flight scan (unless it targeted
+//       the same evicted line), and pulses `refill_drop_o` for 1 cycle while the
+//       skipped line safely falls back to D0 Trap-2 + sound repair on first hit.
 //
-// Coherence, Epoch Guard, Beat-Order Enforcement & Power Gating:
+// Coherence, Capacity-Eviction Safety, Epoch Guard, & Power Gating:
+//   - Active-slot beat-0 (`refill_evict_c`) immediately clears
+//     `bndry_valid_q[refill_line_idx_i] <= 1'b0`, kills same-cycle reads/commits/
+//     repairs to that line, and increments `coh_epoch_q` (zero stale alias and
+//     zero pre-eviction D0 repair overwrite!).
+//   - Stale-slot refill beats (`refill_slot_id_i != bndry_slot_id_q`) are
+//     ignored completely and never disturb an active valid-slot scan.
 //   - Monotonic `coh_epoch_q` increments on `smc_inv_valid_i`, `slot_switch_i`,
-//     or `flush_all_i`; exported via `active_epoch_o` / `rd_epoch_o`.
+//     `flush_all_i`, or `refill_evict_c`; exported via `active_epoch_o`/`rd_epoch_o`.
 //   - `repair_commit_c` requires matching `repair_slot_id_i == bndry_slot_id_q`,
-//     `repair_epoch_i == coh_epoch_q`, no same-cycle SMC/slot/flush, and target
-//     line not in flight across capture/S1/S2 (zero SMC resurrection).
+//     `repair_epoch_i == coh_epoch_q`, no same-cycle SMC/evict/slot/flush, and
+//     target line not in flight across capture/S1/S2 (zero SMC resurrection).
 //   - Beat-order (`0->1->2->3`) and line-index lock abort corrupted refills.
 //   - 1RW SRAM `bank_ce_c` & `bank_conflict_c` gated on valid + slot match.
 //
@@ -66,13 +84,15 @@ module mosaic_chimera_bndry_predec #(
     input  logic [LUT_IDX_W-1:0]        d0_lut_addr0_i,
     output logic [5:0]                  d0_lut_desc0_o,
 
-    // L2 -> L1I 4-beat streaming refill port (16B/cycle, beat 0..3, zero L2 bubbles)
+    // L2 -> L1I 4-beat streaming refill port (16B/cycle, beat 0..3)
     input  logic                        refill_valid_i,
     input  logic [1:0]                  refill_beat_i,
     input  logic [LINE_IDX_W-1:0]       refill_line_idx_i,
     input  logic [127:0]                refill_data_i,
     input  logic [SLOT_ID_W-1:0]        refill_slot_id_i,
     output logic                        refill_busy_o,
+    output logic                        refill_ready_o,
+    output logic                        refill_drop_o,
     output logic                        refill_commit_o,
 
     // Coherence: slot switch, full flush, single-line SMC invalidation
@@ -194,11 +214,17 @@ module mosaic_chimera_bndry_predec #(
   logic                  sc_poison_q;
 
   logic in_slot_ok_c;
+  logic refill_active_in_c;
+  logic refill_evict_c;
+  logic var_scan_busy_c;
+  logic var_drop_c;
+  logic var_start_c;
   logic in_smc_hit_c;
   logic in_beat_ok_c;
   logic in_poison_next_c;
   logic fixed_commit_c;
   logic [63:0] fixed_bndry_word_c;
+  logic refill_drop_q;
 
 `ifdef MOSAIC_BNDRY_MUTANT_SLOT_MIX
   assign in_slot_ok_c = 1'b1;
@@ -212,23 +238,29 @@ module mosaic_chimera_bndry_predec #(
   assign in_smc_hit_c = smc_inv_valid_i && (smc_inv_line_idx_i == refill_line_idx_i);
 `endif
 
+  // R2-P1-1: Completely ignore stale-slot refill beats (never disturb active valid-slot scan!)
+  assign refill_active_in_c = refill_valid_i && in_slot_ok_c;
+  // R2-P0-1: Active-slot beat-0 immediately evicts stale boundary metadata & bumps coh_epoch_q
+  assign refill_evict_c     = refill_active_in_c && (refill_beat_i == 2'd0) &&
+                              !slot_switch_i && !flush_all_i;
+
   always_comb begin : comb_in_order
     in_beat_ok_c     = 1'b0;
     in_poison_next_c = 1'b0;
-    if (refill_valid_i) begin
+    if (refill_active_in_c) begin
       if (refill_beat_i == 2'd0) begin
         in_beat_ok_c     = 1'b1;
-        in_poison_next_c = in_smc_hit_c || !in_slot_ok_c;
+        in_poison_next_c = in_smc_hit_c;
       end else begin
         in_beat_ok_c     = in_active_q && (refill_beat_i == in_exp_beat_q) &&
                            (refill_line_idx_i == in_line_q) && (mode_i == in_mode_q);
-        in_poison_next_c = in_poison_q || !in_beat_ok_c || in_smc_hit_c || !in_slot_ok_c;
+        in_poison_next_c = in_poison_q || !in_beat_ok_c || in_smc_hit_c;
       end
     end
   end
 
   // FIXED32 / FIXED16 / FIXED32_BE commit immediately on valid beat 3 (0 drain!)
-  assign fixed_commit_c = refill_valid_i && (refill_beat_i == 2'd3) &&
+  assign fixed_commit_c = refill_active_in_c && (refill_beat_i == 2'd3) &&
                           (mode_i != MODE_VAR_LUT) && !in_poison_next_c &&
                           !slot_switch_i && !flush_all_i;
   assign fixed_bndry_word_c = (mode_i == MODE_FIXED16)
@@ -256,10 +288,13 @@ module mosaic_chimera_bndry_predec #(
   logic                  s1_poison_q;
   logic [5:0]            s1_desc_q;
 
+  logic var_commit_raw_c;
+  logic var_commit_stall_c;
+
   assign sc_issue_c          = sc_active_q && !act_need_reload_q && !d0_lut_req_i &&
-                               !slot_switch_i && !flush_all_i;
+                               !var_commit_stall_c && !slot_switch_i && !flush_all_i;
   assign sc_reload_now_c     = sc_active_q && act_need_reload_q && buf_beat_v_q[sc_byte_q[5:4]] &&
-                               !slot_switch_i && !flush_all_i;
+                               !var_commit_stall_c && !slot_switch_i && !flush_all_i;
   assign sc_next_beat_c      = sc_byte_q[5:4] + 2'd1;
   assign sc_reload_buf_idx_c = sc_byte_q[5:4] - 2'd1;
 
@@ -411,10 +446,12 @@ module mosaic_chimera_bndry_predec #(
   assign var_bndry_word_c = {s2_bndry_bit_c, s2_bndry_accum_q};
 
   // -------------------------------------------------------------------------
-  // Coherence & Epoch Qualification for Commit and Repair Writeback (P0-2)
+  // Coherence & Epoch Qualification for Commit and Repair Writeback (P0-2 + R2)
   // -------------------------------------------------------------------------
   logic smc_hit_s1_c;
   logic smc_hit_repair_c;
+  logic evict_hit_s1_c;
+  logic evict_hit_repair_c;
   logic repair_slot_ok_c;
   logic repair_epoch_ok_c;
   logic repair_line_inflight_c;
@@ -432,6 +469,9 @@ module mosaic_chimera_bndry_predec #(
   assign repair_epoch_ok_c = (repair_epoch_i == coh_epoch_q);
 `endif
 
+  assign evict_hit_s1_c     = refill_evict_c && (refill_line_idx_i == s1_line_q);
+  assign evict_hit_repair_c = refill_evict_c && (refill_line_idx_i == repair_line_idx_i);
+
 `ifdef MOSAIC_BNDRY_MUTANT_SLOT_MIX
   assign repair_slot_ok_c = 1'b1;
 `else
@@ -443,17 +483,29 @@ module mosaic_chimera_bndry_predec #(
       (sc_active_q && (sc_line_q == repair_line_idx_i)) ||
       (s1_valid_q  && (s1_line_q == repair_line_idx_i));
 
-  assign var_commit_c    = s1_valid_q && (s1_byte_q == 6'd63) &&
-                           !s1_poison_q && !slot_switch_i && !flush_all_i &&
-                           !smc_hit_s1_c;
+  // R2-P2-1: Hold VAR_LUT byte-63 commit for 1 cycle on same-cycle FIXED32/16 beat-3 collision
+  assign var_commit_raw_c   = s1_valid_q && (s1_byte_q == 6'd63) &&
+                              !s1_poison_q && !slot_switch_i && !flush_all_i &&
+                              !smc_hit_s1_c && !evict_hit_s1_c;
+  assign var_commit_stall_c = var_commit_raw_c && fixed_commit_c;
+  assign var_commit_c       = var_commit_raw_c && !fixed_commit_c;
+
+  // R2-P0-2: Explicit back-to-back VAR_LUT policy (`refill_ready_o` / `refill_drop_o`)
+  assign var_scan_busy_c = in_active_q || sc_active_q || s1_valid_q;
+  assign var_drop_c      = refill_evict_c && (mode_i == MODE_VAR_LUT) && var_scan_busy_c;
+  assign var_start_c     = refill_evict_c && (mode_i == MODE_VAR_LUT) && !var_scan_busy_c;
+
   assign refill_commit_c = fixed_commit_c || var_commit_c;
   assign refill_commit_o = refill_commit_c;
-  assign refill_busy_o   = in_active_q || sc_active_q || s1_valid_q;
+  assign refill_busy_o   = var_scan_busy_c;
+  assign refill_ready_o  = !var_scan_busy_c;
+  assign refill_drop_o   = refill_drop_q;
 
   assign repair_ready_o  = !refill_commit_c;
   assign repair_commit_c = repair_valid_i && !refill_commit_c &&
                            !slot_switch_i && !flush_all_i &&
                            !smc_hit_repair_c &&
+                           !evict_hit_repair_c &&
                            repair_slot_ok_c &&
                            repair_epoch_ok_c &&
                            !repair_line_inflight_c;
@@ -489,9 +541,10 @@ module mosaic_chimera_bndry_predec #(
     assign rd_line_valid_w = bndry_grp_valid_q[0] && bndry_valid_q[rd_line_idx_i];
   end
 
-  // P2-3: Gate SRAM read enable & conflict detection on valid + slot match + !SMC
+  // P2-3 + R2-P0-1: Gate SRAM read enable & conflict on valid + slot match + !SMC + !Evict
   logic rd_req_slot_ok_c;
   logic rd_req_smc_kill_c;
+  logic rd_req_evict_kill_c;
   logic rd_req_useful_c;
 
 `ifdef MOSAIC_BNDRY_MUTANT_SLOT_MIX
@@ -505,6 +558,8 @@ module mosaic_chimera_bndry_predec #(
 `else
   assign rd_req_smc_kill_c = smc_inv_valid_i && (smc_inv_line_idx_i == rd_line_idx_i);
 `endif
+
+  assign rd_req_evict_kill_c = refill_evict_c && (refill_line_idx_i == rd_line_idx_i);
 
   logic                   wr_bank_c;
   logic                   rd_bank_c;
@@ -520,9 +575,10 @@ module mosaic_chimera_bndry_predec #(
   assign rd_row_c          = rd_line_idx_i[BANK_ADDR_W-1:0];
   assign same_line_wr_rd_c = wr_en_c && rd_en_i && rd_req_slot_ok_c &&
                              !slot_switch_i && !flush_all_i && !rd_req_smc_kill_c &&
-                             (wr_line_idx_c == rd_line_idx_i);
+                             !rd_req_evict_kill_c && (wr_line_idx_c == rd_line_idx_i);
   assign rd_req_useful_c   = rd_en_i && rd_line_valid_w && rd_req_slot_ok_c &&
-                             !slot_switch_i && !flush_all_i && !rd_req_smc_kill_c;
+                             !slot_switch_i && !flush_all_i && !rd_req_smc_kill_c &&
+                             !rd_req_evict_kill_c;
   assign bank_conflict_c   = wr_en_c && rd_req_useful_c && (wr_bank_c == rd_bank_c) && !same_line_wr_rd_c;
   assign rd_ready_o        = !bank_conflict_c;
   assign rd_accept_c       = (rd_req_useful_c || same_line_wr_rd_c) && !bank_conflict_c;
@@ -621,11 +677,11 @@ module mosaic_chimera_bndry_predec #(
 
   // Data-only beat buffer, shifter, banked valid bits, & 63b shift accumulator (NO reset!)
   always_ff @(posedge clk_i) begin : ff_predec_data
-    if (refill_valid_i && (mode_i == MODE_VAR_LUT) && (refill_beat_i != 2'd0) && in_beat_ok_c) begin
+    if (refill_active_in_c && (mode_i == MODE_VAR_LUT) && (refill_beat_i != 2'd0) && in_beat_ok_c) begin
       buf_q[refill_beat_i - 2'd1] <= refill_data_i;
     end
 
-    if (refill_valid_i && (mode_i == MODE_VAR_LUT) && (refill_beat_i == 2'd0)) begin
+    if (var_start_c) begin
       act_shift_q <= refill_data_i;
     end else if (sc_reload_now_c) begin
       act_shift_q <= buf_q[sc_reload_buf_idx_c];
@@ -650,6 +706,10 @@ module mosaic_chimera_bndry_predec #(
         end
       end
     end
+    // R2-P0-1: Capacity-eviction beat-0 immediately clears target line valid bit!
+    if (refill_evict_c) begin
+      bndry_valid_q[refill_line_idx_i] <= 1'b0;
+    end
 `ifndef MOSAIC_BNDRY_MUTANT_SMC_NOOP
     if (smc_inv_valid_i) begin
       bndry_valid_q[smc_inv_line_idx_i] <= 1'b0;
@@ -670,6 +730,7 @@ module mosaic_chimera_bndry_predec #(
       in_line_q         <= '0;
       in_poison_q       <= 1'b0;
       buf_beat_v_q      <= 4'b0000;
+      refill_drop_q     <= 1'b0;
 
       sc_active_q       <= 1'b0;
       act_need_reload_q <= 1'b0;
@@ -698,11 +759,11 @@ module mosaic_chimera_bndry_predec #(
       rd_epoch_q        <= '0;
     end else begin
 `ifdef MOSAIC_BNDRY_MUTANT_SMC_NOOP
-      if (slot_switch_i || flush_all_i) begin
+      if (slot_switch_i || flush_all_i || refill_evict_c) begin
         coh_epoch_q <= coh_epoch_q + EPOCH_W'(1);
       end
 `else
-      if (smc_inv_valid_i || slot_switch_i || flush_all_i) begin
+      if (smc_inv_valid_i || slot_switch_i || flush_all_i || refill_evict_c) begin
         coh_epoch_q <= coh_epoch_q + EPOCH_W'(1);
       end
 `endif
@@ -730,6 +791,7 @@ module mosaic_chimera_bndry_predec #(
         in_exp_beat_q     <= 2'd0;
         in_poison_q       <= 1'b0;
         buf_beat_v_q      <= 4'b0000;
+        refill_drop_q     <= 1'b0;
         sc_active_q       <= 1'b0;
         act_need_reload_q <= 1'b0;
         sc_poison_q       <= 1'b0;
@@ -741,37 +803,43 @@ module mosaic_chimera_bndry_predec #(
         sc_pfx_extra_q <= 4'd0;
         sc_base_tot_q  <= 4'd0;
       end else begin
-        // --- Stage 1 capture (shared 16x16 LenLUT lookup from `act_shift_q[7:0]`) ---
-        if (sc_reload_now_c) begin
-          act_need_reload_q <= 1'b0;
-          s1_valid_q        <= 1'b0;
-        end else if (sc_issue_c) begin
-          s1_valid_q  <= 1'b1;
-          s1_byte_q   <= sc_byte_q;
-          s1_line_q   <= sc_line_q;
-`ifdef MOSAIC_BNDRY_MUTANT_SMC_NOOP
-          s1_poison_q <= sc_poison_q;
-`else
-          s1_poison_q <= sc_poison_q || (smc_inv_valid_i && (smc_inv_line_idx_i == sc_line_q));
-`endif
-          s1_desc_q   <= s1_desc_c;
+        refill_drop_q <= var_drop_c;
 
-          if (sc_byte_q == 6'd63) begin
-            sc_active_q       <= 1'b0;
+        // --- Stage 1 capture (hold S1 on R2-P2-1 same-cycle fixed+var commit collision) ---
+        if (!var_commit_stall_c) begin
+          if (sc_reload_now_c) begin
             act_need_reload_q <= 1'b0;
-            sc_byte_q         <= 6'd0;
-          end else begin
-            sc_byte_q <= sc_byte_q + 6'd1;
-            if ((sc_byte_q[3:0] == 4'd15) && !buf_beat_v_q[sc_next_beat_c]) begin
-              act_need_reload_q <= 1'b1;
+            s1_valid_q        <= 1'b0;
+          end else if (sc_issue_c) begin
+            s1_valid_q  <= 1'b1;
+            s1_byte_q   <= sc_byte_q;
+            s1_line_q   <= sc_line_q;
+`ifdef MOSAIC_BNDRY_MUTANT_SMC_NOOP
+            s1_poison_q <= sc_poison_q || (refill_evict_c && (refill_line_idx_i == sc_line_q));
+`else
+            s1_poison_q <= sc_poison_q ||
+                           (smc_inv_valid_i && (smc_inv_line_idx_i == sc_line_q)) ||
+                           (refill_evict_c  && (refill_line_idx_i  == sc_line_q));
+`endif
+            s1_desc_q   <= s1_desc_c;
+
+            if (sc_byte_q == 6'd63) begin
+              sc_active_q       <= 1'b0;
+              act_need_reload_q <= 1'b0;
+              sc_byte_q         <= 6'd0;
+            end else begin
+              sc_byte_q <= sc_byte_q + 6'd1;
+              if ((sc_byte_q[3:0] == 4'd15) && !buf_beat_v_q[sc_next_beat_c]) begin
+                act_need_reload_q <= 1'b1;
+              end
             end
+          end else begin
+            s1_valid_q <= 1'b0;
           end
-        end else begin
-          s1_valid_q <= 1'b0;
         end
 
-        // --- Stage 2 FSM update ---
-        if (s1_valid_q) begin
+        // --- Stage 2 FSM update (freeze on R2-P2-1 var_commit_stall_c!) ---
+        if (s1_valid_q && !var_commit_stall_c) begin
           if (s1_byte_q < 6'd63) begin
             sc_st_q        <= sc_st_next_c;
             sc_rem_q       <= sc_rem_next_c;
@@ -787,33 +855,59 @@ module mosaic_chimera_bndry_predec #(
           end
         end
 
-        // --- Incoming 16B Beat Capture & Beat-Order Enforcement ---
-        if (refill_valid_i) begin
+        // --- Incoming 16B Beat Capture & Beat-Order Enforcement (active slot ONLY!) ---
+        if (refill_active_in_c) begin
           if (refill_beat_i == 2'd0) begin
-            in_active_q   <= 1'b1;
-            in_exp_beat_q <= 2'd1;
-            in_mode_q     <= mode_i;
-            in_line_q     <= refill_line_idx_i;
-            in_poison_q   <= in_poison_next_c;
+            // R2-P0-1: Same-line re-eviction poisons any stale in-flight scan of that line
+            if (sc_active_q && (sc_line_q == refill_line_idx_i)) begin
+              sc_poison_q <= 1'b1;
+            end
+            if (s1_valid_q && (s1_line_q == refill_line_idx_i)) begin
+              s1_poison_q <= 1'b1;
+            end
+
             if (mode_i == MODE_VAR_LUT) begin
-              buf_beat_v_q      <= 4'b0001;
-              sc_active_q       <= !in_poison_next_c;
+              // R2-P0-2: Start VAR_LUT scan only when idle; otherwise preserve in-flight scan & drop
+              if (!var_scan_busy_c) begin
+                in_active_q       <= 1'b1;
+                in_exp_beat_q     <= 2'd1;
+                in_mode_q         <= mode_i;
+                in_line_q         <= refill_line_idx_i;
+                in_poison_q       <= in_poison_next_c;
+                buf_beat_v_q      <= 4'b0001;
+                sc_active_q       <= !in_poison_next_c;
+                act_need_reload_q <= 1'b0;
+                sc_byte_q         <= 6'd0;
+                sc_line_q         <= refill_line_idx_i;
+                sc_poison_q       <= in_poison_next_c;
+                s1_valid_q        <= 1'b0;
+              end
+            end else begin
+              // FIXED32 / FIXED16 / FIXED32_BE capture (never disturbs completed VAR_LUT drain!)
+              if (in_active_q && (in_mode_q == MODE_VAR_LUT)) begin
+                // Interrupted mid-burst VAR_LUT capture -> poison incomplete scan
+                sc_poison_q <= 1'b1;
+                s1_poison_q <= 1'b1;
+              end
+              in_active_q   <= 1'b1;
+              in_exp_beat_q <= 2'd1;
+              in_mode_q     <= mode_i;
+              in_line_q     <= refill_line_idx_i;
+              in_poison_q   <= in_poison_next_c;
+            end
+          end else if (in_active_q && !in_beat_ok_c) begin
+            // Beat-order / line / mode violation during active 4-beat capture -> abort!
+            in_active_q   <= 1'b0;
+            in_exp_beat_q <= 2'd0;
+            in_poison_q   <= 1'b1;
+            if (in_mode_q == MODE_VAR_LUT) begin
+              buf_beat_v_q      <= 4'b0000;
+              sc_active_q       <= 1'b0;
               act_need_reload_q <= 1'b0;
-              sc_byte_q         <= 6'd0;
-              sc_line_q         <= refill_line_idx_i;
-              sc_poison_q       <= in_poison_next_c;
+              sc_poison_q       <= 1'b1;
               s1_valid_q        <= 1'b0;
             end
-          end else if (!in_beat_ok_c) begin
-            in_active_q       <= 1'b0;
-            in_exp_beat_q     <= 2'd0;
-            in_poison_q       <= 1'b1;
-            buf_beat_v_q      <= 4'b0000;
-            sc_active_q       <= 1'b0;
-            act_need_reload_q <= 1'b0;
-            sc_poison_q       <= 1'b1;
-            s1_valid_q        <= 1'b0;
-          end else begin
+          end else if (in_beat_ok_c) begin
             in_poison_q <= in_poison_next_c;
             if (mode_i == MODE_VAR_LUT) begin
               buf_beat_v_q[refill_beat_i] <= 1'b1;
@@ -837,6 +931,9 @@ module mosaic_chimera_bndry_predec #(
           end
           if (sc_active_q && (smc_inv_line_idx_i == sc_line_q)) begin
             sc_poison_q <= 1'b1;
+          end
+          if (s1_valid_q && (smc_inv_line_idx_i == s1_line_q)) begin
+            s1_poison_q <= 1'b1;
           end
         end
 `endif
@@ -862,9 +959,10 @@ module mosaic_chimera_bndry_predec #(
   /* verilator lint_on UNUSEDSIGNAL */
 `endif
 
-  // Read response output: 1-cycle latency, qualified by pending, slot match, & live SMC bypass
+  // Read response output: 1-cycle latency, qualified by pending, slot match, SMC, & eviction
   logic        rd_slot_ok_c;
   logic        rd_smc_kill_c;
+  logic        rd_evict_kill_c;
   logic        rd_valid_int_c;
   logic [63:0] rd_raw_data_c;
 
@@ -880,9 +978,12 @@ module mosaic_chimera_bndry_predec #(
   assign rd_smc_kill_c = smc_inv_valid_i && (smc_inv_line_idx_i == rd_line_idx_q);
 `endif
 
+  assign rd_evict_kill_c = refill_evict_c && (refill_line_idx_i == rd_line_idx_q);
+
   assign rd_valid_int_c  = rd_pending_q &&
                            rd_slot_ok_c &&
                            !rd_smc_kill_c &&
+                           !rd_evict_kill_c &&
                            !slot_switch_i &&
                            !flush_all_i;
 

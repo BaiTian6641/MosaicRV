@@ -43,6 +43,8 @@ module tb_w4_v31_p2a_fe_blocks_top (
     input  logic [127:0]       bp_refill_data_i,
     input  logic [2:0]         bp_refill_slot_id_i,
     output logic               bp_refill_busy_o,
+    output logic               bp_refill_ready_o,
+    output logic               bp_refill_drop_o,
     output logic               bp_refill_commit_o,
     input  logic               bp_slot_switch_i,
     input  logic [2:0]         bp_slot_switch_id_i,
@@ -67,6 +69,7 @@ module tb_w4_v31_p2a_fe_blocks_top (
 
     // -------------------------------------------------------- 3. D0 Slicer
     input  logic               d0_req_valid_i,
+    input  logic               d0_resp_stall_i,
     input  logic               d0_flush_i,
     output logic               d0_busy_o,
     output logic               d0_resp_valid_o,
@@ -194,6 +197,8 @@ module tb_w4_v31_p2a_fe_blocks_top (
       .refill_data_i       (bp_refill_data_i),
       .refill_slot_id_i    (bp_refill_slot_id_i),
       .refill_busy_o       (bp_refill_busy_o),
+      .refill_ready_o      (bp_refill_ready_o),
+      .refill_drop_o       (bp_refill_drop_o),
       .refill_commit_o     (bp_refill_commit_o),
       .slot_switch_i       (bp_slot_switch_i),
       .slot_switch_id_i    (bp_slot_switch_id_i),
@@ -221,6 +226,7 @@ module tb_w4_v31_p2a_fe_blocks_top (
       .clk_i                 (clk_i),
       .rst_n_i               (rst_n_i),
       .req_valid_i           (d0_req_valid_i),
+      .resp_ready_i          (~d0_resp_stall_i),
       .flush_i               (d0_flush_i),
       .busy_o                (d0_busy_o),
       .resp_valid_o          (d0_resp_valid_o),

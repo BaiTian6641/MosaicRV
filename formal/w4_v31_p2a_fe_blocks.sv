@@ -215,6 +215,8 @@ module w4_v31_p2a_fe_blocks_formal (
 
   logic [5:0]  d0_lut_desc0_o;
   logic        refill_busy_o;
+  logic        refill_ready_o;
+  logic        refill_drop_o;
   logic        refill_commit_o;
   logic        repair_ready_o;
   logic        rd_ready_o;
@@ -246,6 +248,8 @@ module w4_v31_p2a_fe_blocks_formal (
       .refill_data_i       (refill_data_i),
       .refill_slot_id_i    (refill_slot_id_i),
       .refill_busy_o       (refill_busy_o),
+      .refill_ready_o      (refill_ready_o),
+      .refill_drop_o       (refill_drop_o),
       .refill_commit_o     (refill_commit_o),
       .slot_switch_i       (slot_switch_i),
       .slot_switch_id_i    (slot_switch_id_i),
@@ -294,6 +298,15 @@ module w4_v31_p2a_fe_blocks_formal (
       assert(rd_bndry_bits_o == 64'd0);
     end
 
+    // R2-P0-1: Live capacity-eviction beat-0 kills returning read response to evicted line
+    if (u_bndry.refill_evict_c && (refill_line_idx_i == u_bndry.rd_line_idx_q)) begin
+      assert(!rd_valid_o);
+      assert(rd_bndry_bits_o == 64'd0);
+    end
+
+    // R2-P0-2: refill_ready_o is exact complement of refill_busy_o
+    assert(refill_ready_o == !refill_busy_o);
+
     // Live slot_switch / flush_all read kill
     if (slot_switch_i || flush_all_i) begin
       assert(!rd_valid_o);
@@ -311,11 +324,12 @@ module w4_v31_p2a_fe_blocks_formal (
       assert(d0_lut_desc0_o == u_bndry.len_lut_q[d0_lut_addr0_i]);
     end
 
-    // P0-2: Stale-slot, stale-epoch, in-flight, or SMC-hit repair MUST NEVER commit!
+    // P0-2 + R2-P0-1: Stale-slot, stale-epoch, in-flight, evicted, or SMC-hit repair MUST NEVER commit!
     if (repair_valid_i) begin
       if ((repair_slot_id_i != active_slot_id_o) ||
           (repair_epoch_i != active_epoch_o) ||
           u_bndry.repair_line_inflight_c ||
+          (u_bndry.refill_evict_c && (refill_line_idx_i == repair_line_idx_i)) ||
           (smc_inv_valid_i && (smc_inv_line_idx_i == repair_line_idx_i)) ||
           slot_switch_i || flush_all_i) begin
         assert(!u_bndry.repair_commit_c);
@@ -338,17 +352,44 @@ module w4_v31_p2a_fe_blocks_formal (
         assert(active_slot_id_o == 3'd0);
         assert(active_epoch_o == 8'd0);
         assert(!rd_valid_o);
+        assert(!refill_drop_o);
       end else begin
         // Inductive read-pending valid invariant (holds after every post-reset clock edge!)
         if (u_bndry.rd_pending_q) begin
           assert(u_bndry.bndry_eff_valid_w[u_bndry.rd_line_idx_q]);
         end
 
-        // P0-2: Monotonic coherence epoch bump on SMC / slot_switch / flush_all
-        if ($past(smc_inv_valid_i || slot_switch_i || flush_all_i)) begin
+        // P0-2 + R2-P0-1: Monotonic coherence epoch bump on SMC / slot_switch / flush_all / beat-0 evict
+        if ($past(smc_inv_valid_i || slot_switch_i || flush_all_i || u_bndry.refill_evict_c)) begin
           assert(active_epoch_o == ($past(active_epoch_o) + 8'd1));
         end else begin
           assert(active_epoch_o == $past(active_epoch_o));
+        end
+
+        // R2-P0-1: Active-slot beat-0 capacity eviction clears target line valid bit in 1 cycle
+        if ($past(u_bndry.refill_evict_c)) begin
+          assert(u_bndry.bndry_eff_valid_w[$past(refill_line_idx_i)] == 1'b0);
+        end
+
+        // R2-P0-2: refill_drop_o is exact 1-cycle pulse on overlapping VAR_LUT beat-0 while busy
+        assert(refill_drop_o == $past(!slot_switch_i && !flush_all_i && u_bndry.var_drop_c));
+
+        // R2-P1-1: Stale-slot refill beats NEVER bump epoch, drop, or kill active scan!
+        if ($past(!slot_switch_i && !flush_all_i && !smc_inv_valid_i &&
+                  refill_valid_i && (refill_slot_id_i != active_slot_id_o))) begin
+          assert(active_epoch_o == $past(active_epoch_o));
+          assert(!refill_drop_o);
+          if ($past(u_bndry.sc_active_q && !(u_bndry.sc_issue_c && (u_bndry.sc_byte_q == 6'd63)))) begin
+            assert(u_bndry.sc_active_q);
+            assert(u_bndry.sc_line_q == $past(u_bndry.sc_line_q));
+          end
+        end
+
+        // R2-P2-1: Same-cycle VAR_LUT byte-63 + FIXED beat-3 collision holds S1 for T+1 commit!
+        if ($past(u_bndry.var_commit_stall_c && !slot_switch_i && !flush_all_i)) begin
+          assert(u_bndry.s1_valid_q);
+          assert(u_bndry.s1_byte_q == 6'd63);
+          assert(u_bndry.s1_line_q == $past(u_bndry.s1_line_q));
         end
 
         // 1-cycle complete clear on slot_switch or flush_all (kills SLOT_MIX)
@@ -362,7 +403,9 @@ module w4_v31_p2a_fe_blocks_formal (
         // 1-cycle single-line SMC invalidation completeness (kills SMC_NOOP)
         if ($past(!slot_switch_i && !flush_all_i && smc_inv_valid_i)) begin
           assert(u_bndry.bndry_eff_valid_w[$past(smc_inv_line_idx_i)] == 1'b0);
-          if ((p_line_i != $past(smc_inv_line_idx_i)) && $past(u_bndry.bndry_eff_valid_w[p_line_i])) begin
+          if ((p_line_i != $past(smc_inv_line_idx_i)) &&
+              !$past(u_bndry.refill_evict_c && (refill_line_idx_i == p_line_i)) &&
+              $past(u_bndry.bndry_eff_valid_w[p_line_i])) begin
             assert(u_bndry.bndry_eff_valid_w[p_line_i] == 1'b1);
           end
         end
@@ -374,15 +417,19 @@ module w4_v31_p2a_fe_blocks_formal (
           assert(u_bndry.bndry_eff_valid_w[$past(refill_line_idx_i)] == 1'b0);
         end
 
-        // P1-4: Unexpected/interleaved beat aborts refill immediately (never commits)
-        if ($past(!slot_switch_i && !flush_all_i && refill_valid_i &&
-                  (refill_beat_i != 2'd0) && !u_bndry.in_beat_ok_c)) begin
-          assert(!u_bndry.in_active_q && !u_bndry.sc_active_q && !u_bndry.s1_valid_q);
+        // P1-4: Unexpected/interleaved beat during active capture aborts immediately
+        if ($past(!slot_switch_i && !flush_all_i && u_bndry.refill_active_in_c &&
+                  (refill_beat_i != 2'd0) && u_bndry.in_active_q && !u_bndry.in_beat_ok_c)) begin
+          assert(!u_bndry.in_active_q);
+          if ($past(u_bndry.in_mode_q == 2'd2)) begin
+            assert(!u_bndry.sc_active_q && !u_bndry.s1_valid_q);
+          end
           assert(!$past(u_bndry.fixed_commit_c));
         end
 
-        // Same-cycle read + SMC on same line must return invalid next cycle
-        if ($past(smc_inv_valid_i && rd_en_i && (rd_line_idx_i == smc_inv_line_idx_i))) begin
+        // Same-cycle read + SMC or eviction on same line must return invalid next cycle
+        if ($past((smc_inv_valid_i && rd_en_i && (rd_line_idx_i == smc_inv_line_idx_i)) ||
+                  (u_bndry.refill_evict_c && rd_en_i && (rd_line_idx_i == refill_line_idx_i)))) begin
           assert(!rd_valid_o);
         end
       end
@@ -397,6 +444,7 @@ module w4_v31_p2a_fe_blocks_formal (
       cover(smc_inv_valid_i && u_bndry.bndry_eff_valid_w[smc_inv_line_idx_i]);
       cover(slot_switch_i && (u_bndry.bndry_eff_valid_w != 0));
       cover(u_bndry.repair_commit_c);
+      cover(refill_drop_o);
     end
   end
 `endif
@@ -407,6 +455,7 @@ module w4_v31_p2a_fe_blocks_formal (
     input  logic              clk_i,
     input  logic              rst_n_i,
     input  logic              req_valid_i,
+    input  logic              resp_ready_i,
     input  logic              flush_i,
     input  logic [511:0]      line_data_i,
     input  logic [5:0]        pc_off_i,
@@ -449,6 +498,7 @@ module w4_v31_p2a_fe_blocks_formal (
       .clk_i                 (clk_i),
       .rst_n_i               (rst_n_i),
       .req_valid_i           (req_valid_i),
+      .resp_ready_i          (resp_ready_i),
       .flush_i               (flush_i),
       .busy_o                (busy_o),
       .resp_valid_o          (resp_valid_o),
@@ -508,6 +558,7 @@ module w4_v31_p2a_fe_blocks_formal (
     end else begin
       assume(rst_n_i);
       assume(!flush_i);
+      assume(resp_ready_i);
       assume(mode_i == 2'd2);
       assume(!prev_straddle_valid_i);
       assume(req_valid_i == (f_cyc_q == 4'd1));
@@ -560,6 +611,20 @@ module w4_v31_p2a_fe_blocks_formal (
       g_mode_q       <= mode_i;
       g_prev_v_q     <= prev_straddle_valid_i;
       g_prev_len_q   <= prev_straddle_len_i;
+    end
+  end
+
+  // R2-P2-2: Response backpressure (`resp_valid_o && !resp_ready_i`) holds Stage D0b bit-exact!
+  always_ff @(posedge clk_i) begin : ff_d0_backpressure_prop
+    if (f_past_valid && rst_n_i && !flush_i && $past(rst_n_i && !flush_i && resp_valid_o && !resp_ready_i)) begin
+      assert(resp_valid_o);
+      assert(out_valid_o         == $past(out_valid_o));
+      assert(out_off_o           == $past(out_off_o));
+      assert(out_len_o           == $past(out_len_o));
+      assert(next_off_o          == $past(next_off_o));
+      assert(straddle_valid_o    == $past(straddle_valid_o));
+      assert(repair_valid_o      == $past(repair_valid_o));
+      assert(repair_bndry_bits_o == $past(repair_bndry_bits_o));
     end
   end
 
@@ -767,6 +832,7 @@ module w4_v31_p2a_fe_blocks_formal (
       cover(resp_valid_o && g_mode_q == 2'd2 && !g_prev_v_q && repair_valid_o && u_d0.fb_pk_found_q && !u_d0.fb_pk_exact_q);
       cover(resp_valid_o && g_mode_q == 2'd2 && straddle_valid_o && straddle_len_o == 4'd14);
       cover(resp_valid_o && g_mode_q == 2'd0 && g_prev_v_q && out_valid_o == 4'b1111);
+      cover(resp_valid_o && !resp_ready_i && busy_o);
     end
   end
 `endif

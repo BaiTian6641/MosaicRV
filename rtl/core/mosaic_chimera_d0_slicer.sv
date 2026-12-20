@@ -49,9 +49,10 @@ module mosaic_chimera_d0_slicer #(
     input  logic                    clk_i,
     input  logic                    rst_n_i,
 
-    // Pipelined request / flush / response handshake (`II=1` on fast path)
-    input  logic                    req_valid_i = 1'b1,
-    input  logic                    flush_i     = 1'b0,
+    // Pipelined request / backpressure / flush / response handshake (`II=1` on fast path)
+    input  logic                    req_valid_i  = 1'b1,
+    input  logic                    resp_ready_i = 1'b1,
+    input  logic                    flush_i      = 1'b0,
     output logic                    busy_o,
     output logic                    resp_valid_o,
 
@@ -848,17 +849,34 @@ module mosaic_chimera_d0_slicer #(
     end
   end
 
+  // R2-P2-2: Downstream response backpressure (`out_stall_c`) holds Stage D0b intact
+  // with per-group low-fanout capture enables (max fanout <= 32 on `d0b_line_q`!)
+  logic        out_stall_c;
+  (* keep = "true" *) logic [15:0] cap_line_en_c;
+  (* keep = "true" *) logic [3:0]  cap_spl_en_c;
+
+  assign out_stall_c = d0b_valid_q && !resp_ready_i;
+
+  always_comb begin : comb_cap_en_split
+    for (int g = 0; g < 16; g = g + 1) begin
+      cap_line_en_c[g] = st_idle_line_q[g] && !out_stall_c;
+    end
+    for (int g = 0; g < 4; g = g + 1) begin
+      cap_spl_en_c[g] = st_idle_spl_q[g] && !out_stall_c;
+    end
+  end
+
   // Data-only pipeline storage (NO synchronous reset, low-fanout replicated idle enables!)
   always_ff @(posedge clk_i) begin : ff_d0a_data
     for (int g = 0; g < 16; g = g + 1) begin
-      if (st_idle_line_q[g]) begin
+      if (cap_line_en_c[g]) begin
         for (int k = 0; k < 4; k = k + 1) begin
           d0b_line_q[g*4 + k] <= in_line_bytes_w[g*4 + k];
         end
       end
     end
     for (int g = 0; g < 4; g = g + 1) begin
-      if (st_idle_spl_q[g]) begin
+      if (cap_spl_en_c[g]) begin
         for (int k = 0; k < 4; k = k + 1) begin
           if ((g*4 + k) < 15) begin
             d0b_splice_q[g*4 + k] <= splice_raw_c[g*4 + k];
@@ -866,10 +884,10 @@ module mosaic_chimera_d0_slicer #(
         end
       end
     end
-    if (st_idle_spl_q[0]) begin
+    if (cap_spl_en_c[0]) begin
       fb_bndry_q <= bndry_bits_i;
     end
-    if (st_q == ST_REPAIR) begin
+    if ((st_q == ST_REPAIR) && !out_stall_c) begin
       d0b_rep_bits_q <= st_repair_bits_c;
     end
   end
@@ -914,7 +932,7 @@ module mosaic_chimera_d0_slicer #(
       d0b_var_hit_q    <= 1'b0;
       d0b_ff4_ge_q     <= 4'b0000;
       d0b_ff4_pos3_q   <= 6'd0;
-    end else begin
+    end else if (!out_stall_c) begin
       case (st_q)
         ST_IDLE: begin
           if (req_valid_i && fast_ready_c) begin
@@ -1178,7 +1196,7 @@ module mosaic_chimera_d0_slicer #(
   // Stage D0b: Registered 4x Logarithmic Byte Extraction & Endian Pack (~10 lvls)
   // -------------------------------------------------------------------------
   assign resp_valid_o = d0b_valid_q && !flush_i;
-  assign busy_o       = (st_q != ST_IDLE);
+  assign busy_o       = (st_q != ST_IDLE) || out_stall_c;
 
   always_comb begin : comb_d0b_extract
     logic [3:0][14:0][7:0] lane_raw_c;

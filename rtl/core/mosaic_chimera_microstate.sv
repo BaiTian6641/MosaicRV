@@ -233,7 +233,7 @@ module mosaic_chimera_microstate #(
   logic [LANES-1:0][SRAT_ATTR_W-1:0] s1_srat_q;
   logic [LANES-1:0][PRED_ATTR_W-1:0] s1_pred_q;
 
-  // Stage-1 pre-decoded Stack-RAT controls & bundle-relative offsets (cuts ~1.5 ns off Stage 2!)
+  // Stage-1 pre-decoded Stack-RAT controls & bundle-relative top offsets (balanced S1/S2!)
   logic [LANES-1:0]                  s1_is_push_q;
   logic [LANES-1:0]                  s1_is_pop_q;
   logic [LANES-1:0]                  s1_do_swap_q;
@@ -241,10 +241,6 @@ module mosaic_chimera_microstate #(
   logic [LANES-1:0]                  s1_op_push_q;
   logic [3:1][2:0]                   s1_rel_top_q;
   logic [2:0]                        s1_rel_end_q;
-  logic [LANES-1:0][2:0]             s1_rel_tgt_q;
-  logic [LANES-1:0][2:0]             s1_rel_push_q;
-  logic [LANES-1:0][2:0]             s1_rel_r0_q;
-  logic [LANES-1:0][2:0]             s1_rel_r1_q;
 
   // Pre-Stage-2 committed `defer` snapshot (used ONLY if ckpt_save when advance_i==0)
   logic                    s2_pre_def_v_q;
@@ -525,7 +521,8 @@ module mosaic_chimera_microstate #(
     end
   end
 
-  // Stage-1 pre-decode of Stack-RAT ops BEFORE the 158b `s1_oh_c` mux (cuts ~1.0 ns!)
+  // Stage-1 pre-decode of Stack-RAT ops BEFORE the 158b `s1_oh_c` mux +
+  // early lane-0..1 delta with 5:1 one-hot late select (R2-P2-2: >=225 MHz SS!)
   logic [4:0]            src_op_push_c;
   logic [4:0]            src_op_pop_c;
   logic [4:0]            src_op_swap_c;
@@ -537,21 +534,19 @@ module mosaic_chimera_microstate #(
   logic [LANES-1:0]      s1_op_push_next_c;
   logic [3:1][2:0]       s1_rel_top_next_c;
   logic [2:0]            s1_rel_end_next_c;
-  logic [LANES-1:0][2:0] s1_rel_tgt_next_c;
-  logic [LANES-1:0][2:0] s1_rel_push_next_c;
-  logic [LANES-1:0][2:0] s1_rel_r0_next_c;
-  logic [LANES-1:0][2:0] s1_rel_r1_next_c;
 
   always_comb begin : comb_s1_srat_predec
-    logic [LANES-1:0][2:0] idx_c;
-    logic [LANES-1:0][2:0] s0_c;
-    logic [LANES-1:0][2:0] s1_c;
-    logic [LANES-1:0][2:0] d_c;
-    logic [LANES-1:0][2:0] rtop_c;
-    logic                  m_push;
-    logic                  m_pop;
-    logic                  m_swap;
-    logic                  m_settag;
+    logic [2:0] d01;
+    logic [2:0] d01_m2;
+    logic [2:0] d01_m1;
+    logic [2:0] d01_p1;
+    logic [2:0] d01_p2;
+    logic       u2, p2, u3, p3;
+    logic       sel_m2, sel_m1, sel_p1, sel_p2, sel_0;
+    logic       m_push;
+    logic       m_pop;
+    logic       m_swap;
+    logic       m_settag;
 
     for (int l = 0; l < int'(LANES); l = l + 1) begin
       src_op_push_c[l]   = (srat_op_i[l] == SRAT_PUSH);
@@ -564,21 +559,12 @@ module mosaic_chimera_microstate #(
     src_op_swap_c[4]   = (defer_srat_q[13:11] == SRAT_SWAP) && (defer_srat_q[10:8] != 3'd0);
     src_op_settag_c[4] = (defer_srat_q[13:11] == SRAT_SET_TAG);
 
-    idx_c    = '0;
-    s0_c     = '0;
-    s1_c     = '0;
-    d_c      = '0;
-    rtop_c   = '0;
     m_push   = 1'b0;
     m_pop    = 1'b0;
     m_swap   = 1'b0;
     m_settag = 1'b0;
 
     for (int o = 0; o < int'(LANES); o = o + 1) begin
-      idx_c[o] = s1_srat_next_c[o][10:8];
-      s0_c[o]  = s1_srat_next_c[o][5:3];
-      s1_c[o]  = s1_srat_next_c[o][2:0];
-
       m_push   = |(s1_oh_c[o] & src_op_push_c);
       m_pop    = |(s1_oh_c[o] & src_op_pop_c);
       m_swap   = |(s1_oh_c[o] & src_op_swap_c);
@@ -589,26 +575,38 @@ module mosaic_chimera_microstate #(
       s1_is_pop_next_c[o]    = s1_v_acc_c[o] && m_pop;
       s1_do_swap_next_c[o]   = s1_v_acc_c[o] && m_swap;
       s1_is_settag_next_c[o] = s1_v_acc_c[o] && m_settag;
-
-      d_c[o] = {s1_is_push_next_c[o], s1_is_push_next_c[o],
-                s1_is_push_next_c[o] | s1_is_pop_next_c[o]};
     end
 
-    rtop_c[0]            = 3'd0;
-    rtop_c[1]            = d_c[0];
-    rtop_c[2]            = d_c[0] + d_c[1];
-    rtop_c[3]            = (d_c[0] + d_c[1]) + d_c[2];
-    s1_rel_top_next_c[1] = rtop_c[1];
-    s1_rel_top_next_c[2] = rtop_c[2];
-    s1_rel_top_next_c[3] = rtop_c[3];
-    s1_rel_end_next_c    = (d_c[0] + d_c[1]) + (d_c[2] + d_c[3]);
+    // Early lane 0..1 delta + 5 parallel pre-offsets (-2..+2) -> 1-level late select for lanes 2..3!
+    d01    = ({2'd0, s1_is_pop_next_c[0]}  + {2'd0, s1_is_pop_next_c[1]}) -
+             ({2'd0, s1_is_push_next_c[0]} + {2'd0, s1_is_push_next_c[1]});
+    d01_m2 = d01 - 3'd2;
+    d01_m1 = d01 - 3'd1;
+    d01_p1 = d01 + 3'd1;
+    d01_p2 = d01 + 3'd2;
 
-    for (int o = 0; o < int'(LANES); o = o + 1) begin
-      s1_rel_tgt_next_c[o]  = rtop_c[o] + idx_c[o];
-      s1_rel_push_next_c[o] = rtop_c[o] - 3'd1;
-      s1_rel_r0_next_c[o]   = rtop_c[o] + s0_c[o];
-      s1_rel_r1_next_c[o]   = rtop_c[o] + s1_c[o];
-    end
+    u2     = s1_is_push_next_c[2];
+    p2     = s1_is_pop_next_c[2];
+    u3     = s1_is_push_next_c[3];
+    p3     = s1_is_pop_next_c[3];
+
+    s1_rel_top_next_c[1] = {s1_is_push_next_c[0], s1_is_push_next_c[0],
+                            s1_is_push_next_c[0] | s1_is_pop_next_c[0]};
+    s1_rel_top_next_c[2] = d01;
+    s1_rel_top_next_c[3] = u2 ? d01_m1 : (p2 ? d01_p1 : d01);
+
+    // 1-level 5:1 one-hot select for `s1_rel_end_next_c` (ZERO adders after lanes 2..3!)
+    sel_m2 = u2 & u3;
+    sel_m1 = (u2 & ~u3 & ~p3) | (u3 & ~u2 & ~p2);
+    sel_p2 = p2 & p3;
+    sel_p1 = (p2 & ~p3 & ~u3) | (p3 & ~p2 & ~u2);
+    sel_0  = ~(sel_m2 | sel_m1 | sel_p1 | sel_p2);
+
+    s1_rel_end_next_c = ({3{sel_m2}} & d01_m2) |
+                        ({3{sel_m1}} & d01_m1) |
+                        ({3{sel_0}}  & d01)    |
+                        ({3{sel_p1}} & d01_p1) |
+                        ({3{sel_p2}} & d01_p2);
   end
 
   assign defer_valid_next_c   = |def_next_oh_c;
@@ -717,10 +715,10 @@ module mosaic_chimera_microstate #(
 
     for (int o = 0; o < int'(LANES); o = o + 1) begin
       o_tag[o]           = s1_srat_q[o][7:6];
-      push_t[o]          = top_q + s1_rel_push_q[o];
-      tgt_i[o]           = top_swap_c + s1_rel_tgt_q[o];
-      r0_i[o]            = top_q + s1_rel_r0_q[o];
-      r1_i[o]            = top_q + s1_rel_r1_q[o];
+      push_t[o]          = top_bef[o] - 3'd1;
+      tgt_i[o]           = top_bef[o] + s1_srat_q[o][10:8];
+      r0_i[o]            = top_bef[o] + s1_srat_q[o][5:3];
+      r1_i[o]            = top_bef[o] + s1_srat_q[o][2:0];
       oh_top[o]          = 8'd1 << top_bef[o];
       oh_push[o]         = {oh_top[o][0], oh_top[o][7:1]};
       oh_tgt[o]          = 8'd1 << tgt_i[o];
@@ -769,7 +767,8 @@ module mosaic_chimera_microstate #(
     srat_map_next_c = srat_map_lane_c[LANES-1];
   end
 
-  // Primitive 2 (Stage 2): Output-Lane Aligned Short-Window Predicate Shift
+  // Primitive 2 (Stage 2): Parallel Output-Lane Aligned Short-Window Predicate Shift
+  // Replaces 4-serial decrement chain with parallel source-select + shift (~8 gate levels!)
   logic [LANES-1:0][7:0] pred_mask_lane_c;
   logic [LANES-1:0][2:0] pred_cnt_lane_c;
   logic [LANES-1:0][3:0] pred_cond_lane_c;
@@ -778,21 +777,30 @@ module mosaic_chimera_microstate #(
   logic [3:0]            pred_cond_next_c;
 
   always_comb begin : comb_s2_pred_shift
-    logic [7:0] cur_mask;
-    logic [2:0] cur_cnt;
-    logic [3:0] cur_cond;
-    logic       o_pload;
-    logic [2:0] o_pcnt;
-    logic [7:0] o_pmask;
-    logic [3:0] o_pcond;
+    logic [LANES-1:0]      p_v;
+    logic [LANES-1:0]      p_ld;
+    logic [LANES-1:0]      p_cons;
+    logic [LANES-1:0][2:0] ld_cnt;
+    logic [LANES-1:0][7:0] ld_mask;
+    logic [LANES-1:0][3:0] ld_cond;
+    logic [2:0]            src_cnt_b;
+    logic [7:0]            src_mask_b;
+    logic [3:0]            src_cond_b;
+    logic [2:0]            sh_b;
+    logic [2:0]            src_cnt_a;
+    logic [7:0]            src_mask_a;
+    logic [3:0]            src_cond_a;
+    logic [2:0]            sh_a;
+    logic                  rem_gt0;
 
-    cur_mask = pred_mask_q;
-    cur_cnt  = pred_cnt_q;
-    cur_cond = pred_cond_q;
-    o_pload  = 1'b0;
-    o_pcnt   = 3'd0;
-    o_pmask  = 8'd0;
-    o_pcond  = 4'd0;
+    for (int o = 0; o < int'(LANES); o = o + 1) begin
+      p_v[o]     = !s1_valid_srat_n_q[o];
+      p_ld[o]    = p_v[o] && s1_pred_q[o][15];
+      p_cons[o]  = p_v[o] && !s1_pred_q[o][15];
+      ld_cnt[o]  = s1_pred_q[o][14:12];
+      ld_mask[o] = mask_pred_by_cnt(s1_pred_q[o][11:4], s1_pred_q[o][14:12]);
+      ld_cond[o] = (s1_pred_q[o][14:12] == 3'd0) ? 4'd0 : s1_pred_q[o][3:0];
+    end
 
     out_pred_en_o    = '0;
     out_pred_cond_o  = '0;
@@ -802,33 +810,51 @@ module mosaic_chimera_microstate #(
     pred_cond_lane_c = '0;
 
     for (int o = 0; o < int'(LANES); o = o + 1) begin
-      {o_pload, o_pcnt, o_pmask, o_pcond} = s1_pred_q[o];
-
-      if (!s1_valid_srat_n_q[o]) begin
-        if (o_pload) begin
-          out_pred_en_o[o]   = 1'b0;
-          out_pred_cond_o[o] = 4'd0;
-          out_pred_pol_o[o]  = 1'b0;
-          cur_cnt            = o_pcnt;
-          cur_mask           = mask_pred_by_cnt(o_pmask, o_pcnt);
-          cur_cond           = (o_pcnt == 3'd0) ? 4'd0 : o_pcond;
-        end else if (cur_cnt != 3'd0) begin
-          out_pred_en_o[o]   = 1'b1;
-          out_pred_cond_o[o] = cur_cond;
-          out_pred_pol_o[o]  = cur_mask[0];
-          cur_cnt            = cur_cnt - 3'd1;
-          if (cur_cnt == 3'd0) begin
-            cur_mask = 8'd0;
-            cur_cond = 4'd0;
-          end else begin
-            cur_mask = {1'b0, cur_mask[7:1]};
-          end
+      // 1) State immediately BEFORE lane `o` (for out_pred_*_o[o])
+      src_cnt_b  = pred_cnt_q;
+      src_mask_b = pred_mask_q;
+      src_cond_b = pred_cond_q;
+      sh_b       = 3'd0;
+      for (int k = 0; k < o; k = k + 1) begin
+        if (p_ld[k]) begin
+          src_cnt_b  = ld_cnt[k];
+          src_mask_b = ld_mask[k];
+          src_cond_b = ld_cond[k];
+          sh_b       = 3'd0;
+        end else if (p_cons[k]) begin
+          sh_b = sh_b + 3'd1;
         end
       end
 
-      pred_mask_lane_c[o] = cur_mask;
-      pred_cnt_lane_c[o]  = cur_cnt;
-      pred_cond_lane_c[o] = cur_cond;
+      if (p_cons[o] && (src_cnt_b > sh_b)) begin
+        out_pred_en_o[o]   = 1'b1;
+        out_pred_cond_o[o] = src_cond_b;
+        out_pred_pol_o[o]  = src_mask_b[sh_b];
+      end
+
+      // 2) State immediately AFTER lane `o` (for pred_*_lane_c[o] + P2-2 zero residue)
+      if (p_ld[o]) begin
+        src_cnt_a  = ld_cnt[o];
+        src_mask_a = ld_mask[o];
+        src_cond_a = ld_cond[o];
+        sh_a       = 3'd0;
+      end else begin
+        src_cnt_a  = src_cnt_b;
+        src_mask_a = src_mask_b;
+        src_cond_a = src_cond_b;
+        sh_a       = sh_b + {2'd0, p_cons[o]};
+      end
+
+      rem_gt0 = (src_cnt_a > sh_a);
+      if (rem_gt0) begin
+        pred_cnt_lane_c[o]  = src_cnt_a - sh_a;
+        pred_mask_lane_c[o] = src_mask_a >> sh_a;
+        pred_cond_lane_c[o] = src_cond_a;
+      end else begin
+        pred_cnt_lane_c[o]  = 3'd0;
+        pred_mask_lane_c[o] = 8'd0;
+        pred_cond_lane_c[o] = 4'd0;
+      end
     end
 
     pred_mask_next_c = pred_mask_lane_c[LANES-1];
@@ -928,10 +954,6 @@ module mosaic_chimera_microstate #(
       s1_srat_q         <= s1_srat_next_c;
       s1_pred_q         <= s1_pred_next_c;
       s1_op_push_q      <= s1_op_push_next_c;
-      s1_rel_tgt_q      <= s1_rel_tgt_next_c;
-      s1_rel_push_q     <= s1_rel_push_next_c;
-      s1_rel_r0_q       <= s1_rel_r0_next_c;
-      s1_rel_r1_q       <= s1_rel_r1_next_c;
     end
 
     if (!flush_i && ckpt_restore_i) begin

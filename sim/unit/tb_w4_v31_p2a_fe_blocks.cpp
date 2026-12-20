@@ -271,6 +271,7 @@ struct Bench {
 
     // D0 slicer
     dut.d0_req_valid_i = 0;
+    dut.d0_resp_stall_i = 0;
     dut.d0_flush_i = 0;
     dut.d0_use_bp_bndry_i = 0;
     for (int i = 0; i < 16; ++i) dut.d0_line_data_i[i] = 0;
@@ -926,6 +927,111 @@ struct Bench {
     read_bndry(100, 3, rv, rb);
     check(!rv, "bndry: flush_all clears valid bits in 1 cycle");
 
+    // 11. Round-2 Red-Team Regressions (R2-P0-1, R2-P0-2, R2-P1-1, R2-P2-1)
+    {
+      std::array<uint8_t, 64> line_2b{}, line_3b{}, line_4b{};
+      line_2b.fill(0x02);  // 2B insns
+      line_3b.fill(0x03);  // 3B insns
+      line_4b.fill(0x04);  // 4B insns
+      uint64_t exp_2b = golden_bndry_64(line_2b, MODE_VAR_LUT, sw_lut);
+      uint64_t exp_3b = golden_bndry_64(line_3b, MODE_VAR_LUT, sw_lut);
+
+      // R2-P0-1: Capacity-eviction beat-0 MUST immediately invalidate old bits & bump epoch
+      refill_line(301, line_2b, MODE_VAR_LUT, 3);
+      uint8_t ep_old = 0;
+      read_bndry(301, 3, rv, rb, &ep_old);
+      check(rv && rb == exp_2b, "bndry-R2-P0-1: setup line 301 valid");
+
+      // Stream new line_3b onto same line 301 WITHOUT SMC; poll read every scan cycle!
+      for (int beat = 0; beat < 4; ++beat) {
+        drive_refill_beat(301, beat, line_3b, MODE_VAR_LUT, 3);
+        tick();
+      }
+      dut.bp_refill_valid_i = 0;
+      check(dut.bp_active_epoch_o == static_cast<uint8_t>(ep_old + 1),
+            "bndry-R2-P0-1: beat-0 capacity eviction increments coh_epoch");
+      int stale_hits = 0;
+      bool saw_new = false;
+      for (int c = 0; c < 80; ++c) {
+        dut.bp_rd_en_i = 1;
+        dut.bp_rd_line_idx_i = 301;
+        dut.bp_rd_slot_id_i = 3;
+        tick();
+        if (dut.bp_rd_valid_o) {
+          if (dut.bp_rd_bndry_bits_o == exp_2b) ++stale_hits;
+          if (dut.bp_rd_bndry_bits_o == exp_3b) { saw_new = true; break; }
+        }
+      }
+      dut.bp_rd_en_i = 0;
+      check(stale_hits == 0 && saw_new, "bndry-R2-P0-1: zero stale alias cycles during capacity replacement");
+
+      // Pre-eviction D0 repair tagged with ep_old MUST be rejected after capacity replacement!
+      write_repair(301, 3, ep_old, 0xAAAAAAAAAAAAAAAAULL);
+      read_bndry(301, 3, rv, rb);
+      check(rv && rb == exp_3b, "bndry-R2-P0-1: pre-eviction stale repair blocked by epoch bump");
+
+      // R2-P0-2: Back-to-back VAR_LUT (line 301 then line 302 on cycles 4..7):
+      // preserves line 301 scan, pulses refill_drop_o=1 on line 302 beat-0, leaves line 302 invalid!
+      refill_line(302, line_4b, MODE_FIXED32, 3);
+      read_bndry(302, 3, rv, rb);
+      check(rv && rb == 0x1111111111111111ULL, "bndry-R2-P0-2: line 302 initially valid");
+      check(dut.bp_refill_ready_o == 1, "bndry-R2-P0-2: refill_ready_o==1 when idle");
+
+      for (int beat = 0; beat < 4; ++beat) {
+        drive_refill_beat(301, beat, line_2b, MODE_VAR_LUT, 3);
+        tick();
+      }
+      check(dut.bp_refill_ready_o == 0, "bndry-R2-P0-2: refill_ready_o==0 while VAR_LUT scanning");
+      bool saw_drop = false;
+      for (int beat = 0; beat < 4; ++beat) {
+        drive_refill_beat(302, beat, line_3b, MODE_VAR_LUT, 3);
+        tick();
+        if (beat == 0 && dut.bp_refill_drop_o) saw_drop = true;
+      }
+      dut.bp_refill_valid_i = 0;
+      check(saw_drop, "bndry-R2-P0-2: refill_drop_o pulsed on overlapping VAR_LUT beat-0");
+      while (dut.bp_refill_busy_o) tick();
+      read_bndry(301, 3, rv, rb);
+      check(rv && rb == exp_2b, "bndry-R2-P0-2: first in-flight VAR_LUT scan (line 301) committed cleanly");
+      read_bndry(302, 3, rv, rb);
+      check(!rv && rb == 0, "bndry-R2-P0-2: dropped line 302 invalidated cleanly (zero stale aliasing)");
+
+      // R2-P1-1: Stale-slot beat-0 during active valid-slot scan MUST NOT disturb active scan!
+      for (int beat = 0; beat < 4; ++beat) {
+        drive_refill_beat(303, beat, line_3b, MODE_VAR_LUT, 3);
+        tick();
+      }
+      dut.bp_refill_valid_i = 0;
+      for (int c = 0; c < 6; ++c) tick();
+      uint8_t ep_pre_stale = static_cast<uint8_t>(dut.bp_active_epoch_o);
+      drive_refill_beat(304, 0, line_4b, MODE_VAR_LUT, 1);  // STALE SLOT 1 != active 3!
+      tick();
+      dut.bp_refill_valid_i = 0;
+      check(dut.bp_active_epoch_o == ep_pre_stale && dut.bp_refill_drop_o == 0,
+            "bndry-R2-P1-1: stale-slot beat-0 completely ignored (no epoch bump, no drop)");
+      while (dut.bp_refill_busy_o) tick();
+      read_bndry(303, 3, rv, rb);
+      check(rv && rb == exp_3b, "bndry-R2-P1-1: active valid-slot scan unaffected by stale-slot beat-0");
+
+      // R2-P2-1: Exact same-cycle VAR_LUT byte-63 + FIXED32 beat-3 collision -> BOTH commit!
+      for (int beat = 0; beat < 4; ++beat) {
+        drive_refill_beat(305, beat, line_2b, MODE_VAR_LUT, 3);
+        tick();
+      }
+      dut.bp_refill_valid_i = 0;
+      for (int c = 0; c < 58; ++c) tick();  // beats 0..3 at 0..3, wait 58 -> cycle 62..65!
+      for (int beat = 0; beat < 4; ++beat) {
+        drive_refill_beat(306, beat, line_4b, MODE_FIXED32, 3);
+        tick();
+      }
+      dut.bp_refill_valid_i = 0;
+      while (dut.bp_refill_busy_o) tick();
+      read_bndry(305, 3, rv, rb);
+      check(rv && rb == exp_2b, "bndry-R2-P2-1: stalled VAR_LUT line 305 committed on T+1");
+      read_bndry(306, 3, rv, rb);
+      check(rv && rb == 0x1111111111111111ULL, "bndry-R2-P2-1: colliding FIXED32 line 306 committed on T");
+    }
+
     record_bndry_trace = false;
   }
 
@@ -1297,6 +1403,65 @@ struct Bench {
       check(reconstructed.size() == mem.size() && reconstructed == mem,
             "d0-torture: 4 KiB multi-line stream reconstructed 100% byte-exact");
       check(total_insns > 500, "d0-torture: exercised >500 variable-len insns");
+    }
+
+    // 7. R2-P2-2: Downstream `resp_ready_i == 0` Backpressure (`d0_resp_stall_i == 1`)
+    {
+      std::array<uint8_t, 64> bp_ln{}, junk_ln{};
+      for (int i = 0; i < 64; ++i) {
+        bp_ln[i] = static_cast<uint8_t>((i % 2 == 0) ? 0x02 : (0xB0 + (i & 0xF)));
+        junk_ln[i] = 0xEE;
+      }
+      set_line512(bp_ln);
+      dut.d0_use_bp_bndry_i = 0;
+      dut.d0_mode_i = MODE_VAR_LUT;
+      dut.d0_endian_swap_i = 0;
+      dut.d0_bndry_valid_i = 0;  // Force Trap-2 repair!
+      dut.d0_bndry_bits_i = 0;
+      dut.d0_pc_off_i = 0;
+      dut.d0_prev_strad_valid_i = 0;
+      dut.d0_resp_stall_i = 0;
+      run_d0_slice();
+
+      // Capture outputs, assert backpressure (`d0_resp_stall_i = 1`), and overwrite inputs!
+      uint8_t exp_v = dut.d0_out_valid_o;
+      uint8_t exp_nxt = dut.d0_next_off_o;
+      uint8_t exp_rep_v = dut.d0_repair_valid_o;
+      uint64_t exp_rep_b = dut.d0_repair_bndry_bits_o;
+      uint8_t exp_b0 = d0_lane_byte(0, 0);
+      uint8_t exp_b1 = d0_lane_byte(0, 1);
+      check(exp_v == 0x3 && exp_rep_v == 1 && exp_b0 == 0x02 && exp_b1 == 0xB1,
+            "d0-R2-P2-2: Trap-2 repair ready before backpressure");
+
+      dut.d0_resp_stall_i = 1;
+      dut.d0_req_valid_i = 1;
+      dut.d0_pc_off_i = 20;
+      set_line512(junk_ln);
+      dut.eval();
+      check(dut.d0_busy_o == 1, "d0-R2-P2-2: busy_o asserts while resp_ready_i==0");
+      bool stable = true;
+      for (int c = 0; c < 5; ++c) {
+        tick();
+        if (!dut.d0_resp_valid_o || !dut.d0_busy_o ||
+            dut.d0_out_valid_o != exp_v || dut.d0_next_off_o != exp_nxt ||
+            dut.d0_repair_valid_o != exp_rep_v || dut.d0_repair_bndry_bits_o != exp_rep_b ||
+            d0_lane_byte(0, 0) != exp_b0 || d0_lane_byte(0, 1) != exp_b1) {
+          stable = false;
+        }
+      }
+      check(stable, "d0-R2-P2-2: Stage D0b outputs & repair stay 100% bit-exact across 5 stalled cycles");
+
+      // Release backpressure with new fast-path request simultaneously (zero-bubble II=1 resume!)
+      dut.d0_resp_stall_i = 0;
+      dut.d0_mode_i = MODE_FIXED32;
+      dut.d0_req_valid_i = 1;
+      dut.d0_pc_off_i = 0;
+      set_line512(junk_ln);
+      tick();
+      dut.d0_req_valid_i = 0;
+      check(dut.d0_resp_valid_o == 1 && dut.d0_out_valid_o == 0xF && dut.d0_next_off_o == 16 &&
+            d0_lane_byte(0, 0) == 0xEE,
+            "d0-R2-P2-2: releasing resp_ready_i accepts new fast-path request with zero bubble");
     }
   }
 
