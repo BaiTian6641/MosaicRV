@@ -1,0 +1,175 @@
+[tasks]
+bmc_fp80_unnormal
+bmc_fp80_basic
+bmc_fp80_pc
+bmc_fp80_deep_unnormal
+bmc_fp80_deep_basic
+bmc_int_borrow_div
+bmc_mdu_4s_pflush
+bmc_mdu_4s_2eng
+cover_fp80_unnormal
+cover_fp80_pc
+cover_mdu_4s_pflush
+cover_mdu_4s_2eng
+mutant_fp80_pc_ignore
+mutant_fp80_unnormal_ok
+mutant_fp80_trunc53
+mutant_int_borrow_bad
+
+[options]
+bmc_fp80_unnormal: mode bmc
+bmc_fp80_unnormal: depth 4
+bmc_fp80_basic: mode bmc
+bmc_fp80_basic: depth 4
+bmc_fp80_pc: mode bmc
+bmc_fp80_pc: depth 4
+bmc_fp80_deep_unnormal: mode bmc
+bmc_fp80_deep_unnormal: depth 14
+bmc_fp80_deep_basic: mode bmc
+bmc_fp80_deep_basic: depth 14
+bmc_int_borrow_div: mode bmc
+bmc_int_borrow_div: depth 36
+bmc_mdu_4s_pflush: mode bmc
+bmc_mdu_4s_pflush: depth 12
+bmc_mdu_4s_2eng: mode bmc
+bmc_mdu_4s_2eng: depth 10
+cover_fp80_unnormal: mode cover
+cover_fp80_unnormal: depth 4
+cover_fp80_pc: mode cover
+cover_fp80_pc: depth 4
+cover_mdu_4s_pflush: mode cover
+cover_mdu_4s_pflush: depth 9
+cover_mdu_4s_2eng: mode cover
+cover_mdu_4s_2eng: depth 12
+mutant_fp80_pc_ignore: mode bmc
+mutant_fp80_pc_ignore: depth 4
+mutant_fp80_pc_ignore: expect fail
+mutant_fp80_unnormal_ok: mode bmc
+mutant_fp80_unnormal_ok: depth 4
+mutant_fp80_unnormal_ok: expect fail
+mutant_fp80_trunc53: mode bmc
+mutant_fp80_trunc53: depth 4
+mutant_fp80_trunc53: expect fail
+mutant_int_borrow_bad: mode bmc
+mutant_int_borrow_bad: depth 36
+mutant_int_borrow_bad: expect fail
+
+[engines]
+bmc_fp80_unnormal: abc bmc3
+bmc_fp80_basic: abc bmc3
+bmc_fp80_pc: abc bmc3
+bmc_fp80_deep_unnormal: abc bmc3
+bmc_fp80_deep_basic: abc bmc3
+bmc_int_borrow_div: abc bmc3
+bmc_mdu_4s_pflush: abc bmc3
+bmc_mdu_4s_2eng: abc bmc3
+cover_fp80_unnormal: smtbmc --nopresat z3
+cover_fp80_pc: smtbmc --nopresat z3
+cover_mdu_4s_pflush: smtbmc --nopresat z3
+cover_mdu_4s_2eng: smtbmc --nopresat z3
+mutant_fp80_pc_ignore: smtbmc --nopresat z3
+mutant_fp80_unnormal_ok: smtbmc --nopresat z3
+mutant_fp80_trunc53: smtbmc --nopresat z3
+mutant_int_borrow_bad: smtbmc --nopresat z3
+
+[script]
+--pycode-begin--
+import os
+from pathlib import Path
+local_slang = Path.home() / "mosaic-ref/eda/yosys-slang/build/slang.so"
+output("plugin -i " + os.environ.get("YOSYS_SLANG_SO", str(local_slang) if local_slang.is_file() else "slang"))
+--pycode-end--
+
+bmc_fp80_unnormal: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_FP80_UNNORMAL -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
+bmc_fp80_basic: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_FP80_BASIC -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
+bmc_fp80_pc: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_FP80_PC -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
+bmc_fp80_deep_unnormal: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_FPU_DEEP -D FORMAL_FP80_UNNORMAL -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
+bmc_fp80_deep_basic: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_FPU_DEEP -D FORMAL_FP80_BASIC -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
+bmc_int_borrow_div: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_INT_BORROW -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
+bmc_mdu_4s_pflush: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_MDU_4S_PFLUSH -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_muldiv.sv mosaic_md_unit.sv w4_v31_fp80_fpu.sv
+bmc_mdu_4s_2eng: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_MDU_2ENG -D FORMAL_MDU_4S_2ENG -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_muldiv.sv mosaic_md_unit.sv w4_v31_fp80_fpu.sv
+cover_fp80_unnormal: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_FP80_UNNORMAL -D FORMAL_COVER -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
+cover_fp80_pc: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_FP80_PC -D FORMAL_COVER -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
+cover_mdu_4s_pflush: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_MDU_4S_PFLUSH -D FORMAL_COVER -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_muldiv.sv mosaic_md_unit.sv w4_v31_fp80_fpu.sv
+cover_mdu_4s_2eng: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_MDU_2ENG -D FORMAL_MDU_4S_2ENG -D FORMAL_COVER -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_muldiv.sv mosaic_md_unit.sv w4_v31_fp80_fpu.sv
+mutant_fp80_pc_ignore: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_FP80_PC -D MOSAIC_FPU_MUTANT_FP80_PC_IGNORE -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
+mutant_fp80_unnormal_ok: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_FP80_UNNORMAL -D MOSAIC_FPU_MUTANT_FP80_UNNORMAL_OK -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
+mutant_fp80_trunc53: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_FP80_PC -D MOSAIC_FPU_MUTANT_FP80_TRUNC53 -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
+mutant_int_borrow_bad: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_INT_BORROW -D MOSAIC_FPU_MUTANT_INT_BORROW_BAD -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
+
+prep -flatten -top w4_v31_fp80_fpu_formal
+memory_map
+bmc_fp80_unnormal: techmap
+bmc_fp80_unnormal: setundef -zero -params
+bmc_fp80_unnormal: setundef -init -zero
+bmc_fp80_basic: techmap
+bmc_fp80_basic: setundef -zero -params
+bmc_fp80_basic: setundef -init -zero
+bmc_fp80_pc: techmap
+bmc_fp80_pc: setundef -zero -params
+bmc_fp80_pc: setundef -init -zero
+bmc_fp80_deep_unnormal: techmap
+bmc_fp80_deep_unnormal: setundef -zero -params
+bmc_fp80_deep_unnormal: setundef -init -zero
+bmc_fp80_deep_basic: techmap
+bmc_fp80_deep_basic: setundef -zero -params
+bmc_fp80_deep_basic: setundef -init -zero
+bmc_int_borrow_div: techmap
+bmc_int_borrow_div: setundef -zero -params
+bmc_int_borrow_div: setundef -init -zero
+bmc_mdu_4s_pflush: techmap
+bmc_mdu_4s_pflush: setundef -zero -params
+bmc_mdu_4s_pflush: setundef -init -zero
+bmc_mdu_4s_2eng: techmap
+bmc_mdu_4s_2eng: setundef -zero -params
+bmc_mdu_4s_2eng: setundef -init -zero
+opt -full
+
+[file mosaic_cfg_pkg.svh]
+`ifndef MOSAIC_CFG_PKG_SV_
+`define MOSAIC_CFG_PKG_SV_
+package mosaic_cfg_pkg;
+  localparam int unsigned MOSAIC_XLEN              = 64;
+  localparam int unsigned MOSAIC_ROB_ENTRIES       = 8;
+  localparam int unsigned MOSAIC_INT_PRF_TAG_W     = 4;
+`ifdef FORMAL_MDU_2ENG
+  localparam int unsigned MOSAIC_MULDIV_UNITS      = 2;
+`else
+  localparam int unsigned MOSAIC_MULDIV_UNITS      = 1;
+`endif
+  localparam logic [63:0] MOSAIC_UART_BASE         = 64'h0000000000100000;
+  localparam logic [63:0] MOSAIC_UART_SIZE         = 64'h0000000000000100;
+  localparam logic [63:0] MOSAIC_TEST_HARNESS_BASE = 64'h0000000000102000;
+  localparam logic [63:0] MOSAIC_TEST_HARNESS_SIZE = 64'h0000000000000010;
+  localparam logic [63:0] MOSAIC_CLINT_BASE        = 64'h0000000002000000;
+  localparam logic [63:0] MOSAIC_CLINT_SIZE        = 64'h0000000000001000;
+endpackage
+`endif
+
+[file mosaic_id_pkg.svh]
+`ifndef MOSAIC_ID_PKG_SV_
+`define MOSAIC_ID_PKG_SV_
+package mosaic_id_pkg;
+  localparam int unsigned MOSAIC_ID_W_HART      = 1;
+  localparam int unsigned MOSAIC_ID_W_ROB_INDEX = 3;
+  localparam int unsigned MOSAIC_ID_W_ROB_GEN   = 4;
+  localparam int unsigned MOSAIC_ID_W_UOP_INDEX = 2;
+  localparam int unsigned MOSAIC_ID_W_PRF_TAG   = 4;
+  localparam int unsigned MOSAIC_ID_W_PRF_GEN   = 4;
+  typedef struct packed {
+    logic [MOSAIC_ID_W_HART-1:0]      hart;
+    logic [MOSAIC_ID_W_ROB_INDEX-1:0] rob_index;
+    logic [MOSAIC_ID_W_ROB_GEN-1:0]   rob_gen;
+    logic [MOSAIC_ID_W_UOP_INDEX-1:0] uop_index;
+  } macro_id_t;
+endpackage
+`endif
+
+[files]
+rtl/core/mosaic_pkg.sv
+rtl/core/mosaic_uop_pkg.sv
+rtl/core/mosaic_fpu_numeric.svh
+rtl/core/mosaic_fpu.sv
+rtl/core/mosaic_muldiv.sv
+rtl/core/mosaic_md_unit.sv
+formal/w4_v31_fp80_fpu.sv

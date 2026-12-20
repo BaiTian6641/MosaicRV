@@ -401,7 +401,7 @@ Expect ModelCvtFI(bool fmt, bool iw, bool is_signed, uint64_t bits, uint8_t rm) 
                         : (static_cast<unsigned __int128>(1) << (iw ? 63 : 31)) - 1)
                 : (static_cast<unsigned __int128>(1) << (iw ? 64 : 32)) - 1;
   if (!is_signed && sign) {
-    e.flags = (q != 0) ? FL_NV : 0u;
+    e.flags = (q != 0) ? FL_NV : (inexact ? FL_NX : 0u);
     e.bits = 0;
     return e;
   }
