@@ -1,0 +1,99 @@
+[tasks]
+bmc_d3
+cover_d3
+mutant_d3_bad_fault_pc
+mutant_d3_clobber_live_reg
+mutant_d3_fuse_base_war
+bmc_d1d2
+cover_d1d2
+mutant_d1d2_drop_uop
+mutant_d1d2_bad_mbound
+bmc_hook_top
+cover_hook_top
+mutant_fev31_hook_lost
+
+[options]
+bmc_d3: mode bmc
+bmc_d3: depth 4
+cover_d3: mode cover
+cover_d3: depth 4
+mutant_d3_bad_fault_pc: mode bmc
+mutant_d3_bad_fault_pc: depth 4
+mutant_d3_bad_fault_pc: expect fail
+mutant_d3_clobber_live_reg: mode bmc
+mutant_d3_clobber_live_reg: depth 3
+mutant_d3_clobber_live_reg: expect fail
+mutant_d3_fuse_base_war: mode bmc
+mutant_d3_fuse_base_war: depth 4
+mutant_d3_fuse_base_war: expect fail
+
+bmc_d1d2: mode bmc
+bmc_d1d2: depth 11
+cover_d1d2: mode cover
+cover_d1d2: depth 11
+mutant_d1d2_drop_uop: mode bmc
+mutant_d1d2_drop_uop: depth 11
+mutant_d1d2_drop_uop: expect fail
+mutant_d1d2_bad_mbound: mode bmc
+mutant_d1d2_bad_mbound: depth 11
+mutant_d1d2_bad_mbound: expect fail
+
+bmc_hook_top: mode bmc
+bmc_hook_top: depth 11
+cover_hook_top: mode cover
+cover_hook_top: depth 11
+mutant_fev31_hook_lost: mode bmc
+mutant_fev31_hook_lost: depth 11
+mutant_fev31_hook_lost: expect fail
+
+[engines]
+bmc_d3: smtbmc --nopresat z3
+cover_d3: smtbmc --nopresat z3
+mutant_d3_bad_fault_pc: smtbmc --nopresat z3
+mutant_d3_clobber_live_reg: smtbmc --nopresat z3
+mutant_d3_fuse_base_war: smtbmc --nopresat z3
+
+bmc_d1d2: smtbmc --nopresat z3
+cover_d1d2: smtbmc --nopresat z3
+mutant_d1d2_drop_uop: smtbmc --nopresat z3
+mutant_d1d2_bad_mbound: smtbmc --nopresat z3
+
+bmc_hook_top: smtbmc --nopresat z3
+cover_hook_top: smtbmc --nopresat z3
+mutant_fev31_hook_lost: smtbmc --nopresat z3
+
+[script]
+--pycode-begin--
+import os
+from pathlib import Path
+local_slang = Path.home() / "mosaic-ref/eda/yosys-slang/build/slang.so"
+output("plugin -i " + os.environ.get("YOSYS_SLANG_SO", str(local_slang) if local_slang.is_file() else "slang"))
+--pycode-end--
+
+bmc_d3: read_slang --single-unit --std 1800-2017 -D FORMAL -D SEL_D3 -I. --top w4_v31_p2b_fe_pipe_formal mosaic_chimera_d3_fuser.sv w4_v31_p2b_fe_pipe.sv
+cover_d3: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_COVER -D SEL_D3 -I. --top w4_v31_p2b_fe_pipe_formal mosaic_chimera_d3_fuser.sv w4_v31_p2b_fe_pipe.sv
+mutant_d3_bad_fault_pc: read_slang --single-unit --std 1800-2017 -D FORMAL -D SEL_D3 -D MOSAIC_D3_MUTANT_BAD_FAULT_PC -I. --top w4_v31_p2b_fe_pipe_formal mosaic_chimera_d3_fuser.sv w4_v31_p2b_fe_pipe.sv
+mutant_d3_clobber_live_reg: read_slang --single-unit --std 1800-2017 -D FORMAL -D SEL_D3 -D MOSAIC_D3_MUTANT_CLOBBER_LIVE_REG -I. --top w4_v31_p2b_fe_pipe_formal mosaic_chimera_d3_fuser.sv w4_v31_p2b_fe_pipe.sv
+mutant_d3_fuse_base_war: read_slang --single-unit --std 1800-2017 -D FORMAL -D SEL_D3 -D MOSAIC_D3_MUTANT_FUSE_BASE_WAR -I. --top w4_v31_p2b_fe_pipe_formal mosaic_chimera_d3_fuser.sv w4_v31_p2b_fe_pipe.sv
+
+bmc_d1d2: read_slang --single-unit --std 1800-2017 -D FORMAL -D SEL_D1D2 -I. --top w4_v31_p2b_fe_pipe_formal mosaic_chimera_d1_d2_pipe.sv w4_v31_p2b_fe_pipe.sv
+cover_d1d2: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_COVER -D SEL_D1D2 -I. --top w4_v31_p2b_fe_pipe_formal mosaic_chimera_d1_d2_pipe.sv w4_v31_p2b_fe_pipe.sv
+mutant_d1d2_drop_uop: read_slang --single-unit --std 1800-2017 -D FORMAL -D SEL_D1D2 -D MOSAIC_D1D2_MUTANT_DROP_UOP -I. --top w4_v31_p2b_fe_pipe_formal mosaic_chimera_d1_d2_pipe.sv w4_v31_p2b_fe_pipe.sv
+mutant_d1d2_bad_mbound: read_slang --single-unit --std 1800-2017 -D FORMAL -D SEL_D1D2 -D MOSAIC_D1D2_MUTANT_BAD_MBOUND -I. --top w4_v31_p2b_fe_pipe_formal mosaic_chimera_d1_d2_pipe.sv w4_v31_p2b_fe_pipe.sv
+
+bmc_hook_top: read_slang --single-unit --std 1800-2017 -D FORMAL -D SEL_HOOK_TOP -I. --top w4_v31_p2b_fe_pipe_formal mosaic_slot0_hook_cam.sv mosaic_chimera_bndry_predec.sv mosaic_chimera_d0_slicer.sv mosaic_chimera_microstate.sv mosaic_chimera_d1_d2_pipe.sv mosaic_chimera_d3_fuser.sv mosaic_chimera_v31_fe_top.sv w4_v31_p2b_fe_pipe.sv
+cover_hook_top: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_COVER -D SEL_HOOK_TOP -I. --top w4_v31_p2b_fe_pipe_formal mosaic_slot0_hook_cam.sv mosaic_chimera_bndry_predec.sv mosaic_chimera_d0_slicer.sv mosaic_chimera_microstate.sv mosaic_chimera_d1_d2_pipe.sv mosaic_chimera_d3_fuser.sv mosaic_chimera_v31_fe_top.sv w4_v31_p2b_fe_pipe.sv
+mutant_fev31_hook_lost: read_slang --single-unit --std 1800-2017 -D FORMAL -D SEL_HOOK_TOP -D MOSAIC_FEV31_MUTANT_HOOK_LOST -I. --top w4_v31_p2b_fe_pipe_formal mosaic_slot0_hook_cam.sv mosaic_chimera_bndry_predec.sv mosaic_chimera_d0_slicer.sv mosaic_chimera_microstate.sv mosaic_chimera_d1_d2_pipe.sv mosaic_chimera_d3_fuser.sv mosaic_chimera_v31_fe_top.sv w4_v31_p2b_fe_pipe.sv
+
+prep -flatten -top w4_v31_p2b_fe_pipe_formal
+opt -fast
+
+[files]
+rtl/core/mosaic_slot0_hook_cam.sv
+rtl/core/mosaic_chimera_bndry_predec.sv
+rtl/core/mosaic_chimera_d0_slicer.sv
+rtl/core/mosaic_chimera_microstate.sv
+rtl/core/mosaic_chimera_d1_d2_pipe.sv
+rtl/core/mosaic_chimera_d3_fuser.sv
+rtl/core/mosaic_chimera_v31_fe_top.sv
+formal/w4_v31_p2b_fe_pipe.sv
