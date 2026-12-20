@@ -1604,6 +1604,36 @@ void run_phase3b_suite(Harness& h) {
               "T8 EXP-3g (P1-3): RMW pre-read of old_tag=cmt_rat[8] merges packed f8_packed_c");
     }
 
+    // R2-A (P2-R2-1): Prior committed HI_LIVE_VEC tag in f0..f7 MUST NOT be clobbered by later f8/f9 commit
+    h.reset();
+    u.set_mode(false, true);
+    u.wb_one(1, 32, U256{{0x1111222233334444ULL, 0xAABBCCDDEEFF0011ULL,
+                          0x5566778899AABBCCULL, 0xFEDCBA9876543210ULL}}, UP_RV_NANBOX, W_FULL);
+    h.tick("t8_r2a_drain");
+    {
+        uint8_t f0_vec = u.alloc_one(0, false, false, false, UP_KEEP_128);
+        u.wb_one(0, f0_vec, U256{{0x0000000012345678ULL, 0, 0, 0}}, UP_KEEP_128, W_32, 0, false, false, 32, false);
+        h.tick("t8_r2a_rmw_drain");
+        u.commit_one(0, false, false, false, f0_vec);
+        ReadRes before_f8 = u.read_one(0, u.cmt_rat(0));
+        CHECK(before_f8.hi_state == HI_LIVE_VEC && before_f8.data.w[1] == 0xAABBCCDDEEFF0011ULL,
+              "T8 R2-A pre: f0 committed with HI_LIVE_VEC");
+        // Subsequent FLD f8 commit without touching f0 MUST preserve f0's HI_LIVE_VEC & upper lanes!
+        u.write_and_commit_native_f64(8, 0x4003400240014000ULL);
+        ReadRes after_f8 = u.read_one(0, u.cmt_rat(0));
+        CHECK(after_f8.hi_state == HI_LIVE_VEC && after_f8.data.w[1] == 0xAABBCCDDEEFF0011ULL &&
+              after_f8.data.w[0] == 0x1111222212345678ULL,
+              "T8 R2-A (P2-R2-1): later f8 commit does NOT clobber prior HI_LIVE_VEC on f0");
+        // Verify RMW pre-read of cmt_rat[0] agrees with rd0!
+        uint8_t f10_chk = u.alloc_one(10, false, false, false, UP_KEEP_128);
+        u.wb_one(0, f10_chk, U256{{0x0000000099999999ULL, 0, 0, 0}}, UP_KEEP_128, W_32, 0, false, false, u.cmt_rat(0), false);
+        h.tick("t8_r2a_rmw2");
+        ReadRes rmw_r = u.read_one(0, f10_chk);
+        CHECK(rmw_r.hi_state == HI_LIVE_VEC && rmw_r.data.w[1] == 0xAABBCCDDEEFF0011ULL &&
+              rmw_r.data.w[0] == 0x1111222299999999ULL,
+              "T8 R2-A (P2-R2-1): rd0 and rmw_rd agree on prior HI_LIVE_VEC f0 after f8 commit");
+    }
+
     // =========================================================================
     // T9: 5000-Cycle Full-Concurrency Multi-Lane Chaos Stress (Golden + H0==H1)
     //     Simultaneous 0..4-lane alloc + ckpt + 0..4-lane commit + wb0 + wb1 +
@@ -1958,6 +1988,8 @@ void run_phase3b_suite(Harness& h) {
 
             if (acc_c != 0) {
                 std::array<uint8_t, 64> tmp = cur_cr;
+                std::array<bool, 8> cur_lv{};
+                for (int i = 0; i < 8; ++i) cur_lv[i] = (g_hs[cur_cr[i]] == HI_LIVE_VEC);
                 bool f8u = false, f9u = false; uint64_t f8v = 0, f9v = 0;
                 std::array<bool, 8> lv_w{}, sc_w{};
                 for (int k = 0; k < nc; ++k) {
@@ -1984,7 +2016,7 @@ void run_phase3b_suite(Harness& h) {
                     if (f9u) for (int j = 0; j < 4; ++j) g_st[4 + j] = static_cast<uint16_t>((f9v >> (16 * j)) & 0xFFFF);
                     for (int i = 0; i < 8; ++i) {
                         if (lv_w[i]) g_sr[i] = false;
-                        else if (((i < 4) ? f8u : f9u) || sc_w[i]) g_sr[i] = true;
+                        else if (sc_w[i] || (((i < 4) ? f8u : f9u) && !cur_lv[i])) g_sr[i] = true;
                     }
                 }
                 int pop = 0; for (int k = 0; k < nc; ++k) if ((acc_c >> k) & 1) ++pop;

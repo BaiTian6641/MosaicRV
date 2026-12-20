@@ -437,6 +437,7 @@ module w4_v31_uvrf_4lane_harness #(
         logic [63:0] f9_d_v;
         logic        lv_v;
         logic        sc_v;
+        logic        cur_lv_v;
         logic        cl_v;
         logic        cmt_hl_v;
 
@@ -451,6 +452,7 @@ module w4_v31_uvrf_4lane_harness #(
         f9_d_v              = 64'd0;
         lv_v                = 1'b0;
         sc_v                = 1'b0;
+        cur_lv_v            = 1'b0;
         cl_v                = 1'b0;
         cmt_hl_v            = 1'b0;
 
@@ -556,6 +558,7 @@ module w4_v31_uvrf_4lane_harness #(
                 end
 
                 for (int unsigned i = 0; i < 8; i = i + 1) begin
+                    cur_lv_v = (f_hi_state_o[cmt_rat_o[i]] == HI_LIVE_VEC);
                     lv_v = (u_dut.rmw_drain_valid_c && (f_rmw_tag_o == cmt_rat_o[i])) ||
                            (u_dut.wb0_direct_acc_c && (wb0_tag_i == cmt_rat_o[i]) && (u_dut.wb0_eff_hi_state_c == HI_LIVE_VEC)) ||
                            (u_dut.wb1_direct_acc_c && (wb1_tag_i == cmt_rat_o[i]) && (u_dut.wb1_eff_hi_state_c == HI_LIVE_VEC));
@@ -583,7 +586,7 @@ module w4_v31_uvrf_4lane_harness #(
                     end
                     if (lv_v) begin
                         g_st_restored_nxt_c[i] = 1'b0;
-                    end else if (((i < 4) ? f8_u_v : f9_u_v) || sc_v) begin
+                    end else if (sc_v || (((i < 4) ? f8_u_v : f9_u_v) && !cur_lv_v)) begin
                         g_st_restored_nxt_c[i] = 1'b1;
                     end
                 end
@@ -826,6 +829,10 @@ module w4_v31_uvrf_4lane_harness #(
                 // ---- (b) Order-independent f8/f9 save & restore preserves all 80 bits ----
                 assert(st_hi16_arch_o  == g_st_hi16_q);
                 assert(f_st_restored_o == g_st_restored_q);
+                // P2-R2-1 (R2-A): st_restored_q NEVER overlays a committed HI_LIVE_VEC tag!
+                for (int unsigned i = 0; i < 8; i = i + 1) begin
+                    assert(!(f_st_restored_o[i] && (f_hi_state_o[cmt_rat_o[i]] == HI_LIVE_VEC)));
+                end
                 if (p_rd0_f89_q) begin
                     assert(rd0_rsp_valid_o);
                     assert(!u_dut.rd0_rsp_use_sram_q);

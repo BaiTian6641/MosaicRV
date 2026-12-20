@@ -1189,6 +1189,7 @@ module mosaic_uvrf #(
     logic                     wb1_direct_acc_c;
 
     logic                     mirror_wr_req_c;
+    logic                     mir_wdiff_wbuf_c;
     /* verilator lint_off UNUSEDSIGNAL */
     logic [UV_IDX_W-1:0]      mirror_w_uv_idx_c;
     /* verilator lint_on UNUSEDSIGNAL */
@@ -1275,12 +1276,18 @@ module mosaic_uvrf #(
             logic [7:0][TAG_W-1:0] cmt_m8_w;
             logic [7:0]            cmt_lo8_ok_w;
             logic [7:0]            cmt_m8_ok_w;
+            logic [7:0]            cmt_lo8_wd_w;
+            logic [7:0]            cmt_m8_wd_w;
             for (int unsigned mi = 0; mi < 8; mi = mi + 1) begin
                 cmt_lo8_w[mi]    = cmt_rat_q[UV_IDX_W'(mi)];
                 cmt_m8_w[mi]     = HAS_V31_PART ? cmt_rat_q[V31_MIRROR_BASE | UV_IDX_W'(mi)]
                                                 : cmt_rat_q[UV_IDX_W'(mi)];
                 cmt_lo8_ok_w[mi] = tag_in_range(cmt_lo8_w[mi]) && !free_mask_q[cmt_lo8_w[mi]];
                 cmt_m8_ok_w[mi]  = tag_in_range(cmt_m8_w[mi])  && !free_mask_q[cmt_m8_w[mi]];
+                cmt_lo8_wd_w[mi] = (tag_row(cmt_lo8_w[mi]) != wbuf_row_q[cmt_lo8_w[mi][0]]);
+                cmt_m8_wd_w[mi]  = HAS_V31_PART
+                                 ? (tag_row(cmt_m8_w[mi]) != wbuf_row_q[cmt_m8_w[mi][0]])
+                                 : cmt_lo8_wd_w[mi];
             end
             mirror_wtag_c   = (v31_part_en_c && !MUT_P3B_E_CLOBBERS_X87)
                             ? cmt_m8_w[mirror_wr_idx_i]
@@ -1289,6 +1296,9 @@ module mosaic_uvrf #(
                               ((v31_part_en_c && !MUT_P3B_E_CLOBBERS_X87)
                                ? cmt_m8_ok_w[mirror_wr_idx_i]
                                : cmt_lo8_ok_w[mirror_wr_idx_i]);
+            mir_wdiff_wbuf_c = (v31_part_en_c && !MUT_P3B_E_CLOBBERS_X87)
+                             ? cmt_m8_wd_w[mirror_wr_idx_i]
+                             : cmt_lo8_wd_w[mirror_wr_idx_i];
         end
         mir_wrow_c         = tag_row(mirror_wtag_c);
         mirror_wdata_ext_c = {{(UVRF_W-64){1'b0}}, mirror_wr_data_i};
@@ -1326,11 +1336,11 @@ module mosaic_uvrf #(
                               (w1_gnt_c[b] && (wb0_eff_hi_state_c == HI_LIVE_VEC)) ||
                               (w2_gnt_c[b] && (wb1_eff_hi_state_c == HI_LIVE_VEC));
 
-            // Parallel pre-computed row inequality against wbuf_row_q[b] (off bw_row_c mux!)
+            // Parallel pre-computed row inequality against wbuf_row_q[b] (off bw_row_c & mirror_wtag_c muxes!)
             bw_diff_wbuf_c[b] = (w0_gnt_c[b] && (rmw_drain_row_c != wbuf_row_q[b])) ||
                                 (w1_gnt_c[b] && (wb0_row_c       != wbuf_row_q[b])) ||
                                 (w2_gnt_c[b] && (wb1_row_c       != wbuf_row_q[b])) ||
-                                (w3_gnt_c[b] && (mir_wrow_c      != wbuf_row_q[b]));
+                                (w3_gnt_c[b] && mir_wdiff_wbuf_c);
         end
 
         wb0_direct_acc_c = w1_gnt_c[0] | w1_gnt_c[1];
@@ -1380,6 +1390,7 @@ module mosaic_uvrf #(
         logic [15:0]                    val_v;
         logic                           live_vec_wr_v;
         logic                           scalar_wr_v;
+        logic                           cur_live_vec_v;
         logic                           clr_idx_v;
 
         st_hi16_arch_nxt_c = st_hi16_arch_q;
@@ -1400,6 +1411,7 @@ module mosaic_uvrf #(
         val_v              = 16'd0;
         live_vec_wr_v      = 1'b0;
         scalar_wr_v        = 1'b0;
+        cur_live_vec_v     = 1'b0;
         clr_idx_v          = 1'b0;
 
         // Pre-decode commit lanes in parallel
@@ -1524,7 +1536,10 @@ module mosaic_uvrf #(
                 end
 
                 for (int unsigned idx = 0; idx < 8; idx = idx + 1) begin
-                    // Never arm st_restored on HI_LIVE_VEC / RMW writes (preserves live upper vector lanes!)
+                    // Never arm st_restored on same-cycle OR prior committed HI_LIVE_VEC tags (preserves live upper lanes!)
+                    cur_live_vec_v = ((cmt_rat_q[UV_IDX_W'(idx)][0]
+                                       ? hist_b1_w[tag_row(cmt_rat_q[UV_IDX_W'(idx)])]
+                                       : hist_b0_w[tag_row(cmt_rat_q[UV_IDX_W'(idx)])]) == HI_LIVE_VEC);
                     live_vec_wr_v = (rmw_drain_valid_c && (rmw_tag_q == cmt_rat_q[UV_IDX_W'(idx)])) ||
                                     (wb0_direct_acc_c && (wb0_tag_i == cmt_rat_q[UV_IDX_W'(idx)]) &&
                                      (wb0_eff_hi_state_c == HI_LIVE_VEC)) ||
@@ -1549,7 +1564,7 @@ module mosaic_uvrf #(
                     end
                     if (live_vec_wr_v) begin
                         st_restored_nxt_c[idx] = 1'b0;
-                    end else if (((idx < 4) ? f8_upd_v : f9_upd_v) || scalar_wr_v) begin
+                    end else if (scalar_wr_v || (((idx < 4) ? f8_upd_v : f9_upd_v) && !cur_live_vec_v)) begin
                         st_restored_nxt_c[idx] = 1'b1;
                     end
                 end
@@ -1623,6 +1638,8 @@ module mosaic_uvrf #(
     logic [63:0]        mirror_rd_byp_data_c;
 
     logic [1:0]         sram_rd_fire_c;
+    logic [1:0]         sram_rd_012_c;
+    logic [1:0]         sram_rd_mir_c;
     logic [1:0][ROW_W-1:0] sram_rd_row_c;
     logic [1:0]         sram_rd_hi_en_c;
 
@@ -1657,7 +1674,7 @@ module mosaic_uvrf #(
         logic                  wb0_old_f9_hit_v, wb1_old_f9_hit_v;
         logic                  rd0_bw_hit_v, rd0_dval_v;
         logic                  rd1_bw_hit_v, rd1_dval_v;
-        logic                  mir_bw_hit_v, mir_dval_v;
+        logic                  mir_bw_hit_v, mir_dval_v, mir_ok_v, mir_wb_hit_v;
 
         // Choose incoming UP_KEEP_128 RMW candidate (wb0 > wb1)
         wb0_rmw_ok_v = wb0_needs_rmw_c;
@@ -1885,24 +1902,44 @@ module mosaic_uvrf #(
             end
         end
 
-        // Client 3: Direct e0..e7 architectural mirror read (8:1 mux instead of 64:1!)
+        // Client 3: Direct e0..e7 architectural mirror read (pre-indexed wbuf/range -> 8:1 mux only!)
         mirror_r_uv_idx_c    = (v31_part_en_c && !MUT_P3B_E_CLOBBERS_X87)
                              ? (V31_MIRROR_BASE | {{(UV_IDX_W-3){1'b0}}, mirror_rd_idx_i})
                              : {{(UV_IDX_W-3){1'b0}}, mirror_rd_idx_i};
         begin
             logic [7:0][TAG_W-1:0] cmt_lo8_r;
             logic [7:0][TAG_W-1:0] cmt_m8_r;
+            logic [7:0]            cmt_lo8_ok_r;
+            logic [7:0]            cmt_m8_ok_r;
+            logic [7:0]            cmt_lo8_wb_r;
+            logic [7:0]            cmt_m8_wb_r;
             for (int unsigned mi = 0; mi < 8; mi = mi + 1) begin
-                cmt_lo8_r[mi] = cmt_rat_q[UV_IDX_W'(mi)];
-                cmt_m8_r[mi]  = HAS_V31_PART ? cmt_rat_q[V31_MIRROR_BASE | UV_IDX_W'(mi)]
-                                             : cmt_rat_q[UV_IDX_W'(mi)];
+                logic [TAG_W-1:0] lt_v, mt_v;
+                lt_v             = cmt_rat_q[UV_IDX_W'(mi)];
+                mt_v             = HAS_V31_PART ? cmt_rat_q[V31_MIRROR_BASE | UV_IDX_W'(mi)]
+                                                : cmt_rat_q[UV_IDX_W'(mi)];
+                cmt_lo8_r[mi]    = lt_v;
+                cmt_m8_r[mi]     = mt_v;
+                cmt_lo8_ok_r[mi] = row_in_range(tag_row(lt_v));
+                cmt_m8_ok_r[mi]  = HAS_V31_PART ? row_in_range(tag_row(mt_v)) : cmt_lo8_ok_r[mi];
+                cmt_lo8_wb_r[mi] = wbuf_v_q[lt_v[0]] && (wbuf_row_q[lt_v[0]] == tag_row(lt_v));
+                cmt_m8_wb_r[mi]  = HAS_V31_PART
+                                 ? (wbuf_v_q[mt_v[0]] && (wbuf_row_q[mt_v[0]] == tag_row(mt_v)))
+                                 : cmt_lo8_wb_r[mi];
             end
             mirror_rtag_c = (v31_part_en_c && !MUT_P3B_E_CLOBBERS_X87)
                           ? cmt_m8_r[mirror_rd_idx_i]
                           : cmt_lo8_r[mirror_rd_idx_i];
+            mir_ok_v      = (v31_part_en_c && !MUT_P3B_E_CLOBBERS_X87)
+                          ? cmt_m8_ok_r[mirror_rd_idx_i]
+                          : cmt_lo8_ok_r[mirror_rd_idx_i];
+            mir_wb_hit_v  = (v31_part_en_c && !MUT_P3B_E_CLOBBERS_X87)
+                          ? cmt_m8_wb_r[mirror_rd_idx_i]
+                          : cmt_lo8_wb_r[mirror_rd_idx_i];
         end
         mir_rb_v             = mirror_rtag_c[0];
         mir_rr_v             = tag_row(mirror_rtag_c);
+        mir_dval_v           = mir_rb_v ? dval_b1_w[mir_rr_v] : dval_b0_w[mir_rr_v];
         mir_need_v           = 1'b0;
         mirror_rd_grant_c    = 1'b0;
         mirror_rd_use_sram_c = 1'b0;
@@ -1912,13 +1949,12 @@ module mosaic_uvrf #(
                        (w1_gnt_c[mir_rb_v] && (wb0_row_c       == mir_rr_v)) ||
                        (w2_gnt_c[mir_rb_v] && (wb1_row_c       == mir_rr_v)) ||
                        (w3_gnt_c[mir_rb_v] && (mir_wrow_c      == mir_rr_v));
-        mir_dval_v   = mir_rb_v ? dval_b1_w[mir_rr_v] : dval_b0_w[mir_rr_v];
 
-        if (overlay_fp_vec_i && mirror_rd_valid_i && row_in_range(mir_rr_v)) begin
+        if (overlay_fp_vec_i && mirror_rd_valid_i && mir_ok_v) begin
             if (mir_bw_hit_v) begin
                 mirror_rd_grant_c    = 1'b1;
                 mirror_rd_byp_data_c = bw_data_c[mir_rb_v][63:0];
-            end else if (wbuf_v_q[mir_rb_v] && (wbuf_row_q[mir_rb_v] == mir_rr_v)) begin
+            end else if (mir_wb_hit_v) begin
                 mirror_rd_grant_c    = 1'b1;
                 mirror_rd_byp_data_c = wbuf_data_q[mir_rb_v][63:0];
             end else if (!mir_dval_v) begin
@@ -1936,7 +1972,9 @@ module mosaic_uvrf #(
             c2_n_v[b] = rd1_need_v && (rd1_rb_v == b[0]);
             c3_n_v[b] = mir_need_v && (mir_rb_v == b[0]);
 
-            sram_rd_fire_c[b] = c0_n_v[b] | c1_n_v[b] | c2_n_v[b] | c3_n_v[b];
+            sram_rd_012_c[b]  = c0_n_v[b] | c1_n_v[b] | c2_n_v[b];
+            sram_rd_mir_c[b]  = c3_n_v[b];
+            sram_rd_fire_c[b] = sram_rd_012_c[b] | c3_n_v[b];
             sram_rd_row_c[b]  = c0_n_v[b] ? rmw_rr_v
                               : (c1_n_v[b] ? rd0_rr_v
                               : (c2_n_v[b] ? rd1_rr_v : mir_rr_v));
@@ -2005,7 +2043,8 @@ module mosaic_uvrf #(
             // Simplified flat CEB / GWEB / upper-slice CEB / upper-lane WEB (uses 2b wbuf_hi_live_q!)
             sram_ce_c[b]    = sram_rd_fire_c[b] || bw_en_c[b] || wbuf_live_v;
             sram_we_c[b]    = !sram_rd_fire_c[b] && (bw_en_c[b] || wbuf_live_v);
-            sram_hi_ce_c[b] = sram_rd_fire_c[b] ? sram_rd_hi_en_c[b] : wr_hi_en_v;
+            // Decouple mirror_rd (64b Slice-0 only) from Slice-1 read mux select
+            sram_hi_ce_c[b] = sram_rd_012_c[b] ? sram_rd_hi_en_c[b] : (wr_hi_en_v && !sram_rd_mir_c[b]);
             sram_hi_we_c[b] = !sram_rd_fire_c[b] && wr_hi_en_v;
 
             sram_addr_c[b]        = '0;

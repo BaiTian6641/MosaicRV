@@ -40,17 +40,17 @@ mutant_p3b_histate_leak: depth 5
 mutant_p3b_histate_leak: expect fail
 
 [engines]
-prove_v31_histate: smtbmc --nopresat z3
-prove_v31_partition: smtbmc --nopresat z3
-prove_v31_f89_order: smtbmc --nopresat z3
-bmc_v31_128: smtbmc --nopresat z3
-bmc_v31_256: smtbmc --nopresat z3
+prove_v31_histate: smtbmc --nopresat bitwuzla
+prove_v31_partition: smtbmc --nopresat bitwuzla
+prove_v31_f89_order: smtbmc --nopresat bitwuzla
+bmc_v31_128: smtbmc --nopresat bitwuzla
+bmc_v31_256: smtbmc --nopresat bitwuzla
 bmc_v31_multilane: abc bmc3
-cover: smtbmc z3
-mutant_p3b_e_clobbers_x87: smtbmc --nopresat z3
-mutant_p3b_drop_exp15: smtbmc --nopresat z3
-mutant_p3b_mmx_no_ffff: smtbmc --nopresat z3
-mutant_p3b_histate_leak: smtbmc --nopresat z3
+cover: smtbmc bitwuzla
+mutant_p3b_e_clobbers_x87: smtbmc --nopresat bitwuzla
+mutant_p3b_drop_exp15: smtbmc --nopresat bitwuzla
+mutant_p3b_mmx_no_ffff: smtbmc --nopresat bitwuzla
+mutant_p3b_histate_leak: smtbmc --nopresat bitwuzla
 
 [script]
 --pycode-begin--
