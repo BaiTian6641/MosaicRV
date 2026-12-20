@@ -886,9 +886,9 @@ void RunDualFormatSvaduSuite(PtwHarness& h) {
   // idx 5: Svade control leaf (A=0, D=0)
   h.Write64(pt + 5 * 8, MakeX64Entry(0x61015000ull, X64_P | X64_RW | X64_US));
 
-  // 2 MiB large page (aligned at pd[4], misaligned at pd[5]), A=0, D=0
+  // 2 MiB large page (aligned at pd[4], misaligned at pd[5]: bit 13 set, since bit 12 is PAT!), A=0, D=0
   h.Write64(pd + 4 * 8, MakeX64Entry(0x71200000ull, X64_P | X64_RW | X64_US | X64_PS));
-  h.Write64(pd + 5 * 8, MakeX64Entry(0x71201000ull, X64_P | X64_RW | X64_US | X64_PS));
+  h.Write64(pd + 5 * 8, MakeX64Entry(0x71202000ull, X64_P | X64_RW | X64_US | X64_PS));
 
   // Separate faulting branch with A=0 non-leaf entries to prove faulting walk
   // NEVER touches non-leaf A or leaf A/D!

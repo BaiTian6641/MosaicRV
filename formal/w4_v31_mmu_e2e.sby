@@ -1,0 +1,106 @@
+[tasks]
+bmc_pmask_noninstall
+bmc_v1_clamp
+bmc_stale_fence
+cover_v1_clamp
+cover_l1_l2
+cover_stale_drop
+bmc_vpte_cancel
+cover_vpte_cancel
+bmc_la64_monotonic
+mutant_v1_pgsz_max
+mutant_stale_install
+
+[options]
+bmc_pmask_noninstall: mode bmc
+bmc_pmask_noninstall: depth 14
+bmc_pmask_noninstall: aigsmt none
+bmc_v1_clamp: mode bmc
+bmc_v1_clamp: depth 46
+bmc_v1_clamp: aigsmt none
+bmc_stale_fence: mode bmc
+bmc_stale_fence: depth 24
+bmc_stale_fence: aigsmt none
+cover_v1_clamp: mode cover
+cover_v1_clamp: depth 36
+cover_l1_l2: mode cover
+cover_l1_l2: depth 42
+cover_stale_drop: mode cover
+cover_stale_drop: depth 24
+bmc_vpte_cancel: mode bmc
+bmc_vpte_cancel: depth 28
+bmc_vpte_cancel: aigsmt none
+cover_vpte_cancel: mode cover
+cover_vpte_cancel: depth 26
+bmc_la64_monotonic: mode bmc
+bmc_la64_monotonic: depth 8
+bmc_la64_monotonic: aigsmt none
+mutant_v1_pgsz_max: mode bmc
+mutant_v1_pgsz_max: depth 40
+mutant_v1_pgsz_max: aigsmt none
+mutant_v1_pgsz_max: expect fail
+mutant_stale_install: mode bmc
+mutant_stale_install: depth 24
+mutant_stale_install: aigsmt none
+mutant_stale_install: expect fail
+
+[engines]
+bmc_pmask_noninstall: abc bmc3
+bmc_v1_clamp: abc bmc3
+bmc_stale_fence: abc bmc3
+cover_v1_clamp: smtbmc --nopresat z3
+cover_l1_l2: smtbmc --nopresat z3
+cover_stale_drop: smtbmc --nopresat z3
+bmc_vpte_cancel: abc bmc3
+cover_vpte_cancel: smtbmc --nopresat z3
+bmc_la64_monotonic: abc bmc3
+mutant_v1_pgsz_max: abc bmc3
+mutant_stale_install: abc bmc3
+
+[script]
+--pycode-begin--
+import os
+from pathlib import Path
+local_slang = Path.home() / "mosaic-ref/eda/yosys-slang/build/slang.so"
+output("plugin -i " + os.environ.get("YOSYS_SLANG_SO", str(local_slang) if local_slang.is_file() else "slang"))
+--pycode-end--
+
+bmc_pmask_noninstall: read_slang --single-unit --std 1800-2017 -D FORMAL -D MOSAIC_FORMAL_OBS -D FORMAL_SLICE_PMASK_NONINSTALL -I. --top w4_v31_mmu_pmask_noninstall mosaic_pkg.sv mosaic_htlb_pkg.sv mosaic_pmask.sv w4_sram_1rw_ics55.sv mosaic_l1_tlb.sv mosaic_l2_stlb.sv mosaic_hier_mmu.sv mosaic_ptw.sv mosaic_ptw2.sv mosaic_mmu_v31.sv w4_v31_mmu_e2e.sv
+bmc_v1_clamp: read_slang --single-unit --std 1800-2017 -D FORMAL -D MOSAIC_FORMAL_OBS -D FORMAL_SLICE_V1_CLAMP -I. --top w4_v31_mmu_v1_clamp mosaic_pkg.sv mosaic_htlb_pkg.sv mosaic_pmask.sv w4_sram_1rw_ics55.sv mosaic_l1_tlb.sv mosaic_l2_stlb.sv mosaic_hier_mmu.sv mosaic_ptw.sv mosaic_ptw2.sv mosaic_mmu_v31.sv w4_v31_mmu_e2e.sv
+bmc_stale_fence: read_slang --single-unit --std 1800-2017 -D FORMAL -D MOSAIC_FORMAL_OBS -D FORMAL_SLICE_STALE_AND_L2 -I. --top w4_v31_mmu_stale_l2 mosaic_pkg.sv mosaic_htlb_pkg.sv mosaic_pmask.sv w4_sram_1rw_ics55.sv mosaic_l1_tlb.sv mosaic_l2_stlb.sv mosaic_hier_mmu.sv mosaic_ptw.sv mosaic_ptw2.sv mosaic_mmu_v31.sv w4_v31_mmu_e2e.sv
+cover_v1_clamp: read_slang --single-unit --std 1800-2017 -D FORMAL -D MOSAIC_FORMAL_OBS -D FORMAL_COVER -D FORMAL_SLICE_V1_CLAMP -I. --top w4_v31_mmu_v1_clamp mosaic_pkg.sv mosaic_htlb_pkg.sv mosaic_pmask.sv w4_sram_1rw_ics55.sv mosaic_l1_tlb.sv mosaic_l2_stlb.sv mosaic_hier_mmu.sv mosaic_ptw.sv mosaic_ptw2.sv mosaic_mmu_v31.sv w4_v31_mmu_e2e.sv
+cover_l1_l2: read_slang --single-unit --std 1800-2017 -D FORMAL -D MOSAIC_FORMAL_OBS -D FORMAL_COVER_L2_ONLY -D FORMAL_SLICE_STALE_AND_L2 -I. --top w4_v31_mmu_stale_l2 mosaic_pkg.sv mosaic_htlb_pkg.sv mosaic_pmask.sv w4_sram_1rw_ics55.sv mosaic_l1_tlb.sv mosaic_l2_stlb.sv mosaic_hier_mmu.sv mosaic_ptw.sv mosaic_ptw2.sv mosaic_mmu_v31.sv w4_v31_mmu_e2e.sv
+cover_stale_drop: read_slang --single-unit --std 1800-2017 -D FORMAL -D MOSAIC_FORMAL_OBS -D FORMAL_COVER_STALE_ONLY -D FORMAL_SLICE_STALE_AND_L2 -I. --top w4_v31_mmu_stale_l2 mosaic_pkg.sv mosaic_htlb_pkg.sv mosaic_pmask.sv w4_sram_1rw_ics55.sv mosaic_l1_tlb.sv mosaic_l2_stlb.sv mosaic_hier_mmu.sv mosaic_ptw.sv mosaic_ptw2.sv mosaic_mmu_v31.sv w4_v31_mmu_e2e.sv
+bmc_vpte_cancel: read_slang --single-unit --std 1800-2017 -D FORMAL -D MOSAIC_FORMAL_OBS -D FORMAL_SLICE_VPTE_CANCEL -I. --top w4_v31_ptw2_vpte_cancel mosaic_pkg.sv mosaic_ptw.sv mosaic_ptw2.sv w4_v31_mmu_e2e.sv
+cover_vpte_cancel: read_slang --single-unit --std 1800-2017 -D FORMAL -D MOSAIC_FORMAL_OBS -D FORMAL_COVER_VPTE_CANCEL -D FORMAL_SLICE_VPTE_CANCEL -I. --top w4_v31_ptw2_vpte_cancel mosaic_pkg.sv mosaic_ptw.sv mosaic_ptw2.sv w4_v31_mmu_e2e.sv
+bmc_la64_monotonic: read_slang --single-unit --std 1800-2017 -D FORMAL -D MOSAIC_FORMAL_OBS -D FORMAL_SLICE_LA64_MONO -I. --top w4_v31_la64_monotonic mosaic_pkg.sv mosaic_ptw.sv w4_v31_mmu_e2e.sv
+mutant_v1_pgsz_max: read_slang --single-unit --std 1800-2017 -D FORMAL -D MOSAIC_FORMAL_OBS -D FORMAL_SLICE_V1_CLAMP -D MOSAIC_PTW_MUTANT_V1_PGSZ_MAX -I. --top w4_v31_mmu_v1_clamp mosaic_pkg.sv mosaic_htlb_pkg.sv mosaic_pmask.sv w4_sram_1rw_ics55.sv mosaic_l1_tlb.sv mosaic_l2_stlb.sv mosaic_hier_mmu.sv mosaic_ptw.sv mosaic_ptw2.sv mosaic_mmu_v31.sv w4_v31_mmu_e2e.sv
+mutant_stale_install: read_slang --single-unit --std 1800-2017 -D FORMAL -D MOSAIC_FORMAL_OBS -D FORMAL_SLICE_STALE_AND_L2 -D MOSAIC_HTLB_MUTANT_STALE_INSTALL -I. --top w4_v31_mmu_stale_l2 mosaic_pkg.sv mosaic_htlb_pkg.sv mosaic_pmask.sv w4_sram_1rw_ics55.sv mosaic_l1_tlb.sv mosaic_l2_stlb.sv mosaic_hier_mmu.sv mosaic_ptw.sv mosaic_ptw2.sv mosaic_mmu_v31.sv w4_v31_mmu_e2e.sv
+
+bmc_pmask_noninstall: prep -flatten -top w4_v31_mmu_pmask_noninstall
+bmc_v1_clamp: prep -flatten -top w4_v31_mmu_v1_clamp
+bmc_stale_fence: prep -flatten -top w4_v31_mmu_stale_l2
+cover_v1_clamp: prep -flatten -top w4_v31_mmu_v1_clamp
+cover_l1_l2: prep -flatten -top w4_v31_mmu_stale_l2
+cover_stale_drop: prep -flatten -top w4_v31_mmu_stale_l2
+bmc_vpte_cancel: prep -flatten -top w4_v31_ptw2_vpte_cancel
+cover_vpte_cancel: prep -flatten -top w4_v31_ptw2_vpte_cancel
+bmc_la64_monotonic: prep -flatten -top w4_v31_la64_monotonic
+mutant_v1_pgsz_max: prep -flatten -top w4_v31_mmu_v1_clamp
+mutant_stale_install: prep -flatten -top w4_v31_mmu_stale_l2
+memory_map
+opt -full
+
+[files]
+build/p3/rtl/mosaic_cfg_pkg.svh
+rtl/core/mosaic_pkg.sv
+rtl/core/mosaic_htlb_pkg.sv
+rtl/core/mosaic_pmask.sv
+products/w4_chimera_mpu/nodes/icsprout55/w4_sram_1rw_ics55.sv
+rtl/core/mosaic_l1_tlb.sv
+rtl/core/mosaic_l2_stlb.sv
+rtl/core/mosaic_hier_mmu.sv
+rtl/core/mosaic_ptw.sv
+rtl/core/mosaic_ptw2.sv
+rtl/core/mosaic_mmu_v31.sv
+formal/w4_v31_mmu_e2e.sv

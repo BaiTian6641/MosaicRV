@@ -1,0 +1,93 @@
+[tasks]
+bmc
+cover
+mutant_sfence_noop
+mutant_fence_wrong_addr
+mutant_superpage_mask
+mutant_asid_leak
+mutant_vmid_leak
+mutant_stale_install
+mutant_noncanon_hit
+mutant_store_ignores_dirty
+
+[options]
+bmc: mode bmc
+bmc: depth 14
+bmc: aigsmt none
+cover: mode cover
+cover: depth 16
+mutant_sfence_noop: mode bmc
+mutant_sfence_noop: depth 14
+mutant_sfence_noop: aigsmt none
+mutant_sfence_noop: expect fail
+mutant_fence_wrong_addr: mode bmc
+mutant_fence_wrong_addr: depth 14
+mutant_fence_wrong_addr: aigsmt none
+mutant_fence_wrong_addr: expect fail
+mutant_superpage_mask: mode bmc
+mutant_superpage_mask: depth 14
+mutant_superpage_mask: aigsmt none
+mutant_superpage_mask: expect fail
+mutant_asid_leak: mode bmc
+mutant_asid_leak: depth 14
+mutant_asid_leak: aigsmt none
+mutant_asid_leak: expect fail
+mutant_vmid_leak: mode bmc
+mutant_vmid_leak: depth 14
+mutant_vmid_leak: aigsmt none
+mutant_vmid_leak: expect fail
+mutant_stale_install: mode bmc
+mutant_stale_install: depth 14
+mutant_stale_install: aigsmt none
+mutant_stale_install: expect fail
+mutant_noncanon_hit: mode bmc
+mutant_noncanon_hit: depth 14
+mutant_noncanon_hit: aigsmt none
+mutant_noncanon_hit: expect fail
+mutant_store_ignores_dirty: mode bmc
+mutant_store_ignores_dirty: depth 14
+mutant_store_ignores_dirty: aigsmt none
+mutant_store_ignores_dirty: expect fail
+
+[engines]
+bmc: abc bmc3
+cover: smtbmc --nopresat z3
+mutant_sfence_noop: abc bmc3
+mutant_fence_wrong_addr: abc bmc3
+mutant_superpage_mask: abc bmc3
+mutant_asid_leak: abc bmc3
+mutant_vmid_leak: abc bmc3
+mutant_stale_install: abc bmc3
+mutant_noncanon_hit: abc bmc3
+mutant_store_ignores_dirty: abc bmc3
+
+[script]
+--pycode-begin--
+import os
+from pathlib import Path
+local_slang = Path.home() / "mosaic-ref/eda/yosys-slang/build/slang.so"
+output("plugin -i " + os.environ.get("YOSYS_SLANG_SO", str(local_slang) if local_slang.is_file() else "slang"))
+--pycode-end--
+
+bmc: read_slang --single-unit --std 1800-2017 -D FORMAL -D MOSAIC_FORMAL_OBS -I. --top w4_v31_hier_mmu_formal mosaic_pkg.sv mosaic_htlb_pkg.sv w4_sram_1rw_ics55.sv mosaic_l1_tlb.sv mosaic_l2_stlb.sv mosaic_hier_mmu.sv w4_v31_hier_mmu.sv
+cover: read_slang --single-unit --std 1800-2017 -D FORMAL -D MOSAIC_FORMAL_OBS -D FORMAL_COVER -I. --top w4_v31_hier_mmu_formal mosaic_pkg.sv mosaic_htlb_pkg.sv w4_sram_1rw_ics55.sv mosaic_l1_tlb.sv mosaic_l2_stlb.sv mosaic_hier_mmu.sv w4_v31_hier_mmu.sv
+mutant_sfence_noop: read_slang --single-unit --std 1800-2017 -D FORMAL -D MOSAIC_FORMAL_OBS -D MOSAIC_HTLB_MUTANT_SFENCE_NOOP -I. --top w4_v31_hier_mmu_formal mosaic_pkg.sv mosaic_htlb_pkg.sv w4_sram_1rw_ics55.sv mosaic_l1_tlb.sv mosaic_l2_stlb.sv mosaic_hier_mmu.sv w4_v31_hier_mmu.sv
+mutant_fence_wrong_addr: read_slang --single-unit --std 1800-2017 -D FORMAL -D MOSAIC_FORMAL_OBS -D MOSAIC_HTLB_MUTANT_FENCE_WRONG_ADDR -I. --top w4_v31_hier_mmu_formal mosaic_pkg.sv mosaic_htlb_pkg.sv w4_sram_1rw_ics55.sv mosaic_l1_tlb.sv mosaic_l2_stlb.sv mosaic_hier_mmu.sv w4_v31_hier_mmu.sv
+mutant_superpage_mask: read_slang --single-unit --std 1800-2017 -D FORMAL -D MOSAIC_FORMAL_OBS -D MOSAIC_HTLB_MUTANT_SUPERPAGE_MASK -I. --top w4_v31_hier_mmu_formal mosaic_pkg.sv mosaic_htlb_pkg.sv w4_sram_1rw_ics55.sv mosaic_l1_tlb.sv mosaic_l2_stlb.sv mosaic_hier_mmu.sv w4_v31_hier_mmu.sv
+mutant_asid_leak: read_slang --single-unit --std 1800-2017 -D FORMAL -D MOSAIC_FORMAL_OBS -D MOSAIC_HTLB_MUTANT_ASID_LEAK -I. --top w4_v31_hier_mmu_formal mosaic_pkg.sv mosaic_htlb_pkg.sv w4_sram_1rw_ics55.sv mosaic_l1_tlb.sv mosaic_l2_stlb.sv mosaic_hier_mmu.sv w4_v31_hier_mmu.sv
+mutant_vmid_leak: read_slang --single-unit --std 1800-2017 -D FORMAL -D MOSAIC_FORMAL_OBS -D MOSAIC_HTLB_MUTANT_VMID_LEAK -I. --top w4_v31_hier_mmu_formal mosaic_pkg.sv mosaic_htlb_pkg.sv w4_sram_1rw_ics55.sv mosaic_l1_tlb.sv mosaic_l2_stlb.sv mosaic_hier_mmu.sv w4_v31_hier_mmu.sv
+mutant_stale_install: read_slang --single-unit --std 1800-2017 -D FORMAL -D MOSAIC_FORMAL_OBS -D MOSAIC_HTLB_MUTANT_STALE_INSTALL -I. --top w4_v31_hier_mmu_formal mosaic_pkg.sv mosaic_htlb_pkg.sv w4_sram_1rw_ics55.sv mosaic_l1_tlb.sv mosaic_l2_stlb.sv mosaic_hier_mmu.sv w4_v31_hier_mmu.sv
+mutant_noncanon_hit: read_slang --single-unit --std 1800-2017 -D FORMAL -D MOSAIC_FORMAL_OBS -D MOSAIC_HTLB_MUTANT_NONCANON_HIT -I. --top w4_v31_hier_mmu_formal mosaic_pkg.sv mosaic_htlb_pkg.sv w4_sram_1rw_ics55.sv mosaic_l1_tlb.sv mosaic_l2_stlb.sv mosaic_hier_mmu.sv w4_v31_hier_mmu.sv
+mutant_store_ignores_dirty: read_slang --single-unit --std 1800-2017 -D FORMAL -D MOSAIC_FORMAL_OBS -D MOSAIC_HTLB_MUTANT_STORE_IGNORES_DIRTY -I. --top w4_v31_hier_mmu_formal mosaic_pkg.sv mosaic_htlb_pkg.sv w4_sram_1rw_ics55.sv mosaic_l1_tlb.sv mosaic_l2_stlb.sv mosaic_hier_mmu.sv w4_v31_hier_mmu.sv
+prep -flatten -top w4_v31_hier_mmu_formal
+memory_map
+opt -full
+
+[files]
+rtl/core/mosaic_pkg.sv
+rtl/core/mosaic_htlb_pkg.sv
+products/w4_chimera_mpu/nodes/icsprout55/w4_sram_1rw_ics55.sv
+rtl/core/mosaic_l1_tlb.sv
+rtl/core/mosaic_l2_stlb.sv
+rtl/core/mosaic_hier_mmu.sv
+formal/w4_v31_hier_mmu.sv
