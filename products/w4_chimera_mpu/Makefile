@@ -153,6 +153,7 @@ CORE_RTL     := $(CORE_RTL_DIR)/mosaic_ztso_snoop.sv \
                 $(CORE_RTL_DIR)/mosaic_tile_l0_bank.sv \
                 $(CORE_RTL_DIR)/mosaic_tile_rc.sv \
                 $(CORE_RTL_DIR)/mosaic_tlb.sv \
+                $(CORE_RTL_DIR)/mosaic_uvrf.sv \
                 $(CORE_RTL_DIR)/mosaic_vec_alu.sv \
                 $(CORE_RTL_DIR)/mosaic_vec_cfg.sv \
                 $(CORE_RTL_DIR)/mosaic_vec_chain.sv \

@@ -138,6 +138,8 @@ module mosaic_chimera_emitter #(
     input  logic                            cf_table_en_i            = 1'b0,
     input  logic [63:0]                     cf_code_base_i           = 64'd0,
     input  logic [EMIT_W*64-1:0]            in_cf_desc0_i            = '0,
+    // W4 v4.0: 48-RAT disjoint-scratch enable (routes internal v2.6 temps to e8..e11 -> 0 GPR collision!)
+    input  logic                            ext_rat_en_i             = 1'b0,
 
     // Emitted native RVA23 micro-op bundle (EMIT_W lanes/cycle)
     output logic [EMIT_W-1:0]               emit_valid_o,
@@ -337,7 +339,7 @@ module mosaic_chimera_emitter #(
         input logic [5:0] r6,
         input logic       idx31_z
     );
-        map_direct_reg = (idx31_z && (r6[4:0] == 5'd31)) ? 6'd0 : r6;
+        map_direct_reg = (idx31_z && !r6[5] && (r6[4:0] == 5'd31)) ? 6'd0 : r6;
     endfunction
 
     function automatic logic [3:0] ctz16_idx(input logic [15:0] m);
@@ -367,7 +369,8 @@ module mosaic_chimera_emitter #(
         input logic [23:0] f0_regs,
         input logic [4:0]  fixed_r,
         input logic        alt_tmp,
-        input logic        idx31_z
+        input logic        idx31_z,
+        input logic        ext_rat_en
     );
         case (sel)
             3'd0:    map_v26_reg_sel = map_direct_reg(f0_regs[5:0],   idx31_z);
@@ -375,8 +378,8 @@ module mosaic_chimera_emitter #(
             3'd2:    map_v26_reg_sel = map_direct_reg(f0_regs[17:12], idx31_z);
             3'd3:    map_v26_reg_sel = map_direct_reg(f0_regs[23:18], idx31_z);
             3'd4:    map_v26_reg_sel = map_direct_reg({1'b0, fixed_r}, idx31_z);
-            3'd5:    map_v26_reg_sel = alt_tmp ? 6'd27 : 6'd29;
-            3'd6:    map_v26_reg_sel = alt_tmp ? 6'd28 : 6'd30;
+            3'd5:    map_v26_reg_sel = ext_rat_en ? (alt_tmp ? 6'd42 : 6'd40) : (alt_tmp ? 6'd27 : 6'd29);
+            3'd6:    map_v26_reg_sel = ext_rat_en ? (alt_tmp ? 6'd43 : 6'd41) : (alt_tmp ? 6'd28 : 6'd30);
             default: map_v26_reg_sel = 6'd0;
         endcase
     endfunction
@@ -2648,8 +2651,8 @@ module mosaic_chimera_emitter #(
                                 logic [23:0] f0_regs_v;
                                 f0_regs_v = {s1_f0_w[i*64 + 24 +: 6], s1_f0_w[i*64 + 16 +: 6],
                                              s1_f0_w[i*64 + 8  +: 6], s1_f0_w[i*64 + 0  +: 6]};
-                                rs1_v = map_v26_reg_sel(timm32_v[5:3], f0_regs_v, timm32_v[16:12], timm32_v[30], p_idx31_zero_c[i]);
-                                rs2_v = map_v26_reg_sel(timm32_v[8:6], f0_regs_v, timm32_v[16:12], timm32_v[30], p_idx31_zero_c[i]);
+                                rs1_v = map_v26_reg_sel(timm32_v[5:3], f0_regs_v, timm32_v[16:12], timm32_v[30], p_idx31_zero_c[i], ext_rat_en_i);
+                                rs2_v = map_v26_reg_sel(timm32_v[8:6], f0_regs_v, timm32_v[16:12], timm32_v[30], p_idx31_zero_c[i], ext_rat_en_i);
                                 rs3_v = map_direct_reg(s1_f0_w[i*64 + 24 +: 6], p_idx31_zero_c[i]);
                             end else if (p_op_flag1_c[i] && !p_is_linmem_w[i] &&
                                 !((kind_v == TPL_ALU) && p_is_ext_alu_c[i] && (native_op_v >= OMNI_OP_GUARD))) begin
@@ -2730,7 +2733,7 @@ module mosaic_chimera_emitter #(
                                     f0_regs_d_v = {s1_f0_w[i*64 + 24 +: 6], s1_f0_w[i*64 + 16 +: 6],
                                                    s1_f0_w[i*64 + 8  +: 6], s1_f0_w[i*64 + 0  +: 6]};
                                     dst_reg_v = push_en_v
-                                                ? map_v26_reg_sel(timm32_v[2:0], f0_regs_d_v, timm32_v[16:12], timm32_v[30], p_idx31_zero_c[i])
+                                                ? map_v26_reg_sel(timm32_v[2:0], f0_regs_d_v, timm32_v[16:12], timm32_v[30], p_idx31_zero_c[i], ext_rat_en_i)
                                                 : 6'd0;
                                 end else if (p_op_flag1_c[i] && !p_is_linmem_w[i] &&
                                     !((kind_v == TPL_ALU) && p_is_ext_alu_c[i] && (native_op_v >= OMNI_OP_GUARD))) begin

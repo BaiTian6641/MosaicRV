@@ -102,6 +102,7 @@ module mosaic_chimera_v2_fe #(
     input  logic                            sp_ext_we_i          = 1'b0,
     input  logic [SP_W-1:0]                 sp_ext_wdata_i       = '0,
     input  logic [1:0]                      cfg_lock_i           = 2'b00,
+    input  logic                            ext_rat_en_i         = 1'b0,
     /* verilator lint_on UNUSEDSIGNAL */
 
     // Native RVA23 zero-overhead bypass pass-through (mode_key_i == 8'd0)
@@ -2715,6 +2716,7 @@ module mosaic_chimera_v2_fe #(
         .cf_table_en_i      (omni_cf_table_c),
         .cf_code_base_i     (cf_code_base_q),
         .in_cf_desc0_i      (ei_in_cf_desc_c),
+        .ext_rat_en_i       (ext_rat_en_i),
         .cstack_auto_en_i         (cstack_auto_mode_c),
         .cstack_auto_hold_i       (cstack_hold_c || wcf_s1_hold_c),
         .cstack_auto_func_end_i   (cstack_sp_q == '0),

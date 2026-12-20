@@ -1203,6 +1203,15 @@ module mosaic_core #(
   localparam int unsigned CORE_BR_CKPT_W       = (CORE_BR_CKPTS <= 1)
                                                ? 1 : $clog2(CORE_BR_CKPTS);
   localparam int unsigned CORE_BR_CKPT_N       = (CORE_BR_CKPTS > 0) ? CORE_BR_CKPTS : 1;
+  // W4 Chimera-Omni v4.0 Wave 1B-1: 48-RAT (`x0..x31 + e0..e15`) & Unified Vector/FP RF (`UVRF`, 96 x VLEN)
+  localparam int unsigned CORE_EXT_ARCH_REGS   = CORE_W4_CHIMERA ? 16 : 0;
+  localparam int unsigned CORE_EXT_DBG_N       = (CORE_EXT_ARCH_REGS > 0) ? CORE_EXT_ARCH_REGS : 1;
+  localparam int unsigned CORE_UVRF_ENTRIES    = 96;
+  localparam int unsigned CORE_UVRF_TAG_W      = $clog2(CORE_UVRF_ENTRIES);
+  localparam int unsigned CORE_UVRF_TAG_BASE   = CORE_PRF_N;
+  localparam int unsigned CORE_UVRF_FCNT_W     = $clog2(CORE_UVRF_ENTRIES + 1);
+  localparam bit          CORE_UVRF_EN         = CORE_W4_CHIMERA && VEC_ENABLE &&
+                                                 ((CORE_PRF_N + CORE_UVRF_ENTRIES) <= (1 << CORE_TAG_W));
 
   // ==========================================================================
   // Interconnect declarations (hoisted: a port connection must see its net)
@@ -1300,6 +1309,125 @@ module mosaic_core #(
   logic [4:0]  csr_mcfg_mmu;
   logic [1:0]  csr_mchimera_cfg_lock;
   logic [63:0] csr_mseccfg, csr_scfg_chimera;
+  logic [63:0] csr_uchimera_handler, csr_uchimera_exit_pc, csr_uchimera_exit_info;
+  logic [1:0]  csr_mstatus_fs, csr_mstatus_vs;
+  logic [31:0] cvm_active_omni_cfg_w;
+  logic        cvm_overlay_fp_vec_c, cvm_ext_rat_en_c;
+  logic        uexit_hw_en_c, uexit_head0_raw_c, uexit_head0_fire_c;
+  logic        uexit_commit_fire_c, uexit_fallback_trap_now_c;
+  logic [63:0] uexit_pc_c, uexit_info_c;
+  logic [3:0]  cvm_iq_out_reg_ext_w    [0:CORE_ALLOC_N-1];
+  logic [3:0]  cvm_dbuf_reg_ext_w      [0:CORE_ALLOC_N-1];
+  logic [1:0]  cvm_iq_out_uv_up_w      [0:CORE_ALLOC_N-1];
+  logic [1:0]  cvm_dbuf_uv_up_w        [0:CORE_ALLOC_N-1];
+  logic [CORE_ALLOC_N-1:0] cvm_dbuf_is_uexit_w;
+  logic [7:0]  cvm_dbuf_uexit_reason_w [0:CORE_ALLOC_N-1];
+  logic [31:0] cvm_dbuf_uexit_raw_w    [0:CORE_ALLOC_N-1];
+  logic        cvm_inj_has_uexit_w;
+  logic [CORE_ROB_N-1:0] rob_rd_ext_q;
+  logic [CORE_ROB_N-1:0] rob_ext_persist_wr_q;
+  logic [CORE_ROB_N-1:0] rob_ext_persist_dep_q;
+  logic [CORE_ROB_N-1:0] rob_cvm_is_uexit_q;
+  logic [7:0]            rob_cvm_uexit_reason_q [0:CORE_ROB_N-1];
+  logic [31:0]           rob_cvm_uexit_raw_q    [0:CORE_ROB_N-1];
+  logic [3:0]            rob_cvm_uexit_glen_q   [0:CORE_ROB_N-1];
+  logic [CORE_ROB_N-1:0] rob_omni_guard_uexit_q;
+  logic [15:0]           rob_omni_guard_tval_q  [0:CORE_ROB_N-1];
+  logic [CORE_REN_ALLOC_N-1:0]                 ren2_alloc_rd_ext;
+  logic [3*CORE_REN_ALLOC_N-1:0]               ren2_rs_addr_ext;
+  logic [CORE_REN_RET_N-1:0]                   ren2_commit_rd_ext;
+  logic [CORE_REN_RET_N-1:0]                   ren_cmt_ext_p_v;
+  logic [CORE_REN_RET_N-1:0][2:0]              ren_cmt_ext_p_idx;
+  logic [CORE_REN_RET_N-1:0][CORE_TAG_W-1:0]   ren_cmt_ext_p_tag;
+  logic [CORE_EXT_DBG_N*CORE_MAP_W-1:0]        ren_dbg_spec_map_ext;
+  logic [CORE_EXT_DBG_N*CORE_MAP_W-1:0]        ren_dbg_cmt_map_ext;
+  // Effective rename/dispatch/PRF/WB hooks when CORE_UVRF_EN == 1
+  logic                                        ren_alloc_is_x0_eff     [0:CORE_ALLOC_N-1];
+  logic                                        ren_alloc_new_valid_eff [0:CORE_ALLOC_N-1];
+  logic [CORE_TAG_W-1:0]                       ren_new_tag_disp_eff    [0:CORE_ALLOC_N-1];
+  logic [CORE_IGEN_W-1:0]                      ren_new_gen_eff         [0:CORE_ALLOC_N-1];
+  logic                                        ren_rs_is_x0_eff        [0:3*CORE_ALLOC_N-1];
+  logic                                        ren_rs_bypass_eff       [0:3*CORE_ALLOC_N-1];
+  logic [CORE_TAG_W-1:0]                       ren_rs_tag_eff          [0:3*CORE_ALLOC_N-1];
+  logic [CORE_IGEN_W-1:0]                      ren_rs_gen_eff          [0:3*CORE_ALLOC_N-1];
+  logic [CORE_PRF_N-1:0]                       ren_gen_valid_eff;
+  logic [2:0]                                  disp_rq_written_eff;
+  logic [CORE_DSP_ERQ_N-1:0]                   disp_rqx_written_eff;
+  logic [CORE_BANKS-1:0]                       disp_prf_rsp_valid_eff, disp_prf_rsp_bad_eff, disp_prf_rsp_never_eff;
+  logic [CORE_BANKS*CORE_XLEN-1:0]             disp_prf_rsp_data_eff;
+  logic [CORE_BANKS-1:0]                       disp_prf_rsp2_valid_eff, disp_prf_rsp2_bad_eff, disp_prf_rsp2_never_eff;
+  logic [CORE_BANKS*CORE_XLEN-1:0]             disp_prf_rsp2_data_eff;
+  logic [CORE_BANKS-1:0]                       prf_wr_en_eff, prf_wr_gen_valid_eff;
+  logic [CORE_BANKS*CORE_TAG_W-1:0]            prf_wr_tag_eff;
+  logic [CORE_BANKS*CORE_PGEN_W-1:0]           prf_wr_gen_eff;
+  logic [CORE_BANKS*CORE_XLEN-1:0]             prf_wr_data_eff;
+  logic                                        ren_wb_valid_to_ren, ren_wb1_valid_to_ren;
+  logic                                        ren_wb_acc_from_ren, ren_wb_stale_from_ren, ren_wb_dup_from_ren;
+  logic                                        ren_wb1_acc_from_ren, ren_wb1_stale_from_ren, ren_wb1_dup_from_ren;
+  logic [CORE_EWB_N-1:0]                       ren_wbx_valid_to_ren;
+  logic [CORE_EWB_N-1:0]                       ren_wbx_acc_from_ren, ren_wbx_stale_from_ren, ren_wbx_dup_from_ren;
+  // UVRF core-side interconnect
+  logic [CORE_UVRF_ENTRIES-1:0]                uv_free_mask_w, uv_prf_ready_mask_w;
+  logic [CORE_UVRF_FCNT_W-1:0]                 uv_free_count_w, r1_uv_cnt_q;
+  logic [CORE_BR_CKPT_N-1:0]                   uv_ckpt_valid_w;
+  logic [63:0][CORE_UVRF_TAG_W-1:0]            uv_spec_rat_w, uv_cmt_rat_w;
+  logic [CORE_ALLOC_N-1:0]                     uv_alloc_acc_w;
+  logic [CORE_ALLOC_N-1:0][CORE_UVRF_TAG_W-1:0] uv_alloc_new_ptag_w, uv_alloc_old_ptag_w;
+  logic [3*CORE_ALLOC_N-1:0][CORE_UVRF_TAG_W-1:0] uv_rs_ptag_w;
+  logic [3*CORE_ALLOC_N-1:0]                   uv_rs_bypass_w;
+  logic                                        uv_fs_dirty_w, uv_vs_dirty_w;
+  logic                                        uv_rd0_valid_c, uv_rd0_ready_w, uv_rd0_rsp_valid_w;
+  logic [CORE_UVRF_TAG_W-1:0]                  uv_rd0_tag_c;
+  logic [CORE_VEC_VLEN-1:0]                    uv_rd0_rsp_data_w;
+  logic                                        uv_rd1_valid_c, uv_rd1_ready_w, uv_rd1_rsp_valid_w;
+  logic [CORE_UVRF_TAG_W-1:0]                  uv_rd1_tag_c;
+  logic [CORE_VEC_VLEN-1:0]                    uv_rd1_rsp_data_w;
+  logic                                        uv_wb0_valid_c, uv_wb0_ready_w;
+  logic [CORE_UVRF_TAG_W-1:0]                  uv_wb0_tag_c, uv_wb0_old_tag_c;
+  logic [CORE_VEC_VLEN-1:0]                    uv_wb0_data_c;
+  logic [1:0]                                  uv_wb0_upper_mode_c, uv_wb0_width_c;
+  logic                                        uv_wb1_valid_c, uv_wb1_ready_w;
+  logic [CORE_UVRF_TAG_W-1:0]                  uv_wb1_tag_c;
+  logic [CORE_VEC_VLEN-1:0]                    uv_wb1_data_c;
+  logic                                        uv_mir_rd_valid_c, uv_mir_rd_ready_w, uv_mir_rd_rsp_valid_w;
+  logic [2:0]                                  uv_mir_rd_idx_c;
+  logic [63:0]                                 uv_mir_rd_rsp_data_w;
+  logic                                        uv_mir_wr_valid_c, uv_mir_wr_ready_w;
+  logic [2:0]                                  uv_mir_wr_idx_c;
+  logic [63:0]                                 uv_mir_wr_data_c;
+  logic [CORE_IGEN_W-1:0]                      uv_tag_gen_q        [0:CORE_UVRF_ENTRIES-1];
+  logic [CORE_UVRF_TAG_W-1:0]                  uv_tag_old_ptag_q   [0:CORE_UVRF_ENTRIES-1];
+  logic [1:0]                                  uv_tag_upper_mode_q [0:CORE_UVRF_ENTRIES-1];
+  logic [1:0]                                  uv_tag_width_q      [0:CORE_UVRF_ENTRIES-1];
+  logic [CORE_UVRF_ENTRIES-1:0]                uv_tag_keep32_q, uv_tag_zero32_q;
+  logic                                        uv_wbq_nonempty_c, uv_wbq_full_c;
+  logic [1:0]                                  uv_rmw_tail_q;
+  logic                                        uv_vbuf_dirty_c, uv_keep32_stall_c;
+  logic                                        fp_state_off_c;
+  logic                                        uv_mir_wr_nonempty_c, uv_mir_wr_full_c;
+  logic                                        mir_save_rd_en_c;
+  logic [CORE_XLEN-1:0]                        mir_save_val_c;
+  logic                                        mir_rest_active_c;
+  logic [CORE_PRF_N-1:0]                       mir_rest_tag_valid_q;
+  logic [CORE_IGEN_W-1:0]                      mir_rest_tag_gen_q  [0:CORE_PRF_N-1];
+  logic                                        mir_rest_prf_wr_en_c;
+  logic [CORE_TAG_W-1:0]                       mir_rest_prf_wr_tag_c;
+  logic [CORE_IGEN_W-1:0]                      mir_rest_prf_wr_gen_c;
+  logic [CORE_XLEN-1:0]                        mir_rest_prf_wr_data_c;
+  logic                                        r1_alloc_rd_ext_c   [0:CORE_ALLOC_N-1];
+  logic                                        r1_rs_addr_ext_c    [0:3*CORE_ALLOC_N-1];
+  logic                                        uv_wb0_fire_c;
+  logic [CORE_UVRF_TAG_W-1:0]                  uv_wb0_fire_ptag_c;
+  logic [CORE_UVRF_ENTRIES-1:0]                uv_wbq_ready_mask_c;
+  logic [CORE_IGEN_W-1:0]                      uv_wbq_ready_gen_c  [0:CORE_UVRF_ENTRIES-1];
+  logic                                        uv_rmw_live_c;
+  logic [CORE_UVRF_TAG_W-1:0]                  uv_rmw_ptag_q;
+  logic [CORE_IGEN_W-1:0]                      uv_rmw_gen_q;
+  logic [CORE_XLEN-1:0]                        fp_req_a_eff, fp_req_b_eff, fp_req_c_eff;
+  logic [CORE_XLEN-1:0]                        fp1_req_a_eff, fp1_req_b_eff, fp1_req_c_eff;
+  mosaic_uop_pkg::wb_event_t                   fp_wb_ev_eff, fp1_wb_ev_eff;
+  logic                                        fp_wb_uv_blk_c, fp1_wb_uv_blk_c;
+  logic                                        lq_wb_uv_blk_c, lq2_wb_uv_blk_c;
   logic [63:0] csr_slinmem_base, csr_slinmem_limit;
   logic [1:0]  csr_hptw_guest_fmt, csr_hptw_guest_fmt_prev_q;
   logic [1:0]  csr_ml2uoc_cfg;
@@ -2072,6 +2200,7 @@ module mosaic_core #(
   logic [4:0] fp_merge_flags;
   logic [4:0]                fp_fflags_or;
   logic                      fp_fs_dirty;
+  logic                      fp_ret_wr_any_c;
   logic [31:0]               fp_merge_ctr;
   // The FP-load NaN-box predicate, per ROB slot: 2'b00 no box, 2'b01 a 32-bit
   // box for an flw, 2'b10 a 48-bit box for an flh (Zfhmin). Recorded at the
@@ -7563,10 +7692,18 @@ module mosaic_core #(
   assign chimera_inj_ready_o = chimera_inj_en_i && dbuf_room && !dbuf_hold &&
                                !dbuf_purge && !ext_admit_hold_i;
   localparam int unsigned CORE_CTL_BITS = $bits(mosaic_pkg::decode_ctl_t);
+  assign cvm_overlay_fp_vec_c = CORE_UVRF_EN && cvm_active_c &&
+                                (csr_scfg_chimera[12] || cvm_active_omni_cfg_w[23]);
+  assign cvm_ext_rat_en_c     = (CORE_EXT_ARCH_REGS == 16) && cvm_active_c &&
+                                (csr_scfg_chimera[13] || cvm_active_omni_cfg_w[24] || cvm_overlay_fp_vec_c);
+  assign uexit_hw_en_c        = cvm_active_c && (csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_U) &&
+                                (csr_uchimera_handler != 64'd0);
+
   logic cvm_fus_en_c;
   assign cvm_fus_en_c = CORE_FUSION_2TO1 && fe_fast_fetch_en_i &&
                         eff_chimera_inj_en_c && cvm_active_c &&
-                        !chimera_inj_en_i;
+                        !chimera_inj_en_i &&
+                        !cvm_ext_rat_en_c && !cvm_overlay_fp_vec_c && !cvm_inj_has_uexit_w;
   assign iq_push_valid = eff_chimera_inj_en_c
                        ? (eff_chimera_inj_valid_c && dbuf_room && !dbuf_hold &&
                           !dbuf_purge && (!ext_admit_hold_i || cvm_drain_for_hold_c))
@@ -11425,6 +11562,7 @@ module mosaic_core #(
       assign r1_zero_elim_c      = {CORE_ALLOC_N{1'b0}};
       assign r1_mv_elim_c        = {CORE_ALLOC_N{1'b0}};
       assign r1_bank_ptr_q       = {CORE_BANK_W{1'b0}};
+      assign r1_uv_cnt_q         = {CORE_UVRF_FCNT_W{1'b0}};
       for (genvar a = 0; a < CORE_ALLOC_N; a++) begin : g_p0_wire
         assign dbuf_valid[a]       = iq_out_valid[a];
         assign dbuf_pc[a]          = iq_out_pc[a];
@@ -11441,23 +11579,31 @@ module mosaic_core #(
         assign r1_alloc_req_c[a]   = 1'b0;
         assign r1_alloc_rd_c[a]    = 5'd0;
         assign r1_alloc_is_fp_c[a] = 1'b0;
+        assign r1_alloc_rd_ext_c[a]= 1'b0;
         assign r1_bias_bank_c[a]   = {CORE_BANK_W{1'b0}};
         for (genvar s = 0; s < 3; s++) begin : g_p0_rs
-          assign r1_rs_addr_c[3*a + s]  = 5'd0;
-          assign r1_rs_is_fp_c[3*a + s] = 1'b0;
+          assign r1_rs_addr_c[3*a + s]     = 5'd0;
+          assign r1_rs_is_fp_c[3*a + s]    = 1'b0;
+          assign r1_rs_addr_ext_c[3*a + s] = 1'b0;
         end
       end
     end else begin : g_core_ren_pipe1
       logic                      r1_squash_c, r1_can_adv_c, r1_blk_new_c, r1_has_special_c;
       logic [CORE_ALLOC_N-1:0]   r1_take_mask_c;
       logic [CORE_POP_CNT_W-1:0] r1_take_cnt_c, r1_take_bot_cnt_c, r1_take_mbr_cnt_c;
+      logic [CORE_UVRF_FCNT_W-1:0] r1_take_uv_cnt_c, uv_free_eff_c;
 
+      assign uv_free_eff_c = (!CORE_UVRF_EN) ? {CORE_UVRF_FCNT_W{1'b0}}
+                           : ((!r1_valid_q[0]) ? uv_free_count_w
+                              : ((uv_free_count_w > r1_uv_cnt_q)
+                                 ? (uv_free_count_w - r1_uv_cnt_q)
+                                 : {CORE_UVRF_FCNT_W{1'b0}}));
       assign r1_squash_c  = ren_squash || ren_flush_restore || br_rec_fire_c;
       assign r2_ready_c   = r1_valid_q[0] && (dbuf_pop_count == r1_cnt_q) && (r1_cnt_q != {CORE_POP_CNT_W{1'b0}});
       assign r1_can_adv_c = !r1_valid_q[0] || r2_ready_c;
       assign r1_blk_new_c = r1_squash_c || recovering || dbuf_purge || br_inflight ||
                             wfi_inflight_q || wfi_halt || vec_block || trap_decision ||
-                            rob_head_replay_c || redirect_valid;
+                            rob_head_replay_c || redirect_valid || mir_rest_active_c;
 
       always_comb begin : p_core_ren_s1_preflight
         logic [CORE_ALLOC_N-1:0] r1_is_cas_q, r1_lane_sp, r1_elig;
@@ -11496,12 +11642,14 @@ module mosaic_core #(
           r1_alloc_req_c[a]   = 1'b0;
           r1_alloc_is_fp_c[a] = 1'b0;
           r1_alloc_rd_c[a]    = 5'd0;
+          r1_alloc_rd_ext_c[a]= 1'b0;
           r1_mv_src_c[a]      = 5'd0;
           r1_bias_bank_c[a]   = '0;
         end
         for (int unsigned s = 0; s < 3*CORE_ALLOC_N; s++) begin
-          r1_rs_addr_c[s]  = 5'd0;
-          r1_rs_is_fp_c[s] = 1'b0;
+          r1_rs_addr_c[s]     = 5'd0;
+          r1_rs_is_fp_c[s]    = 1'b0;
+          r1_rs_addr_ext_c[s] = 1'b0;
         end
 
         for (int unsigned a = 0; a < CORE_ALLOC_N; a++) begin
@@ -11518,7 +11666,12 @@ module mosaic_core #(
           r1_lane_sp[a] = !c_v.valid ||
                           ((c_v.mem_kind != mosaic_pkg::MEM_NONE) && !ord_mem_v) ||
                           c_v.is_system || c_v.is_miscmem || c_v.is_vec ||
-                          ((c_v.is_branch || c_v.is_jal || c_v.is_jalr) && !ctrl_v);
+                          ((c_v.is_branch || c_v.is_jal || c_v.is_jalr) && !ctrl_v) ||
+                          (CORE_UVRF_EN && c_v.fp_dst_fp && c_v.reg_write &&
+                           (cvm_iq_out_uv_up_w[a] == 2'd2) &&
+                           ((c_v.is_fp && c_v.fp_fmt) ||
+                            ((c_v.mem_kind == mosaic_pkg::MEM_LOAD) &&
+                             (c_v.mem_size == mosaic_pkg::SZ_WORD))));
         end
         r1_cas_q_has_dst2_c = r1_is_cas_q[0] && iq_out_ctl[0].reg_write && (iq_out_ctl[0].rd != 5'd0);
         r1_cas_q_stall      = r1_cas_q_has_dst2_c &&
@@ -11549,6 +11702,7 @@ module mosaic_core #(
           r1_mv_src_c[a]    = 5'd0;
           base_ok_v = r1_elig[a] && c_v.valid && !c_v.illegal && !c_v.is_fused &&
                       (c_v.branch_funct == 3'd0) &&
+                      (cvm_iq_out_reg_ext_w[a] == 4'd0) &&
                       !(ENABLE_AUX6_RENAME && csr_scfg_chimera[1] &&
                         (!cvm_active_c || (iq_out_bits[a][31:16] != 16'h4348) ||
                          iq_out_bits[a][10] || iq_out_bits[a][11])) &&
@@ -11639,25 +11793,34 @@ module mosaic_core #(
           end
         end
 
-        // Prefix tag, journal, BOT & MBR budget sizing for u_rename Stage 1.
-        tag_run_v = 5'd0;
-        cap_ok_v  = 1'b1;
-        tcnt_v    = {CORE_POP_CNT_W{1'b0}};
+        // Prefix tag, UVRF, journal, BOT & MBR budget sizing for u_rename Stage 1.
+        tag_run_v        = 5'd0;
+        cap_ok_v         = 1'b1;
+        tcnt_v           = {CORE_POP_CNT_W{1'b0}};
+        r1_take_uv_cnt_c = {CORE_UVRF_FCNT_W{1'b0}};
         begin
           logic [CORE_POP_CNT_W-1:0] bot_run_v, mbr_run_v, bcnt_v, mcnt_v;
           logic [CORE_BOT_CNT_W:0]   bot_need_v;
           logic [CORE_MBR_CNT_W:0]   mbr_need_v;
+          logic [4:0]                uv_run_v;
+          logic                      need_uv_v;
           logic                      is_ctrl_cand_v, is_mbr_cand_v;
           bot_run_v = {CORE_POP_CNT_W{1'b0}};
           mbr_run_v = {CORE_POP_CNT_W{1'b0}};
           bcnt_v    = {CORE_POP_CNT_W{1'b0}};
           mcnt_v    = {CORE_POP_CNT_W{1'b0}};
+          uv_run_v  = 5'd0;
           for (int unsigned a = 0; a < CORE_ALLOC_N; a++) begin
             c_v = iq_out_ctl[a];
-            need1_v = c_v.reg_write && (c_v.fp_dst_fp || ((c_v.rd != 5'd0) && !r1_zero_elim_c[a] && !r1_mv_elim_c[a]));
+            need_uv_v = CORE_UVRF_EN && c_v.reg_write && c_v.fp_dst_fp;
+            need1_v = c_v.reg_write &&
+                      ((CORE_UVRF_EN ? 1'b0 : c_v.fp_dst_fp) ||
+                       (!c_v.fp_dst_fp && ((c_v.rd != 5'd0) || cvm_iq_out_reg_ext_w[a][0]) &&
+                        !r1_zero_elim_c[a] && !r1_mv_elim_c[a]));
             need2_v = ((a == 0) && r1_cas_q_has_dst2_c) ||
                       (CORE_DUAL_DST && c_v.is_fused && c_v.fus_dst2_v && (c_v.fus_rd2 != 5'd0));
             tag_run_v = tag_run_v + 5'(need1_v) + 5'(need2_v);
+            uv_run_v  = uv_run_v  + 5'(need_uv_v);
             is_ctrl_cand_v = fe_bpu_en_i && c_v.valid && !c_v.illegal &&
                              (c_v.is_branch || c_v.is_jal || c_v.is_jalr);
             is_mbr_cand_v  = CORE_FUSION_2TO1 && is_ctrl_cand_v && c_v.is_fused &&
@@ -11673,6 +11836,7 @@ module mosaic_core #(
             if (!r1_elig[a] ||
                 ((CORE_TAG_W+1)'(tag_run_v) > ren_free_count) ||
                 ($bits(ren_journal_free_count)'(tag_run_v) > ren_journal_free_count) ||
+                (CORE_UVRF_EN && (CORE_UVRF_FCNT_W'(uv_run_v) > uv_free_eff_c)) ||
                 (fe_bpu_en_i && (bot_need_v > (CORE_BOT_CNT_W+1)'(CORE_BOT_N))) ||
                 (CORE_FUSION_2TO1 && fe_bpu_en_i && (mbr_need_v > (CORE_MBR_CNT_W+1)'(CORE_MBR_N)))) begin
               cap_ok_v = 1'b0;
@@ -11680,6 +11844,7 @@ module mosaic_core #(
             r1_take_mask_c[a] = cap_ok_v;
             if (cap_ok_v) begin
               tcnt_v = tcnt_v + CORE_POP_CNT_W'(1);
+              if (need_uv_v)      r1_take_uv_cnt_c = r1_take_uv_cnt_c + CORE_UVRF_FCNT_W'(1);
               if (is_ctrl_cand_v) bcnt_v = bcnt_v + CORE_POP_CNT_W'(1);
               if (is_mbr_cand_v)  mcnt_v = mcnt_v + CORE_POP_CNT_W'(1);
             end
@@ -11691,19 +11856,29 @@ module mosaic_core #(
         r1_has_special_c = r1_take_mask_c[0] && (r1_lane_sp[0] || r1_is_cas_q[0]);
 
         // Stage-R1 rename inputs aligned with mosaic_dispatch pin formulas.
+        // When CORE_UVRF_EN == 1, FP destinations/sources are renamed by u_uvrf (Stage R2)
+        // and masked to x0 in u_rename so u_rename allocates 0 integer PRF tags for FP.
         for (int unsigned a = 0; a < CORE_ALLOC_N; a++) begin
           c_v    = iq_out_ctl[a];
           elim_a = r1_zero_elim_c[a] || r1_mv_elim_c[a];
-          r1_alloc_req_c[a]   = r1_take_mask_c[a];
-          r1_alloc_rd_c[a]    = c_v.reg_write ? c_v.rd : 5'd0;
-          r1_alloc_is_fp_c[a] = c_v.fp_dst_fp && c_v.reg_write;
-          r1_rs_addr_c[3*a + 0]  = (elim_a || (c_v.is_system && c_v.csr_imm_form))
-                                   ? 5'd0 : (c_v.uses_rs1 ? c_v.rs1 : 5'd0);
-          r1_rs_addr_c[3*a + 1]  = elim_a ? 5'd0 : (c_v.uses_rs2 ? c_v.rs2 : 5'd0);
-          r1_rs_addr_c[3*a + 2]  = elim_a ? 5'd0 : (c_v.uses_rs3 ? c_v.rs3 : 5'd0);
-          r1_rs_is_fp_c[3*a + 0] = !elim_a && c_v.uses_rs1 && c_v.fp_src1_fp;
-          r1_rs_is_fp_c[3*a + 1] = !elim_a && c_v.uses_rs2 && c_v.fp_src2_fp;
-          r1_rs_is_fp_c[3*a + 2] = !elim_a && c_v.uses_rs3 && c_v.is_fp;
+          r1_alloc_req_c[a]    = r1_take_mask_c[a];
+          r1_alloc_rd_c[a]     = (c_v.reg_write && !(CORE_UVRF_EN && c_v.fp_dst_fp)) ? c_v.rd : 5'd0;
+          r1_alloc_is_fp_c[a]  = !CORE_UVRF_EN && c_v.fp_dst_fp && c_v.reg_write;
+          r1_alloc_rd_ext_c[a] = c_v.reg_write && !c_v.fp_dst_fp && cvm_iq_out_reg_ext_w[a][0];
+          r1_rs_addr_c[3*a + 0]     = (elim_a || (c_v.is_system && c_v.csr_imm_form) ||
+                                       (CORE_UVRF_EN && c_v.fp_src1_fp))
+                                      ? 5'd0 : (c_v.uses_rs1 ? c_v.rs1 : 5'd0);
+          r1_rs_addr_c[3*a + 1]     = (elim_a || (CORE_UVRF_EN && c_v.fp_src2_fp))
+                                      ? 5'd0 : (c_v.uses_rs2 ? c_v.rs2 : 5'd0);
+          r1_rs_addr_c[3*a + 2]     = (elim_a || (CORE_UVRF_EN && c_v.is_fp))
+                                      ? 5'd0 : (c_v.uses_rs3 ? c_v.rs3 : 5'd0);
+          r1_rs_is_fp_c[3*a + 0]    = !CORE_UVRF_EN && !elim_a && c_v.uses_rs1 && c_v.fp_src1_fp;
+          r1_rs_is_fp_c[3*a + 1]    = !CORE_UVRF_EN && !elim_a && c_v.uses_rs2 && c_v.fp_src2_fp;
+          r1_rs_is_fp_c[3*a + 2]    = !CORE_UVRF_EN && !elim_a && c_v.uses_rs3 && c_v.is_fp;
+          r1_rs_addr_ext_c[3*a + 0] = !elim_a && !(c_v.is_system && c_v.csr_imm_form) &&
+                                      c_v.uses_rs1 && !c_v.fp_src1_fp && cvm_iq_out_reg_ext_w[a][1];
+          r1_rs_addr_ext_c[3*a + 1] = !elim_a && c_v.uses_rs2 && !c_v.fp_src2_fp && cvm_iq_out_reg_ext_w[a][2];
+          r1_rs_addr_ext_c[3*a + 2] = !elim_a && c_v.uses_rs3 && !c_v.is_fp      && cvm_iq_out_reg_ext_w[a][3];
           bsum_v = {1'b0, r1_bank_ptr_q} + (CORE_BANK_W+1)'(a);
           r1_bias_bank_c[a] = (CORE_BANKS <= 1) ? {CORE_BANK_W{1'b0}}
                             : ((bsum_v >= (CORE_BANK_W+1)'(CORE_BANKS))
@@ -11722,6 +11897,7 @@ module mosaic_core #(
           r1_cnt_q        <= {CORE_POP_CNT_W{1'b0}};
           r1_bot_cnt_q    <= {CORE_POP_CNT_W{1'b0}};
           r1_mbr_cnt_q    <= {CORE_POP_CNT_W{1'b0}};
+          r1_uv_cnt_q     <= {CORE_UVRF_FCNT_W{1'b0}};
           r1_is_special_q <= 1'b0;
           r1_zero_elim_q  <= {CORE_ALLOC_N{1'b0}};
           r1_mv_elim_q    <= {CORE_ALLOC_N{1'b0}};
@@ -11738,6 +11914,7 @@ module mosaic_core #(
           r1_cnt_q        <= {CORE_POP_CNT_W{1'b0}};
           r1_bot_cnt_q    <= {CORE_POP_CNT_W{1'b0}};
           r1_mbr_cnt_q    <= {CORE_POP_CNT_W{1'b0}};
+          r1_uv_cnt_q     <= {CORE_UVRF_FCNT_W{1'b0}};
           r1_is_special_q <= 1'b0;
           r1_zero_elim_q  <= {CORE_ALLOC_N{1'b0}};
           r1_mv_elim_q    <= {CORE_ALLOC_N{1'b0}};
@@ -11750,6 +11927,7 @@ module mosaic_core #(
             r1_cnt_q        <= r1_take_cnt_c;
             r1_bot_cnt_q    <= r1_take_bot_cnt_c;
             r1_mbr_cnt_q    <= r1_take_mbr_cnt_c;
+            r1_uv_cnt_q     <= r1_take_uv_cnt_c;
             r1_is_special_q <= r1_has_special_c;
             r1_zero_elim_q  <= r1_zero_elim_c & r1_take_mask_c;
             r1_mv_elim_q    <= r1_mv_elim_c   & r1_take_mask_c;
@@ -11771,6 +11949,7 @@ module mosaic_core #(
             r1_cnt_q        <= {CORE_POP_CNT_W{1'b0}};
             r1_bot_cnt_q    <= {CORE_POP_CNT_W{1'b0}};
             r1_mbr_cnt_q    <= {CORE_POP_CNT_W{1'b0}};
+            r1_uv_cnt_q     <= {CORE_UVRF_FCNT_W{1'b0}};
             r1_is_special_q <= 1'b0;
             r1_zero_elim_q  <= {CORE_ALLOC_N{1'b0}};
             r1_mv_elim_q    <= {CORE_ALLOC_N{1'b0}};
@@ -13111,7 +13290,7 @@ module mosaic_core #(
           (dbuf_ctl[a].is_branch || dbuf_ctl[a].is_jal || dbuf_ctl[a].is_jalr) &&
           (pf_rem_v > {FE_PFIFO_CNT_W{1'b0}})) begin
         pf_rem_v = pf_rem_v - FE_PFIFO_CNT_W'(1);
-        if ((!(ENABLE_AUX6_RENAME && csr_scfg_chimera[1]) || !any_ckpt_v) &&
+        if (((!(ENABLE_AUX6_RENAME && csr_scfg_chimera[1]) && !CORE_UVRF_EN) || !any_ckpt_v) &&
             ((dbuf_ctl[a].is_branch && !(dbuf_ctl[a].is_fused && (dbuf_ctl[a].fus_kind == 5'd11))) ||
              dbuf_ctl[a].is_jalr ||
              (dbuf_ctl[a].is_fused && (dbuf_ctl[a].fus_kind == 5'd10)))) begin
@@ -13255,28 +13434,40 @@ module mosaic_core #(
     cas_q_blk_v  = 1'b0;
     d_bot_need_v = {1'b0, bot_cnt_q};
     d_mbr_need_v = {1'b0, mbr_used_now_c};
-    for (int unsigned a = 0; a < CORE_ALLOC_N; a++) begin
-      logic is_ctrl_d_v, is_mbr_d_v;
-      is_ctrl_d_v = !CORE_PIPE_RENAME && fe_bpu_en_i && dbuf_valid[a] &&
-                    dbuf_ctl[a].valid && !dbuf_ctl[a].illegal &&
-                    (dbuf_ctl[a].is_branch || dbuf_ctl[a].is_jal || dbuf_ctl[a].is_jalr);
-      is_mbr_d_v  = CORE_FUSION_2TO1 && is_ctrl_d_v && dbuf_ctl[a].is_fused &&
-                    ((dbuf_ctl[a].fus_kind == 5'd12) || (dbuf_ctl[a].fus_kind == 5'd15));
-      d_bot_need_v = d_bot_need_v + (CORE_BOT_CNT_W+1)'(is_ctrl_d_v);
-      d_mbr_need_v = d_mbr_need_v + (CORE_MBR_CNT_W+1)'(is_mbr_d_v);
-      if (!CORE_PIPE_RENAME && fe_bpu_en_i &&
-          ((d_bot_need_v > (CORE_BOT_CNT_W+1)'(CORE_BOT_N)) ||
-           (CORE_FUSION_2TO1 && (d_mbr_need_v > (CORE_MBR_CNT_W+1)'(CORE_MBR_N))))) begin
-        cas_q_blk_v = 1'b1;
-      end
-      if (a == 0) begin
-        dbuf_valid_disp[a] = dbuf_valid[a] && !cas_q_stall_c && !cas_q_blk_v && !aux6_alloc_stall_c;
-        if (dbuf0_cas_q_c || cas_q_stall_c || aux6_alloc_stall_c) cas_q_blk_v = 1'b1;
-      end else begin
-        if (dbuf_is_cas_q_c[a]) cas_q_blk_v = 1'b1;
-        dbuf_valid_disp[a] = dbuf_valid[a] &&
-                             !(POD_DONOR_CAPABLE && !pod_donor_master_en_i && (a >= POD_HALF_ALLOC)) &&
-                             !cas_q_blk_v && !aux6_alloc_stall_c;
+    begin
+      logic [4:0] d_uv_need_v;
+      d_uv_need_v = 5'd0;
+      for (int unsigned a = 0; a < CORE_ALLOC_N; a++) begin
+        logic is_ctrl_d_v, is_mbr_d_v, is_uv_d_v;
+        is_ctrl_d_v = !CORE_PIPE_RENAME && fe_bpu_en_i && dbuf_valid[a] &&
+                      dbuf_ctl[a].valid && !dbuf_ctl[a].illegal &&
+                      (dbuf_ctl[a].is_branch || dbuf_ctl[a].is_jal || dbuf_ctl[a].is_jalr);
+        is_mbr_d_v  = CORE_FUSION_2TO1 && is_ctrl_d_v && dbuf_ctl[a].is_fused &&
+                      ((dbuf_ctl[a].fus_kind == 5'd12) || (dbuf_ctl[a].fus_kind == 5'd15));
+        is_uv_d_v   = !CORE_PIPE_RENAME && CORE_UVRF_EN && dbuf_valid[a] &&
+                      dbuf_ctl[a].reg_write && dbuf_ctl[a].fp_dst_fp;
+        d_bot_need_v = d_bot_need_v + (CORE_BOT_CNT_W+1)'(is_ctrl_d_v);
+        d_mbr_need_v = d_mbr_need_v + (CORE_MBR_CNT_W+1)'(is_mbr_d_v);
+        d_uv_need_v  = d_uv_need_v  + 5'(is_uv_d_v);
+        if (!CORE_PIPE_RENAME &&
+            ((fe_bpu_en_i &&
+              ((d_bot_need_v > (CORE_BOT_CNT_W+1)'(CORE_BOT_N)) ||
+               (CORE_FUSION_2TO1 && (d_mbr_need_v > (CORE_MBR_CNT_W+1)'(CORE_MBR_N))))) ||
+             (CORE_UVRF_EN && (CORE_UVRF_FCNT_W'(d_uv_need_v) > uv_free_count_w)))) begin
+          cas_q_blk_v = 1'b1;
+        end
+        if (a == 0) begin
+          dbuf_valid_disp[a] = dbuf_valid[a] && !cas_q_stall_c && !cas_q_blk_v &&
+                               !aux6_alloc_stall_c && !mir_rest_active_c && !uv_keep32_stall_c;
+          if (dbuf0_cas_q_c || cas_q_stall_c || aux6_alloc_stall_c ||
+              mir_rest_active_c || uv_keep32_stall_c) cas_q_blk_v = 1'b1;
+        end else begin
+          if (dbuf_is_cas_q_c[a]) cas_q_blk_v = 1'b1;
+          dbuf_valid_disp[a] = dbuf_valid[a] &&
+                               !(POD_DONOR_CAPABLE && !pod_donor_master_en_i && (a >= POD_HALF_ALLOC)) &&
+                               !cas_q_blk_v && !aux6_alloc_stall_c &&
+                               !mir_rest_active_c && !uv_keep32_stall_c;
+        end
       end
     end
   end
@@ -13382,6 +13573,7 @@ module mosaic_core #(
       src_gen_v           = {CORE_IGEN_W{1'b0}};
       base_ok_v = dbuf_valid_disp[a] && c_v.valid && !c_v.illegal && !c_v.is_fused &&
                   (c_v.branch_funct == 3'd0) &&
+                  (cvm_dbuf_reg_ext_w[a] == 4'd0) &&
                   !(ENABLE_AUX6_RENAME && csr_scfg_chimera[1] &&
                     (!cvm_active_c || (dbuf_bits[a][31:16] != 16'h4348) ||
                      dbuf_bits[a][10] || dbuf_bits[a][11])) &&
@@ -13554,8 +13746,12 @@ module mosaic_core #(
     if (CORE_DUAL_DST) begin : g_ren_dual_dst
       for (genvar a = 0; a < CORE_ALLOC_N; a++) begin : g_ra
         assign ren2_alloc_req[2*a]     = CORE_PIPE_RENAME ? r1_alloc_req_c[a]   : ren_alloc_req[a];
-        assign ren2_alloc_rd[2*a]      = CORE_PIPE_RENAME ? r1_alloc_rd_c[a]    : alloc_rd_w[a];
-        assign ren2_alloc_is_fp[2*a]   = CORE_PIPE_RENAME ? r1_alloc_is_fp_c[a] : ren_alloc_is_fp[a];
+        assign ren2_alloc_rd[2*a]      = CORE_PIPE_RENAME ? r1_alloc_rd_c[a]
+                                       : ((CORE_UVRF_EN && ren_alloc_is_fp[a]) ? 5'd0 : alloc_rd_w[a]);
+        assign ren2_alloc_is_fp[2*a]   = CORE_PIPE_RENAME ? r1_alloc_is_fp_c[a]
+                                       : (!CORE_UVRF_EN && ren_alloc_is_fp[a]);
+        assign ren2_alloc_rd_ext[2*a]  = CORE_PIPE_RENAME ? r1_alloc_rd_ext_c[a]
+                                       : (dbuf_ctl[a].reg_write && !dbuf_ctl[a].fp_dst_fp && cvm_dbuf_reg_ext_w[a][0]);
         assign ren2_alloc_zero_idiom[2*a] = CORE_PIPE_RENAME ? r1_zero_elim_c[a] : dbuf_zero_elim_c[a];
         assign ren2_alloc_mv_en[2*a]      = CORE_PIPE_RENAME ? r1_mv_elim_c[a]   : dbuf_mv_elim_c[a];
         assign ren2_alloc_mv_src[(2*a)*5 +: 5] = CORE_PIPE_RENAME ? r1_mv_src_c[a] : dbuf_mv_src_c[a];
@@ -13574,6 +13770,7 @@ module mosaic_core #(
                                               : ((dbuf_ctl[a].is_fused && dbuf_ctl[a].fus_dst2_v)
                                                  ? dbuf_ctl[a].fus_rd2 : 5'd0));
         assign ren2_alloc_is_fp[2*a + 1] = 1'b0;
+        assign ren2_alloc_rd_ext[2*a + 1]= 1'b0;
         assign ren2_alloc_zero_idiom[2*a + 1] = 1'b0;
         assign ren2_alloc_mv_en[2*a + 1]      = 1'b0;
         assign ren2_alloc_mv_src[(2*a + 1)*5 +: 5] = 5'd0;
@@ -13601,24 +13798,30 @@ module mosaic_core #(
         assign ren_dst2_gen[a]        = ren2_alloc_new_valid[2*a + 1] ? ren2_new_gen[2*a + 1] : {CORE_IGEN_W{1'b0}};
 
         for (genvar s = 0; s < 3; s++) begin : g_rs
-          assign ren2_rs_addr[3*(2*a) + s]       = CORE_PIPE_RENAME ? r1_rs_addr_c[3*a + s]  : ren_rs_addr[3*a + s];
-          assign ren2_rs_is_fp[3*(2*a) + s]      = CORE_PIPE_RENAME ? r1_rs_is_fp_c[3*a + s] : ren_rs_is_fp[3*a + s];
+          assign ren2_rs_addr[3*(2*a) + s]       = CORE_PIPE_RENAME ? r1_rs_addr_c[3*a + s]
+                                                 : ((CORE_UVRF_EN && ren_rs_is_fp[3*a + s]) ? 5'd0 : ren_rs_addr[3*a + s]);
+          assign ren2_rs_is_fp[3*(2*a) + s]      = CORE_PIPE_RENAME ? r1_rs_is_fp_c[3*a + s]
+                                                 : (!CORE_UVRF_EN && ren_rs_is_fp[3*a + s]);
+          assign ren2_rs_addr_ext[3*(2*a) + s]   = CORE_PIPE_RENAME ? r1_rs_addr_ext_c[3*a + s]
+                                                 : (!ren_rs_is_fp[3*a + s] && cvm_dbuf_reg_ext_w[a][s + 1]);
           assign ren_rs_is_x0[3*a + s]           = ren2_rs_is_x0[3*(2*a) + s];
           assign ren_rs_bypass[3*a + s]          = ren2_rs_bypass[3*(2*a) + s];
           assign ren_rs_tag[3*a + s]             = ren2_rs_tag[3*(2*a) + s];
           assign ren_rs_gen[3*a + s]             = ren2_rs_gen[3*(2*a) + s];
           assign ren2_rs_addr[3*(2*a + 1) + s]   = 5'd0;
           assign ren2_rs_is_fp[3*(2*a + 1) + s]  = 1'b0;
+          assign ren2_rs_addr_ext[3*(2*a + 1) + s] = 1'b0;
         end
       end
       assign cas_q_alloc_tag_c = ren_dst2_tag[0];
       assign cas_q_alloc_gen_c = ren_dst2_gen[0];
       for (genvar l = 0; l < CORE_RET_N; l++) begin : g_rc
-        assign ren2_commit_valid[2*l]     = ren_commit_valid[l];
+        assign ren2_commit_valid[2*l]     = ren_commit_valid[l] && !(CORE_UVRF_EN && ren_commit_is_fp[l]);
         assign ren2_commit_rd[2*l]        = ren_commit_rd[l];
         assign ren2_commit_tag[2*l]       = ren_commit_tag[l];
         assign ren2_commit_gen[2*l]       = ren_commit_gen[l];
-        assign ren2_commit_is_fp[2*l]     = ren_commit_is_fp[l];
+        assign ren2_commit_is_fp[2*l]     = !CORE_UVRF_EN && ren_commit_is_fp[l];
+        assign ren2_commit_rd_ext[2*l]    = !ren_commit_is_fp[l] && rob_rd_ext_q[rob_head_index[l]];
         assign ren2_commit_valid[2*l + 1] = ((l == 0) && cas_q_hi_retire_c)
                                             ? 1'b1
                                             : (rob_retire_ack[l] && rob_dst2_v_q[rob_head_index[l]]);
@@ -13632,6 +13835,7 @@ module mosaic_core #(
                                             ? cas_q_hi_gen_q
                                             : rob_dst2_gen_q[rob_head_index[l]];
         assign ren2_commit_is_fp[2*l + 1] = 1'b0;
+        assign ren2_commit_rd_ext[2*l + 1]= 1'b0;
       end
     end else begin : g_ren_single_dst
       for (genvar a = 0; a < CORE_ALLOC_N; a++) begin : g_ra1
@@ -13641,10 +13845,15 @@ module mosaic_core #(
                                             : (dbuf0_cas_q_has_dst2_c ? ren_alloc_req[0] : ren_alloc_req[a]);
           assign ren2_alloc_rd[a]         = CORE_PIPE_RENAME
                                             ? (r1_cas_q_has_dst2_c ? (iq_out_ctl[0].rd + 5'd1) : r1_alloc_rd_c[a])
-                                            : (dbuf0_cas_q_has_dst2_c ? (dbuf_ctl[0].rd + 5'd1) : alloc_rd_w[a]);
+                                            : (dbuf0_cas_q_has_dst2_c ? (dbuf_ctl[0].rd + 5'd1)
+                                               : ((CORE_UVRF_EN && ren_alloc_is_fp[a]) ? 5'd0 : alloc_rd_w[a]));
           assign ren2_alloc_is_fp[a]      = CORE_PIPE_RENAME
                                             ? (r1_cas_q_has_dst2_c ? 1'b0 : r1_alloc_is_fp_c[a])
-                                            : (dbuf0_cas_q_has_dst2_c ? 1'b0 : ren_alloc_is_fp[a]);
+                                            : (dbuf0_cas_q_has_dst2_c ? 1'b0 : (!CORE_UVRF_EN && ren_alloc_is_fp[a]));
+          assign ren2_alloc_rd_ext[a]     = CORE_PIPE_RENAME
+                                            ? (r1_cas_q_has_dst2_c ? 1'b0 : r1_alloc_rd_ext_c[a])
+                                            : (dbuf0_cas_q_has_dst2_c ? 1'b0
+                                               : (dbuf_ctl[a].reg_write && !dbuf_ctl[a].fp_dst_fp && cvm_dbuf_reg_ext_w[a][0]));
           assign ren2_alloc_zero_idiom[a] = CORE_PIPE_RENAME
                                             ? (r1_cas_q_has_dst2_c ? 1'b0 : r1_zero_elim_c[a])
                                             : (dbuf0_cas_q_has_dst2_c ? 1'b0 : dbuf_zero_elim_c[a]);
@@ -13656,8 +13865,12 @@ module mosaic_core #(
                                             : (dbuf0_cas_q_has_dst2_c ? 5'd0 : dbuf_mv_src_c[a]);
         end else begin : g_ra1_norm
           assign ren2_alloc_req[a]        = CORE_PIPE_RENAME ? r1_alloc_req_c[a]   : ren_alloc_req[a];
-          assign ren2_alloc_rd[a]         = CORE_PIPE_RENAME ? r1_alloc_rd_c[a]    : alloc_rd_w[a];
-          assign ren2_alloc_is_fp[a]      = CORE_PIPE_RENAME ? r1_alloc_is_fp_c[a] : ren_alloc_is_fp[a];
+          assign ren2_alloc_rd[a]         = CORE_PIPE_RENAME ? r1_alloc_rd_c[a]
+                                          : ((CORE_UVRF_EN && ren_alloc_is_fp[a]) ? 5'd0 : alloc_rd_w[a]);
+          assign ren2_alloc_is_fp[a]      = CORE_PIPE_RENAME ? r1_alloc_is_fp_c[a]
+                                          : (!CORE_UVRF_EN && ren_alloc_is_fp[a]);
+          assign ren2_alloc_rd_ext[a]     = CORE_PIPE_RENAME ? r1_alloc_rd_ext_c[a]
+                                          : (dbuf_ctl[a].reg_write && !dbuf_ctl[a].fp_dst_fp && cvm_dbuf_reg_ext_w[a][0]);
           assign ren2_alloc_zero_idiom[a] = CORE_PIPE_RENAME ? r1_zero_elim_c[a]   : dbuf_zero_elim_c[a];
           assign ren2_alloc_mv_en[a]      = CORE_PIPE_RENAME ? r1_mv_elim_c[a]     : dbuf_mv_elim_c[a];
           assign ren2_alloc_mv_src[a*5 +: 5] = CORE_PIPE_RENAME ? r1_mv_src_c[a]   : dbuf_mv_src_c[a];
@@ -13680,12 +13893,16 @@ module mosaic_core #(
         assign ren_dst2_tag[a]        = {CORE_TAG_W{1'b0}};
         assign ren_dst2_gen[a]        = {CORE_IGEN_W{1'b0}};
         for (genvar s = 0; s < 3; s++) begin : g_rs1
-          assign ren2_rs_addr[3*a + s]  = CORE_PIPE_RENAME ? r1_rs_addr_c[3*a + s]  : ren_rs_addr[3*a + s];
-          assign ren2_rs_is_fp[3*a + s] = CORE_PIPE_RENAME ? r1_rs_is_fp_c[3*a + s] : ren_rs_is_fp[3*a + s];
-          assign ren_rs_is_x0[3*a + s]  = ren2_rs_is_x0[3*a + s];
-          assign ren_rs_bypass[3*a + s] = ren2_rs_bypass[3*a + s];
-          assign ren_rs_tag[3*a + s]    = ren2_rs_tag[3*a + s];
-          assign ren_rs_gen[3*a + s]    = ren2_rs_gen[3*a + s];
+          assign ren2_rs_addr[3*a + s]     = CORE_PIPE_RENAME ? r1_rs_addr_c[3*a + s]
+                                           : ((CORE_UVRF_EN && ren_rs_is_fp[3*a + s]) ? 5'd0 : ren_rs_addr[3*a + s]);
+          assign ren2_rs_is_fp[3*a + s]    = CORE_PIPE_RENAME ? r1_rs_is_fp_c[3*a + s]
+                                           : (!CORE_UVRF_EN && ren_rs_is_fp[3*a + s]);
+          assign ren2_rs_addr_ext[3*a + s] = CORE_PIPE_RENAME ? r1_rs_addr_ext_c[3*a + s]
+                                           : (!ren_rs_is_fp[3*a + s] && cvm_dbuf_reg_ext_w[a][s + 1]);
+          assign ren_rs_is_x0[3*a + s]     = ren2_rs_is_x0[3*a + s];
+          assign ren_rs_bypass[3*a + s]    = ren2_rs_bypass[3*a + s];
+          assign ren_rs_tag[3*a + s]       = ren2_rs_tag[3*a + s];
+          assign ren_rs_gen[3*a + s]       = ren2_rs_gen[3*a + s];
         end
       end
       if (CORE_ALLOC_N >= 2) begin : g_casq_tag1
@@ -13697,17 +13914,21 @@ module mosaic_core #(
       end
       for (genvar l = 0; l < CORE_RET_N; l++) begin : g_rc1
         if (l == 1) begin : g_rc1_casq
-          assign ren2_commit_valid[l] = cas_q_hi_retire_c ? 1'b1           : ren_commit_valid[l];
-          assign ren2_commit_rd[l]    = cas_q_hi_retire_c ? cas_q_hi_rd_q  : ren_commit_rd[l];
-          assign ren2_commit_tag[l]   = cas_q_hi_retire_c ? cas_q_hi_tag_q : ren_commit_tag[l];
-          assign ren2_commit_gen[l]   = cas_q_hi_retire_c ? cas_q_hi_gen_q : ren_commit_gen[l];
-          assign ren2_commit_is_fp[l] = cas_q_hi_retire_c ? 1'b0           : ren_commit_is_fp[l];
+          assign ren2_commit_valid[l]  = cas_q_hi_retire_c ? 1'b1
+                                       : (ren_commit_valid[l] && !(CORE_UVRF_EN && ren_commit_is_fp[l]));
+          assign ren2_commit_rd[l]     = cas_q_hi_retire_c ? cas_q_hi_rd_q  : ren_commit_rd[l];
+          assign ren2_commit_tag[l]    = cas_q_hi_retire_c ? cas_q_hi_tag_q : ren_commit_tag[l];
+          assign ren2_commit_gen[l]    = cas_q_hi_retire_c ? cas_q_hi_gen_q : ren_commit_gen[l];
+          assign ren2_commit_is_fp[l]  = cas_q_hi_retire_c ? 1'b0           : (!CORE_UVRF_EN && ren_commit_is_fp[l]);
+          assign ren2_commit_rd_ext[l] = cas_q_hi_retire_c ? 1'b0
+                                       : (!ren_commit_is_fp[l] && rob_rd_ext_q[rob_head_index[l]]);
         end else begin : g_rc1_norm
-          assign ren2_commit_valid[l] = ren_commit_valid[l];
-          assign ren2_commit_rd[l]    = ren_commit_rd[l];
-          assign ren2_commit_tag[l]   = ren_commit_tag[l];
-          assign ren2_commit_gen[l]   = ren_commit_gen[l];
-          assign ren2_commit_is_fp[l] = ren_commit_is_fp[l];
+          assign ren2_commit_valid[l]  = ren_commit_valid[l] && !(CORE_UVRF_EN && ren_commit_is_fp[l]);
+          assign ren2_commit_rd[l]     = ren_commit_rd[l];
+          assign ren2_commit_tag[l]    = ren_commit_tag[l];
+          assign ren2_commit_gen[l]    = ren_commit_gen[l];
+          assign ren2_commit_is_fp[l]  = !CORE_UVRF_EN && ren_commit_is_fp[l];
+          assign ren2_commit_rd_ext[l] = !ren_commit_is_fp[l] && rob_rd_ext_q[rob_head_index[l]];
         end
       end
       assign ren2_br_ckpt_take = br_ckpt_take_c;
@@ -13715,13 +13936,67 @@ module mosaic_core #(
     end
   endgenerate
 
+  // Intercept UVRF writeback tags (`tag >= CORE_UVRF_TAG_BASE`) before u_rename.
+  // Kept split into request-gating and response-muxing blocks so Verilator sees
+  // the true DAG (zero UNOPTFLAT false block-level loop through u_rename).
+  logic                        uv_wb0_is_uv_c, uv_wb1_is_uv_c;
+  logic [CORE_EWB_N-1:0]       uv_wbx_is_uv_c;
+
+  assign uv_wb0_is_uv_c       = CORE_UVRF_EN && (32'(ren_wb_tag)  >= 32'(CORE_UVRF_TAG_BASE));
+  assign uv_wb1_is_uv_c       = CORE_UVRF_EN && (32'(ren_wb1_tag) >= 32'(CORE_UVRF_TAG_BASE));
+  assign ren_wb_valid_to_ren  = ren_wb_valid  && !uv_wb0_is_uv_c;
+  assign ren_wb1_valid_to_ren = ren_wb1_valid && !uv_wb1_is_uv_c;
+
+  for (genvar k = 0; k < CORE_EWB_N; k++) begin : g_ren_wbx_uv_req
+    assign uv_wbx_is_uv_c[k]       = CORE_UVRF_EN &&
+                                     (32'(ren_wbx_tag[k*CORE_TAG_W +: CORE_TAG_W]) >= 32'(CORE_UVRF_TAG_BASE));
+    assign ren_wbx_valid_to_ren[k] = ren_wbx_valid[k] && !uv_wbx_is_uv_c[k];
+  end
+
+  always_comb begin : comb_ren_wb_uvrf_rsp
+    logic [CORE_UVRF_TAG_W-1:0] pt0_v, pt1_v, ptk_v;
+    logic                       ok0_v, ok1_v, okk_v;
+    logic [CORE_TAG_W-1:0]      tk_v;
+    logic [CORE_IGEN_W-1:0]     gk_v;
+    pt0_v = CORE_UVRF_TAG_W'(ren_wb_tag  - CORE_TAG_W'(CORE_UVRF_TAG_BASE));
+    pt1_v = CORE_UVRF_TAG_W'(ren_wb1_tag - CORE_TAG_W'(CORE_UVRF_TAG_BASE));
+    ok0_v = uv_wb0_is_uv_c && (32'(pt0_v) < 32'(CORE_UVRF_ENTRIES)) &&
+            !uv_free_mask_w[pt0_v] && (uv_tag_gen_q[pt0_v] == ren_wb_gen);
+    ok1_v = uv_wb1_is_uv_c && (32'(pt1_v) < 32'(CORE_UVRF_ENTRIES)) &&
+            !uv_free_mask_w[pt1_v] && (uv_tag_gen_q[pt1_v] == ren_wb1_gen);
+
+    ren_wb_accepted   = uv_wb0_is_uv_c ? ok0_v  : ren_wb_acc_from_ren;
+    ren_wb_stale      = uv_wb0_is_uv_c ? !ok0_v : ren_wb_stale_from_ren;
+    ren_wb_duplicate  = uv_wb0_is_uv_c ? 1'b0   : ren_wb_dup_from_ren;
+
+    ren_wb1_accepted  = uv_wb1_is_uv_c ? ok1_v  : ren_wb1_acc_from_ren;
+    ren_wb1_stale     = uv_wb1_is_uv_c ? !ok1_v : ren_wb1_stale_from_ren;
+    ren_wb1_duplicate = uv_wb1_is_uv_c ? 1'b0   : ren_wb1_dup_from_ren;
+
+    tk_v  = {CORE_TAG_W{1'b0}};
+    gk_v  = {CORE_IGEN_W{1'b0}};
+    ptk_v = {CORE_UVRF_TAG_W{1'b0}};
+    okk_v = 1'b0;
+    for (int unsigned k = 0; k < CORE_EWB_N; k++) begin
+      tk_v  = ren_wbx_tag[k*CORE_TAG_W  +: CORE_TAG_W];
+      gk_v  = ren_wbx_gen[k*CORE_IGEN_W +: CORE_IGEN_W];
+      ptk_v = CORE_UVRF_TAG_W'(tk_v - CORE_TAG_W'(CORE_UVRF_TAG_BASE));
+      okk_v = uv_wbx_is_uv_c[k] && (32'(ptk_v) < 32'(CORE_UVRF_ENTRIES)) &&
+              !uv_free_mask_w[ptk_v] && (uv_tag_gen_q[ptk_v] == gk_v);
+      ren_wbx_accepted[k]  = uv_wbx_is_uv_c[k] ? okk_v  : ren_wbx_acc_from_ren[k];
+      ren_wbx_stale[k]     = uv_wbx_is_uv_c[k] ? !okk_v : ren_wbx_stale_from_ren[k];
+      ren_wbx_duplicate[k] = uv_wbx_is_uv_c[k] ? 1'b0   : ren_wbx_dup_from_ren[k];
+    end
+  end
+
   mosaic_rename #(
       .LANES(CORE_REN_ALLOC_N),
       .COMMIT_LANES(CORE_REN_RET_N),
       .EXTRA_WB(CORE_EXTRA_WB),
       .NUM_BR_CKPT(CORE_BR_CKPTS),
       .PIPE_RENAME(CORE_PIPE_RENAME),
-      .NUM_THREADS(CORE_NUM_THREADS)
+      .NUM_THREADS(CORE_NUM_THREADS),
+      .EXT_ARCH_REGS(CORE_EXT_ARCH_REGS)
   ) u_rename (
       .clk              (clk),
       .rst              (rst),
@@ -13753,24 +14028,24 @@ module mosaic_core #(
       .rs_bypass        (ren2_rs_bypass),
       .rs_tag           (ren2_rs_tag),
       .rs_gen           (ren2_rs_gen),
-      .wb_valid         (ren_wb_valid),
+      .wb_valid         (ren_wb_valid_to_ren),
       .wb_tag           (ren_wb_tag),
       .wb_gen           (ren_wb_gen),
-      .wb_accepted      (ren_wb_accepted),
-      .wb_stale         (ren_wb_stale),
-      .wb_duplicate     (ren_wb_duplicate),
-      .wb1_valid        (ren_wb1_valid),
+      .wb_accepted      (ren_wb_acc_from_ren),
+      .wb_stale         (ren_wb_stale_from_ren),
+      .wb_duplicate     (ren_wb_dup_from_ren),
+      .wb1_valid        (ren_wb1_valid_to_ren),
       .wb1_tag          (ren_wb1_tag),
       .wb1_gen          (ren_wb1_gen),
-      .wb1_accepted     (ren_wb1_accepted),
-      .wb1_stale        (ren_wb1_stale),
-      .wb1_duplicate    (ren_wb1_duplicate),
-      .wbx_valid        (ren_wbx_valid),
+      .wb1_accepted     (ren_wb1_acc_from_ren),
+      .wb1_stale        (ren_wb1_stale_from_ren),
+      .wb1_duplicate    (ren_wb1_dup_from_ren),
+      .wbx_valid        (ren_wbx_valid_to_ren),
       .wbx_tag          (ren_wbx_tag),
       .wbx_gen          (ren_wbx_gen),
-      .wbx_accepted     (ren_wbx_accepted),
-      .wbx_stale        (ren_wbx_stale),
-      .wbx_duplicate    (ren_wbx_duplicate),
+      .wbx_accepted     (ren_wbx_acc_from_ren),
+      .wbx_stale        (ren_wbx_stale_from_ren),
+      .wbx_duplicate    (ren_wbx_dup_from_ren),
       .free_valid       (1'b0),
       .free_tag         ({CORE_TAG_W{1'b0}}),
       .free_gen         ({CORE_IGEN_W{1'b0}}),
@@ -13806,8 +14081,881 @@ module mosaic_core #(
       .br_ckpt_take_i   (ren2_br_ckpt_take),
       .br_ckpt_id_i     (ren2_br_ckpt_id),
       .br_rec_valid_i   (br_rec_fire_c),
-      .br_rec_id_i      (br_rec_id_c)
+      .br_rec_id_i      (br_rec_id_c),
+      .alloc_rd_ext_i           (ren2_alloc_rd_ext),
+      .alloc_mv_src_ext_i       ('0),
+      .rs_addr_ext_i            (ren2_rs_addr_ext),
+      .commit_rd_ext_i          (ren2_commit_rd_ext),
+      .commit_ext_persist_v_o   (ren_cmt_ext_p_v),
+      .commit_ext_persist_idx_o (ren_cmt_ext_p_idx),
+      .commit_ext_persist_tag_o (ren_cmt_ext_p_tag),
+      .dbg_spec_map_ext         (ren_dbg_spec_map_ext),
+      .dbg_cmt_map_ext          (ren_dbg_cmt_map_ext)
   );
+
+  // ==========================================================================
+  // 3b. W4 Chimera-Omni v4.0: Per-ROB 48-RAT / CHIMERA.UEXIT Metadata + UVRF
+  // ==========================================================================
+  always_ff @(posedge clk) begin : ff_rob_w4_v40_meta
+    if (rst || rob_flush_pulse) begin
+      rob_rd_ext_q          <= {CORE_ROB_N{1'b0}};
+      rob_ext_persist_wr_q  <= {CORE_ROB_N{1'b0}};
+      rob_ext_persist_dep_q <= {CORE_ROB_N{1'b0}};
+      rob_cvm_is_uexit_q    <= {CORE_ROB_N{1'b0}};
+      if (rst) begin
+        for (int unsigned ri = 0; ri < CORE_ROB_N; ri++) begin
+          rob_cvm_uexit_reason_q[ri] <= 8'd0;
+          rob_cvm_uexit_raw_q[ri]    <= 32'd0;
+          rob_cvm_uexit_glen_q[ri]   <= 4'd0;
+        end
+      end
+    end else begin
+      for (int unsigned l = 0; l < CORE_RET_N; l++) begin
+        if (rob_retire_ack[l]) begin
+          rob_rd_ext_q[rob_head_index[l]]          <= 1'b0;
+          rob_ext_persist_wr_q[rob_head_index[l]]  <= 1'b0;
+          rob_ext_persist_dep_q[rob_head_index[l]] <= 1'b0;
+          rob_cvm_is_uexit_q[rob_head_index[l]]    <= 1'b0;
+        end
+      end
+      if (br_rec_fire_c) begin
+        for (int unsigned ri = 0; ri < CORE_ROB_N; ri++) begin
+          if (br_rec_younger_mask_c[ri]) begin
+            rob_rd_ext_q[ri]          <= 1'b0;
+            rob_ext_persist_wr_q[ri]  <= 1'b0;
+            rob_ext_persist_dep_q[ri] <= 1'b0;
+            rob_cvm_is_uexit_q[ri]    <= 1'b0;
+          end
+        end
+      end else begin
+        for (int unsigned a = 0; a < CORE_ALLOC_N; a++) begin
+          if (desc_wr_valid[a]) begin
+            logic rd_ext_a_v, e07_wr_v, e07_dep_v;
+            rd_ext_a_v = cvm_dbuf_reg_ext_w[a][0] && dbuf_ctl[a].reg_write && !dbuf_ctl[a].fp_dst_fp;
+            e07_wr_v   = rd_ext_a_v && !dbuf_ctl[a].rd[3];
+            e07_dep_v  = e07_wr_v ||
+                         (cvm_dbuf_reg_ext_w[a][1] && dbuf_ctl[a].uses_rs1 && !dbuf_ctl[a].fp_src1_fp && !dbuf_ctl[a].rs1[3]) ||
+                         (cvm_dbuf_reg_ext_w[a][2] && dbuf_ctl[a].uses_rs2 && !dbuf_ctl[a].fp_src2_fp && !dbuf_ctl[a].rs2[3]) ||
+                         (cvm_dbuf_reg_ext_w[a][3] && dbuf_ctl[a].uses_rs3 && !dbuf_ctl[a].is_fp      && !dbuf_ctl[a].rs3[3]);
+            rob_rd_ext_q[desc_wr_index[a]]           <= rd_ext_a_v;
+            rob_ext_persist_wr_q[desc_wr_index[a]]   <= e07_wr_v;
+            rob_ext_persist_dep_q[desc_wr_index[a]]  <= e07_dep_v;
+            rob_cvm_is_uexit_q[desc_wr_index[a]]     <= cvm_dbuf_is_uexit_w[a];
+            rob_cvm_uexit_reason_q[desc_wr_index[a]] <= cvm_dbuf_uexit_reason_w[a];
+            rob_cvm_uexit_raw_q[desc_wr_index[a]]    <= cvm_dbuf_uexit_raw_w[a];
+            rob_cvm_uexit_glen_q[desc_wr_index[a]]   <= (dbuf_bits[a][31:16] == 16'h4348) ? dbuf_bits[a][3:0] : 4'd4;
+          end
+        end
+      end
+    end
+  end
+
+  generate
+    if (CORE_UVRF_EN) begin : g_uvrf
+      localparam int unsigned UV_LANE_W = (CORE_ALLOC_N <= 1) ? 1 : $clog2(CORE_ALLOC_N);
+
+      logic [CORE_ALLOC_N-1:0]                     uv_alloc_req_c;
+      logic [CORE_ALLOC_N-1:0][4:0]                uv_alloc_arch_c;
+      logic [CORE_ALLOC_N-1:0][1:0]                uv_alloc_up_c;
+      logic [CORE_ALLOC_N-1:0][1:0]                uv_alloc_width_c;
+      logic [3*CORE_ALLOC_N-1:0][4:0]              uv_rs_arch_c;
+      logic                                        uv_ckpt_save_c;
+      logic [CORE_BR_CKPT_W-1:0]                   uv_ckpt_save_id_c;
+      logic [UV_LANE_W-1:0]                        uv_ckpt_save_lane_c;
+      logic [CORE_BR_CKPT_N-1:0]                   uv_ckpt_save_oh_c;
+      logic [CORE_BR_CKPT_N-1:0]                   uv_ckpt_rel_mask_c;
+      logic [CORE_RET_N-1:0]                       uv_cmt_valid_c;
+      logic [CORE_RET_N-1:0][4:0]                  uv_cmt_arch_c;
+      logic [CORE_RET_N-1:0][CORE_UVRF_TAG_W-1:0]  uv_cmt_ptag_c;
+      logic [CORE_IGEN_W-1:0]                      uv_tag_gen_next_c [0:CORE_ALLOC_N-1];
+
+      always_comb begin : comb_uv_alloc_and_ckpt
+        uv_alloc_req_c      = '0;
+        uv_alloc_arch_c     = '0;
+        uv_alloc_up_c       = '0;
+        uv_alloc_width_c    = '0;
+        uv_rs_arch_c        = '0;
+        uv_ckpt_save_c      = 1'b0;
+        uv_ckpt_save_id_c   = {CORE_BR_CKPT_W{1'b0}};
+        uv_ckpt_save_lane_c = {UV_LANE_W{1'b0}};
+        uv_ckpt_save_oh_c   = {CORE_BR_CKPT_N{1'b0}};
+        for (int unsigned a = 0; a < CORE_ALLOC_N; a++) begin
+          logic is_fp_dst_v, is_w32_v;
+          logic [1:0] up_v;
+          is_fp_dst_v = desc_wr_valid[a] && !rob_flush_pulse && !br_rec_fire_c &&
+                        dbuf_ctl[a].fp_dst_fp && dbuf_ctl[a].reg_write;
+          up_v        = cvm_overlay_fp_vec_c ? cvm_dbuf_uv_up_w[a] : 2'b00;
+          is_w32_v    = (up_v != 2'b00) &&
+                        ((dbuf_ctl[a].is_fp && dbuf_ctl[a].fp_fmt) ||
+                         ((dbuf_ctl[a].mem_kind == mosaic_pkg::MEM_LOAD) &&
+                          (dbuf_ctl[a].mem_size == mosaic_pkg::SZ_WORD)));
+          uv_alloc_req_c[a]   = is_fp_dst_v;
+          uv_alloc_arch_c[a]  = dbuf_ctl[a].rd;
+          uv_alloc_up_c[a]    = up_v;
+          uv_alloc_width_c[a] = is_w32_v ? 2'b00 : 2'b01;
+          uv_rs_arch_c[3*a + 0] = dbuf_ctl[a].uses_rs1 ? dbuf_ctl[a].rs1 : 5'd0;
+          uv_rs_arch_c[3*a + 1] = dbuf_ctl[a].uses_rs2 ? dbuf_ctl[a].rs2 : 5'd0;
+          uv_rs_arch_c[3*a + 2] = dbuf_ctl[a].uses_rs3 ? dbuf_ctl[a].rs3 : 5'd0;
+          if (!uv_ckpt_save_c && br_ckpt_take_c[a]) begin
+            uv_ckpt_save_c      = 1'b1;
+            uv_ckpt_save_id_c   = br_ckpt_id_flat_c[a*CORE_BR_CKPT_W +: CORE_BR_CKPT_W];
+            uv_ckpt_save_lane_c = UV_LANE_W'(a);
+            uv_ckpt_save_oh_c   = {{(CORE_BR_CKPT_N-1){1'b0}}, 1'b1} <<
+                                  br_ckpt_id_flat_c[a*CORE_BR_CKPT_W +: CORE_BR_CKPT_W];
+          end
+        end
+        uv_ckpt_rel_mask_c = uv_ckpt_valid_w & ~br_ckpt_valid_q & ~uv_ckpt_save_oh_c;
+
+        for (int unsigned l = 0; l < CORE_RET_N; l++) begin
+          logic is_uv_cmt_v;
+          is_uv_cmt_v = ren_commit_valid[l] && ren_commit_is_fp[l] &&
+                        (32'(ren_commit_tag[l]) >= 32'(CORE_UVRF_TAG_BASE));
+          uv_cmt_valid_c[l] = is_uv_cmt_v;
+          uv_cmt_arch_c[l]  = ren_commit_rd[l];
+          uv_cmt_ptag_c[l]  = is_uv_cmt_v
+                              ? CORE_UVRF_TAG_W'(ren_commit_tag[l] - CORE_TAG_W'(CORE_UVRF_TAG_BASE))
+                              : {CORE_UVRF_TAG_W{1'b0}};
+        end
+      end
+
+      // UP_KEEP_128 32b RAW hazard guard: hold consumer in Stage R2 until producer's RMW finishes
+      always_comb begin : comb_uv_keep32_stall
+        logic                       is_fp_s_v;
+        logic [4:0]                 r_v;
+        logic [5:0]                 uvi_v;
+        logic [CORE_UVRF_TAG_W-1:0] pt_v;
+        uv_keep32_stall_c = 1'b0;
+        is_fp_s_v         = 1'b0;
+        r_v               = 5'd0;
+        uvi_v             = 6'd0;
+        pt_v              = {CORE_UVRF_TAG_W{1'b0}};
+        for (int unsigned a = 0; a < CORE_ALLOC_N; a++) begin
+          if (dbuf_valid[a]) begin
+            for (int unsigned s = 0; s < 3; s++) begin
+              is_fp_s_v = (s == 0) ? (dbuf_ctl[a].uses_rs1 && dbuf_ctl[a].fp_src1_fp)
+                        : ((s == 1) ? (dbuf_ctl[a].uses_rs2 && dbuf_ctl[a].fp_src2_fp)
+                                    : (dbuf_ctl[a].uses_rs3 && dbuf_ctl[a].is_fp));
+              r_v   = (s == 0) ? dbuf_ctl[a].rs1 : ((s == 1) ? dbuf_ctl[a].rs2 : dbuf_ctl[a].rs3);
+              uvi_v = {cvm_overlay_fp_vec_c, r_v};
+              pt_v  = uv_spec_rat_w[uvi_v];
+              if (is_fp_s_v && (32'(pt_v) < 32'(CORE_UVRF_ENTRIES)) &&
+                  uv_tag_keep32_q[pt_v]) begin
+                uv_keep32_stall_c = 1'b1;
+              end
+            end
+          end
+        end
+      end
+
+      mosaic_uvrf #(
+          .ENTRIES             (CORE_UVRF_ENTRIES),
+          .UVRF_W              (CORE_VEC_VLEN),
+          .LANES               (CORE_ALLOC_N),
+          .COMMIT_LANES        (CORE_RET_N),
+          .NUM_BR_CKPT         (CORE_BR_CKPT_N),
+          .ARCH_HALF           (32),
+          .USE_ICS55_HARD_SRAM (USE_ICS55_HARD_SRAM)
+      ) u_uvrf (
+          .clk_i                  (clk),
+          .rst_n_i                (!rst),
+          .overlay_fp_vec_i       (cvm_overlay_fp_vec_c || uv_mir_wr_nonempty_c),
+          .alloc_req_i            (uv_alloc_req_c),
+          .alloc_arch_i           (uv_alloc_arch_c),
+          .alloc_is_vec_i         ({CORE_ALLOC_N{1'b0}}),
+          .alloc_is_ext_mirror_i  ({CORE_ALLOC_N{1'b0}}),
+          .alloc_upper_mode_i     (uv_alloc_up_c),
+          .alloc_ready_o          (),
+          .alloc_accepted_o       (uv_alloc_acc_w),
+          .alloc_new_ptag_o       (uv_alloc_new_ptag_w),
+          .alloc_old_ptag_o       (uv_alloc_old_ptag_w),
+          .alloc_needs_old_o      (),
+          .alloc_uv_idx_o         (),
+          .rs_arch_i              (uv_rs_arch_c),
+          .rs_is_vec_i            ({(3*CORE_ALLOC_N){1'b0}}),
+          .rs_is_ext_mirror_i     ({(3*CORE_ALLOC_N){1'b0}}),
+          .rs_ptag_o              (uv_rs_ptag_w),
+          .rs_ready_o             (),
+          .rs_bypass_o            (uv_rs_bypass_w),
+          .ckpt_save_i            (uv_ckpt_save_c),
+          .ckpt_save_id_i         (uv_ckpt_save_id_c),
+          .ckpt_save_at_lane_en_i (1'b1),
+          .ckpt_save_lane_i       (uv_ckpt_save_lane_c),
+          .ckpt_restore_i         (br_rec_fire_c),
+          .ckpt_restore_id_i      (br_rec_id_c),
+          .ckpt_release_mask_i    (uv_ckpt_rel_mask_c),
+          .flush_i                (ren_flush_restore || ren_squash),
+          .commit_valid_i         (uv_cmt_valid_c),
+          .commit_arch_i          (uv_cmt_arch_c),
+          .commit_is_vec_i        ({CORE_RET_N{1'b0}}),
+          .commit_is_ext_mirror_i ({CORE_RET_N{1'b0}}),
+          .commit_ptag_i          (uv_cmt_ptag_c),
+          .commit_accepted_o      (),
+          .fs_dirty_o             (uv_fs_dirty_w),
+          .vs_dirty_o             (uv_vs_dirty_w),
+          .rd0_valid_i            (uv_rd0_valid_c),
+          .rd0_tag_i              (uv_rd0_tag_c),
+          .rd0_ready_o            (uv_rd0_ready_w),
+          .rd0_rsp_valid_o        (uv_rd0_rsp_valid_w),
+          .rd0_rsp_data_o         (uv_rd0_rsp_data_w),
+          .rd1_valid_i            (uv_rd1_valid_c),
+          .rd1_tag_i              (uv_rd1_tag_c),
+          .rd1_ready_o            (uv_rd1_ready_w),
+          .rd1_rsp_valid_o        (uv_rd1_rsp_valid_w),
+          .rd1_rsp_data_o         (uv_rd1_rsp_data_w),
+          .mirror_rd_valid_i      (uv_mir_rd_valid_c),
+          .mirror_rd_idx_i        (uv_mir_rd_idx_c),
+          .mirror_rd_ready_o      (uv_mir_rd_ready_w),
+          .mirror_rd_rsp_valid_o  (uv_mir_rd_rsp_valid_w),
+          .mirror_rd_rsp_data_o   (uv_mir_rd_rsp_data_w),
+          .wb0_valid_i            (uv_wb0_valid_c),
+          .wb0_tag_i              (uv_wb0_tag_c),
+          .wb0_old_tag_i          (uv_wb0_old_tag_c),
+          .wb0_data_i             (uv_wb0_data_c),
+          .wb0_upper_mode_i       (uv_wb0_upper_mode_c),
+          .wb0_width_i            (uv_wb0_width_c),
+          .wb0_old_data_valid_i   (1'b0),
+          .wb0_old_data_i         ({CORE_VEC_VLEN{1'b0}}),
+          .wb0_ready_o            (uv_wb0_ready_w),
+          .wb1_valid_i            (uv_wb1_valid_c),
+          .wb1_tag_i              (uv_wb1_tag_c),
+          .wb1_old_tag_i          ({CORE_UVRF_TAG_W{1'b0}}),
+          .wb1_data_i             (uv_wb1_data_c),
+          .wb1_upper_mode_i       (2'b00),
+          .wb1_width_i            (2'b11),
+          .wb1_old_data_valid_i   (1'b0),
+          .wb1_old_data_i         ({CORE_VEC_VLEN{1'b0}}),
+          .wb1_ready_o            (uv_wb1_ready_w),
+          .mirror_wr_valid_i      (uv_mir_wr_valid_c),
+          .mirror_wr_idx_i        (uv_mir_wr_idx_c),
+          .mirror_wr_data_i       (uv_mir_wr_data_c),
+          .mirror_wr_ready_o      (uv_mir_wr_ready_w),
+          .free_mask_o            (uv_free_mask_w),
+          .free_count_o           (uv_free_count_w),
+          .prf_ready_mask_o       (uv_prf_ready_mask_w),
+          .ckpt_valid_o           (uv_ckpt_valid_w),
+          .spec_rat_o             (uv_spec_rat_w),
+          .cmt_rat_o              (uv_cmt_rat_w)
+      );
+
+      // Per-tag generation & upper-mode/width metadata table (96 entries)
+      always_comb begin : comb_uv_tag_gen_next
+        for (int unsigned a = 0; a < CORE_ALLOC_N; a++) begin
+          logic [CORE_UVRF_TAG_W-1:0] nt_v;
+          logic [CORE_IGEN_W-1:0]     og_v;
+          nt_v = uv_alloc_new_ptag_w[a];
+          og_v = (32'(nt_v) < 32'(CORE_UVRF_ENTRIES)) ? uv_tag_gen_q[nt_v] : CORE_IGEN_W'(1);
+          uv_tag_gen_next_c[a] = (og_v == {CORE_IGEN_W{1'b1}})
+                                 ? CORE_IGEN_W'(1) : (og_v + CORE_IGEN_W'(1));
+        end
+      end
+
+      always_ff @(posedge clk) begin : ff_uv_tag_meta
+        if (rst) begin
+          uv_tag_keep32_q <= {CORE_UVRF_ENTRIES{1'b0}};
+          uv_tag_zero32_q <= {CORE_UVRF_ENTRIES{1'b0}};
+          for (int unsigned t = 0; t < CORE_UVRF_ENTRIES; t++) begin
+            uv_tag_gen_q[t]        <= CORE_IGEN_W'(1);
+            uv_tag_old_ptag_q[t]   <= {CORE_UVRF_TAG_W{1'b0}};
+            uv_tag_upper_mode_q[t] <= 2'b00;
+            uv_tag_width_q[t]      <= 2'b01;
+          end
+        end else begin
+          uv_tag_keep32_q <= uv_tag_keep32_q & ~uv_prf_ready_mask_w & ~uv_free_mask_w;
+          for (int unsigned a = 0; a < CORE_ALLOC_N; a++) begin
+            if (uv_alloc_acc_w[a]) begin
+              logic [CORE_UVRF_TAG_W-1:0] nt_v;
+              nt_v = uv_alloc_new_ptag_w[a];
+              if (32'(nt_v) < 32'(CORE_UVRF_ENTRIES)) begin
+                uv_tag_gen_q[nt_v]        <= uv_tag_gen_next_c[a];
+                uv_tag_old_ptag_q[nt_v]   <= uv_alloc_old_ptag_w[a];
+                uv_tag_upper_mode_q[nt_v] <= uv_alloc_up_c[a];
+                uv_tag_width_q[nt_v]      <= uv_alloc_width_c[a];
+                uv_tag_keep32_q[nt_v]     <= (uv_alloc_up_c[a] == 2'b10) && (uv_alloc_width_c[a] == 2'b00);
+                uv_tag_zero32_q[nt_v]     <= (uv_alloc_up_c[a] == 2'b01) && (uv_alloc_width_c[a] == 2'b00);
+              end
+            end
+          end
+        end
+      end
+
+      // Merge u_uvrf FP rename outputs with u_rename integer rename outputs for u_disp
+      always_comb begin : comb_uv_disp_rename_mux
+        logic                       is_fp_s_v;
+        logic [CORE_UVRF_TAG_W-1:0] sp_v;
+        logic [CORE_IGEN_W-1:0]     sg_v;
+        is_fp_s_v = 1'b0;
+        sp_v      = {CORE_UVRF_TAG_W{1'b0}};
+        sg_v      = {CORE_IGEN_W{1'b0}};
+        for (int unsigned a = 0; a < CORE_ALLOC_N; a++) begin
+          if (dbuf_ctl[a].fp_dst_fp && dbuf_ctl[a].reg_write) begin
+            ren_alloc_is_x0_eff[a]     = 1'b0;
+            ren_alloc_new_valid_eff[a] = uv_alloc_acc_w[a];
+            ren_new_tag_disp_eff[a]    = CORE_TAG_W'(CORE_UVRF_TAG_BASE) + CORE_TAG_W'(uv_alloc_new_ptag_w[a]);
+            ren_new_gen_eff[a]         = uv_tag_gen_next_c[a];
+          end else begin
+            ren_alloc_is_x0_eff[a]     = ren_alloc_is_x0[a];
+            ren_alloc_new_valid_eff[a] = ren_alloc_new_valid[a];
+            ren_new_tag_disp_eff[a]    = ren_new_tag_disp[a];
+            ren_new_gen_eff[a]         = ren_new_gen[a];
+          end
+          for (int unsigned s = 0; s < 3; s++) begin
+            is_fp_s_v = (s == 0) ? (dbuf_ctl[a].uses_rs1 && dbuf_ctl[a].fp_src1_fp)
+                      : ((s == 1) ? (dbuf_ctl[a].uses_rs2 && dbuf_ctl[a].fp_src2_fp)
+                                  : (dbuf_ctl[a].uses_rs3 && dbuf_ctl[a].is_fp));
+            if (is_fp_s_v) begin
+              sp_v = uv_rs_ptag_w[3*a + s];
+              sg_v = (32'(sp_v) < 32'(CORE_UVRF_ENTRIES)) ? uv_tag_gen_q[sp_v] : CORE_IGEN_W'(1);
+              if (uv_rs_bypass_w[3*a + s]) begin
+                for (int unsigned j = 0; j < CORE_ALLOC_N; j++) begin
+                  if ((j < a) && uv_alloc_acc_w[j] && (uv_alloc_new_ptag_w[j] == sp_v)) begin
+                    sg_v = uv_tag_gen_next_c[j];
+                  end
+                end
+              end
+              ren_rs_is_x0_eff[3*a + s]  = 1'b0;
+              ren_rs_bypass_eff[3*a + s] = uv_rs_bypass_w[3*a + s];
+              ren_rs_tag_eff[3*a + s]    = CORE_TAG_W'(CORE_UVRF_TAG_BASE) + CORE_TAG_W'(sp_v);
+              ren_rs_gen_eff[3*a + s]    = sg_v;
+            end else begin
+              ren_rs_is_x0_eff[3*a + s]  = ren_rs_is_x0[3*a + s];
+              ren_rs_bypass_eff[3*a + s] = ren_rs_bypass[3*a + s];
+              ren_rs_tag_eff[3*a + s]    = ren_rs_tag[3*a + s];
+              ren_rs_gen_eff[3*a + s]    = ren_rs_gen[3*a + s];
+            end
+          end
+        end
+      end
+
+      // 16-entry multi-push UVRF scalar writeback queue draining into u_uvrf.wb0
+      localparam int unsigned UV_WBQ_D = 16;
+      localparam int unsigned UV_WBQ_W = 4;
+      logic [UV_WBQ_W:0]          uv_wbq_cnt_q;
+      logic [UV_WBQ_W-1:0]        uv_wbq_head_q, uv_wbq_tail_q;
+      logic [CORE_UVRF_TAG_W-1:0] uv_wbq_ptag_q [0:UV_WBQ_D-1];
+      logic [CORE_IGEN_W-1:0]     uv_wbq_gen_q  [0:UV_WBQ_D-1];
+      logic [63:0]                uv_wbq_data_q [0:UV_WBQ_D-1];
+      logic                       uv_wbq_head_live_c, uv_wbq_pop_c;
+
+      assign uv_wbq_nonempty_c  = (uv_wbq_cnt_q != {(UV_WBQ_W+1){1'b0}});
+      assign uv_wbq_full_c      = (uv_wbq_cnt_q >= (UV_WBQ_W+1)'(12));
+      assign uv_wbq_head_live_c = uv_wbq_nonempty_c &&
+                                  (32'(uv_wbq_ptag_q[uv_wbq_head_q]) < 32'(CORE_UVRF_ENTRIES)) &&
+                                  !uv_free_mask_w[uv_wbq_ptag_q[uv_wbq_head_q]] &&
+                                  (uv_tag_gen_q[uv_wbq_ptag_q[uv_wbq_head_q]] == uv_wbq_gen_q[uv_wbq_head_q]);
+      assign uv_wb0_valid_c      = uv_wbq_head_live_c;
+      assign uv_wb0_tag_c        = uv_wbq_ptag_q[uv_wbq_head_q];
+      assign uv_wb0_old_tag_c    = uv_tag_old_ptag_q[uv_wbq_ptag_q[uv_wbq_head_q]];
+      assign uv_wb0_data_c       = {{(CORE_VEC_VLEN-64){1'b0}}, uv_wbq_data_q[uv_wbq_head_q]};
+      assign uv_wb0_upper_mode_c = uv_tag_upper_mode_q[uv_wbq_ptag_q[uv_wbq_head_q]];
+      assign uv_wb0_width_c      = uv_tag_width_q[uv_wbq_ptag_q[uv_wbq_head_q]];
+      assign uv_wb0_fire_c       = uv_wb0_valid_c && uv_wb0_ready_w;
+      assign uv_wb0_fire_ptag_c  = uv_wb0_tag_c;
+      assign uv_wbq_pop_c        = uv_wbq_nonempty_c && (!uv_wbq_head_live_c || uv_wb0_ready_w);
+      assign uv_rmw_live_c       = (uv_rmw_tail_q != 2'd0);
+
+      // Expose queued UVRF writebacks in disp_rq_written_eff so consumers allocated after wu_valid never deadlock
+      always_comb begin : comb_uv_wbq_ready_map
+        logic [UV_WBQ_W-1:0]        qi_v;
+        logic [CORE_UVRF_TAG_W-1:0] pt_v;
+        qi_v = {UV_WBQ_W{1'b0}};
+        pt_v = {CORE_UVRF_TAG_W{1'b0}};
+        uv_wbq_ready_mask_c = {CORE_UVRF_ENTRIES{1'b0}};
+        for (int unsigned t = 0; t < CORE_UVRF_ENTRIES; t++) begin
+          uv_wbq_ready_gen_c[t] = {CORE_IGEN_W{1'b0}};
+        end
+        for (int unsigned i = 0; i < UV_WBQ_D; i++) begin
+          if ((UV_WBQ_W+1)'(i) < uv_wbq_cnt_q) begin
+            qi_v = uv_wbq_head_q + UV_WBQ_W'(i);
+            pt_v = uv_wbq_ptag_q[qi_v];
+            if ((32'(pt_v) < 32'(CORE_UVRF_ENTRIES)) && !uv_free_mask_w[pt_v] &&
+                (uv_tag_gen_q[pt_v] == uv_wbq_gen_q[qi_v])) begin
+              uv_wbq_ready_mask_c[pt_v] = 1'b1;
+              uv_wbq_ready_gen_c[pt_v]  = uv_wbq_gen_q[qi_v];
+            end
+          end
+        end
+      end
+
+      always_ff @(posedge clk) begin : ff_uv_wbq
+        if (rst) begin
+          uv_wbq_cnt_q  <= {(UV_WBQ_W+1){1'b0}};
+          uv_wbq_head_q <= {UV_WBQ_W{1'b0}};
+          uv_wbq_tail_q <= {UV_WBQ_W{1'b0}};
+          uv_rmw_tail_q <= 2'd0;
+          uv_rmw_ptag_q <= {CORE_UVRF_TAG_W{1'b0}};
+          uv_rmw_gen_q  <= {CORE_IGEN_W{1'b0}};
+          for (int unsigned i = 0; i < UV_WBQ_D; i++) begin
+            uv_wbq_ptag_q[i] <= {CORE_UVRF_TAG_W{1'b0}};
+            uv_wbq_gen_q[i]  <= {CORE_IGEN_W{1'b0}};
+            uv_wbq_data_q[i] <= 64'd0;
+          end
+        end else begin
+          logic [UV_WBQ_W-1:0] wr_ptr_v;
+          logic [UV_WBQ_W:0]   push_n_v;
+          wr_ptr_v = uv_wbq_tail_q;
+          push_n_v = {(UV_WBQ_W+1){1'b0}};
+          if (wu_valid && (32'(wu_tag) >= 32'(CORE_UVRF_TAG_BASE))) begin
+            uv_wbq_ptag_q[wr_ptr_v] <= CORE_UVRF_TAG_W'(wu_tag - CORE_TAG_W'(CORE_UVRF_TAG_BASE));
+            uv_wbq_gen_q[wr_ptr_v]  <= wu_gen;
+            uv_wbq_data_q[wr_ptr_v] <= wu_val;
+            wr_ptr_v = wr_ptr_v + UV_WBQ_W'(1);
+            push_n_v = push_n_v + (UV_WBQ_W+1)'(1);
+          end
+          if (wu1_valid && (32'(wu1_tag) >= 32'(CORE_UVRF_TAG_BASE))) begin
+            uv_wbq_ptag_q[wr_ptr_v] <= CORE_UVRF_TAG_W'(wu1_tag - CORE_TAG_W'(CORE_UVRF_TAG_BASE));
+            uv_wbq_gen_q[wr_ptr_v]  <= wu1_gen;
+            uv_wbq_data_q[wr_ptr_v] <= wu1_val;
+            wr_ptr_v = wr_ptr_v + UV_WBQ_W'(1);
+            push_n_v = push_n_v + (UV_WBQ_W+1)'(1);
+          end
+          for (int unsigned k = 0; k < CORE_EWB_N; k++) begin
+            if ((k < CORE_EXTRA_WB) && wux_valid[k] &&
+                (32'(wux_tag[k*CORE_TAG_W +: CORE_TAG_W]) >= 32'(CORE_UVRF_TAG_BASE))) begin
+              uv_wbq_ptag_q[wr_ptr_v] <= CORE_UVRF_TAG_W'(wux_tag[k*CORE_TAG_W +: CORE_TAG_W] - CORE_TAG_W'(CORE_UVRF_TAG_BASE));
+              uv_wbq_gen_q[wr_ptr_v]  <= wux_gen[k*CORE_IGEN_W +: CORE_IGEN_W];
+              uv_wbq_data_q[wr_ptr_v] <= wux_val[k*CORE_XLEN   +: CORE_XLEN];
+              wr_ptr_v = wr_ptr_v + UV_WBQ_W'(1);
+              push_n_v = push_n_v + (UV_WBQ_W+1)'(1);
+            end
+          end
+          uv_wbq_tail_q <= wr_ptr_v;
+          if (uv_wbq_pop_c) uv_wbq_head_q <= uv_wbq_head_q + UV_WBQ_W'(1);
+          uv_wbq_cnt_q  <= uv_wbq_cnt_q + push_n_v - (uv_wbq_pop_c ? (UV_WBQ_W+1)'(1) : {(UV_WBQ_W+1){1'b0}});
+
+          if (uv_wb0_fire_c && (uv_wb0_upper_mode_c == 2'b10) && (uv_wb0_width_c != 2'b11)) begin
+            uv_rmw_tail_q <= 2'd2;
+            uv_rmw_ptag_q <= uv_wb0_tag_c;
+            uv_rmw_gen_q  <= uv_wbq_gen_q[uv_wbq_head_q];
+          end else if (uv_rmw_tail_q != 2'd0) begin
+            uv_rmw_tail_q <= uv_rmw_tail_q - 2'd1;
+          end
+        end
+      end
+
+      // 4-entry e0..e7 -> f0..f7 committed save-mirror FIFO draining into u_uvrf.mirror_wr
+      logic [2:0]  uv_mir_cnt_q;
+      logic [1:0]  uv_mir_head_q, uv_mir_tail_q;
+      logic [2:0]  uv_mir_idx_q  [0:3];
+      logic [63:0] uv_mir_data_q [0:3];
+      logic        uv_mir_push_c, uv_mir_pop_c;
+
+      assign uv_mir_wr_nonempty_c = (uv_mir_cnt_q != 3'd0);
+      assign uv_mir_wr_full_c     = (uv_mir_cnt_q >= 3'd4);
+      assign uv_mir_wr_valid_c    = uv_mir_wr_nonempty_c;
+      assign uv_mir_wr_idx_c      = uv_mir_idx_q[uv_mir_head_q];
+      assign uv_mir_wr_data_c     = uv_mir_data_q[uv_mir_head_q];
+      assign uv_mir_push_c        = cvm_overlay_fp_vec_c && rob_retire_ack[0] && ren_cmt_ext_p_v[0] && !uv_mir_wr_full_c;
+      assign uv_mir_pop_c         = uv_mir_wr_valid_c && uv_mir_wr_ready_w;
+
+      always_ff @(posedge clk) begin : ff_uv_mir_wr_q
+        if (rst) begin
+          uv_mir_cnt_q  <= 3'd0;
+          uv_mir_head_q <= 2'd0;
+          uv_mir_tail_q <= 2'd0;
+          for (int unsigned i = 0; i < 4; i++) begin
+            uv_mir_idx_q[i]  <= 3'd0;
+            uv_mir_data_q[i] <= 64'd0;
+          end
+        end else begin
+          if (uv_mir_push_c) begin
+            uv_mir_idx_q[uv_mir_tail_q]  <= ren_cmt_ext_p_idx[0];
+            uv_mir_data_q[uv_mir_tail_q] <= mir_save_val_c;
+            uv_mir_tail_q                <= uv_mir_tail_q + 2'd1;
+          end
+          if (uv_mir_pop_c) begin
+            uv_mir_head_q <= uv_mir_head_q + 2'd1;
+          end
+          uv_mir_cnt_q <= uv_mir_cnt_q + {2'd0, uv_mir_push_c} - {2'd0, uv_mir_pop_c};
+        end
+      end
+
+      // 8-beat f0..f7 -> e0..e7 restore-mirror FSM on cvm_overlay_fp_vec_c 0 -> 1 rising edge
+      logic        ovl_prev_q;
+      logic [1:0]  mir_rest_st_q;
+      logic [2:0]  mir_rest_idx_q;
+      logic [63:0] mir_rest_data_q;
+      logic        mir_rest_start_c;
+      logic [CORE_TAG_W-1:0]  mir_rest_tag_c;
+      logic [CORE_IGEN_W-1:0] mir_rest_gen_c;
+      logic [CORE_BANK_W-1:0] mir_rest_bank_c;
+      logic        mir_rest_wr_fire_c;
+
+      assign mir_rest_start_c = cvm_overlay_fp_vec_c && !ovl_prev_q && !fp_state_off_c;
+      assign mir_rest_active_c = (mir_rest_st_q != 2'd0) || mir_rest_start_c;
+      assign mir_rest_tag_c   = ren_dbg_cmt_map_ext[mir_rest_idx_q * CORE_MAP_W +: CORE_TAG_W];
+      assign mir_rest_gen_c   = ren_dbg_cmt_map_ext[mir_rest_idx_q * CORE_MAP_W + CORE_TAG_W +: CORE_IGEN_W];
+      assign mir_rest_bank_c  = (CORE_BANKS <= 1) ? {CORE_BANK_W{1'b0}} : mir_rest_tag_c[CORE_BANK_W-1:0];
+
+      assign uv_mir_rd_valid_c     = (mir_rest_st_q == 2'd1) && cvm_overlay_fp_vec_c;
+      assign uv_mir_rd_idx_c       = mir_rest_idx_q;
+      assign mir_rest_wr_fire_c    = (mir_rest_st_q == 2'd3) && cvm_overlay_fp_vec_c &&
+                                     !prf_wr_en[mir_rest_bank_c] &&
+                                     (mir_rest_tag_c != {CORE_TAG_W{1'b0}}) &&
+                                     (32'(mir_rest_tag_c) < 32'(CORE_PRF_N));
+      assign mir_rest_prf_wr_en_c   = mir_rest_wr_fire_c;
+      assign mir_rest_prf_wr_tag_c  = mir_rest_tag_c;
+      assign mir_rest_prf_wr_gen_c  = mir_rest_gen_c;
+      assign mir_rest_prf_wr_data_c = mir_rest_data_q;
+
+      always_ff @(posedge clk) begin : ff_mir_restore_fsm
+        if (rst) begin
+          ovl_prev_q           <= 1'b0;
+          mir_rest_st_q        <= 2'd0;
+          mir_rest_idx_q       <= 3'd0;
+          mir_rest_data_q      <= 64'd0;
+          mir_rest_tag_valid_q <= {CORE_PRF_N{1'b0}};
+          for (int unsigned t = 0; t < CORE_PRF_N; t++) begin
+            mir_rest_tag_gen_q[t] <= {CORE_IGEN_W{1'b0}};
+          end
+        end else begin
+          ovl_prev_q <= cvm_overlay_fp_vec_c;
+          // Clear restore override whenever an integer PRF tag is newly reallocated
+          for (int unsigned a = 0; a < CORE_ALLOC_N; a++) begin
+            if (desc_wr_valid[a]) begin
+              if (ren_alloc_new_valid[a] && !ren_alloc_is_x0[a] &&
+                  (32'(ren_new_tag_disp[a]) < 32'(CORE_PRF_N))) begin
+                mir_rest_tag_valid_q[ren_new_tag_disp[a]] <= 1'b0;
+              end
+              if (CORE_DUAL_DST && (ren_dst2_tag[a] != {CORE_TAG_W{1'b0}}) &&
+                  (32'(ren_dst2_tag[a]) < 32'(CORE_PRF_N))) begin
+                mir_rest_tag_valid_q[ren_dst2_tag[a]] <= 1'b0;
+              end
+            end
+          end
+          if (!cvm_overlay_fp_vec_c) begin
+            mir_rest_st_q <= 2'd0;
+          end else begin
+            case (mir_rest_st_q)
+              2'd0: begin
+                if (mir_rest_start_c) begin
+                  mir_rest_st_q  <= 2'd1;
+                  mir_rest_idx_q <= 3'd0;
+                end
+              end
+              2'd1: begin
+                if (uv_mir_rd_ready_w) begin
+                  mir_rest_st_q <= 2'd2;
+                end
+              end
+              2'd2: begin
+                if (uv_mir_rd_rsp_valid_w) begin
+                  mir_rest_data_q <= uv_mir_rd_rsp_data_w;
+                  mir_rest_st_q   <= 2'd3;
+                end
+              end
+              2'd3: begin
+                if (mir_rest_wr_fire_c || (mir_rest_tag_c == {CORE_TAG_W{1'b0}}) ||
+                    (32'(mir_rest_tag_c) >= 32'(CORE_PRF_N))) begin
+                  if (mir_rest_wr_fire_c) begin
+                    mir_rest_tag_valid_q[mir_rest_tag_c] <= 1'b1;
+                    mir_rest_tag_gen_q[mir_rest_tag_c]   <= mir_rest_gen_c;
+                  end
+                  if (mir_rest_idx_q == 3'd7) begin
+                    mir_rest_st_q <= 2'd0;
+                  end else begin
+                    mir_rest_idx_q <= mir_rest_idx_q + 3'd1;
+                    mir_rest_st_q  <= 2'd1;
+                  end
+                end
+              end
+              default: mir_rest_st_q <= 2'd0;
+            endcase
+          end
+        end
+      end
+
+      // Effective gen_valid & rq_written overrides covering UVRF tags + restored e0..e7 tags
+      assign ren_gen_valid_eff = ren_gen_valid | mir_rest_tag_valid_q;
+
+      always_comb begin : comb_uv_rq_written
+        logic [CORE_TAG_W-1:0]      tq_v;
+        logic [CORE_IGEN_W-1:0]     gq_v;
+        logic [CORE_UVRF_TAG_W-1:0] pt_v;
+        tq_v = {CORE_TAG_W{1'b0}};
+        gq_v = {CORE_IGEN_W{1'b0}};
+        pt_v = {CORE_UVRF_TAG_W{1'b0}};
+        disp_rq_written_eff  = 3'd0;
+        disp_rqx_written_eff = {CORE_DSP_ERQ_N{1'b0}};
+        for (int unsigned i = 0; i < 3; i++) begin
+          tq_v = disp_rq_tag[i];
+          gq_v = disp_rq_gen[i];
+          if (32'(tq_v) >= 32'(CORE_UVRF_TAG_BASE)) begin
+            pt_v = CORE_UVRF_TAG_W'(tq_v - CORE_TAG_W'(CORE_UVRF_TAG_BASE));
+            disp_rq_written_eff[i] = (32'(pt_v) < 32'(CORE_UVRF_ENTRIES)) &&
+                                     (uv_tag_gen_q[pt_v] == gq_v) &&
+                                     (uv_prf_ready_mask_w[pt_v] ||
+                                      (uv_wbq_ready_mask_c[pt_v] && (uv_wbq_ready_gen_c[pt_v] == gq_v)) ||
+                                      (uv_rmw_live_c && (uv_rmw_ptag_q == pt_v) && (uv_rmw_gen_q == gq_v)));
+          end else begin
+            disp_rq_written_eff[i] = disp_rq_written[i] ||
+                                     (mir_rest_tag_valid_q[tq_v] && (mir_rest_tag_gen_q[tq_v] == gq_v));
+          end
+        end
+        for (int unsigned i = 0; i < CORE_DSP_ERQ_N; i++) begin
+          tq_v = disp_rqx_tag[i*CORE_TAG_W  +: CORE_TAG_W];
+          gq_v = disp_rqx_gen[i*CORE_IGEN_W +: CORE_IGEN_W];
+          if (32'(tq_v) >= 32'(CORE_UVRF_TAG_BASE)) begin
+            pt_v = CORE_UVRF_TAG_W'(tq_v - CORE_TAG_W'(CORE_UVRF_TAG_BASE));
+            disp_rqx_written_eff[i] = (32'(pt_v) < 32'(CORE_UVRF_ENTRIES)) &&
+                                      (uv_tag_gen_q[pt_v] == gq_v) &&
+                                      (uv_prf_ready_mask_w[pt_v] ||
+                                       (uv_wbq_ready_mask_c[pt_v] && (uv_wbq_ready_gen_c[pt_v] == gq_v)) ||
+                                       (uv_rmw_live_c && (uv_rmw_ptag_q == pt_v) && (uv_rmw_gen_q == gq_v)));
+          end else begin
+            disp_rqx_written_eff[i] = disp_rqx_written[i] ||
+                                      (mir_rest_tag_valid_q[tq_v] && (mir_rest_tag_gen_q[tq_v] == gq_v));
+          end
+        end
+      end
+
+      // 8-entry fully-associative 0-cycle UVRF Read Cache serving u_disp prf_rd & prf_rd2
+      localparam int unsigned UV_RC_N = 8;
+      logic [UV_RC_N-1:0]         uv_rc_v_q;
+      logic [CORE_UVRF_TAG_W-1:0] uv_rc_ptag_q [0:UV_RC_N-1];
+      logic [63:0]                uv_rc_data_q [0:UV_RC_N-1];
+      logic [2:0]                 uv_rc_rr_q;
+      logic                       uv_rd0_pend_q;
+      logic [CORE_UVRF_TAG_W-1:0] uv_rd0_ptag_q;
+      logic                       uv_rc_inval_all_c;
+
+      assign uv_rc_inval_all_c = rob_flush_pulse || br_rec_fire_c ||
+                                 uv_wb1_valid_c ||
+                                 uv_mir_wr_valid_c ||
+                                 uv_rmw_live_c;
+
+      always_comb begin : comb_uv_read_cache
+        logic                       miss_found_v;
+        logic [CORE_UVRF_TAG_W-1:0] miss_ptag_v;
+        logic [CORE_TAG_W-1:0]      t0_v, t1_v;
+        logic [CORE_UVRF_TAG_W-1:0] pt_v;
+        logic                       hit_v;
+        logic [63:0]                hdata_v;
+        miss_found_v = 1'b0;
+        miss_ptag_v  = {CORE_UVRF_TAG_W{1'b0}};
+        t0_v         = {CORE_TAG_W{1'b0}};
+        t1_v         = {CORE_TAG_W{1'b0}};
+        pt_v         = {CORE_UVRF_TAG_W{1'b0}};
+        hit_v        = 1'b0;
+        hdata_v      = 64'd0;
+        disp_prf_rsp_valid_eff  = disp_prf_rsp_valid;
+        disp_prf_rsp_bad_eff    = prf_rsp_bad;
+        disp_prf_rsp_never_eff  = prf_rsp_never;
+        disp_prf_rsp_data_eff   = prf_rsp_data;
+        disp_prf_rsp2_valid_eff = prf_rsp2_valid;
+        disp_prf_rsp2_bad_eff   = prf_rsp2_bad;
+        disp_prf_rsp2_never_eff = prf_rsp2_never;
+        disp_prf_rsp2_data_eff  = prf_rsp2_data;
+
+        for (int unsigned b = 0; b < CORE_BANKS; b++) begin
+          t0_v = prf_rd_tag[b*CORE_TAG_W  +: CORE_TAG_W];
+          t1_v = prf_rd2_tag[b*CORE_TAG_W +: CORE_TAG_W];
+          if (prf_rd_valid[b] && (32'(t0_v) >= 32'(CORE_UVRF_TAG_BASE))) begin
+            pt_v    = CORE_UVRF_TAG_W'(t0_v - CORE_TAG_W'(CORE_UVRF_TAG_BASE));
+            hit_v   = 1'b0;
+            hdata_v = 64'd0;
+            if ((32'(pt_v) < 32'(CORE_UVRF_ENTRIES)) && uv_prf_ready_mask_w[pt_v]) begin
+              if (uv_rd0_rsp_valid_w && (uv_rd0_ptag_q == pt_v) && !uv_rc_inval_all_c) begin
+                hit_v   = 1'b1;
+                hdata_v = uv_rd0_rsp_data_w[63:0];
+              end
+              for (int unsigned i = 0; i < UV_RC_N; i++) begin
+                if (!hit_v && uv_rc_v_q[i] && (uv_rc_ptag_q[i] == pt_v)) begin
+                  hit_v   = 1'b1;
+                  hdata_v = uv_rc_data_q[i];
+                end
+              end
+              if (!hit_v && !miss_found_v) begin
+                miss_found_v = 1'b1;
+                miss_ptag_v  = pt_v;
+              end
+            end
+            disp_prf_rsp_valid_eff[b]                 = hit_v;
+            disp_prf_rsp_bad_eff[b]                   = 1'b0;
+            disp_prf_rsp_never_eff[b]                 = 1'b0;
+            disp_prf_rsp_data_eff[b*CORE_XLEN +: 64]  = hdata_v;
+          end
+
+          if (CORE_DUAL_PRF_RD && prf_rd2_valid[b] && (32'(t1_v) >= 32'(CORE_UVRF_TAG_BASE))) begin
+            pt_v    = CORE_UVRF_TAG_W'(t1_v - CORE_TAG_W'(CORE_UVRF_TAG_BASE));
+            hit_v   = 1'b0;
+            hdata_v = 64'd0;
+            if ((32'(pt_v) < 32'(CORE_UVRF_ENTRIES)) && uv_prf_ready_mask_w[pt_v]) begin
+              if (uv_rd0_rsp_valid_w && (uv_rd0_ptag_q == pt_v) && !uv_rc_inval_all_c) begin
+                hit_v   = 1'b1;
+                hdata_v = uv_rd0_rsp_data_w[63:0];
+              end
+              for (int unsigned i = 0; i < UV_RC_N; i++) begin
+                if (!hit_v && uv_rc_v_q[i] && (uv_rc_ptag_q[i] == pt_v)) begin
+                  hit_v   = 1'b1;
+                  hdata_v = uv_rc_data_q[i];
+                end
+              end
+              if (!hit_v && !miss_found_v) begin
+                miss_found_v = 1'b1;
+                miss_ptag_v  = pt_v;
+              end
+            end
+            disp_prf_rsp2_valid_eff[b]                = hit_v;
+            disp_prf_rsp2_bad_eff[b]                  = 1'b0;
+            disp_prf_rsp2_never_eff[b]                = 1'b0;
+            disp_prf_rsp2_data_eff[b*CORE_XLEN +: 64] = hdata_v;
+          end
+        end
+
+        uv_rd0_valid_c = miss_found_v;
+        uv_rd0_tag_c   = miss_ptag_v;
+      end
+
+      always_ff @(posedge clk) begin : ff_uv_read_cache
+        if (rst) begin
+          uv_rc_v_q     <= {UV_RC_N{1'b0}};
+          uv_rc_rr_q    <= 3'd0;
+          uv_rd0_pend_q <= 1'b0;
+          uv_rd0_ptag_q <= {CORE_UVRF_TAG_W{1'b0}};
+          for (int unsigned i = 0; i < UV_RC_N; i++) begin
+            uv_rc_ptag_q[i] <= {CORE_UVRF_TAG_W{1'b0}};
+            uv_rc_data_q[i] <= 64'd0;
+          end
+        end else begin
+          uv_rd0_pend_q <= uv_rd0_valid_c && uv_rd0_ready_w;
+          if (uv_rd0_valid_c && uv_rd0_ready_w) begin
+            uv_rd0_ptag_q <= uv_rd0_tag_c;
+          end
+
+          if (uv_rc_inval_all_c) begin
+            uv_rc_v_q <= {UV_RC_N{1'b0}};
+          end else begin
+            // Invalidate any cached ptag being reallocated or overwritten by wb0
+            for (int unsigned i = 0; i < UV_RC_N; i++) begin
+              if (uv_wb0_fire_c && (uv_rc_ptag_q[i] == uv_wb0_fire_ptag_c)) begin
+                uv_rc_v_q[i] <= 1'b0;
+              end
+              for (int unsigned a = 0; a < CORE_ALLOC_N; a++) begin
+                if (uv_alloc_acc_w[a] && (uv_rc_ptag_q[i] == uv_alloc_new_ptag_w[a])) begin
+                  uv_rc_v_q[i] <= 1'b0;
+                end
+              end
+            end
+            // Fill returning rd0 response unless it is being written/reallocated this exact cycle
+            if (uv_rd0_rsp_valid_w && uv_rd0_pend_q) begin
+              logic kill_fill_v, dup_hit_v;
+              logic [2:0] dst_slot_v;
+              kill_fill_v = uv_wb0_fire_c && (uv_rd0_ptag_q == uv_wb0_fire_ptag_c);
+              for (int unsigned a = 0; a < CORE_ALLOC_N; a++) begin
+                if (uv_alloc_acc_w[a] && (uv_rd0_ptag_q == uv_alloc_new_ptag_w[a])) kill_fill_v = 1'b1;
+              end
+              if (!kill_fill_v) begin
+                dup_hit_v  = 1'b0;
+                dst_slot_v = uv_rc_rr_q;
+                for (int unsigned i = 0; i < UV_RC_N; i++) begin
+                  if (!dup_hit_v && uv_rc_v_q[i] && (uv_rc_ptag_q[i] == uv_rd0_ptag_q)) begin
+                    dup_hit_v  = 1'b1;
+                    dst_slot_v = 3'(i);
+                  end
+                end
+                uv_rc_v_q[dst_slot_v]    <= 1'b1;
+                uv_rc_ptag_q[dst_slot_v] <= uv_rd0_ptag_q;
+                uv_rc_data_q[dst_slot_v] <= uv_rd0_rsp_data_w[63:0];
+                if (!dup_hit_v) uv_rc_rr_q <= uv_rc_rr_q + 3'd1;
+              end
+            end
+          end
+        end
+      end
+    end else begin : g_no_uvrf
+      assign uv_free_mask_w        = {CORE_UVRF_ENTRIES{1'b0}};
+      assign uv_free_count_w       = {CORE_UVRF_FCNT_W{1'b0}};
+      assign uv_prf_ready_mask_w   = {CORE_UVRF_ENTRIES{1'b0}};
+      assign uv_ckpt_valid_w       = {CORE_BR_CKPT_N{1'b0}};
+      assign uv_spec_rat_w         = '0;
+      assign uv_cmt_rat_w          = '0;
+      assign uv_alloc_acc_w        = '0;
+      assign uv_alloc_new_ptag_w   = '0;
+      assign uv_alloc_old_ptag_w   = '0;
+      assign uv_rs_ptag_w          = '0;
+      assign uv_rs_bypass_w        = '0;
+      assign uv_fs_dirty_w         = 1'b0;
+      assign uv_vs_dirty_w         = 1'b0;
+      assign uv_rd0_valid_c        = 1'b0;
+      assign uv_rd0_tag_c          = '0;
+      assign uv_rd0_ready_w        = 1'b0;
+      assign uv_rd0_rsp_valid_w    = 1'b0;
+      assign uv_rd0_rsp_data_w     = '0;
+      assign uv_rd1_ready_w        = 1'b0;
+      assign uv_rd1_rsp_valid_w    = 1'b0;
+      assign uv_rd1_rsp_data_w     = '0;
+      assign uv_wb0_valid_c        = 1'b0;
+      assign uv_wb0_tag_c          = '0;
+      assign uv_wb0_old_tag_c      = '0;
+      assign uv_wb0_data_c         = '0;
+      assign uv_wb0_upper_mode_c   = 2'b00;
+      assign uv_wb0_width_c        = 2'b01;
+      assign uv_wb0_ready_w        = 1'b0;
+      assign uv_wb1_ready_w        = 1'b0;
+      assign uv_mir_rd_valid_c     = 1'b0;
+      assign uv_mir_rd_idx_c       = 3'd0;
+      assign uv_mir_rd_ready_w     = 1'b0;
+      assign uv_mir_rd_rsp_valid_w = 1'b0;
+      assign uv_mir_rd_rsp_data_w  = 64'd0;
+      assign uv_mir_wr_valid_c     = 1'b0;
+      assign uv_mir_wr_idx_c       = 3'd0;
+      assign uv_mir_wr_data_c      = 64'd0;
+      assign uv_mir_wr_ready_w     = 1'b0;
+      assign uv_wbq_nonempty_c     = 1'b0;
+      assign uv_wbq_full_c         = 1'b0;
+      assign uv_rmw_tail_q         = 2'd0;
+      assign uv_keep32_stall_c     = 1'b0;
+      assign uv_mir_wr_nonempty_c  = 1'b0;
+      assign uv_mir_wr_full_c      = 1'b0;
+      assign mir_rest_active_c     = 1'b0;
+      assign mir_rest_tag_valid_q  = {CORE_PRF_N{1'b0}};
+      assign mir_rest_prf_wr_en_c  = 1'b0;
+      assign mir_rest_prf_wr_tag_c = {CORE_TAG_W{1'b0}};
+      assign mir_rest_prf_wr_gen_c = {CORE_IGEN_W{1'b0}};
+      assign mir_rest_prf_wr_data_c= {CORE_XLEN{1'b0}};
+      assign uv_wb0_fire_c         = 1'b0;
+      assign uv_wb0_fire_ptag_c    = '0;
+      assign uv_wbq_ready_mask_c   = '0;
+      assign uv_rmw_live_c         = 1'b0;
+      assign uv_rmw_ptag_q         = '0;
+      assign uv_rmw_gen_q          = '0;
+      assign uv_tag_keep32_q       = '0;
+      assign uv_tag_zero32_q       = '0;
+      for (genvar t = 0; t < CORE_UVRF_ENTRIES; t++) begin : g_no_uv_t
+        assign uv_tag_gen_q[t]        = '0;
+        assign uv_tag_old_ptag_q[t]   = '0;
+        assign uv_tag_upper_mode_q[t] = 2'b00;
+        assign uv_tag_width_q[t]      = 2'b01;
+        assign uv_wbq_ready_gen_c[t]  = '0;
+      end
+      for (genvar t = 0; t < CORE_PRF_N; t++) begin : g_no_mir_t
+        assign mir_rest_tag_gen_q[t] = '0;
+      end
+      for (genvar a = 0; a < CORE_ALLOC_N; a++) begin : g_no_uv_a
+        assign ren_alloc_is_x0_eff[a]     = ren_alloc_is_x0[a];
+        assign ren_alloc_new_valid_eff[a] = ren_alloc_new_valid[a];
+        assign ren_new_tag_disp_eff[a]    = ren_new_tag_disp[a];
+        assign ren_new_gen_eff[a]         = ren_new_gen[a];
+        for (genvar s = 0; s < 3; s++) begin : g_no_uv_s
+          assign ren_rs_is_x0_eff[3*a + s]  = ren_rs_is_x0[3*a + s];
+          assign ren_rs_bypass_eff[3*a + s] = ren_rs_bypass[3*a + s];
+          assign ren_rs_tag_eff[3*a + s]    = ren_rs_tag[3*a + s];
+          assign ren_rs_gen_eff[3*a + s]    = ren_rs_gen[3*a + s];
+        end
+      end
+      assign ren_gen_valid_eff       = ren_gen_valid;
+      assign disp_rq_written_eff     = disp_rq_written;
+      assign disp_rqx_written_eff    = disp_rqx_written;
+      assign disp_prf_rsp_valid_eff  = disp_prf_rsp_valid;
+      assign disp_prf_rsp_bad_eff    = prf_rsp_bad;
+      assign disp_prf_rsp_never_eff  = prf_rsp_never;
+      assign disp_prf_rsp_data_eff   = prf_rsp_data;
+      assign disp_prf_rsp2_valid_eff = prf_rsp2_valid;
+      assign disp_prf_rsp2_bad_eff   = prf_rsp2_bad;
+      assign disp_prf_rsp2_never_eff = prf_rsp2_never;
+      assign disp_prf_rsp2_data_eff  = prf_rsp2_data;
+    end
+  endgenerate
 
   // ==========================================================================
   // 4. Descriptor store
@@ -16225,6 +17373,42 @@ module mosaic_core #(
     assign fp0_clk = clk;
   end
 
+  // W4 v4.0: In Chimera unified FP/SIMD overlay mode, guest FP32 operands may have
+  // upper bits zeroed (UP_ZERO_UPPER) or lane-preserved (UP_KEEP_128), so box
+  // [63:32] to 32'hFFFF_FFFF entering mosaic_fp_unit when req_fmt == 1 (FP32).
+  assign fp_req_a_eff  = (CORE_UVRF_EN && cvm_overlay_fp_vec_c && fp_req_fmt  && fp_req_src1_fp)
+                         ? {32'hFFFF_FFFF, fp_req_a[31:0]}  : fp_req_a;
+  assign fp_req_b_eff  = (CORE_UVRF_EN && cvm_overlay_fp_vec_c && fp_req_fmt  && fp_req_src2_fp)
+                         ? {32'hFFFF_FFFF, fp_req_b[31:0]}  : fp_req_b;
+  assign fp_req_c_eff  = (CORE_UVRF_EN && cvm_overlay_fp_vec_c && fp_req_fmt)
+                         ? {32'hFFFF_FFFF, fp_req_c[31:0]}  : fp_req_c;
+  assign fp1_req_a_eff = (CORE_UVRF_EN && cvm_overlay_fp_vec_c && fp1_req_fmt && fp1_req_src1_fp)
+                         ? {32'hFFFF_FFFF, fp1_req_a[31:0]} : fp1_req_a;
+  assign fp1_req_b_eff = (CORE_UVRF_EN && cvm_overlay_fp_vec_c && fp1_req_fmt && fp1_req_src2_fp)
+                         ? {32'hFFFF_FFFF, fp1_req_b[31:0]} : fp1_req_b;
+  assign fp1_req_c_eff = (CORE_UVRF_EN && cvm_overlay_fp_vec_c && fp1_req_fmt)
+                         ? {32'hFFFF_FFFF, fp1_req_c[31:0]} : fp1_req_c;
+
+  always_comb begin : comb_fp_wb_uvrf_zero32
+    logic [CORE_UVRF_TAG_W-1:0] p0_v, p1_v;
+    fp_wb_ev_eff  = fp_wb_ev;
+    fp1_wb_ev_eff = fp1_wb_ev;
+    p0_v = CORE_UVRF_TAG_W'(fp_wb_ev.dst.tag  - CORE_TAG_W'(CORE_UVRF_TAG_BASE));
+    p1_v = CORE_UVRF_TAG_W'(fp1_wb_ev.dst.tag - CORE_TAG_W'(CORE_UVRF_TAG_BASE));
+    if (CORE_UVRF_EN && (32'(fp_wb_ev.dst.tag) >= 32'(CORE_UVRF_TAG_BASE)) &&
+        (32'(p0_v) < 32'(CORE_UVRF_ENTRIES)) && uv_tag_zero32_q[p0_v]) begin
+      fp_wb_ev_eff.value = {32'd0, fp_wb_ev.value[31:0]};
+    end
+    if (CORE_UVRF_EN && (32'(fp1_wb_ev.dst.tag) >= 32'(CORE_UVRF_TAG_BASE)) &&
+        (32'(p1_v) < 32'(CORE_UVRF_ENTRIES)) && uv_tag_zero32_q[p1_v]) begin
+      fp1_wb_ev_eff.value = {32'd0, fp1_wb_ev.value[31:0]};
+    end
+    fp_wb_uv_blk_c  = CORE_UVRF_EN && uv_wbq_full_c && fp_wb_valid  &&
+                      (32'(fp_wb_ev.dst.tag)  >= 32'(CORE_UVRF_TAG_BASE));
+    fp1_wb_uv_blk_c = CORE_UVRF_EN && uv_wbq_full_c && fp1_wb_valid &&
+                      (32'(fp1_wb_ev.dst.tag) >= 32'(CORE_UVRF_TAG_BASE));
+  end
+
   mosaic_fp_unit #(
       .HART_ID       (HART_ID),
       .FAST_DIV_SQRT (CORE_L1D_NB_EN && !POD_F2_LEAN),
@@ -16242,9 +17426,9 @@ module mosaic_core #(
       .req_src2_fp     (fp_req_src2_fp),
       .req_iw          (fp_req_iw),
       .req_is          (fp_req_is),
-      .req_a           (fp_req_a),
-      .req_b           (fp_req_b),
-      .req_c           (fp_req_c),
+      .req_a           (fp_req_a_eff),
+      .req_b           (fp_req_b_eff),
+      .req_c           (fp_req_c_eff),
       .req_rob_index   (fp_req_rob_index),
       .req_rob_gen     (fp_req_rob_gen),
       .req_uop_index   (fp_req_uop_index),
@@ -16371,9 +17555,9 @@ module mosaic_core #(
           .req_src2_fp     (fp1_req_src2_fp),
           .req_iw          (fp1_req_iw),
           .req_is          (fp1_req_is),
-          .req_a           (fp1_req_a),
-          .req_b           (fp1_req_b),
-          .req_c           (fp1_req_c),
+          .req_a           (fp1_req_a_eff),
+          .req_b           (fp1_req_b_eff),
+          .req_c           (fp1_req_c_eff),
           .req_rob_index   (fp1_req_rob_index),
           .req_rob_gen     (fp1_req_rob_gen),
           .req_uop_index   (fp1_req_uop_index),
@@ -16396,10 +17580,10 @@ module mosaic_core #(
           .pflush_keep_i   (br_rec_keep_cnt_c)
       );
 
-      assign port2b_valid = fp1_wb_valid | md1_wb_valid;
-      assign port2b_ev    = fp1_wb_valid ? fp1_wb_ev : md1_wb_ev;
-      assign fp1_wb_ready = port2b_ready;
-      assign md1_wb_ready = port2b_ready && !fp1_wb_valid;
+      assign port2b_valid = (fp1_wb_valid && !fp1_wb_uv_blk_c) | md1_wb_valid;
+      assign port2b_ev    = (fp1_wb_valid && !fp1_wb_uv_blk_c) ? fp1_wb_ev_eff : md1_wb_ev;
+      assign fp1_wb_ready = port2b_ready && !fp1_wb_uv_blk_c;
+      assign md1_wb_ready = port2b_ready && !(fp1_wb_valid && !fp1_wb_uv_blk_c);
     end else begin : g_no_dual_fpmd
       assign md1_unit_busy     = 1'b0;
       assign fp1_unit_busy     = 1'b0;
@@ -16529,14 +17713,14 @@ module mosaic_core #(
   // offered to the arbiter in the same cycle: FP wins, and the MUL/DIV result is
   // held by its own ready/valid handshake until the next cycle -- the same
   // sharing rule port 3 uses for the memory path and the CSR/system unit.
-  assign port2_valid                 = fp_wb_valid | pod_donor_md_loc_wb_valid_c | omni_wb_valid_c | ext_borrow_wb_valid_i;
-  assign port2_ev                    = fp_wb_valid                 ? fp_wb_ev
+  assign port2_valid                 = (fp_wb_valid && !fp_wb_uv_blk_c) | pod_donor_md_loc_wb_valid_c | omni_wb_valid_c | ext_borrow_wb_valid_i;
+  assign port2_ev                    = (fp_wb_valid && !fp_wb_uv_blk_c) ? fp_wb_ev_eff
                                      : (pod_donor_md_loc_wb_valid_c ? md_wb_ev
                                      : (omni_wb_valid_c            ? omni_wb_ev_c : ext_borrow_wb_ev_i));
-  assign fp_wb_ready                 = port2_ready;
-  assign pod_donor_md_loc_wb_ready_c = port2_ready && !fp_wb_valid;
-  assign omni_wb_ready_c             = port2_ready && !fp_wb_valid && !pod_donor_md_loc_wb_valid_c;
-  assign ext_borrow_wb_ready_o       = port2_ready && !fp_wb_valid && !pod_donor_md_loc_wb_valid_c && !omni_wb_valid_c;
+  assign fp_wb_ready                 = port2_ready && !fp_wb_uv_blk_c;
+  assign pod_donor_md_loc_wb_ready_c = port2_ready && !(fp_wb_valid && !fp_wb_uv_blk_c);
+  assign omni_wb_ready_c             = port2_ready && !(fp_wb_valid && !fp_wb_uv_blk_c) && !pod_donor_md_loc_wb_valid_c;
+  assign ext_borrow_wb_ready_o       = port2_ready && !(fp_wb_valid && !fp_wb_uv_blk_c) && !pod_donor_md_loc_wb_valid_c && !omni_wb_valid_c;
 
   // ---------------------------------------------------- the FP flag sideband
   // The flags of a speculative FP completion are recorded against its ROB slot
@@ -16627,20 +17811,29 @@ module mosaic_core #(
     // a word-sized FP load gets the 32-bit box, a half-sized one the 48-bit
     // box (Zfhmin's flh), and anything else no box.
     if (disp_mem_valid && disp_mem_ready && !disp_mem_is_store) begin
+      logic skip_box0_v;
+      skip_box0_v = CORE_UVRF_EN && (32'(disp_mem_dst_tag) >= 32'(CORE_UVRF_TAG_BASE)) &&
+                    (uv_tag_upper_mode_q[CORE_UVRF_TAG_W'(disp_mem_dst_tag - CORE_TAG_W'(CORE_UVRF_TAG_BASE))] != 2'b00);
       fp_load_box_mem[disp_mem_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] <=
-          !disp_mem_is_fp ? 2'b00
+          (!disp_mem_is_fp || skip_box0_v) ? 2'b00
           : (disp_mem_size == mosaic_pkg::SZ_WORD) ? 2'b01
           : (disp_mem_size == mosaic_pkg::SZ_HALF) ? 2'b10 : 2'b00;
     end
     if (CORE_DUAL_MEM && disp_mem2_valid && disp_mem2_ready && !disp_mem2_is_store) begin
+      logic skip_box2_v;
+      skip_box2_v = CORE_UVRF_EN && (32'(disp_mem2_dst_tag) >= 32'(CORE_UVRF_TAG_BASE)) &&
+                    (uv_tag_upper_mode_q[CORE_UVRF_TAG_W'(disp_mem2_dst_tag - CORE_TAG_W'(CORE_UVRF_TAG_BASE))] != 2'b00);
       fp_load_box_mem[disp_mem2_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] <=
-          !disp_mem2_is_fp ? 2'b00
+          (!disp_mem2_is_fp || skip_box2_v) ? 2'b00
           : (disp_mem2_size == mosaic_pkg::SZ_WORD) ? 2'b01
           : (disp_mem2_size == mosaic_pkg::SZ_HALF) ? 2'b10 : 2'b00;
     end
     if (CORE_LSU_2L1S && disp_mem3_valid && disp_mem3_ready && !disp_mem3_is_store) begin
+      logic skip_box3_v;
+      skip_box3_v = CORE_UVRF_EN && (32'(disp_mem3_dst_tag) >= 32'(CORE_UVRF_TAG_BASE)) &&
+                    (uv_tag_upper_mode_q[CORE_UVRF_TAG_W'(disp_mem3_dst_tag - CORE_TAG_W'(CORE_UVRF_TAG_BASE))] != 2'b00);
       fp_load_box_mem[disp_mem3_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] <=
-          !disp_mem3_is_fp ? 2'b00
+          (!disp_mem3_is_fp || skip_box3_v) ? 2'b00
           : (disp_mem3_size == mosaic_pkg::SZ_WORD) ? 2'b01
           : (disp_mem3_size == mosaic_pkg::SZ_HALF) ? 2'b10 : 2'b00;
     end
@@ -16706,7 +17899,6 @@ module mosaic_core #(
   // both legal. The Off exception is an illegal instruction (cause 2), never a
   // virtual instruction (22). A profile without H has csr_v tied low and the
   // vsstatus view at zero, so the second arm is dead there.
-  logic fp_state_off_c;
   logic vec_vs_dirty;
   // FP state: every scalar FP instruction (arithmetic, move, load, store) and
   // every vector FP macro needs FS != Off. The vector engine checks its own
@@ -16818,9 +18010,11 @@ module mosaic_core #(
   // Under CORE_VEC_VIQ, vector macros queue up in the 8-entry decoupled VIQ so
   // younger scalar work allocates and retires ahead while preserving head-of-ROB
   // vector execution and scalar-vs-vector memory ordering.
-  assign vec_block   = CORE_VEC_VIQ
-                       ? ((vec_q_cnt_r == VEC_Q_CNT_W'(VEC_Q_DEPTH)) || lane_stop_admit)
-                       : vec_valid_q;
+  assign vec_block   = (CORE_UVRF_EN && cvm_overlay_fp_vec_c)
+                       ? vec_valid_q
+                       : (CORE_VEC_VIQ
+                          ? ((vec_q_cnt_r == VEC_Q_CNT_W'(VEC_Q_DEPTH)) || lane_stop_admit)
+                          : vec_valid_q);
 
   logic vec_fp_fs_off;
 `ifdef MOSAIC_CORE_MUTANT_VEC_IGNORE_VS_OFF
@@ -17147,73 +18341,376 @@ module mosaic_core #(
   assign vec_lsu_rd_rsp_data = vec_vrf_rd_rsp_data[63:0];
   assign vec_lsu_wr_gnt = vec_vrf_wr_gnt[0] && vec_lsu_owns_vrf;
 
-  mosaic_vrf #(
-      .VLEN       (CORE_VEC_VLEN),
-      .ELEN       (64),
-      .VREGS      (32),
-      .BANK_W     (32),
-      .BANKS      (32),
-      .LANES_MAX  (CORE_VEC_SLOTS),
-      .RD_PORTS   (2),
-      .WR_PORTS   (1),
-      .RD_LATENCY (1),
-      .ICG_EN     (ICG_EN)
-  ) u_vec_vrf (
-      .clk_i             (clk),
-      .rst_i             (rst),
-      .lane_count_i      (4'(CORE_VEC_SLOTS)),
-      .plat_i            (2'd0),
-      .rd_valid_i        (vec_vrf_rd_valid),
-      .rd_base_i         (vec_vrf_rd_base),
-      .rd_elem_i         (vec_w_vrf_rd_elem),
-      .rd_sew_i          (vec_vrf_rd_sew),
-      .rd_lmul_i         (vec_vrf_rd_lmul),
-      .rd_tag_i          (vec_vrf_rd_tag),
-      .rd_gnt_o          (vec_vrf_rd_gnt),
-      .rd_rsp_valid_o    (vec_vrf_rd_rsp_valid),
-      .rd_rsp_tag_o      (vec_vrf_rd_rsp_tag),
-      .rd_rsp_data_o     (vec_vrf_rd_rsp_data),
-      .wr_valid_i        (vec_vrf_wr_valid),
-      .wr_base_i         (vec_vrf_wr_base),
-      .wr_elem_i         (vec_w_vrf_wr_elem),
-      .wr_sew_i          (vec_vrf_wr_sew),
-      .wr_lmul_i         (vec_vrf_wr_lmul),
-      .wr_data_i         (vec_vrf_wr_data),
-      .wr_gnt_o          (vec_vrf_wr_gnt),
-      .q_valid_i         (1'b0),
-      .q_base_i          (5'd0),
-      .q_elem_i          ('0),
-      .q_sew_i           (3'd0),
-      .q_lmul_i          (4'd0),
-      .o_q_valid_o       (),
-      .o_q_phys_reg_o    (),
-      .o_q_row_o         (),
-      .o_q_lo_bit_o      (),
-      .o_q_hi_bit_o      (),
-      .o_q_nbanks_o      (),
-      .o_q_bank0_o       (),
-      .o_q_bank1_o       (),
-      .o_rd_gnt_ctr      (vec_vrf_rd_gnt_ctr),
-      .o_rd_conflict_ctr (),
-      .o_rd_bad_ctr      (vec_vrf_rd_bad_ctr),
-      .o_wr_gnt_ctr      (vec_vrf_wr_gnt_ctr),
-      .o_wr_conflict_ctr (),
-      .o_wr_hazard_ctr   (),
-      .o_wr_bad_ctr      (),
-      .o_busy            (),
-      .o_vlen_o          (),
-      .o_elen_o          (),
-      .o_vregs_o         (),
-      .o_banks_o         (vec_vrf_banks),
-      .o_bank_w_o        (),
-      .o_rows_o          (vec_vrf_rows),
-      .o_regs_per_row_o  (),
-      .o_lane_max_o      (),
-      .o_rd_latency_o    (),
-      .o_rd_ports_o      (),
-      .o_wr_ports_o      (),
-      .o_plat_o          ()
-  );
+  if (!CORE_UVRF_EN) begin : g_legacy_vrf
+    assign uv_rd1_valid_c  = 1'b0;
+    assign uv_rd1_tag_c    = {CORE_UVRF_TAG_W{1'b0}};
+    assign uv_wb1_valid_c  = 1'b0;
+    assign uv_wb1_tag_c    = {CORE_UVRF_TAG_W{1'b0}};
+    assign uv_wb1_data_c   = {CORE_VEC_VLEN{1'b0}};
+    assign uv_vbuf_dirty_c = 1'b0;
+
+    mosaic_vrf #(
+        .VLEN       (CORE_VEC_VLEN),
+        .ELEN       (64),
+        .VREGS      (32),
+        .BANK_W     (32),
+        .BANKS      (32),
+        .LANES_MAX  (CORE_VEC_SLOTS),
+        .RD_PORTS   (2),
+        .WR_PORTS   (1),
+        .RD_LATENCY (1),
+        .ICG_EN     (ICG_EN)
+    ) u_vec_vrf (
+        .clk_i             (clk),
+        .rst_i             (rst),
+        .lane_count_i      (4'(CORE_VEC_SLOTS)),
+        .plat_i            (2'd0),
+        .rd_valid_i        (vec_vrf_rd_valid),
+        .rd_base_i         (vec_vrf_rd_base),
+        .rd_elem_i         (vec_w_vrf_rd_elem),
+        .rd_sew_i          (vec_vrf_rd_sew),
+        .rd_lmul_i         (vec_vrf_rd_lmul),
+        .rd_tag_i          (vec_vrf_rd_tag),
+        .rd_gnt_o          (vec_vrf_rd_gnt),
+        .rd_rsp_valid_o    (vec_vrf_rd_rsp_valid),
+        .rd_rsp_tag_o      (vec_vrf_rd_rsp_tag),
+        .rd_rsp_data_o     (vec_vrf_rd_rsp_data),
+        .wr_valid_i        (vec_vrf_wr_valid),
+        .wr_base_i         (vec_vrf_wr_base),
+        .wr_elem_i         (vec_w_vrf_wr_elem),
+        .wr_sew_i          (vec_vrf_wr_sew),
+        .wr_lmul_i         (vec_vrf_wr_lmul),
+        .wr_data_i         (vec_vrf_wr_data),
+        .wr_gnt_o          (vec_vrf_wr_gnt),
+        .q_valid_i         (1'b0),
+        .q_base_i          (5'd0),
+        .q_elem_i          ('0),
+        .q_sew_i           (3'd0),
+        .q_lmul_i          (4'd0),
+        .o_q_valid_o       (),
+        .o_q_phys_reg_o    (),
+        .o_q_row_o         (),
+        .o_q_lo_bit_o      (),
+        .o_q_hi_bit_o      (),
+        .o_q_nbanks_o      (),
+        .o_q_bank0_o       (),
+        .o_q_bank1_o       (),
+        .o_rd_gnt_ctr      (vec_vrf_rd_gnt_ctr),
+        .o_rd_conflict_ctr (),
+        .o_rd_bad_ctr      (vec_vrf_rd_bad_ctr),
+        .o_wr_gnt_ctr      (vec_vrf_wr_gnt_ctr),
+        .o_wr_conflict_ctr (),
+        .o_wr_hazard_ctr   (),
+        .o_wr_bad_ctr      (),
+        .o_busy            (),
+        .o_vlen_o          (),
+        .o_elen_o          (),
+        .o_vregs_o         (),
+        .o_banks_o         (vec_vrf_banks),
+        .o_bank_w_o        (),
+        .o_rows_o          (vec_vrf_rows),
+        .o_regs_per_row_o  (),
+        .o_lane_max_o      (),
+        .o_rd_latency_o    (),
+        .o_rd_ports_o      (),
+        .o_wr_ports_o      (),
+        .o_plat_o          ()
+    );
+  end else begin : g_uvrf_vec_adapter
+    // W4 v4.0: Zero-duplicate-VRF adapter backing RVV vector reads/writes directly
+    // into u_uvrf (uv_rat[32..63]) via 1-line VLEN-bit coalescing RMW cache (vbuf).
+    localparam int unsigned UV_VLEN_LOG2  = $clog2(CORE_VEC_VLEN);
+    localparam int unsigned UV_VLEN_BYTES = CORE_VEC_VLEN / 8;
+    localparam int unsigned UV_VBYTE_W    = $clog2(UV_VLEN_BYTES);
+
+    typedef struct packed {
+      logic                   ok;
+      logic [4:0]             phys;
+      logic [UV_VBYTE_W-1:0]  b0;
+      logic [2:0]             sew_l;
+    } uv_vaddr_t;
+
+    function automatic uv_vaddr_t uv_vec_resolve(
+        input logic [4:0]                base,
+        input logic [CORE_VEC_IDX_W-1:0] elem,
+        input logic [2:0]                sew_l,
+        input logic signed [3:0]         lmul
+    );
+      uv_vaddr_t a;
+      logic [15:0] grp_bits_v, bit_off_v, sew_bits_v;
+      logic [5:0]  grp_regs_v, grp_base_v;
+      logic [1:0]  neg_lmul_v;
+      logic        sew_ok_v, lmul_ok_v;
+      begin
+        a          = '0;
+        sew_ok_v   = (sew_l >= 3'd3) && (sew_l <= 3'd6);
+        lmul_ok_v  = (lmul >= -4'sd3) && (lmul <= 4'sd3);
+        neg_lmul_v = 2'd0 - lmul[1:0];
+        if (lmul >= 0) begin
+          grp_bits_v = 16'(CORE_VEC_VLEN) << lmul[1:0];
+          grp_regs_v = 6'd1 << lmul[1:0];
+        end else begin
+          grp_bits_v = 16'(CORE_VEC_VLEN) >> neg_lmul_v;
+          grp_regs_v = 6'd1;
+        end
+        grp_base_v = {1'b0, base} & ~(grp_regs_v - 6'd1);
+        sew_bits_v = 16'd1 << sew_l;
+        bit_off_v  = {{(16-CORE_VEC_IDX_W){1'b0}}, elem} << sew_l;
+        a.ok       = sew_ok_v && lmul_ok_v &&
+                     ((bit_off_v + sew_bits_v) <= grp_bits_v) &&
+                     ((grp_base_v + grp_regs_v) <= 6'd32);
+        a.phys     = 5'(grp_base_v[4:0] + 5'(bit_off_v >> UV_VLEN_LOG2));
+        a.b0       = bit_off_v[UV_VLEN_LOG2-1:3];
+        a.sew_l    = sew_l;
+        uv_vec_resolve = a;
+      end
+    endfunction
+
+    function automatic logic [63:0] uv_vec_extract(
+        input logic [CORE_VEC_VLEN-1:0] vword,
+        input logic [UV_VBYTE_W-1:0]    b0_v,
+        input logic [2:0]               sew_l
+    );
+      logic [63:0] raw_v;
+      begin
+        raw_v = 64'd0;
+        for (int unsigned k = 0; k < 8; k++) begin
+          if (({1'b0, b0_v} + (UV_VBYTE_W+1)'(k)) < (UV_VBYTE_W+1)'(UV_VLEN_BYTES)) begin
+            raw_v[k*8 +: 8] = vword[(UV_VBYTE_W'(b0_v + UV_VBYTE_W'(k)))*8 +: 8];
+          end
+        end
+        case (sew_l)
+          3'd3:    uv_vec_extract = {56'd0, raw_v[7:0]};
+          3'd4:    uv_vec_extract = {48'd0, raw_v[15:0]};
+          3'd5:    uv_vec_extract = {32'd0, raw_v[31:0]};
+          default: uv_vec_extract = raw_v;
+        endcase
+      end
+    endfunction
+
+    function automatic logic [CORE_VEC_VLEN-1:0] uv_vec_merge(
+        input logic [CORE_VEC_VLEN-1:0] vword,
+        input logic [UV_VBYTE_W-1:0]    b0_v,
+        input logic [2:0]               sew_l,
+        input logic [63:0]              wdata
+    );
+      logic [CORE_VEC_VLEN-1:0] res_v;
+      logic [3:0]               nbytes_v;
+      begin
+        res_v    = vword;
+        nbytes_v = (sew_l == 3'd3) ? 4'd1
+                 : ((sew_l == 3'd4) ? 4'd2
+                 : ((sew_l == 3'd5) ? 4'd4 : 4'd8));
+        for (int unsigned b = 0; b < UV_VLEN_BYTES; b++) begin
+          if ((b >= int'(b0_v)) && (b < (int'(b0_v) + int'(nbytes_v)))) begin
+            res_v[b*8 +: 8] = wdata[(b - int'(b0_v))*8 +: 8];
+          end
+        end
+        uv_vec_merge = res_v;
+      end
+    endfunction
+
+    logic                     vbuf_v_q, vbuf_dirty_q;
+    logic [4:0]               vbuf_vreg_q;
+    logic [CORE_VEC_VLEN-1:0] vbuf_data_q;
+    logic                     vbuf_refill_pend_q;
+    logic [4:0]               vbuf_refill_vreg_q;
+
+    logic [CORE_VEC_SLOTS-1:0]      v_rsp_v_q, v_rsp_from_vbuf_q;
+    logic [15:0]                    v_rsp_tag_q       [0:CORE_VEC_SLOTS-1];
+    logic [UV_VBYTE_W-1:0]          v_rsp_b0_q        [0:CORE_VEC_SLOTS-1];
+    logic [2:0]                     v_rsp_sew_q       [0:CORE_VEC_SLOTS-1];
+    logic [63:0]                    v_rsp_vbuf_data_q [0:CORE_VEC_SLOTS-1];
+    logic [31:0]                    v_rd_gnt_ctr_q, v_rd_bad_ctr_q, v_wr_gnt_ctr_q;
+
+    uv_vaddr_t rd_ad_c [0:CORE_VEC_SLOTS-1];
+    uv_vaddr_t wr_ad_c [0:CORE_VEC_SLOTS-1];
+    logic [CORE_VEC_SLOTS-1:0] rd_hit_vbuf_c, rd_miss_vbuf_c, wr_hit_vbuf_c;
+    logic [CORE_VEC_SLOTS-1:0] rd_gnt_c, wr_gnt_c;
+    logic                      rd_any_miss_c, wr_any_miss_c, wr_any_hit_c;
+    logic [4:0]                rd_miss_vreg_c, wr_miss_vreg_c;
+    logic                      vbuf_want_flush_c, vbuf_flush_fire_c;
+    logic                      vbuf_want_refill_c, vbuf_refill_fire_c;
+    logic                      rd_miss_want_c, rd_miss_fire_c;
+    logic [CORE_VEC_VLEN-1:0]  vbuf_wr_merged_c;
+    logic [31:0]               rd_gnt_inc_c, rd_bad_inc_c, wr_gnt_inc_c;
+
+    assign uv_vbuf_dirty_c = vbuf_v_q && vbuf_dirty_q;
+
+    // Split request generation from ready-gated grants so Verilator sees the
+    // true acyclic DAG through u_uvrf (zero UNOPTFLAT false block-level loop).
+    always_comb begin : comb_uv_vec_req
+      rd_hit_vbuf_c   = '0;
+      rd_miss_vbuf_c  = '0;
+      wr_hit_vbuf_c   = '0;
+      rd_any_miss_c   = 1'b0;
+      rd_miss_vreg_c  = 5'd0;
+      wr_any_hit_c    = 1'b0;
+      wr_any_miss_c   = 1'b0;
+      wr_miss_vreg_c  = 5'd0;
+      rd_bad_inc_c    = 32'd0;
+
+      for (int unsigned s = 0; s < CORE_VEC_SLOTS; s++) begin
+        rd_ad_c[s] = uv_vec_resolve(
+            vec_vrf_rd_base[s*5 +: 5],
+            vec_w_vrf_rd_elem[s*CORE_VEC_IDX_W +: CORE_VEC_IDX_W],
+            vec_vrf_rd_sew[s*3 +: 3],
+            $signed(vec_vrf_rd_lmul[s*4 +: 4])
+        );
+        wr_ad_c[s] = uv_vec_resolve(
+            vec_vrf_wr_base[s*5 +: 5],
+            vec_w_vrf_wr_elem[s*CORE_VEC_IDX_W +: CORE_VEC_IDX_W],
+            vec_vrf_wr_sew[s*3 +: 3],
+            $signed(vec_vrf_wr_lmul[s*4 +: 4])
+        );
+        if (vec_vrf_rd_valid[s]) begin
+          if (!rd_ad_c[s].ok) begin
+            rd_bad_inc_c = rd_bad_inc_c + 32'd1;
+          end else if (vbuf_v_q && (rd_ad_c[s].phys == vbuf_vreg_q)) begin
+            rd_hit_vbuf_c[s] = 1'b1;
+          end else begin
+            rd_miss_vbuf_c[s] = 1'b1;
+            if (!rd_any_miss_c) begin
+              rd_any_miss_c  = 1'b1;
+              rd_miss_vreg_c = rd_ad_c[s].phys;
+            end
+          end
+        end
+        if (vec_vrf_wr_valid[s] && wr_ad_c[s].ok) begin
+          if (vbuf_v_q && (wr_ad_c[s].phys == vbuf_vreg_q)) begin
+            wr_hit_vbuf_c[s] = 1'b1;
+            wr_any_hit_c     = 1'b1;
+          end else if (!wr_any_miss_c) begin
+            wr_any_miss_c  = 1'b1;
+            wr_miss_vreg_c = wr_ad_c[s].phys;
+          end
+        end
+      end
+
+      // Flush dirty vbuf when a write misses (and no write hit) OR when no writes are pending
+      vbuf_want_flush_c  = vbuf_v_q && vbuf_dirty_q && !wr_any_hit_c &&
+                           (wr_any_miss_c || !(|vec_vrf_wr_valid));
+      uv_wb1_valid_c     = vbuf_want_flush_c;
+      uv_wb1_tag_c       = uv_cmt_rat_w[6'd32 + {1'b0, vbuf_vreg_q}];
+      uv_wb1_data_c      = vbuf_data_q;
+
+      vbuf_want_refill_c = wr_any_miss_c && !wr_any_hit_c && !(vbuf_v_q && vbuf_dirty_q) && !vbuf_refill_pend_q;
+      rd_miss_want_c     = rd_any_miss_c && !vbuf_refill_pend_q && !vbuf_want_refill_c;
+      uv_rd1_valid_c     = vbuf_want_refill_c || rd_miss_want_c;
+      uv_rd1_tag_c       = vbuf_want_refill_c
+                           ? uv_cmt_rat_w[6'd32 + {1'b0, wr_miss_vreg_c}]
+                           : uv_cmt_rat_w[6'd32 + {1'b0, rd_miss_vreg_c}];
+    end
+
+    assign vbuf_flush_fire_c  = uv_wb1_valid_c && uv_wb1_ready_w;
+    assign vbuf_refill_fire_c = vbuf_want_refill_c && uv_rd1_ready_w;
+    assign rd_miss_fire_c     = rd_miss_want_c     && uv_rd1_ready_w;
+
+    always_comb begin : comb_uv_vec_gnt
+      rd_gnt_c         = '0;
+      wr_gnt_c         = '0;
+      rd_gnt_inc_c     = 32'd0;
+      wr_gnt_inc_c     = 32'd0;
+      vbuf_wr_merged_c = vbuf_data_q;
+      for (int unsigned s = 0; s < CORE_VEC_SLOTS; s++) begin
+        if (rd_hit_vbuf_c[s]) begin
+          rd_gnt_c[s]  = 1'b1;
+          rd_gnt_inc_c = rd_gnt_inc_c + 32'd1;
+        end else if (rd_miss_fire_c && rd_miss_vbuf_c[s] && (rd_ad_c[s].phys == rd_miss_vreg_c)) begin
+          rd_gnt_c[s]  = 1'b1;
+          rd_gnt_inc_c = rd_gnt_inc_c + 32'd1;
+        end
+        if (wr_hit_vbuf_c[s] && !vbuf_want_flush_c) begin
+          wr_gnt_c[s]      = 1'b1;
+          wr_gnt_inc_c     = wr_gnt_inc_c + 32'd1;
+          vbuf_wr_merged_c = uv_vec_merge(vbuf_wr_merged_c, wr_ad_c[s].b0, wr_ad_c[s].sew_l,
+                                          vec_vrf_wr_data[s*64 +: 64]);
+        end
+      end
+    end
+
+    always_ff @(posedge clk) begin : ff_uv_vec_adapter
+      if (rst) begin
+        vbuf_v_q           <= 1'b0;
+        vbuf_dirty_q       <= 1'b0;
+        vbuf_vreg_q        <= 5'd0;
+        vbuf_data_q        <= {CORE_VEC_VLEN{1'b0}};
+        vbuf_refill_pend_q <= 1'b0;
+        vbuf_refill_vreg_q <= 5'd0;
+        v_rsp_v_q          <= {CORE_VEC_SLOTS{1'b0}};
+        v_rsp_from_vbuf_q  <= {CORE_VEC_SLOTS{1'b0}};
+        v_rd_gnt_ctr_q     <= 32'd0;
+        v_rd_bad_ctr_q     <= 32'd0;
+        v_wr_gnt_ctr_q     <= 32'd0;
+        for (int unsigned s = 0; s < CORE_VEC_SLOTS; s++) begin
+          v_rsp_tag_q[s]       <= 16'd0;
+          v_rsp_b0_q[s]        <= {UV_VBYTE_W{1'b0}};
+          v_rsp_sew_q[s]       <= 3'd3;
+          v_rsp_vbuf_data_q[s] <= 64'd0;
+        end
+      end else begin
+        v_rd_gnt_ctr_q <= v_rd_gnt_ctr_q + rd_gnt_inc_c;
+        v_rd_bad_ctr_q <= v_rd_bad_ctr_q + rd_bad_inc_c;
+        v_wr_gnt_ctr_q <= v_wr_gnt_ctr_q + wr_gnt_inc_c;
+
+        // 1-cycle read response stage (exact RD_LATENCY=1)
+        for (int unsigned s = 0; s < CORE_VEC_SLOTS; s++) begin
+          v_rsp_v_q[s] <= rd_gnt_c[s];
+          if (rd_gnt_c[s]) begin
+            logic hit_vb_v;
+            hit_vb_v             = vbuf_v_q && (rd_ad_c[s].phys == vbuf_vreg_q);
+            v_rsp_from_vbuf_q[s] <= hit_vb_v;
+            v_rsp_tag_q[s]       <= vec_vrf_rd_tag[s*16 +: 16];
+            v_rsp_b0_q[s]        <= rd_ad_c[s].b0;
+            v_rsp_sew_q[s]       <= rd_ad_c[s].sew_l;
+            v_rsp_vbuf_data_q[s] <= hit_vb_v
+                                    ? uv_vec_extract(vbuf_data_q, rd_ad_c[s].b0, rd_ad_c[s].sew_l)
+                                    : 64'd0;
+          end
+        end
+
+        // vbuf state transitions
+        if (vbuf_refill_pend_q && uv_rd1_rsp_valid_w) begin
+          vbuf_v_q           <= 1'b1;
+          vbuf_dirty_q       <= 1'b0;
+          vbuf_vreg_q        <= vbuf_refill_vreg_q;
+          vbuf_data_q        <= uv_rd1_rsp_data_w;
+          vbuf_refill_pend_q <= 1'b0;
+        end else if (vbuf_flush_fire_c) begin
+          vbuf_v_q     <= 1'b0;
+          vbuf_dirty_q <= 1'b0;
+        end else if (|wr_gnt_c) begin
+          vbuf_dirty_q <= 1'b1;
+          vbuf_data_q  <= vbuf_wr_merged_c;
+        end else if (vec_macro_leave && !(vbuf_v_q && vbuf_dirty_q)) begin
+          vbuf_v_q           <= 1'b0;
+          vbuf_refill_pend_q <= 1'b0;
+        end else if (vbuf_refill_fire_c) begin
+          vbuf_v_q           <= 1'b0;
+          vbuf_dirty_q       <= 1'b0;
+          vbuf_refill_pend_q <= 1'b1;
+          vbuf_refill_vreg_q <= wr_miss_vreg_c;
+        end
+      end
+    end
+
+    assign vec_vrf_rd_gnt       = rd_gnt_c;
+    assign vec_vrf_wr_gnt       = wr_gnt_c;
+    assign vec_vrf_rd_rsp_valid = v_rsp_v_q;
+    for (genvar s = 0; s < CORE_VEC_SLOTS; s++) begin : g_uv_vec_rsp
+      assign vec_vrf_rd_rsp_tag[s*16 +: 16]  = v_rsp_tag_q[s];
+      assign vec_vrf_rd_rsp_data[s*64 +: 64] = v_rsp_from_vbuf_q[s]
+                                               ? v_rsp_vbuf_data_q[s]
+                                               : (uv_rd1_rsp_valid_w
+                                                  ? uv_vec_extract(uv_rd1_rsp_data_w, v_rsp_b0_q[s], v_rsp_sew_q[s])
+                                                  : 64'd0);
+    end
+    assign vec_vrf_rd_gnt_ctr = v_rd_gnt_ctr_q;
+    assign vec_vrf_rd_bad_ctr = v_rd_bad_ctr_q;
+    assign vec_vrf_wr_gnt_ctr = v_wr_gnt_ctr_q;
+    assign vec_vrf_banks      = 32'd32;
+    assign vec_vrf_rows       = 32'd4;
+  end
 
 
   // The retirement edge, and only it: a redirect discards the pending flags the
@@ -17654,9 +19151,10 @@ module mosaic_core #(
   assign vec_illegal_launch = vec_vset_vs_off || vec_eew_illegal ||
                               // A vector FP macro (kind 4: arithmetic,
                               // conversion, merge/splat and both scalar moves)
-                              // additionally needs FP state; a vector load or
-                              // store does not -- it is gated by VS alone.
-                              (vec_fp_fs_off && (vec_pay_q.kind == 3'd4)) ||
+                              // additionally needs FP state in native RV64 mode;
+                              // in Chimera unified FP/SIMD overlay mode, FP/SIMD
+                              // resides in v0..v31 and is gated by VS alone.
+                              (vec_fp_fs_off && !cvm_overlay_fp_vec_c && (vec_pay_q.kind == 3'd4)) ||
                               ((vec_pay_q.kind != 3'd0) && vec_desc_illegal);
 
   // Launch waits for the memory path to drain: the vector LSU drives the core's
@@ -17665,6 +19163,7 @@ module mosaic_core #(
                       !vec_wb_pending_q && !vec_done_q &&
                       !sys_head && !head_exc_trap && !irq_valid && !recovering &&
                       !redirect_valid && !cvm_smc_replay_pend_w &&
+                      (!CORE_UVRF_EN || (!uv_wbq_nonempty_c && !uv_rmw_live_c)) &&
                       (!vec_is_mem || mem_path_idle) &&
                       vec_desc_alloc_ready;
 
@@ -17732,7 +19231,8 @@ module mosaic_core #(
     vec_wb_ev.is_load      = 1'b0;
   end
 
-  assign vec_wb_want  = vec_at_head && vec_done_q && !vec_wb_pending_q;
+  assign vec_wb_want  = vec_at_head && vec_done_q && !vec_wb_pending_q &&
+                        !(CORE_UVRF_EN && uv_vbuf_dirty_c);
 
   // -------------------------------------------------------- trap resolution
   // A memory fault's cause is the access class the instruction performed; its
@@ -17818,7 +19318,8 @@ module mosaic_core #(
   assign vec_csr_wdata = vec_csr_internal ? vec_csr_internal_wdata : sys_src1_q;
 
   assign vec_trap_take = (vec_state_q == VEC_TRAP) && vec_at_head &&
-                         !redirect_valid && !recovering;
+                         !redirect_valid && !recovering &&
+                         !(CORE_UVRF_EN && uv_vbuf_dirty_c);
 
   // ------------------------------------------------------- VIQ / single stage storage
   if (CORE_VEC_VIQ) begin : g_vec_viq
@@ -18180,7 +19681,8 @@ module mosaic_core #(
       end
     end
   end
-  assign vec_vs_dirty = rob_retire_ack[0] && vec_state_wr_mem[rob_head_index[0]];
+  assign vec_vs_dirty = (rob_retire_ack[0] && vec_state_wr_mem[rob_head_index[0]]) ||
+                        (CORE_UVRF_EN && cvm_overlay_fp_vec_c && fp_ret_wr_any_c);
 
   // -------- the vector engine's memory response return path (elem/field echo)
   // The packetizer identifies a response by the element and field of the
@@ -18234,6 +19736,12 @@ module mosaic_core #(
       // Scalar-only build (VEC_ENABLE == 0): tie off all vector engine outputs,
       // counters, and memory/WB/trap/CSR hooks cleanly; RVV opcodes are refused
       // at decode and vector CSR accesses trap via vec_csr_illegal = 1'b1.
+      assign uv_rd1_valid_c            = 1'b0;
+      assign uv_rd1_tag_c              = {CORE_UVRF_TAG_W{1'b0}};
+      assign uv_wb1_valid_c            = 1'b0;
+      assign uv_wb1_tag_c              = {CORE_UVRF_TAG_W{1'b0}};
+      assign uv_wb1_data_c             = {CORE_VEC_VLEN{1'b0}};
+      assign uv_vbuf_dirty_c           = 1'b0;
       assign vec_w_alu_elems           = '0;
       assign vec_valid_q               = 1'b0;
       assign vec_lsu_mreq_valid        = 1'b0;
@@ -18630,7 +20138,7 @@ module mosaic_core #(
       core_wb_prod_ev[CORE_WB_STORE_SRC]    = store_wb_ev;
     end
     if (CORE_DUAL_MEM) begin
-      core_wb_prod_valid[CORE_WB_LSU2_SRC] = lq_result2_valid;
+      core_wb_prod_valid[CORE_WB_LSU2_SRC] = lq_result2_valid && !lq2_wb_uv_blk_c;
       core_wb_prod_ev[CORE_WB_LSU2_SRC]    = lq2_wb_ev;
     end
     if (CORE_DUAL_FPMD) begin
@@ -18651,7 +20159,7 @@ module mosaic_core #(
     store_wb_ready_int  = CORE_WB_HAS_ST_PORT ? core_wb_prod_ready[CORE_WB_STORE_SRC] : lsu_wb_ready_int;
     store2_wb_ready_int = (CORE_WB_HAS_ST_PORT && CORE_DUAL_MEM)
                           ? core_wb_prod_ready[CORE_WB_STORE2_SRC] : 1'b0;
-    lq_result2_ready    = CORE_DUAL_MEM ? core_wb_prod_ready[CORE_WB_LSU2_SRC] : 1'b0;
+    lq_result2_ready    = CORE_DUAL_MEM ? (core_wb_prod_ready[CORE_WB_LSU2_SRC] && !lq2_wb_uv_blk_c) : 1'b0;
     md_wb2_ready        = CORE_DUAL_DST ? core_wb_prod_ready[CORE_WB_MD2_SRC] : 1'b1;
     md1_wb2_ready       = (CORE_DUAL_DST && CORE_DUAL_FPMD)
                         ? (core_wb_prod_ready[CORE_WB_MD2_SRC] && !md_wb2_valid) : 1'b1;
@@ -18815,25 +20323,93 @@ module mosaic_core #(
                            (cas_rd_c != 5'd0) &&
                            (cas_cmt_tag_c != {CORE_TAG_W{1'b0}});
 
+  // W4 v4.0: Commit-time e0..e7 -> f0..f7 save-mirror read from u_prf
+  logic [CORE_PRF_BANK_W-1:0] mir_save_bank_c;
+  if (CORE_BANKS <= 1) begin : g_mir_bank_1
+    assign mir_save_bank_c = {CORE_PRF_BANK_W{1'b0}};
+  end else if (CORE_PRF_BANKS_POW2) begin : g_mir_bank_pow2
+    assign mir_save_bank_c = rob_head_tag[0][CORE_PRF_BANK_W-1:0];
+  end else begin : g_mir_bank_nonpow2
+    always_comb begin : p_mir_bank_nonpow2
+      logic [CORE_TAG_W-1:0] rem_v;
+      rem_v = rob_head_tag[0];
+      for (int unsigned k = 0; k < 16; k++) begin
+        if (rem_v >= CORE_TAG_W'(CORE_BANKS)) rem_v = rem_v - CORE_TAG_W'(CORE_BANKS);
+      end
+      mir_save_bank_c = rem_v[CORE_PRF_BANK_W-1:0];
+    end
+  end
+  assign mir_save_rd_en_c = CORE_UVRF_EN && cvm_overlay_fp_vec_c &&
+                            !cas_prf_rd_en_c && !uv_mir_wr_full_c &&
+                            rob_head_valid[0] && rob_head_ready[0] && !rob_head_exc[0] &&
+                            rob_ext_persist_wr_q[rob_head_index[0]] &&
+                            (rob_head_tag[0] != {CORE_TAG_W{1'b0}}) &&
+                            (32'(rob_head_tag[0]) < 32'(CORE_PRF_N));
+
+  logic [CORE_BANKS-1:0] prf_rd2_valid_eff;
   always_comb begin
-    prf_rd_valid_eff = prf_rd_valid;
-    prf_rd_tag_eff   = prf_rd_tag;
-    prf_rd_gen_eff   = prf_rd_gen;
+    prf_rd_valid_eff  = prf_rd_valid;
+    prf_rd_tag_eff    = prf_rd_tag;
+    prf_rd_gen_eff    = prf_rd_gen;
+    prf_rd2_valid_eff = CORE_DUAL_PRF_RD ? prf_rd2_valid : {CORE_BANKS{1'b0}};
+    // Mask UVRF tags (>= CORE_UVRF_TAG_BASE) away from integer u_prf
+    if (CORE_UVRF_EN) begin
+      for (int unsigned b = 0; b < CORE_BANKS; b++) begin
+        if (32'(prf_rd_tag[b*CORE_TAG_W +: CORE_TAG_W]) >= 32'(CORE_UVRF_TAG_BASE)) begin
+          prf_rd_valid_eff[b] = 1'b0;
+        end
+        if (CORE_DUAL_PRF_RD &&
+            (32'(prf_rd2_tag[b*CORE_TAG_W +: CORE_TAG_W]) >= 32'(CORE_UVRF_TAG_BASE))) begin
+          prf_rd2_valid_eff[b] = 1'b0;
+        end
+      end
+    end
     if (cas_prf_rd_en_c) begin
       prf_rd_valid_eff[cas_prf_bank_c] = 1'b1;
       prf_rd_tag_eff[cas_prf_bank_c * CORE_TAG_W +: CORE_TAG_W] = cas_cmt_tag_c;
       prf_rd_gen_eff[cas_prf_bank_c * CORE_PGEN_W +: CORE_PGEN_W] =
           {{(CORE_PGEN_W - CORE_IGEN_W){1'b0}}, cas_cmt_gen_c};
+    end else if (mir_save_rd_en_c) begin
+      prf_rd_valid_eff[mir_save_bank_c] = 1'b1;
+      prf_rd_tag_eff[mir_save_bank_c * CORE_TAG_W +: CORE_TAG_W] = rob_head_tag[0];
+      prf_rd_gen_eff[mir_save_bank_c * CORE_PGEN_W +: CORE_PGEN_W] =
+          {{(CORE_PGEN_W - CORE_IGEN_W){1'b0}}, desc_gen[0][CORE_IGEN_W-1:0]};
     end
   end
   assign disp_prf_rsp_valid = cas_prf_rd_en_c
       ? (prf_rsp_valid & ~({{(CORE_BANKS-1){1'b0}}, 1'b1} << cas_prf_bank_c))
-      : prf_rsp_valid;
+      : (mir_save_rd_en_c
+         ? (prf_rsp_valid & ~({{(CORE_BANKS-1){1'b0}}, 1'b1} << mir_save_bank_c))
+         : prf_rsp_valid);
   assign cas_exp_val_c      = cas_prf_rd_en_c
                             ? (prf_rsp_never[cas_prf_bank_c]
                                ? {CORE_XLEN{1'b0}}
                                : prf_rsp_data[cas_prf_bank_c * CORE_XLEN +: CORE_XLEN])
                             : {CORE_XLEN{1'b0}};
+  assign mir_save_val_c     = mir_save_rd_en_c
+                            ? (prf_rsp_never[mir_save_bank_c]
+                               ? {CORE_XLEN{1'b0}}
+                               : prf_rsp_data[mir_save_bank_c * CORE_XLEN +: CORE_XLEN])
+                            : {CORE_XLEN{1'b0}};
+
+  // Merge f0..f7 -> e0..e7 mirror-restore writes into u_prf write ports
+  always_comb begin : comb_prf_wr_eff
+    logic [CORE_PRF_BANK_W-1:0] mb_v;
+    mb_v                 = {CORE_PRF_BANK_W{1'b0}};
+    prf_wr_en_eff        = prf_wr_en;
+    prf_wr_gen_valid_eff = prf_wr_gen_valid;
+    prf_wr_tag_eff       = prf_wr_tag;
+    prf_wr_gen_eff       = prf_wr_gen;
+    prf_wr_data_eff      = prf_wr_data;
+    if (CORE_UVRF_EN && mir_rest_prf_wr_en_c) begin
+      mb_v = (CORE_BANKS <= 1) ? {CORE_PRF_BANK_W{1'b0}} : mir_rest_prf_wr_tag_c[CORE_PRF_BANK_W-1:0];
+      prf_wr_en_eff[mb_v]                               = 1'b1;
+      prf_wr_gen_valid_eff[mb_v]                        = 1'b1;
+      prf_wr_tag_eff[mb_v*CORE_TAG_W   +: CORE_TAG_W]   = mir_rest_prf_wr_tag_c;
+      prf_wr_gen_eff[mb_v*CORE_PGEN_W  +: CORE_PGEN_W]  = {{(CORE_PGEN_W - CORE_IGEN_W){1'b0}}, mir_rest_prf_wr_gen_c};
+      prf_wr_data_eff[mb_v*CORE_XLEN   +: CORE_XLEN]    = mir_rest_prf_wr_data_c;
+    end
+  end
 
   // Wave 13C-3: `u_disp` routes every `prf_rd*`/`prf_rd2*` slot strictly to
   // `tag_to_bank(tag)` and `cas_prf_rd_en_c` routes strictly to `cas_prf_bank_c`,
@@ -18846,11 +20422,11 @@ module mosaic_core #(
   ) u_prf (
       .clk_i               (clk),
       .rst_i               (rst),
-      .wr_en_i             (prf_wr_en),
-      .wr_gen_valid_i      (prf_wr_gen_valid),
-      .wr_tag_i            (prf_wr_tag),
-      .wr_gen_i            (prf_wr_gen),
-      .wr_data_i           (prf_wr_data),
+      .wr_en_i             (prf_wr_en_eff),
+      .wr_gen_valid_i      (prf_wr_gen_valid_eff),
+      .wr_tag_i            (prf_wr_tag_eff),
+      .wr_gen_i            (prf_wr_gen_eff),
+      .wr_data_i           (prf_wr_data_eff),
       .rd_valid_i          (prf_rd_valid_eff),
       .rd_ready_o          (),
       .rd_tag_i            (prf_rd_tag_eff),
@@ -18861,7 +20437,7 @@ module mosaic_core #(
       .rsp_data_o          (prf_rsp_data),
       .rsp_gen_mismatch_o  (prf_rsp_bad),
       .rsp_never_written_o (prf_rsp_never),
-      .rd2_valid_i         (CORE_DUAL_PRF_RD ? prf_rd2_valid : '0),
+      .rd2_valid_i         (prf_rd2_valid_eff),
       .rd2_ready_o         (),
       .rd2_tag_i           (prf_rd2_tag),
       .rd2_gen_i           (prf_rd2_gen),
@@ -18890,9 +20466,11 @@ module mosaic_core #(
       end
     end else begin
       for (int unsigned b = 0; b < CORE_BANKS; b++) begin
-        if (prf_wr_en[b] && (prf_wr_tag[b*CORE_TAG_W +: CORE_TAG_W] != {CORE_TAG_W{1'b0}})) begin
-          sim_prf_val_q[prf_wr_tag[b*CORE_TAG_W +: CORE_TAG_W]] <=
-              prf_wr_data[b*CORE_XLEN +: CORE_XLEN];
+        if (prf_wr_en_eff[b] &&
+            (prf_wr_tag_eff[b*CORE_TAG_W +: CORE_TAG_W] != {CORE_TAG_W{1'b0}}) &&
+            (32'(prf_wr_tag_eff[b*CORE_TAG_W +: CORE_TAG_W]) < 32'(CORE_PRF_N))) begin
+          sim_prf_val_q[prf_wr_tag_eff[b*CORE_TAG_W +: CORE_TAG_W]] <=
+              prf_wr_data_eff[b*CORE_XLEN +: CORE_XLEN];
         end
       end
     end
@@ -18930,19 +20508,19 @@ module mosaic_core #(
       .alloc_accepted   (ren_alloc_accepted),
       .alloc_exhausted  (ren_alloc_exhausted),
       .alloc_squashed   (ren_alloc_squashed),
-      .alloc_is_x0      (ren_alloc_is_x0),
-      .alloc_new_valid  (ren_alloc_new_valid),
-      .alloc_new_tag    (ren_new_tag_disp),
-      .alloc_new_gen    (ren_new_gen),
+      .alloc_is_x0      (ren_alloc_is_x0_eff),
+      .alloc_new_valid  (ren_alloc_new_valid_eff),
+      .alloc_new_tag    (ren_new_tag_disp_eff),
+      .alloc_new_gen    (ren_new_gen_eff),
       .alloc_dst2_tag_i (ren_dst2_tag),
       .alloc_dst2_gen_i (ren_dst2_gen),
       .rs_addr          (ren_rs_addr),
       .rs_is_fp         (ren_rs_is_fp),
-      .rs_is_x0         (ren_rs_is_x0),
-      .rs_bypass        (ren_rs_bypass),
-      .rs_tag           (ren_rs_tag),
-      .rs_gen           (ren_rs_gen),
-      .gen_valid        (ren_gen_valid),
+      .rs_is_x0         (ren_rs_is_x0_eff),
+      .rs_bypass        (ren_rs_bypass_eff),
+      .rs_tag           (ren_rs_tag_eff),
+      .rs_gen           (ren_rs_gen_eff),
+      .gen_valid        (ren_gen_valid_eff),
       .rob_free_count   ((POD_DONOR_CAPABLE && !pod_donor_master_en_i)
                          ? ((rob_occupied >= CORE_OCC_W'(CORE_ROB_N / 2))
                             ? {CORE_OCC_W{1'b0}}
@@ -19075,25 +20653,25 @@ module mosaic_core #(
       .rq_valid         (disp_rq_valid),
       .rq_tag           (disp_rq_tag),
       .rq_gen           (disp_rq_gen),
-      .rq_written       (disp_rq_written),
+      .rq_written       (disp_rq_written_eff),
       .rqx_valid_o      (disp_rqx_valid),
       .rqx_tag_o        (disp_rqx_tag),
       .rqx_gen_o        (disp_rqx_gen),
-      .rqx_written_i    (disp_rqx_written),
+      .rqx_written_i    (disp_rqx_written_eff),
       .prf_rd_valid     (prf_rd_valid),
       .prf_rd_tag       (prf_rd_tag),
       .prf_rd_gen       (prf_rd_gen),
-      .prf_rsp_valid    (disp_prf_rsp_valid),
-      .prf_rsp_gen_mismatch (prf_rsp_bad),
-      .prf_rsp_never_written(prf_rsp_never),
-      .prf_rsp_data     (prf_rsp_data),
+      .prf_rsp_valid    (disp_prf_rsp_valid_eff),
+      .prf_rsp_gen_mismatch (disp_prf_rsp_bad_eff),
+      .prf_rsp_never_written(disp_prf_rsp_never_eff),
+      .prf_rsp_data     (disp_prf_rsp_data_eff),
       .prf_rd2_valid    (prf_rd2_valid),
       .prf_rd2_tag      (prf_rd2_tag),
       .prf_rd2_gen      (prf_rd2_gen),
-      .prf_rsp2_valid   (prf_rsp2_valid),
-      .prf_rsp2_gen_mismatch (prf_rsp2_bad),
-      .prf_rsp2_never_written(prf_rsp2_never),
-      .prf_rsp2_data    (prf_rsp2_data),
+      .prf_rsp2_valid   (disp_prf_rsp2_valid_eff),
+      .prf_rsp2_gen_mismatch (disp_prf_rsp2_bad_eff),
+      .prf_rsp2_never_written(disp_prf_rsp2_never_eff),
+      .prf_rsp2_data    (disp_prf_rsp2_data_eff),
       .c_ins_valid     (c_ins_valid),
       .c_ins_ready     (c_ins_ready),
       .c_ins_uop       (c_ins_uop),
@@ -19473,7 +21051,15 @@ module mosaic_core #(
       .o_sguest_base1_alt_o  (),
       .o_ml2uoc_cfg_o        (csr_ml2uoc_cfg),
       .o_ml2uoc_base_o       (csr_ml2uoc_base),
-      .o_ml2uoc_mask_o       (csr_ml2uoc_mask)
+      .o_ml2uoc_mask_o       (csr_ml2uoc_mask),
+      .uexit_commit_i        (uexit_commit_fire_c),
+      .uexit_pc_i            (uexit_pc_c),
+      .uexit_info_i          (uexit_info_c),
+      .o_uchimera_handler_o  (csr_uchimera_handler),
+      .o_uchimera_exit_pc_o  (csr_uchimera_exit_pc),
+      .o_uchimera_exit_info_o(csr_uchimera_exit_info),
+      .o_mstatus_fs_o        (csr_mstatus_fs),
+      .o_mstatus_vs_o        (csr_mstatus_vs)
   );
   // Wave 13B-5 / Wave 19B / Wave 22: Dynamic per-hart Ztso enable hook (0 on reset = default RVWMO
   // with 0% overhead; OR-ed with Chimera guest-profile chimera_ztso_en_i & scfg_chimera.ztso_en).
@@ -20342,7 +21928,7 @@ module mosaic_core #(
   assign sys_exec = sys_head && !rob_head_complete[0] && !sys_wb_pending_q &&
                     !head_exc_trap && !irq_valid && !cvm_smc_replay_pend_w &&
                     !sys_trap_q && !recovering && !redirect_valid &&
-                    !wfi_halt && fence_mem_ok &&
+                    !wfi_halt && fence_mem_ok && !uv_mir_wr_nonempty_c &&
                     (!sys_cfi_bus_op_c || cfi_ss_done_q || cfi_ss_exc_q);
   // The trap this macro resolves to, latched in the cycle its completion is
   // accepted so that the trap controller sees it at the boundary one cycle later.
@@ -20777,7 +22363,7 @@ module mosaic_core #(
                          !(CORE_VEC_VIQ ? vec_at_head : vec_valid_q) &&
                          !rob_head_replay_c && !cvm_smc_replay_pend_w && !rob_head0_cvm_no_irq_w &&
                          !redirect_valid && !recovering && !wfi_halt &&
-                         !dev_ser_busy;
+                         !dev_ser_busy && !uv_mir_wr_nonempty_c;
 
   // Retirement is suppressed in the cycle a trap is decided, for the interrupt's
   // sake: a completed instruction at the head would otherwise retire in the same
@@ -20802,6 +22388,9 @@ module mosaic_core #(
   // priority for a store head (their own branches take it), and the existing
   // suppression terms still hold retirement so the redirect names the
   // instruction's own PC.
+  logic vs_state_off_c;
+  assign vs_state_off_c = (csr_mstatus_vs == 2'b00) ||
+                          (csr_v && (csr_vsstatus[10:9] == 2'b00));
   logic fp_fs_trap_now;
   assign fp_fs_trap_now = !trap_decision && !cvm_smc_replay_pend_w &&
                           !store0_pmp_deny_c && !st_lane0_blocks_c &&
@@ -20809,7 +22398,36 @@ module mosaic_core #(
                           rob_head_valid[0] && !rob_head_exc[0] &&
                           !sys_head && !(CORE_VEC_VIQ ? vec_at_head : vec_valid_q) &&
                           !redirect_valid && !recovering &&
-                          fp_state_dep_mem[rob_head_index[0]] && fp_state_off_c;
+                          ((CORE_UVRF_EN && cvm_overlay_fp_vec_c)
+                           ? ((fp_state_dep_mem[rob_head_index[0]] && vs_state_off_c) ||
+                              (rob_ext_persist_dep_q[rob_head_index[0]] && fp_state_off_c))
+                           : (fp_state_dep_mem[rob_head_index[0]] && fp_state_off_c));
+
+  // W4 v4.0: Commit-point 4-cycle CHIMERA.UEXIT (strictly U-mode guest non-privileged exit;
+  // page faults, PMP, I08 bounds, UOP_SYSTEM, CFI, VS/FS==Off, and IRQs ALWAYS trap to S/M!)
+  assign uexit_head0_raw_c = rob_head_valid[0] && !rob_head_exc[0] &&
+                             (rob_cvm_is_uexit_q[rob_head_index[0]] ||
+                              rob_omni_guard_uexit_q[rob_head_index[0]]);
+  assign uexit_head0_fire_c = uexit_head0_raw_c && uexit_hw_en_c &&
+                              !trap_decision && !rob_head_replay_c && !cvm_smc_replay_pend_w &&
+                              !store0_pmp_deny_c && !st_lane0_blocks_c && !store0_xl_fault_c &&
+                              !fp_fs_trap_now && !cfi_lpad_trap_now_c &&
+                              !redirect_valid && !recovering && !uv_mir_wr_nonempty_c;
+  assign uexit_fallback_trap_now_c = uexit_head0_raw_c && !uexit_hw_en_c &&
+                                     !trap_decision && !rob_head_replay_c && !cvm_smc_replay_pend_w &&
+                                     !store0_pmp_deny_c && !st_lane0_blocks_c && !store0_xl_fault_c &&
+                                     !fp_fs_trap_now && !cfi_lpad_trap_now_c &&
+                                     !redirect_valid && !recovering;
+  assign uexit_commit_fire_c = rob_retire_ack[0] && uexit_head0_fire_c;
+  assign uexit_pc_c          = rob_head0_true_pc_c;
+  assign uexit_info_c        = rob_omni_guard_uexit_q[rob_head_index[0]]
+                               ? {16'd0, rob_omni_guard_tval_q[rob_head_index[0]],
+                                  4'd0, rob_cvm_uexit_glen_q[rob_head_index[0]],
+                                  8'h11, csr_scfg_chimera[10:3], 7'd0, 1'b1}
+                               : {rob_cvm_uexit_raw_q[rob_head_index[0]],
+                                  4'd0, rob_cvm_uexit_glen_q[rob_head_index[0]],
+                                  rob_cvm_uexit_reason_q[rob_head_index[0]],
+                                  csr_scfg_chimera[10:3], 7'd0, 1'b1};
 
   // Wave 22 + Wave 23 (P0-2C): Forward-edge Zicfilp landing-pad check at ROB head
   // (evaluated before retirement so missing/mismatched LPAD traps cause=18/tval=2,
@@ -20830,7 +22448,12 @@ module mosaic_core #(
                          !cvm_smc_replay_pend_w &&
                          !store0_pmp_deny_c &&
                          !st_lane0_blocks_c && !store0_xl_fault_c &&
-                         !fp_fs_trap_now && !cfi_lpad_trap_now_c && !redirect_valid &&
+                         !fp_fs_trap_now && !cfi_lpad_trap_now_c && !uexit_fallback_trap_now_c &&
+                         !(uexit_head0_raw_c && uv_mir_wr_nonempty_c) &&
+                         !(CORE_UVRF_EN && cvm_overlay_fp_vec_c &&
+                           rob_ext_persist_wr_q[rob_head_index[0]] &&
+                           (cas_prf_rd_en_c || uv_mir_wr_full_c)) &&
+                         !redirect_valid &&
                          !(fe_bpu_en_i && fe_head0_wait_res_c) &&
                          !(desc_is_store[0] && !sq_pay0_ready);
 
@@ -20862,36 +22485,41 @@ module mosaic_core #(
   // retirement stream, not a hang.
   assign sys_redir_pc = rob_head_replay_c ? rob_head0_true_pc_c
                       : (trap_decision ? csr_trap_target
+                      : (uexit_head0_fire_c ? csr_uchimera_handler
                                        : (sys_fence_i_q ? (rob_head_pc[0] + CORE_XLEN'(8))
                                                         : ((sys_sfence_vma_q || sys_sinval_vma_q || sys_hfence_vvma_q || sys_hfence_gvma_q || sys_w22_redir_csr_c) ? (rob_head_pc[0] + CORE_XLEN'(4))
                                                          : (sys_sret_q ? csr_sret_target
-                                                                       : csr_mret_target))));
+                                                                       : csr_mret_target)))));
 `elsif MOSAIC_CORE_MUTANT_MRET_PC_WRONG
   // NEGATIVE CONTROL: MRET returns to the instruction after mepc. The failing
   // program's interrupt round trip then resumes one instruction late.
   assign sys_redir_pc = rob_head_replay_c ? rob_head0_true_pc_c
                       : (trap_decision ? csr_trap_target
+                      : (uexit_head0_fire_c ? csr_uchimera_handler
                                        : (sys_fence_i_q ? (rob_head_pc[0] + CORE_XLEN'(4))
                                                         : ((sys_sfence_vma_q || sys_sinval_vma_q || sys_hfence_vvma_q || sys_hfence_gvma_q || sys_w22_redir_csr_c) ? (rob_head_pc[0] + CORE_XLEN'(4))
                                                          : (sys_sret_q ? (csr_sret_target + CORE_XLEN'(4))
-                                                                       : (csr_mret_target + CORE_XLEN'(4))))));
+                                                                       : (csr_mret_target + CORE_XLEN'(4)))))));
 `else
   assign sys_redir_pc = rob_head_replay_c ? rob_head0_true_pc_c
                       : (trap_decision ? csr_trap_target
+                      : (uexit_head0_fire_c ? csr_uchimera_handler
                                        : (sys_fence_i_q ? (rob_head_pc[0] + CORE_XLEN'(4))
                                                         : ((sys_sfence_vma_q || sys_sinval_vma_q || sys_hfence_vvma_q || sys_hfence_gvma_q || sys_w22_redir_csr_c) ? (rob_head_pc[0] + CORE_XLEN'(4))
                                                          : (sys_sret_q ? csr_sret_target
-                                                                       : csr_mret_target))));
+                                                                       : csr_mret_target)))));
 `endif
 `ifdef MOSAIC_CORE_MUTANT_FENCEI_NO_INVALIDATE
   // NEGATIVE CONTROL: FENCE.I completes like a plain fence and does *not*
   // redirect, so the front end keeps the instruction view it delivered before
   // the publishing store. The stale bytes the program patched execute, which is
   // the card's first failure mode.
-  assign sys_redir_req_valid = rob_head_replay_c || trap_decision || (sys_head && sys_mret_q) ||
+  assign sys_redir_req_valid = rob_head_replay_c || trap_decision || uexit_head0_fire_c ||
+                               (sys_head && sys_mret_q) ||
                                (sys_head && sys_sret_q) || sys_w22_redir_csr_c;
 `else
-  assign sys_redir_req_valid = rob_head_replay_c || trap_decision || (sys_head && sys_mret_q) ||
+  assign sys_redir_req_valid = rob_head_replay_c || trap_decision || uexit_head0_fire_c ||
+                               (sys_head && sys_mret_q) ||
                                (sys_head && sys_sret_q) ||
                                (sys_head && sys_fence_i_q) ||
                                (sys_head && sys_sfence_vma_q) ||
@@ -21223,6 +22851,13 @@ module mosaic_core #(
         // never merged.
         sys_trap_q       <= 1'b1;
         sys_trap_cause_q <= mosaic_pkg::EXC_ILLEGAL_INSN;
+        sys_trap_tval_q  <= {CORE_XLEN{1'b0}};
+        sys_trap_htval_q <= 64'd0;
+        sys_trap_htinst_q <= 64'd0;
+      end else if (uexit_fallback_trap_now_c) begin
+        // W4 v4.0: CHIMERA.UEXIT when uchimera_handler == 0 or non-U-mode traps cleanly to S/M
+        sys_trap_q       <= 1'b1;
+        sys_trap_cause_q <= mosaic_pkg::EXC_VIRTUAL_INSN;
         sys_trap_tval_q  <= {CORE_XLEN{1'b0}};
         sys_trap_htval_q <= 64'd0;
         sys_trap_htinst_q <= 64'd0;
@@ -21723,15 +23358,18 @@ module mosaic_core #(
     retire_count = '0;
     retire_count_extra = '0;
     fp_merge_flags = 5'd0;
-    fp_fs_dirty = 1'b0;
+    fp_ret_wr_any_c = 1'b0;
     for (int lane = 0; lane < CORE_RET_N; lane++) begin
       retire_count = retire_count + $clog2(CORE_RET_N+1)'(rob_retire_ack[lane]);
       if (CORE_FUSION_2TO1 && rob_retire_ack[lane] && rob_fus_flag_q[rob_head_index[lane]]) begin
         retire_count_extra = retire_count_extra + $clog2(CORE_RET_N+1)'(1);
       end
       if (fp_merge_valid[lane]) fp_merge_flags = fp_merge_flags | fp_flag_mem[rob_head_index[lane]];
-      if (rob_retire_ack[lane] && fp_state_wr_mem[rob_head_index[lane]]) fp_fs_dirty = 1'b1;
+      if (rob_retire_ack[lane] && fp_state_wr_mem[rob_head_index[lane]]) fp_ret_wr_any_c = 1'b1;
     end
+    fp_fs_dirty = (CORE_UVRF_EN && cvm_overlay_fp_vec_c)
+                  ? (rob_retire_ack[0] && ren_cmt_ext_p_v[0])
+                  : fp_ret_wr_any_c;
   end
 `ifdef MOSAIC_CORE_MUTANT_FFLAGS_EARLY
   // MUTANT (control for CASE=fp.precise_flags_and_boxing): the operation's flags
@@ -21863,7 +23501,17 @@ module mosaic_core #(
                                   lane_prev_pair_ok_c &&
                                   !fe_prefix_has_misp_c[lane-1] &&
                                   !(cfi_lpe_en_eff_c && (cfi_elp_state_w || head_prefix_ind_jalr_c[lane])) &&
-                                  !(fp_state_off_c && fp_state_dep_mem[rob_head_index[lane]]) &&
+                                  !((CORE_UVRF_EN && cvm_overlay_fp_vec_c)
+                                    ? ((vs_state_off_c && fp_state_dep_mem[rob_head_index[lane]]) ||
+                                       (fp_state_off_c && rob_ext_persist_dep_q[rob_head_index[lane]]))
+                                    : (fp_state_off_c && fp_state_dep_mem[rob_head_index[lane]])) &&
+                                  !(CORE_UVRF_EN && cvm_overlay_fp_vec_c &&
+                                    (rob_ext_persist_wr_q[rob_head_index[0]] ||
+                                     rob_ext_persist_wr_q[rob_head_index[lane]])) &&
+                                  !(rob_cvm_is_uexit_q[rob_head_index[0]] ||
+                                    rob_cvm_is_uexit_q[rob_head_index[lane]] ||
+                                    rob_omni_guard_uexit_q[rob_head_index[0]] ||
+                                    rob_omni_guard_uexit_q[rob_head_index[lane]]) &&
                                   !(ztso_replay_eff_v_c && (rob_head_index[lane] == ztso_replay_eff_rob_c)) &&
                                   !head_pending_taken && !head_sys_redirect_pending &&
                                   !cvm_smc_pre_ret_hold_w &&
@@ -28624,14 +30272,19 @@ module mosaic_core #(
     lq_wb_ev.is_load     = 1'b1;
   end
 
+  assign lq_wb_uv_blk_c  = CORE_UVRF_EN && uv_wbq_full_c && lq_result_valid  &&
+                           (32'(lq_result_dst_tag)  >= 32'(CORE_UVRF_TAG_BASE));
+  assign lq2_wb_uv_blk_c = CORE_UVRF_EN && uv_wbq_full_c && lq_result2_valid &&
+                           (32'(lq_result2_dst_tag) >= 32'(CORE_UVRF_TAG_BASE));
+
   assign lsu_wb_valid      = cas_q_hi_wb_pend_q ? 1'b1
-                           : (CORE_WB_HAS_ST_PORT ? lq_result_valid
-                                                  : (store_cmp_valid | lq_result_valid));
+                           : (CORE_WB_HAS_ST_PORT ? (lq_result_valid && !lq_wb_uv_blk_c)
+                                                  : (store_cmp_valid | (lq_result_valid && !lq_wb_uv_blk_c)));
   assign lsu_wb_ev         = cas_q_hi_wb_pend_q ? cas_q_hi_wb_ev
                            : ((!CORE_WB_HAS_ST_PORT && store_cmp_valid) ? store_wb_ev : lq_wb_ev);
   assign lq_result_ready   = cas_q_hi_wb_pend_q ? 1'b0
-                           : (CORE_WB_HAS_ST_PORT ? lsu_wb_ready
-                                                  : (lsu_wb_ready && !store_cmp_valid));
+                           : (CORE_WB_HAS_ST_PORT ? (lsu_wb_ready && !lq_wb_uv_blk_c)
+                                                  : (lsu_wb_ready && !store_cmp_valid && !lq_wb_uv_blk_c));
 
   always_comb begin
     lq2_wb_ev.id          = lq_result2_id;
@@ -29541,9 +31194,9 @@ module mosaic_core #(
       .mem_hint_valid_i     (unconv_lt_en_i && uc_lt_mem_hint_valid_q),
       .mem_hint_cluster_i   (UC_CLUS_W'(uc_lt_mem_hint_tile_q)),
       .mem_hint_ttl_i       (4'd8),
-      .wb_valid_i           (unconv_lt_en_i && (ren_wb_valid || ren_wb1_valid || ((CORE_EXTRA_WB > 0) && (|ren_wbx_valid)))),
-      .wb_tag_i             (UC_PRF_TAG_W'(ren_wb_valid ? ren_wb_tag : (ren_wb1_valid ? ren_wb1_tag : ren_wbx_tag[CORE_TAG_W-1:0]))),
-      .wb_gen_i             (ren_wb_valid ? ren_wb_gen : (ren_wb1_valid ? ren_wb1_gen : ren_wbx_gen[CORE_IGEN_W-1:0])),
+      .wb_valid_i           (unconv_lt_en_i && (ren_wb_valid_to_ren || ren_wb1_valid_to_ren || ((CORE_EXTRA_WB > 0) && (|ren_wbx_valid_to_ren)))),
+      .wb_tag_i             (UC_PRF_TAG_W'(ren_wb_valid_to_ren ? ren_wb_tag : (ren_wb1_valid_to_ren ? ren_wb1_tag : ren_wbx_tag[CORE_TAG_W-1:0]))),
+      .wb_gen_i             (ren_wb_valid_to_ren ? ren_wb_gen : (ren_wb1_valid_to_ren ? ren_wb1_gen : ren_wbx_gen[CORE_IGEN_W-1:0])),
       .wb_cluster_i         (uc_wb_clus_c),
       .wb_durable_i         (1'b1),
       .reuse_i              (unconv_lt_en_i && ren_alloc_new_valid[0]),
@@ -35114,36 +36767,42 @@ module mosaic_core #(
 
       always_ff @(posedge clk) begin : ff_omni_exec
         if (rst || rob_flush_pulse) begin
-          rob_omni_guard_q   <= {CORE_ROB_N{1'b0}};
-          rob_omni_csum_q    <= {CORE_ROB_N{1'b0}};
-          rob_omni_vta0_q    <= {CORE_ROB_N{1'b0}};
-          rob_omni_vta1_q    <= {CORE_ROB_N{1'b0}};
-          rob_omni_vfix128_q <= {CORE_ROB_N{1'b0}};
-          rob_omni_vfix256_q <= {CORE_ROB_N{1'b0}};
-          omni_wb_v_q        <= 1'b0;
+          rob_omni_guard_q       <= {CORE_ROB_N{1'b0}};
+          rob_omni_guard_uexit_q <= {CORE_ROB_N{1'b0}};
+          rob_omni_csum_q        <= {CORE_ROB_N{1'b0}};
+          rob_omni_vta0_q        <= {CORE_ROB_N{1'b0}};
+          rob_omni_vta1_q        <= {CORE_ROB_N{1'b0}};
+          rob_omni_vfix128_q     <= {CORE_ROB_N{1'b0}};
+          rob_omni_vfix256_q     <= {CORE_ROB_N{1'b0}};
+          omni_wb_v_q            <= 1'b0;
           if (rst) begin
             omni_wb_ev_q <= '0;
+            for (int unsigned ri = 0; ri < CORE_ROB_N; ri++) begin
+              rob_omni_guard_tval_q[ri] <= 16'd0;
+            end
           end
         end else begin
           for (int unsigned l = 0; l < CORE_RET_N; l++) begin
             if (rob_retire_ack[l]) begin
-              rob_omni_guard_q[rob_head_index[l]]   <= 1'b0;
-              rob_omni_csum_q[rob_head_index[l]]    <= 1'b0;
-              rob_omni_vta0_q[rob_head_index[l]]    <= 1'b0;
-              rob_omni_vta1_q[rob_head_index[l]]    <= 1'b0;
-              rob_omni_vfix128_q[rob_head_index[l]] <= 1'b0;
-              rob_omni_vfix256_q[rob_head_index[l]] <= 1'b0;
+              rob_omni_guard_q[rob_head_index[l]]       <= 1'b0;
+              rob_omni_guard_uexit_q[rob_head_index[l]] <= 1'b0;
+              rob_omni_csum_q[rob_head_index[l]]        <= 1'b0;
+              rob_omni_vta0_q[rob_head_index[l]]        <= 1'b0;
+              rob_omni_vta1_q[rob_head_index[l]]        <= 1'b0;
+              rob_omni_vfix128_q[rob_head_index[l]]     <= 1'b0;
+              rob_omni_vfix256_q[rob_head_index[l]]     <= 1'b0;
             end
           end
           if (br_rec_fire_c) begin
             for (int unsigned ri = 0; ri < CORE_ROB_N; ri++) begin
               if (br_rec_younger_mask_c[ri]) begin
-                rob_omni_guard_q[ri]   <= 1'b0;
-                rob_omni_csum_q[ri]    <= 1'b0;
-                rob_omni_vta0_q[ri]    <= 1'b0;
-                rob_omni_vta1_q[ri]    <= 1'b0;
-                rob_omni_vfix128_q[ri] <= 1'b0;
-                rob_omni_vfix256_q[ri] <= 1'b0;
+                rob_omni_guard_q[ri]       <= 1'b0;
+                rob_omni_guard_uexit_q[ri] <= 1'b0;
+                rob_omni_csum_q[ri]        <= 1'b0;
+                rob_omni_vta0_q[ri]        <= 1'b0;
+                rob_omni_vta1_q[ri]        <= 1'b0;
+                rob_omni_vfix128_q[ri]     <= 1'b0;
+                rob_omni_vfix256_q[ri]     <= 1'b0;
               end
             end
           end else begin
@@ -35152,20 +36811,26 @@ module mosaic_core #(
                 logic omni_meta_v;
                 omni_meta_v = (cvm_active_c || chimera_inj_en_i) &&
                               (dbuf_bits[a][31:16] == 16'h4348);
-                rob_omni_guard_q[desc_wr_index[a]]   <= omni_meta_v && dbuf_bits[a][13];
-                rob_omni_csum_q[desc_wr_index[a]]    <= omni_meta_v && dbuf_bits[a][14];
-                rob_omni_vta0_q[desc_wr_index[a]]    <= omni_meta_v && dbuf_ctl[a].is_vec && !dbuf_bits[a][15] && !dbuf_bits[a][6] && !dbuf_bits[a][7];
-                rob_omni_vta1_q[desc_wr_index[a]]    <= omni_meta_v && dbuf_ctl[a].is_vec &&  dbuf_bits[a][15];
-                rob_omni_vfix128_q[desc_wr_index[a]] <= omni_meta_v && dbuf_ctl[a].is_vec &&  dbuf_bits[a][6];
-                rob_omni_vfix256_q[desc_wr_index[a]] <= omni_meta_v && dbuf_ctl[a].is_vec &&  dbuf_bits[a][7];
+                rob_omni_guard_q[desc_wr_index[a]]       <= omni_meta_v && dbuf_bits[a][13];
+                rob_omni_guard_uexit_q[desc_wr_index[a]] <= 1'b0;
+                rob_omni_csum_q[desc_wr_index[a]]        <= omni_meta_v && dbuf_bits[a][14];
+                rob_omni_vta0_q[desc_wr_index[a]]        <= omni_meta_v && dbuf_ctl[a].is_vec && !dbuf_bits[a][15] && !dbuf_bits[a][6] && !dbuf_bits[a][7];
+                rob_omni_vta1_q[desc_wr_index[a]]        <= omni_meta_v && dbuf_ctl[a].is_vec &&  dbuf_bits[a][15];
+                rob_omni_vfix128_q[desc_wr_index[a]]     <= omni_meta_v && dbuf_ctl[a].is_vec &&  dbuf_bits[a][6];
+                rob_omni_vfix256_q[desc_wr_index[a]]     <= omni_meta_v && dbuf_ctl[a].is_vec &&  dbuf_bits[a][7];
               end
             end
           end
 
           if (omni_req_fire_c && !(br_rec_fire_c && br_rec_younger_mask_c[omni_req_ridx_c])) begin
-            logic guard_fail_v, has_dst_v;
+            logic guard_fail_v, guard_uexit_v, has_dst_v;
             guard_fail_v                 = omni_req_is_guard_c && (omni_alu_res_w[63:48] == 16'hDEAD);
+            guard_uexit_v                = guard_fail_v && uexit_hw_en_c;
             has_dst_v                    = !omni_req_is_guard_c && (omni_req_dtag_c != {CORE_TAG_W{1'b0}});
+            if (guard_uexit_v) begin
+              rob_omni_guard_uexit_q[omni_req_ridx_c] <= 1'b1;
+              rob_omni_guard_tval_q[omni_req_ridx_c]  <= omni_alu_res_w[15:0];
+            end
             omni_wb_v_q                  <= 1'b1;
             omni_wb_ev_q                 <= '0;
             omni_wb_ev_q.id.hart         <= CORE_HART_ID;
@@ -35177,9 +36842,9 @@ module mosaic_core #(
             omni_wb_ev_q.dst.x0          <= !has_dst_v;
             omni_wb_ev_q.value_valid     <= has_dst_v;
             omni_wb_ev_q.value           <= has_dst_v ? omni_alu_res_w : {CORE_XLEN{1'b0}};
-            omni_wb_ev_q.exc.valid       <= guard_fail_v;
-            omni_wb_ev_q.exc.cause       <= guard_fail_v ? mosaic_pkg::EXC_VIRTUAL_INSN : {CORE_XLEN{1'b0}};
-            omni_wb_ev_q.exc.tval        <= guard_fail_v ? {48'd0, omni_alu_res_w[15:0]} : {CORE_XLEN{1'b0}};
+            omni_wb_ev_q.exc.valid       <= guard_fail_v && !guard_uexit_v;
+            omni_wb_ev_q.exc.cause       <= (guard_fail_v && !guard_uexit_v) ? mosaic_pkg::EXC_VIRTUAL_INSN : {CORE_XLEN{1'b0}};
+            omni_wb_ev_q.exc.tval        <= (guard_fail_v && !guard_uexit_v) ? {48'd0, omni_alu_res_w[15:0]} : {CORE_XLEN{1'b0}};
           end else if (omni_wb_killed_c || (omni_wb_valid_c && omni_wb_ready_c)) begin
             omni_wb_v_q <= 1'b0;
           end
@@ -35202,8 +36867,12 @@ module mosaic_core #(
       assign omni_vec_vta_ovr_c  = 1'b0;
       assign omni_vec_vta_val_c  = 1'b0;
       assign omni_vec_vta_zero_c = 1'b0;
-      assign omni_vec_vfix128_c  = 1'b0;
-      assign omni_vec_vfix256_c  = 1'b0;
+      assign omni_vec_vfix128_c     = 1'b0;
+      assign omni_vec_vfix256_c     = 1'b0;
+      assign rob_omni_guard_uexit_q = {CORE_ROB_N{1'b0}};
+      for (genvar ri = 0; ri < CORE_ROB_N; ri++) begin : g_no_omni_gtval
+        assign rob_omni_guard_tval_q[ri] = 16'd0;
+      end
     end
   endgenerate
 
@@ -35597,6 +37266,7 @@ module mosaic_core #(
       assign cvm_act_bank_c        = CVM_SHADOW_BANK ? cvm_fe_active_bank_w : 1'b0;
       assign cvm_active_omni_cfg_q = ((cvm_fe_pack_state_w == 3'd3) || (cvm_fe_pack_state_w == 3'd4))
                                    ? cvm_b_active_omni_cfg_q[cvm_act_bank_c] : 32'd0;
+      assign cvm_active_omni_cfg_w = cvm_active_omni_cfg_q;
       assign cvm_pkt_len_q         = cvm_b_pkt_len_q[cvm_act_bank_c];
       assign cvm_vreg_base_pa_q    = cvm_b_vreg_base_pa_q[cvm_act_bank_c];
 
@@ -38036,12 +39706,14 @@ module mosaic_core #(
           .USE_ICS55_HARD_SRAM (USE_ICS55_HARD_SRAM),
           .CHIMERA_NANO_EN     (CHIMERA_NANO_EN),
           .WARM_ONLY_EN        (WARM_ONLY_EN),
-          .COLD_SHADOW_BANK_EN (CVM_SHADOW_BANK),
-          .CALL_STACK_EN       (1'b0)
+          .COLD_SHADOW_BANK_EN    (CVM_SHADOW_BANK),
+          .CALL_STACK_EN          (1'b0),
+          .EXT_DISJOINT_SCRATCH_EN(CORE_EXT_ARCH_REGS == 16)
       ) u_cvm_fe (
           .clk_i                    (clk),
           .rst_n_i                  (!rst),
           .mode_key_i               (cvm_mode_key_c),
+          .ext_rat_en_i             (cvm_ext_rat_en_c),
           .vmid_i                   (csr_hgatp[57:44]),
           .hw_caps_i                (OMNI_EN ? 32'h03FF_FFFF : 32'h000F_FFFF),
           .flush_i                  (cvm_redir_valid_c || rob_flush_pulse || cvm_cold_jal_flush_q ||
@@ -38511,17 +40183,49 @@ module mosaic_core #(
       logic [CORE_DBUF_DEPTH-1:0] cvm_iq_linmem_mem_q;
       logic [CORE_ALLOC_N-1:0]    cvm_iq_out_linmem_c;
       logic [CORE_ALLOC_N-1:0]    cvm_r1_linmem_q;
+      logic [CVM_EMIT_W*4-1:0]    cvm_br_reg_ext_w, cvm_adapt_reg_ext_c;
+      logic [CORE_DECODE_W*4-1:0] cvm_inj_reg_ext_pad_c;
+      logic [CVM_EMIT_W*2-1:0]    cvm_br_uv_up_w, cvm_adapt_uv_up_c;
+      logic [CORE_DECODE_W*2-1:0] cvm_inj_uv_up_pad_c;
+      logic [CVM_EMIT_W-1:0]      cvm_br_is_uexit_w, cvm_adapt_is_uexit_c;
+      logic [CORE_DECODE_W-1:0]   cvm_inj_is_uexit_pad_c;
+      logic [7:0]                 cvm_br_uexit_reason_w, cvm_adapt_uexit_reason_c;
+      logic [31:0]                cvm_br_uexit_raw_w, cvm_adapt_uexit_raw_c;
+      logic [3:0]                 cvm_iq_reg_ext_mem_q      [0:CORE_DBUF_DEPTH-1];
+      logic [3:0]                 cvm_r1_reg_ext_q          [0:CORE_ALLOC_N-1];
+      logic [1:0]                 cvm_iq_uv_up_mem_q        [0:CORE_DBUF_DEPTH-1];
+      logic [1:0]                 cvm_r1_uv_up_q            [0:CORE_ALLOC_N-1];
+      logic [CORE_DBUF_DEPTH-1:0] cvm_iq_is_uexit_mem_q;
+      logic [CORE_ALLOC_N-1:0]    cvm_iq_out_is_uexit_c, cvm_r1_is_uexit_q;
+      logic [7:0]                 cvm_iq_uexit_reason_mem_q [0:CORE_DBUF_DEPTH-1];
+      logic [7:0]                 cvm_iq_out_uexit_reason_c [0:CORE_ALLOC_N-1];
+      logic [7:0]                 cvm_r1_uexit_reason_q     [0:CORE_ALLOC_N-1];
+      logic [31:0]                cvm_iq_uexit_raw_mem_q    [0:CORE_DBUF_DEPTH-1];
+      logic [31:0]                cvm_iq_out_uexit_raw_c    [0:CORE_ALLOC_N-1];
+      logic [31:0]                cvm_r1_uexit_raw_q        [0:CORE_ALLOC_N-1];
+
+      assign cvm_inj_has_uexit_w = |cvm_inj_is_uexit_pad_c;
 
       always_comb begin : comb_cvm_iq_meta_rd
         for (int unsigned a = 0; a < CORE_ALLOC_N; a++) begin
           logic [CVM_IQ_IDX_W-1:0] ridx_v;
           ridx_v = cvm_iq_wrap({1'b0, cvm_iq_head_q} + (CVM_IQ_IDX_W+1)'(a));
-          cvm_iq_out_meta_c[a]   = cvm_iq_meta_mem_q[ridx_v];
-          cvm_dbuf_ent_meta_c[a] = CORE_PIPE_RENAME ? cvm_r1_meta_q[a] : cvm_iq_out_meta_c[a];
-          cvm_iq_out_pc_adj_c[a] = cvm_iq_pc_adj_mem_q[ridx_v];
-          cvm_dbuf_pc_adj_c[a]   = CORE_PIPE_RENAME ? cvm_r1_pc_adj_q[a] : cvm_iq_out_pc_adj_c[a];
-          cvm_iq_out_linmem_c[a] = cvm_iq_linmem_mem_q[ridx_v];
-          cvm_dbuf_is_linmem_w[a]= CORE_PIPE_RENAME ? cvm_r1_linmem_q[a] : cvm_iq_out_linmem_c[a];
+          cvm_iq_out_meta_c[a]         = cvm_iq_meta_mem_q[ridx_v];
+          cvm_dbuf_ent_meta_c[a]       = CORE_PIPE_RENAME ? cvm_r1_meta_q[a] : cvm_iq_out_meta_c[a];
+          cvm_iq_out_pc_adj_c[a]       = cvm_iq_pc_adj_mem_q[ridx_v];
+          cvm_dbuf_pc_adj_c[a]         = CORE_PIPE_RENAME ? cvm_r1_pc_adj_q[a] : cvm_iq_out_pc_adj_c[a];
+          cvm_iq_out_linmem_c[a]       = cvm_iq_linmem_mem_q[ridx_v];
+          cvm_dbuf_is_linmem_w[a]      = CORE_PIPE_RENAME ? cvm_r1_linmem_q[a] : cvm_iq_out_linmem_c[a];
+          cvm_iq_out_reg_ext_w[a]      = cvm_iq_reg_ext_mem_q[ridx_v];
+          cvm_dbuf_reg_ext_w[a]        = CORE_PIPE_RENAME ? cvm_r1_reg_ext_q[a] : cvm_iq_out_reg_ext_w[a];
+          cvm_iq_out_uv_up_w[a]        = cvm_iq_uv_up_mem_q[ridx_v];
+          cvm_dbuf_uv_up_w[a]          = CORE_PIPE_RENAME ? cvm_r1_uv_up_q[a] : cvm_iq_out_uv_up_w[a];
+          cvm_iq_out_is_uexit_c[a]     = cvm_iq_is_uexit_mem_q[ridx_v];
+          cvm_dbuf_is_uexit_w[a]       = CORE_PIPE_RENAME ? cvm_r1_is_uexit_q[a] : cvm_iq_out_is_uexit_c[a];
+          cvm_iq_out_uexit_reason_c[a] = cvm_iq_uexit_reason_mem_q[ridx_v];
+          cvm_dbuf_uexit_reason_w[a]   = CORE_PIPE_RENAME ? cvm_r1_uexit_reason_q[a] : cvm_iq_out_uexit_reason_c[a];
+          cvm_iq_out_uexit_raw_c[a]    = cvm_iq_uexit_raw_mem_q[ridx_v];
+          cvm_dbuf_uexit_raw_w[a]      = CORE_PIPE_RENAME ? cvm_r1_uexit_raw_q[a] : cvm_iq_out_uexit_raw_c[a];
         end
       end
 
@@ -38529,15 +40233,25 @@ module mosaic_core #(
         if (rst) begin
           cvm_iq_head_q <= {CVM_IQ_IDX_W{1'b0}};
           cvm_iq_occ_q  <= {CORE_DBUF_CNT_W{1'b0}};
-          cvm_iq_linmem_mem_q <= {CORE_DBUF_DEPTH{1'b0}};
-          cvm_r1_linmem_q     <= {CORE_ALLOC_N{1'b0}};
+          cvm_iq_linmem_mem_q   <= {CORE_DBUF_DEPTH{1'b0}};
+          cvm_r1_linmem_q       <= {CORE_ALLOC_N{1'b0}};
+          cvm_iq_is_uexit_mem_q <= {CORE_DBUF_DEPTH{1'b0}};
+          cvm_r1_is_uexit_q     <= {CORE_ALLOC_N{1'b0}};
           for (int unsigned qi = 0; qi < CORE_DBUF_DEPTH; qi++) begin
-            cvm_iq_meta_mem_q[qi]   <= 13'd0;
-            cvm_iq_pc_adj_mem_q[qi] <= 8'd0;
+            cvm_iq_meta_mem_q[qi]         <= 13'd0;
+            cvm_iq_pc_adj_mem_q[qi]       <= 8'd0;
+            cvm_iq_reg_ext_mem_q[qi]      <= 4'd0;
+            cvm_iq_uv_up_mem_q[qi]        <= 2'd0;
+            cvm_iq_uexit_reason_mem_q[qi] <= 8'd0;
+            cvm_iq_uexit_raw_mem_q[qi]    <= 32'd0;
           end
           for (int unsigned a = 0; a < CORE_ALLOC_N; a++) begin
-            cvm_r1_meta_q[a]   <= 13'd0;
-            cvm_r1_pc_adj_q[a] <= 8'd0;
+            cvm_r1_meta_q[a]         <= 13'd0;
+            cvm_r1_pc_adj_q[a]       <= 8'd0;
+            cvm_r1_reg_ext_q[a]      <= 4'd0;
+            cvm_r1_uv_up_q[a]        <= 2'd0;
+            cvm_r1_uexit_reason_q[a] <= 8'd0;
+            cvm_r1_uexit_raw_q[a]    <= 32'd0;
           end
           for (int unsigned ri = 0; ri < CORE_ROB_N; ri++) begin
             cvm_rob_ent_meta_q[ri] <= 13'd0;
@@ -38560,12 +40274,19 @@ module mosaic_core #(
               for (int unsigned k = 0; k < CORE_DECODE_W; k++) begin
                 if (CORE_GRP_CNT_W'(k) < iq_push_count) begin
                   logic [CVM_IQ_IDX_W-1:0] widx_v;
-                  widx_v = cvm_iq_wrap({1'b0, tail_v} + (CVM_IQ_IDX_W+1)'(k));
-                  cvm_iq_meta_mem_q[widx_v]   <= (cvm_active_c && !chimera_inj_en_i) ? cvm_adapt_ent_meta_c : 13'd0;
-                  cvm_iq_pc_adj_mem_q[widx_v] <= (cvm_active_c && !chimera_inj_en_i && !cvm_send_fault_c)
-                                               ? cvm_inj_pc_adj_pad_c[k*8 +: 8] : 8'd0;
-                  cvm_iq_linmem_mem_q[widx_v] <= (cvm_active_c && !chimera_inj_en_i && !cvm_send_fault_c)
-                                               ? cvm_inj_linmem_pad_c[k] : 1'b0;
+                  logic cvm_meta_live_v;
+                  widx_v          = cvm_iq_wrap({1'b0, tail_v} + (CVM_IQ_IDX_W+1)'(k));
+                  cvm_meta_live_v = cvm_active_c && !chimera_inj_en_i && !cvm_send_fault_c;
+                  cvm_iq_meta_mem_q[widx_v]         <= (cvm_active_c && !chimera_inj_en_i) ? cvm_adapt_ent_meta_c : 13'd0;
+                  cvm_iq_pc_adj_mem_q[widx_v]       <= cvm_meta_live_v ? cvm_inj_pc_adj_pad_c[k*8 +: 8] : 8'd0;
+                  cvm_iq_linmem_mem_q[widx_v]       <= cvm_meta_live_v ? cvm_inj_linmem_pad_c[k] : 1'b0;
+                  cvm_iq_reg_ext_mem_q[widx_v]      <= cvm_meta_live_v ? cvm_inj_reg_ext_pad_c[k*4 +: 4] : 4'd0;
+                  cvm_iq_uv_up_mem_q[widx_v]        <= cvm_meta_live_v ? cvm_inj_uv_up_pad_c[k*2 +: 2] : 2'd0;
+                  cvm_iq_is_uexit_mem_q[widx_v]     <= cvm_meta_live_v ? cvm_inj_is_uexit_pad_c[k] : 1'b0;
+                  cvm_iq_uexit_reason_mem_q[widx_v] <= (cvm_meta_live_v && cvm_inj_is_uexit_pad_c[k])
+                                                       ? cvm_adapt_uexit_reason_c : 8'd0;
+                  cvm_iq_uexit_raw_mem_q[widx_v]    <= (cvm_meta_live_v && cvm_inj_is_uexit_pad_c[k])
+                                                       ? cvm_adapt_uexit_raw_c : 32'd0;
                 end
               end
             end
@@ -38575,9 +40296,14 @@ module mosaic_core #(
           end
           if (CORE_PIPE_RENAME && r1_fire_c) begin
             for (int unsigned a = 0; a < CORE_ALLOC_N; a++) begin
-              cvm_r1_meta_q[a]   <= cvm_iq_out_meta_c[a];
-              cvm_r1_pc_adj_q[a] <= cvm_iq_out_pc_adj_c[a];
-              cvm_r1_linmem_q[a] <= cvm_iq_out_linmem_c[a];
+              cvm_r1_meta_q[a]         <= cvm_iq_out_meta_c[a];
+              cvm_r1_pc_adj_q[a]       <= cvm_iq_out_pc_adj_c[a];
+              cvm_r1_linmem_q[a]       <= cvm_iq_out_linmem_c[a];
+              cvm_r1_reg_ext_q[a]      <= cvm_iq_out_reg_ext_w[a];
+              cvm_r1_uv_up_q[a]        <= cvm_iq_out_uv_up_w[a];
+              cvm_r1_is_uexit_q[a]     <= cvm_iq_out_is_uexit_c[a];
+              cvm_r1_uexit_reason_q[a] <= cvm_iq_out_uexit_reason_c[a];
+              cvm_r1_uexit_raw_q[a]    <= cvm_iq_out_uexit_raw_c[a];
             end
           end
           if (!rob_flush_pulse && !br_rec_fire_c) begin
@@ -38673,6 +40399,9 @@ module mosaic_core #(
           .emit_no_irq_i         (cvm_emit_no_irq_w),
           .guest_meta_pack_en_i  (1'b1),
           .vec_vlen256_en_i      (cvm_active_omni_cfg_q[8]),
+          .ext_rat_en_i          (cvm_ext_rat_en_c),
+          .uexit_en_i            (uexit_hw_en_c),
+          .trap_code_i           (cvm_fe_trap_code_w),
           .clk_i                 (clk),
           .rst_n_i               (!rst),
           .flush_i               (cvm_redir_valid_c || rob_flush_pulse),
@@ -38690,6 +40419,11 @@ module mosaic_core #(
           .inj_tag_valid_o       (),
           .inj_tag_pmm_o         (),
           .inj_tag_meta_o        (),
+          .inj_reg_ext_o         (cvm_br_reg_ext_w),
+          .inj_uv_upper_mode_o   (cvm_br_uv_up_w),
+          .inj_is_uexit_o        (cvm_br_is_uexit_w),
+          .inj_uexit_reason_o    (cvm_br_uexit_reason_w),
+          .inj_uexit_raw_o       (cvm_br_uexit_raw_w),
           .emit_ready_o          (cvm_br_emit_ready_w)
       );
 
@@ -38795,6 +40529,11 @@ module mosaic_core #(
         logic [CVM_EMIT_W*32-1:0]            cvm_fq_bits_q    [0:1];
         logic [CVM_EMIT_W*8-1:0]             cvm_fq_pc_adj_q  [0:1];
         logic [CVM_EMIT_W-1:0]               cvm_fq_linmem_q  [0:1];
+        logic [CVM_EMIT_W*4-1:0]             cvm_fq_reg_ext_q [0:1];
+        logic [CVM_EMIT_W*2-1:0]             cvm_fq_uv_up_q   [0:1];
+        logic [CVM_EMIT_W-1:0]               cvm_fq_is_uexit_q[0:1];
+        logic [7:0]                          cvm_fq_uexit_r_q [0:1];
+        logic [31:0]                         cvm_fq_uexit_w_q [0:1];
         logic                                cvm_fq_has_br_q  [0:1];
         logic                                cvm_fq_pred_t_q  [0:1];
         logic                                cvm_fq_is_call_q [0:1];
@@ -38825,6 +40564,11 @@ module mosaic_core #(
             cvm_fq_bits_q[cvm_fq_tail_q]    <= cvm_br_inj_bits_aug_c;
             cvm_fq_pc_adj_q[cvm_fq_tail_q]  <= cvm_br_pc_adj_c;
             cvm_fq_linmem_q[cvm_fq_tail_q]  <= cvm_br_linmem_c;
+            cvm_fq_reg_ext_q[cvm_fq_tail_q] <= cvm_br_reg_ext_w;
+            cvm_fq_uv_up_q[cvm_fq_tail_q]   <= cvm_br_uv_up_w;
+            cvm_fq_is_uexit_q[cvm_fq_tail_q]<= cvm_br_is_uexit_w;
+            cvm_fq_uexit_r_q[cvm_fq_tail_q] <= cvm_br_uexit_reason_w;
+            cvm_fq_uexit_w_q[cvm_fq_tail_q] <= cvm_br_uexit_raw_w;
             cvm_fq_has_br_q[cvm_fq_tail_q]  <= cvm_src_has_br_c;
             cvm_fq_pred_t_q[cvm_fq_tail_q]  <= cvm_src_pred_t_c;
             cvm_fq_is_call_q[cvm_fq_tail_q] <= cvm_src_is_call_c;
@@ -38855,8 +40599,13 @@ module mosaic_core #(
         assign cvm_adapt_ctl_c     = cvm_fq_nonempty_c ? cvm_fq_ctl_q[cvm_fq_head_q]     : cvm_br_inj_ctl_w;
         assign cvm_adapt_len_c     = cvm_fq_nonempty_c ? cvm_fq_len_q[cvm_fq_head_q]     : cvm_br_inj_len_w;
         assign cvm_adapt_bits_c    = cvm_fq_nonempty_c ? cvm_fq_bits_q[cvm_fq_head_q]    : cvm_br_inj_bits_aug_c;
-        assign cvm_adapt_pc_adj_c  = cvm_fq_nonempty_c ? cvm_fq_pc_adj_q[cvm_fq_head_q]  : cvm_br_pc_adj_c;
-        assign cvm_adapt_linmem_c  = cvm_fq_nonempty_c ? cvm_fq_linmem_q[cvm_fq_head_q]  : cvm_br_linmem_c;
+        assign cvm_adapt_pc_adj_c      = cvm_fq_nonempty_c ? cvm_fq_pc_adj_q[cvm_fq_head_q]   : cvm_br_pc_adj_c;
+        assign cvm_adapt_linmem_c      = cvm_fq_nonempty_c ? cvm_fq_linmem_q[cvm_fq_head_q]   : cvm_br_linmem_c;
+        assign cvm_adapt_reg_ext_c     = cvm_fq_nonempty_c ? cvm_fq_reg_ext_q[cvm_fq_head_q]  : cvm_br_reg_ext_w;
+        assign cvm_adapt_uv_up_c       = cvm_fq_nonempty_c ? cvm_fq_uv_up_q[cvm_fq_head_q]    : cvm_br_uv_up_w;
+        assign cvm_adapt_is_uexit_c    = cvm_fq_nonempty_c ? cvm_fq_is_uexit_q[cvm_fq_head_q] : cvm_br_is_uexit_w;
+        assign cvm_adapt_uexit_reason_c= cvm_fq_nonempty_c ? cvm_fq_uexit_r_q[cvm_fq_head_q]  : cvm_br_uexit_reason_w;
+        assign cvm_adapt_uexit_raw_c   = cvm_fq_nonempty_c ? cvm_fq_uexit_w_q[cvm_fq_head_q]  : cvm_br_uexit_raw_w;
         assign cvm_adapt_has_br_c  = cvm_fq_nonempty_c ? cvm_fq_has_br_q[cvm_fq_head_q]  : cvm_src_has_br_c;
         assign cvm_adapt_pred_t_c  = cvm_fq_nonempty_c ? cvm_fq_pred_t_q[cvm_fq_head_q]  : cvm_src_pred_t_c;
         assign cvm_adapt_is_call_c = cvm_fq_nonempty_c ? cvm_fq_is_call_q[cvm_fq_head_q] : cvm_src_is_call_c;
@@ -38871,8 +40620,11 @@ module mosaic_core #(
         assign cvm_inj_ctl_pad_c   = {{(CVM_PAD_LANES*CORE_CTL_BITS){1'b0}}, cvm_adapt_ctl_c};
         assign cvm_inj_len_pad_c   = {{(CVM_PAD_LANES*3){1'b0}},             cvm_adapt_len_c};
         assign cvm_inj_bits_pad_c   = {{(CVM_PAD_LANES*32){1'b0}},            cvm_adapt_bits_c};
-        assign cvm_inj_pc_adj_pad_c = {{(CVM_PAD_LANES*8){1'b0}},             cvm_adapt_pc_adj_c};
-        assign cvm_inj_linmem_pad_c = {{(CVM_PAD_LANES){1'b0}},               cvm_adapt_linmem_c};
+        assign cvm_inj_pc_adj_pad_c   = {{(CVM_PAD_LANES*8){1'b0}},             cvm_adapt_pc_adj_c};
+        assign cvm_inj_linmem_pad_c   = {{(CVM_PAD_LANES){1'b0}},               cvm_adapt_linmem_c};
+        assign cvm_inj_reg_ext_pad_c  = {{(CVM_PAD_LANES*4){1'b0}},             cvm_adapt_reg_ext_c};
+        assign cvm_inj_uv_up_pad_c    = {{(CVM_PAD_LANES*2){1'b0}},             cvm_adapt_uv_up_c};
+        assign cvm_inj_is_uexit_pad_c = {{(CVM_PAD_LANES){1'b0}},               cvm_adapt_is_uexit_c};
 
         assign cvm_feed_starve_pulse_c = cvm_active_c && !chimera_inj_en_i && !wfi_halt &&
                                          !recovering && !redirect_valid && !br_rec_fire_c && !rob_flush_pulse &&
@@ -38889,6 +40641,11 @@ module mosaic_core #(
         assign cvm_adapt_bits_c        = cvm_br_inj_bits_aug_c;
         assign cvm_adapt_pc_adj_c      = cvm_br_pc_adj_c;
         assign cvm_adapt_linmem_c      = cvm_br_linmem_c;
+        assign cvm_adapt_reg_ext_c     = cvm_br_reg_ext_w;
+        assign cvm_adapt_uv_up_c       = cvm_br_uv_up_w;
+        assign cvm_adapt_is_uexit_c    = cvm_br_is_uexit_w;
+        assign cvm_adapt_uexit_reason_c= cvm_br_uexit_reason_w;
+        assign cvm_adapt_uexit_raw_c   = cvm_br_uexit_raw_w;
         assign cvm_adapt_has_br_c      = cvm_src_has_br_c;
         assign cvm_adapt_pred_t_c      = cvm_src_pred_t_c;
         assign cvm_adapt_is_call_c     = cvm_src_is_call_c;
@@ -38904,6 +40661,9 @@ module mosaic_core #(
         assign cvm_inj_bits_pad_c      = cvm_adapt_bits_c[0 +: CORE_DECODE_W*32];
         assign cvm_inj_pc_adj_pad_c    = cvm_adapt_pc_adj_c[0 +: CORE_DECODE_W*8];
         assign cvm_inj_linmem_pad_c    = cvm_adapt_linmem_c[0 +: CORE_DECODE_W];
+        assign cvm_inj_reg_ext_pad_c   = cvm_adapt_reg_ext_c[0 +: CORE_DECODE_W*4];
+        assign cvm_inj_uv_up_pad_c     = cvm_adapt_uv_up_c[0 +: CORE_DECODE_W*2];
+        assign cvm_inj_is_uexit_pad_c  = cvm_adapt_is_uexit_c[0 +: CORE_DECODE_W];
         assign cvm_feed_starve_pulse_c = 1'b0;
       end
 
@@ -38955,6 +40715,17 @@ module mosaic_core #(
       assign rob_head0_cvm_pc_adj_w    = 8'd0;
       assign rob_cvm_mid_macro_w       = {CORE_ROB_N{1'b0}};
       assign cvm_dbuf_is_linmem_w      = {CORE_ALLOC_N{1'b0}};
+      assign cvm_active_omni_cfg_w     = 32'd0;
+      assign cvm_inj_has_uexit_w       = 1'b0;
+      assign cvm_dbuf_is_uexit_w       = {CORE_ALLOC_N{1'b0}};
+      for (genvar a = 0; a < CORE_ALLOC_N; a++) begin : g_no_cvm_v40_side
+        assign cvm_iq_out_reg_ext_w[a]    = 4'd0;
+        assign cvm_dbuf_reg_ext_w[a]      = 4'd0;
+        assign cvm_iq_out_uv_up_w[a]      = 2'd0;
+        assign cvm_dbuf_uv_up_w[a]        = 2'd0;
+        assign cvm_dbuf_uexit_reason_w[a] = 8'd0;
+        assign cvm_dbuf_uexit_raw_w[a]    = 32'd0;
+      end
       assign cvm_pred_q_valid_w        = 1'b0;
       assign cvm_pred_q_pc_w           = {CORE_XLEN{1'b0}};
       assign cvm_pred_q_is_jmp_w       = 1'b0;

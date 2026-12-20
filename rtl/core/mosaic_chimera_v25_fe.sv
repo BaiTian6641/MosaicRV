@@ -77,6 +77,8 @@ module mosaic_chimera_v25_fe #(
     // W4 v3.0: Refill-time peephole/SP-delta optimizer & hardware-secured L2-UOC
     parameter bit          PEEP_OPT_EN         = (OMNI_EN && !CHIMERA_NANO_EN && (EMIT_W == 4)),
     parameter bit          L2_UOC_EN           = (OMNI_EN && !CHIMERA_NANO_EN && !WARM_ONLY_EN && (EMIT_W == 4) && USTATE_TAG_EN),
+    // W4 v4.0: 48-RAT disjoint-scratch peephole unlock (`e8..e15`)
+    parameter bit          EXT_DISJOINT_SCRATCH_EN = 1'b0,
     localparam int unsigned NBANKS             = COLD_SHADOW_BANK_EN ? 2 : 1,
     localparam int unsigned EFF_UOC_ENTRIES    = CHIMERA_NANO_EN ? 64   : UOC_ENTRIES,
     localparam int unsigned EFF_UOC_WAYS       = CHIMERA_NANO_EN ? 2    : UOC_WAYS,
@@ -268,6 +270,7 @@ module mosaic_chimera_v25_fe #(
     input  logic [1:0]                      cfg_lock_i                  = 2'b00,
     // W4 v3.0: Pack-supplied SP register ID & hardware-secured L2-UOC ports (all defaulted)
     input  logic [5:0]                      peep_sp_reg_id_i            = 6'd0,
+    input  logic                            ext_rat_en_i                = 1'b0,
     input  logic                            l2uoc_en_i                  = 1'b0,
     input  logic                            l2uoc_lock_i                = 1'b0,
     input  logic [63:0]                     l2uoc_base_i                = 64'd0,
@@ -960,6 +963,7 @@ module mosaic_chimera_v25_fe #(
             .sp_ext_we_i              (guest_uc_sp_we_c),
             .sp_ext_wdata_i           (guest_uc_sp_wdata_q[SP_W-1:0]),
             .cfg_lock_i               (cfg_lock_i),
+            .ext_rat_en_i             (ext_rat_en_i),
             .native_valid_i           (native_valid_i[0 +: EFF_COLD_EMIT_W]),
             .native_ready_o           (),
             .native_pc_i              (native_pc_i[0 +: EFF_COLD_EMIT_W*64]),
@@ -2850,7 +2854,8 @@ module mosaic_chimera_v25_fe #(
         assign peep_run_en_c     = !native_uoc_mode_c && !stack_rat_en_o && !omni_cfg_i[22];
 
         mosaic_chimera_peephole #(
-            .EMIT_W (EMIT_W)
+            .EMIT_W                  (EMIT_W),
+            .EXT_DISJOINT_SCRATCH_EN (EXT_DISJOINT_SCRATCH_EN)
         ) i_peephole (
             .clk_i                 (warm_clk_w),
             .rst_n_i               (rst_n_i),
@@ -2858,6 +2863,7 @@ module mosaic_chimera_v25_fe #(
             .sp_reg_id_i           (peep_sp_reg_eff_c),
             .peep_en_i             (peep_run_en_c),
             .sp_fold_en_i          (peep_run_en_c && (peep_sp_reg_eff_c != 6'd0)),
+            .ext_rat_en_i          (ext_rat_en_i),
             .in_uop_valid_i        (af_uop_valid_q),
             .in_uop_cls_i          (af_uop_cls_q),
             .in_uop_dom_i          (af_uop_dom_q),

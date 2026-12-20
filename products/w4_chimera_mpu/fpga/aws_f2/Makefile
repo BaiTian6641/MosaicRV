@@ -184,6 +184,7 @@ CORE_SLANG   := $(CORE_RTL_DIR)/mosaic_ztso_snoop.sv \
                 $(CORE_RTL_DIR)/mosaic_vec_rep.sv \
                 $(CORE_RTL_DIR)/mosaic_vec_restart.sv \
                 $(CORE_RTL_DIR)/mosaic_vpu_pipe128.sv \
+                $(CORE_RTL_DIR)/mosaic_uvrf.sv \
                 $(CORE_RTL_DIR)/mosaic_vrf.sv \
                 $(CORE_RTL_DIR)/mosaic_wb_arbiter.sv \
                 $(CORE_RTL_DIR)/mosaic_core.sv \

@@ -200,6 +200,7 @@ CORE_RTL = [
     R("rtl/core/mosaic_tile_l0_bank.sv"),
     R("rtl/core/mosaic_tile_rc.sv"),
     R("rtl/core/mosaic_tlb.sv"),
+    R("rtl/core/mosaic_uvrf.sv"),
     R("rtl/core/mosaic_vec_alu.sv"),
     R("rtl/core/mosaic_vec_cfg.sv"),
     R("rtl/core/mosaic_vec_chain.sv"),

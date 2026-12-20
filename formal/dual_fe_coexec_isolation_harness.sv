@@ -554,7 +554,7 @@ module dual_fe_coexec_isolation_harness (
             end else if ((c_v == 3'd6) && (op_v >= 6'd38)) begin
                 lane_ill_v = 1'b1;
             end else if ((c_v == 3'd7) &&
-                         ((op_v == 6'd0) || (op_v == 6'd7) || (op_v == 6'd11) || (op_v == 6'd13) ||
+                         ((op_v == 6'd0) || (op_v == 6'd13) ||
                           (op_v >= 6'd31) || (((op_v == 6'd29) || (op_v == 6'd30)) && (msz_v > 3'd3)))) begin
                 lane_ill_v = 1'b1;
             end
@@ -711,8 +711,7 @@ module dual_fe_coexec_isolation_harness (
                 // ARCH-P0-09(a): Unmapped UOP_FP / UOP_VEC fail closed to CAUSE_ILLEGAL_INSN (never silent NOP!)
                 if (((br_emit_class_i[2:0] == 3'd6) && (br_emit_op_i[5:0] >= 6'd38)) ||
                     ((br_emit_class_i[2:0] == 3'd7) &&
-                     ((br_emit_op_i[5:0] == 6'd0) || (br_emit_op_i[5:0] == 6'd7) ||
-                      (br_emit_op_i[5:0] == 6'd11) || (br_emit_op_i[5:0] == 6'd13) ||
+                     ((br_emit_op_i[5:0] == 6'd0) || (br_emit_op_i[5:0] == 6'd13) ||
                       (br_emit_op_i[5:0] >= 6'd31)))) begin
                     assert(br_ctl0.valid && br_ctl0.is_system && br_ctl0.is_fetch_fault && (br_ctl0.fetch_fault_cause == 5'd2));
                 end

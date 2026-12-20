@@ -196,6 +196,7 @@ SLICE_CORE_RTL = [
     R("rtl/core/mosaic_vec_rep.sv"),
     R("rtl/core/mosaic_vec_restart.sv"),
     R("rtl/core/mosaic_vpu_pipe128.sv"),
+    R("rtl/core/mosaic_uvrf.sv"),
     R("rtl/core/mosaic_vrf.sv"),
     R("rtl/core/mosaic_wb_arbiter.sv"),
     R("rtl/core/mosaic_core.sv"),

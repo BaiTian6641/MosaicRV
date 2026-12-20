@@ -12,6 +12,15 @@
 
 `resetall
 `default_nettype none
+`ifdef VERILATOR
+`verilator_config
+lint_off -rule PINMISSING -file "*" -match "*inj_reg_ext_o*"
+lint_off -rule PINMISSING -file "*" -match "*inj_uv_upper_mode_o*"
+lint_off -rule PINMISSING -file "*" -match "*inj_is_uexit_o*"
+lint_off -rule PINMISSING -file "*" -match "*inj_uexit_reason_o*"
+lint_off -rule PINMISSING -file "*" -match "*inj_uexit_raw_o*"
+`verilog
+`endif
 `include "mosaic_pkg.sv"
 
 module mosaic_chimera_uop_bridge #(
@@ -74,6 +83,10 @@ module mosaic_chimera_uop_bridge #(
     input  logic [EMIT_W-1:0]           emit_no_irq_i        = '0,
     input  logic                        guest_meta_pack_en_i = 1'b0,
     input  logic                        vec_vlen256_en_i     = 1'b0,
+    // W4 v4.0: 48-RAT disjoint-scratch & user-mode CHIMERA.UEXIT controls (defaulted -> 0 PINMISSING!)
+    input  logic                        ext_rat_en_i         = 1'b0,
+    input  logic                        uexit_en_i           = 1'b0,
+    input  logic [7:0]                  trap_code_i          = 8'd0,
 
     // Wave 20A: Optional 1-Cycle Output Slice Register Handshake (REG_OUT_EN=1 breaks 130nm UOC->Bridge->IQ path)
     /* verilator lint_off UNUSEDSIGNAL */
@@ -96,6 +109,11 @@ module mosaic_chimera_uop_bridge #(
     output logic [EMIT_W-1:0]           inj_tag_valid_o,
     output logic [EMIT_W*2-1:0]         inj_tag_pmm_o,
     output logic [EMIT_W*8-1:0]         inj_tag_meta_o,
+    output logic [EMIT_W*4-1:0]         inj_reg_ext_o,
+    output logic [EMIT_W*2-1:0]         inj_uv_upper_mode_o,
+    output logic [EMIT_W-1:0]           inj_is_uexit_o,
+    output logic [7:0]                  inj_uexit_reason_o,
+    output logic [31:0]                 inj_uexit_raw_o,
     output logic                        emit_ready_o
 `ifdef MOSAIC_CHIMERA_V25_EXT_PORTS
     ,
@@ -131,6 +149,7 @@ module mosaic_chimera_uop_bridge #(
     localparam logic [4:0] CAUSE_SW_CHECK     = 5'd18; // Generic CFI landing-pad / shadow-stack fault
     localparam logic [4:0] CAUSE_VIRTUAL_INSN = 5'd22; // RVA23 H-ext virtual-instruction VM-Exit
 
+    localparam logic [5:0] SYS_OP_UEXIT       = 6'd6;  // W4 v4.0: User-mode 4-cycle CHIMERA.UEXIT
     localparam logic [5:0] SYS_OP_CFI_LPAD    = 6'd18; // Translated CFI landing-pad check failure
     localparam logic [5:0] SYS_OP_CFI_SSPOP   = 6'd19; // Translated CFI shadow-stack check failure
 
@@ -158,12 +177,15 @@ module mosaic_chimera_uop_bridge #(
     localparam bit MUT_SKIP_SYS_INTERCEPT = 1'b0;
 `endif
 
-    // Map 6-bit symbolic Chimera register IDs (0..31 arch, 32..47 canonical temps)
-    // onto 5-bit architectural integer register indices (temps alias cleanly onto x24..x31
-    // and x16..x23 scratch slots for live RVA23 OoO renaming with zero PRF/Rename bloat).
-    function automatic logic [4:0] map_reg6_to_rv5(input logic [5:0] r6);
+    // Map 6-bit symbolic Chimera register IDs (0..31 arch, 32..47 extended/temps):
+    //   - Legacy 32-reg mode (`ext_en == 0`): 32..39 -> x24..x31, 40..47 -> x16..x23
+    //   - 48-RAT disjoint mode (`ext_en == 1`): 32..47 -> {1'b1, r6[3:0]} (16..31, ALWAYS != 0)
+    //     paired with sideband `ext = 1'b1` so e0..e15 never collide with x0 or x16..x31!
+    function automatic logic [4:0] map_reg6_to_rv5(input logic [5:0] r6, input logic ext_en);
         if (!r6[5]) begin
             map_reg6_to_rv5 = r6[4:0];
+        end else if (ext_en) begin
+            map_reg6_to_rv5 = {1'b1, r6[3:0]};
         end else begin
             // 32..39 -> x24..x31 (s8..s11, t3..t6); 40..47 -> x16..x23 (a6..a7, s2..s7)
             map_reg6_to_rv5 = r6[3] ? (5'd16 + {2'b00, r6[2:0]}) : (5'd24 + {2'b00, r6[2:0]});
@@ -184,6 +206,11 @@ module mosaic_chimera_uop_bridge #(
     logic [EMIT_W-1:0]           comb_inj_tag_valid_c;
     logic [EMIT_W*2-1:0]         comb_inj_tag_pmm_c;
     logic [EMIT_W*8-1:0]         comb_inj_tag_meta_c;
+    logic [EMIT_W*4-1:0]         comb_inj_reg_ext_c;
+    logic [EMIT_W*2-1:0]         comb_inj_uv_upper_mode_c;
+    logic [EMIT_W-1:0]           comb_inj_is_uexit_c;
+    logic [7:0]                  comb_inj_uexit_reason_c;
+    logic [31:0]                 comb_inj_uexit_raw_c;
     /* verilator lint_off UNUSEDSIGNAL */
     logic [EMIT_W*4-1:0]         comb_inj_guest_len_c;
     logic [EMIT_W-1:0]           comb_inj_macro_first_c;
@@ -198,7 +225,13 @@ module mosaic_chimera_uop_bridge #(
         logic [CNT_W-1:0]        cnt_v;
         mosaic_pkg::decode_ctl_t ctl_v;
         logic [2:0]              cls_v;
+        logic [1:0]              dom_v;
         logic [4:0]              rd_v, rs1_v, rs2_v, rs3_v;
+        logic                    rd_ext_v, rs1_ext_v, rs2_ext_v, rs3_ext_v;
+        logic [1:0]              uv_up_v;
+        logic                    is_uexit_v;
+        logic [7:0]              uexit_reason_v;
+        logic [31:0]             uexit_raw_v;
         logic [5:0]              op_v;
         logic [2:0]              msz_v, aux_v;
         logic [63:0]             imm_v, pc_v;
@@ -230,6 +263,11 @@ module mosaic_chimera_uop_bridge #(
         comb_inj_tag_valid_c     = '0;
         comb_inj_tag_pmm_c       = '0;
         comb_inj_tag_meta_c      = '0;
+        comb_inj_reg_ext_c       = '0;
+        comb_inj_uv_upper_mode_c = '0;
+        comb_inj_is_uexit_c      = '0;
+        comb_inj_uexit_reason_c  = 8'd0;
+        comb_inj_uexit_raw_c     = 32'd0;
         comb_inj_guest_len_c     = '0;
         comb_inj_macro_first_c   = '0;
         comb_inj_macro_last_c    = '0;
@@ -238,10 +276,19 @@ module mosaic_chimera_uop_bridge #(
         cnt_v                    = '0;
         ctl_v                    = '0;
         cls_v                    = 3'd0;
+        dom_v                    = 2'd0;
         rd_v                     = 5'd0;
         rs1_v                    = 5'd0;
         rs2_v                    = 5'd0;
         rs3_v                    = 5'd0;
+        rd_ext_v                 = 1'b0;
+        rs1_ext_v                = 1'b0;
+        rs2_ext_v                = 1'b0;
+        rs3_ext_v                = 1'b0;
+        uv_up_v                  = 2'd0;
+        is_uexit_v               = 1'b0;
+        uexit_reason_v           = 8'd0;
+        uexit_raw_v              = 32'd0;
         op_v                     = 6'd0;
         msz_v                    = 3'd0;
         aux_v                    = 3'd0;
@@ -291,18 +338,31 @@ module mosaic_chimera_uop_bridge #(
                 ctl_v                   = '0;
                 ctl_v.valid             = 1'b1;
                 ctl_v.illegal           = 1'b0;
-                ctl_v.is_system         = 1'b1;
-                ctl_v.is_fetch_fault    = 1'b1;
-                ctl_v.fetch_fault_cause = (trap_valid_i && oob_trap_i)     ? CAUSE_LOAD_ACCESS
-                                        : (trap_valid_i && virtual_trap_i) ? CAUSE_VIRTUAL_INSN
-                                        : (trap_valid_i                    ? CAUSE_ILLEGAL_INSN
-                                                                           : CAUSE_SW_CHECK);
+                if (trap_valid_i && !oob_trap_i && !virtual_trap_i && uexit_en_i) begin
+                    // W4 v4.0: Non-OOB pack fallback / undef template in U-mode with
+                    // uchimera_handler != 0 routes to 4-cycle CHIMERA.UEXIT (zero kernel trap!).
+                    // Security boundary: oob_trap_i (I08 bounds) & cfi_trap_valid_i ALWAYS trap S/M!
+                    ctl_v.uses_alu          = 1'b1;
+                    ctl_v.alu_op            = mosaic_pkg::ALU_ADD;
+                    ctl_v.uses_imm          = 1'b1;
+                    comb_inj_is_uexit_c[0]  = 1'b1;
+                    comb_inj_uexit_reason_c = (trap_code_i != 8'd0) ? trap_code_i : 8'd20;
+                    comb_inj_uexit_raw_c    = 32'd0;
+                end else begin
+                    ctl_v.is_system         = 1'b1;
+                    ctl_v.is_fetch_fault    = 1'b1;
+                    ctl_v.fetch_fault_cause = (trap_valid_i && oob_trap_i)     ? CAUSE_LOAD_ACCESS
+                                            : (trap_valid_i && virtual_trap_i) ? CAUSE_VIRTUAL_INSN
+                                            : (trap_valid_i                    ? CAUSE_ILLEGAL_INSN
+                                                                               : CAUSE_SW_CHECK);
+                end
                 comb_inj_valid_c           = 1'b1;
                 comb_inj_count_c           = CNT_W'(1);
                 comb_inj_pc_c[0 +: XLEN]   = trap_valid_i ? trap_pc_i[XLEN-1:0] : solo_cfi_pc_v[XLEN-1:0];
                 comb_inj_ctl_c[0 +: CTL_W] = ctl_v;
                 comb_inj_len_c[0 +: 3]     = 3'd4;
-                comb_inj_bits_c[0 +: 32]   = 32'h0000_0073;
+                comb_inj_bits_c[0 +: 32]   = (trap_valid_i && !oob_trap_i && !virtual_trap_i && uexit_en_i)
+                                             ? 32'h4348_00C4 : 32'h0000_0073;
                 comb_inj_guest_len_c[3:0]  = 4'd4;
                 comb_inj_macro_first_c[0]  = 1'b1;
                 comb_inj_macro_last_c[0]   = 1'b1;
@@ -313,11 +373,20 @@ module mosaic_chimera_uop_bridge #(
             end else begin
                 for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
                     if (!squash_younger_v && emit_valid_i[k]) begin
-                        cls_v  = emit_class_i[k*3 +: 3];
-                        rd_v   = map_reg6_to_rv5(emit_rd_i[k*6 +: 6]);
-                        rs1_v  = map_reg6_to_rv5(emit_rs1_i[k*6 +: 6]);
-                        rs2_v  = map_reg6_to_rv5(emit_rs2_i[k*6 +: 6]);
-                        rs3_v  = map_reg6_to_rv5(emit_rs3_i[k*6 +: 6]);
+                        cls_v     = emit_class_i[k*3 +: 3];
+                        dom_v     = emit_domain_i[k*2 +: 2];
+                        rd_v      = map_reg6_to_rv5(emit_rd_i[k*6 +: 6],  ext_rat_en_i);
+                        rs1_v     = map_reg6_to_rv5(emit_rs1_i[k*6 +: 6], ext_rat_en_i);
+                        rs2_v     = map_reg6_to_rv5(emit_rs2_i[k*6 +: 6], ext_rat_en_i);
+                        rs3_v     = map_reg6_to_rv5(emit_rs3_i[k*6 +: 6], ext_rat_en_i);
+                        rd_ext_v  = ext_rat_en_i && emit_rd_i[k*6 + 5];
+                        rs1_ext_v = ext_rat_en_i && emit_rs1_i[k*6 + 5];
+                        rs2_ext_v = ext_rat_en_i && emit_rs2_i[k*6 + 5];
+                        rs3_ext_v = ext_rat_en_i && emit_rs3_i[k*6 + 5];
+                        uv_up_v   = 2'd0;
+                        is_uexit_v     = 1'b0;
+                        uexit_reason_v = 8'd0;
+                        uexit_raw_v    = 32'd0;
                         op_v   = emit_op_i[k*6 +: 6];
                         msz_v  = emit_mem_size_i[k*3 +: 3];
                         aux_v  = emit_aux_ctrl_i[k*3 +: 3];
@@ -523,7 +592,18 @@ module mosaic_chimera_uop_bridge #(
                                         ctl_v.uses_rs1   = 1'b1;
                                         ctl_v.uses_rs2   = amo_v || (ext_v && (aux_v != 3'd0));
                                         ctl_v.uses_imm   = !amo_v;
-                                        ctl_v.reg_write  = (rd_v != 5'd0);
+                                        if (!amo_v && (dom_v == 2'd1)) begin
+                                            // W4 v4.0: Native scalar FP load (FLW/FLD/FLH -> UVRF)
+                                            ctl_v.fp_dst_fp         = 1'b1;
+                                            ctl_v.fp_fmt            = (msz_v == 3'd2);
+                                            ctl_v.reg_write         = 1'b1;
+                                            ctl_v.fp_modifies_state = 1'b1;
+                                            ctl_v.rd                = emit_rd_i[k*6 +: 5];
+                                            rd_ext_v                = 1'b0;
+                                            uv_up_v                 = (!ext_v && aux_v[2] && (aux_v[1:0] <= 2'd2)) ? aux_v[1:0] : 2'd0;
+                                        end else begin
+                                            ctl_v.reg_write  = (rd_v != 5'd0);
+                                        end
                                         if (ext_v && (aux_v != 3'd0) && !amo_v) begin
                                             ctl_v.is_fused  = 1'b1;
                                             ctl_v.fus_kind  = 5'd4; // Zba scaled-index + LOAD
@@ -543,6 +623,13 @@ module mosaic_chimera_uop_bridge #(
                                     ctl_v.uses_rs1  = 1'b1;
                                     ctl_v.uses_rs2  = 1'b1;
                                     ctl_v.uses_imm  = 1'b1;
+                                    if (dom_v == 2'd1) begin
+                                        // W4 v4.0: Native scalar FP store (FSW/FSD/FSH <- UVRF)
+                                        ctl_v.fp_src2_fp = 1'b1;
+                                        ctl_v.fp_fmt     = (msz_v == 3'd2);
+                                        ctl_v.rs2        = emit_rs2_i[k*6 +: 5];
+                                        rs2_ext_v        = 1'b0;
+                                    end
                                     if (ext_v && (aux_v != 3'd0)) begin
                                         ctl_v.is_fused  = 1'b1;
                                         ctl_v.fus_kind  = 5'd7; // Zba scaled-index + STORE
@@ -554,9 +641,33 @@ module mosaic_chimera_uop_bridge #(
                                     end
                                 end
                                 UOP_SYSTEM: begin
-                                    ctl_v.is_system = 1'b1;
-                                    ctl_v.is_ecall  = (op_v == 6'd0);
-                                    ctl_v.is_ebreak = (op_v == 6'd1);
+                                    if (uexit_en_i && (op_v == SYS_OP_UEXIT)) begin
+                                        // W4 v4.0: Generic user-mode CHIMERA.UEXIT micro-op
+                                        ctl_v.uses_alu   = 1'b1;
+                                        ctl_v.alu_op     = mosaic_pkg::ALU_ADD;
+                                        ctl_v.uses_imm   = 1'b1;
+                                        ctl_v.rd         = 5'd0;
+                                        ctl_v.rs1        = 5'd0;
+                                        ctl_v.rs2        = 5'd0;
+                                        ctl_v.imm        = 64'd0;
+                                        ctl_v.reg_write  = 1'b0;
+                                        rd_ext_v         = 1'b0;
+                                        rs1_ext_v        = 1'b0;
+                                        rs2_ext_v        = 1'b0;
+                                        rs3_ext_v        = 1'b0;
+                                        is_uexit_v       = 1'b1;
+                                        uexit_reason_v   = imm_v[7:0];
+                                        uexit_raw_v      = imm_v[39:8];
+                                        squash_younger_v = 1'b1;
+                                    end else begin
+                                        ctl_v.is_system = 1'b1;
+                                        ctl_v.is_ecall  = (op_v == 6'd0);
+                                        ctl_v.is_ebreak = (op_v == 6'd1);
+                                        rd_ext_v        = 1'b0;
+                                        rs1_ext_v       = 1'b0;
+                                        rs2_ext_v       = 1'b0;
+                                        rs3_ext_v       = 1'b0;
+                                    end
                                 end
                                 UOP_FP: begin
                                     // ARCH-P0-09(a): Map standard scalar FP32/FP64/Zfhmin/Zfa/FMA ops
@@ -569,6 +680,10 @@ module mosaic_chimera_uop_bridge #(
                                     ctl_v.fp_is             = !f1_v;
                                     ctl_v.uses_imm          = 1'b0;
                                     ctl_v.imm               = 64'd0;
+                                    // W4 v4.0: Generic per-uop UVRF upper-bit policy (R01==0):
+                                    //   dom=0/1 -> UP_RV_NANBOX (0), dom=2 -> UP_ZERO_UPPER (1), dom=3 -> UP_KEEP_128 (2)
+                                    uv_up_v                 = (dom_v == 2'd2) ? 2'd1
+                                                            : ((dom_v == 2'd3) ? 2'd2 : 2'd0);
                                     case (op_v)
                                         6'd0, 6'd1, 6'd2, 6'd3: begin
                                             // FP_ADD, FP_SUB, FP_MUL, FP_DIV
@@ -709,14 +824,19 @@ module mosaic_chimera_uop_bridge #(
                                             lane_illegal_v = 1'b1;
                                         end
                                     endcase
+                                    // Ensure FP operands use 5-bit f0..f31 (never ext_rat e0..e15!)
+                                    if (ctl_v.fp_dst_fp)  begin ctl_v.rd  = emit_rd_i[k*6 +: 5];  rd_ext_v  = 1'b0; end
+                                    if (ctl_v.fp_src1_fp) begin ctl_v.rs1 = emit_rs1_i[k*6 +: 5]; rs1_ext_v = 1'b0; end
+                                    if (ctl_v.fp_src2_fp) begin ctl_v.rs2 = emit_rs2_i[k*6 +: 5]; rs2_ext_v = 1'b0; end
+                                    if (ctl_v.uses_rs3)   begin ctl_v.rs3 = emit_rs3_i[k*6 +: 5]; rs3_ext_v = 1'b0; end
                                 end
                                 UOP_VEC: begin
                                     // ARCH-P0-09(a): Map standard RVV vector ops with direct decode_ctl_t
                                     // encodings; fail-closed on any unmapped sub-op (NEVER silent NOP!)
                                     ctl_v.is_vec      = 1'b1;
-                                    ctl_v.vec_vd      = rd_v;
-                                    ctl_v.vec_vs1     = rs1_v;
-                                    ctl_v.vec_vs2     = rs2_v;
+                                    ctl_v.vec_vd      = emit_rd_i[k*6 +: 5];
+                                    ctl_v.vec_vs1     = emit_rs1_i[k*6 +: 5];
+                                    ctl_v.vec_vs2     = emit_rs2_i[k*6 +: 5];
                                     ctl_v.vec_mask_en = vec_vlen256_en_i ? 1'b0 : f1_v;
                                     ctl_v.vec_nf      = 4'd1;
                                     ctl_v.mem_kind    = mosaic_pkg::MEM_NONE;
@@ -883,6 +1003,10 @@ module mosaic_chimera_uop_bridge #(
                                             lane_illegal_v = 1'b1;
                                         end
                                     endcase
+                                    if (!ctl_v.reg_write)                    rd_ext_v  = 1'b0;
+                                    if (!ctl_v.uses_rs1 || ctl_v.fp_src1_fp) rs1_ext_v = 1'b0;
+                                    rs2_ext_v = 1'b0;
+                                    rs3_ext_v = 1'b0;
                                 end
                                 default: begin
                                     // Fail-closed on any unrecognized uop class (NEVER silent NOP!)
@@ -935,6 +1059,13 @@ module mosaic_chimera_uop_bridge #(
                                 comb_inj_macro_last_c[int'(cnt_v)]         = mlast_v;
                                 comb_inj_wr_aux6_c[int'(cnt_v)]            = waux_v;
                                 comb_inj_rd_aux6_c[int'(cnt_v)]            = raux_v;
+                                comb_inj_reg_ext_c[int'(cnt_v)*4 +: 4]     = {rs3_ext_v, rs2_ext_v, rs1_ext_v, rd_ext_v};
+                                comb_inj_uv_upper_mode_c[int'(cnt_v)*2 +: 2] = uv_up_v;
+                                comb_inj_is_uexit_c[int'(cnt_v)]           = is_uexit_v;
+                                if (is_uexit_v) begin
+                                    comb_inj_uexit_reason_c = uexit_reason_v;
+                                    comb_inj_uexit_raw_c    = uexit_raw_v;
+                                end
                                 // D3: Clean pointer-tag / masking metadata passthrough aligned to compacted slot
                                 if (ptr_mask_en_i) begin
                                     comb_inj_tag_valid_c[int'(cnt_v)]        = (cls_v == UOP_LOAD) || (cls_v == UOP_STORE) || (tag_v != 8'd0);
@@ -969,6 +1100,11 @@ module mosaic_chimera_uop_bridge #(
         assign inj_tag_valid_o     = comb_inj_tag_valid_c;
         assign inj_tag_pmm_o       = comb_inj_tag_pmm_c;
         assign inj_tag_meta_o      = comb_inj_tag_meta_c;
+        assign inj_reg_ext_o       = comb_inj_reg_ext_c;
+        assign inj_uv_upper_mode_o = comb_inj_uv_upper_mode_c;
+        assign inj_is_uexit_o      = comb_inj_is_uexit_c;
+        assign inj_uexit_reason_o  = comb_inj_uexit_reason_c;
+        assign inj_uexit_raw_o     = comb_inj_uexit_raw_c;
 `ifdef MOSAIC_CHIMERA_V25_EXT_PORTS
         assign inj_guest_len_o     = comb_inj_guest_len_c;
         assign inj_macro_first_o   = comb_inj_macro_first_c;
@@ -989,6 +1125,11 @@ module mosaic_chimera_uop_bridge #(
         logic [EMIT_W-1:0]           reg_tag_valid_q;
         logic [EMIT_W*2-1:0]         reg_tag_pmm_q;
         logic [EMIT_W*8-1:0]         reg_tag_meta_q;
+        logic [EMIT_W*4-1:0]         reg_reg_ext_q;
+        logic [EMIT_W*2-1:0]         reg_uv_upper_mode_q;
+        logic [EMIT_W-1:0]           reg_is_uexit_q;
+        logic [7:0]                  reg_uexit_reason_q;
+        logic [31:0]                 reg_uexit_raw_q;
         /* verilator lint_off UNUSEDSIGNAL */
         logic [EMIT_W*4-1:0]         reg_guest_len_q;
         logic [EMIT_W-1:0]           reg_macro_first_q;
@@ -1015,6 +1156,11 @@ module mosaic_chimera_uop_bridge #(
                 reg_tag_valid_q     <= '0;
                 reg_tag_pmm_q       <= '0;
                 reg_tag_meta_q      <= '0;
+                reg_reg_ext_q       <= '0;
+                reg_uv_upper_mode_q <= '0;
+                reg_is_uexit_q      <= '0;
+                reg_uexit_reason_q  <= 8'd0;
+                reg_uexit_raw_q     <= 32'd0;
                 reg_guest_len_q     <= '0;
                 reg_macro_first_q   <= '0;
                 reg_macro_last_q    <= '0;
@@ -1036,6 +1182,11 @@ module mosaic_chimera_uop_bridge #(
                     reg_tag_valid_q     <= comb_inj_tag_valid_c;
                     reg_tag_pmm_q       <= comb_inj_tag_pmm_c;
                     reg_tag_meta_q      <= comb_inj_tag_meta_c;
+                    reg_reg_ext_q       <= comb_inj_reg_ext_c;
+                    reg_uv_upper_mode_q <= comb_inj_uv_upper_mode_c;
+                    reg_is_uexit_q      <= comb_inj_is_uexit_c;
+                    reg_uexit_reason_q  <= comb_inj_uexit_reason_c;
+                    reg_uexit_raw_q     <= comb_inj_uexit_raw_c;
                     reg_guest_len_q     <= comb_inj_guest_len_c;
                     reg_macro_first_q   <= comb_inj_macro_first_c;
                     reg_macro_last_q    <= comb_inj_macro_last_c;
@@ -1058,6 +1209,11 @@ module mosaic_chimera_uop_bridge #(
         assign inj_tag_valid_o     = reg_valid_q ? reg_tag_valid_q     : '0;
         assign inj_tag_pmm_o       = reg_valid_q ? reg_tag_pmm_q       : '0;
         assign inj_tag_meta_o      = reg_valid_q ? reg_tag_meta_q      : '0;
+        assign inj_reg_ext_o       = reg_valid_q ? reg_reg_ext_q       : '0;
+        assign inj_uv_upper_mode_o = reg_valid_q ? reg_uv_upper_mode_q : '0;
+        assign inj_is_uexit_o      = reg_valid_q ? reg_is_uexit_q      : '0;
+        assign inj_uexit_reason_o  = reg_valid_q ? reg_uexit_reason_q  : 8'd0;
+        assign inj_uexit_raw_o     = reg_valid_q ? reg_uexit_raw_q     : 32'd0;
 `ifdef MOSAIC_CHIMERA_V25_EXT_PORTS
         assign inj_guest_len_o     = reg_valid_q ? reg_guest_len_q     : '0;
         assign inj_macro_first_o   = reg_valid_q ? reg_macro_first_q   : '0;

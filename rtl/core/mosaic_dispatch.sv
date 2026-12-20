@@ -1958,13 +1958,18 @@ module mosaic_dispatch #(
     for (genvar s = 0; s < 3; s++) begin : g_source
 `ifdef MOSAIC_DISPATCH_MUTANT_NO_INIT_CONST
       assign init_fold[3*k+s] = (k == 0) ? 1'b0 :
-          (!rs_is_x0[3*k+s] && !rs_bypass[3*k+s] && !gen_valid[rs_tag[3*k+s]]);
+          (!rs_is_x0[3*k+s] && !rs_bypass[3*k+s] &&
+           (32'(rs_tag[3*k+s]) < 32'(DSP_ENTRIES)) &&
+           !gen_valid[(32'(rs_tag[3*k+s]) < 32'(DSP_ENTRIES)) ? rs_tag[3*k+s] : {DSP_TAG_W{1'b0}}]);
 `elsif MOSAIC_DISPATCH_MUTANT_ALL_INIT_CONST
       assign init_fold[3*k+s] = (k == 0) ? !rs_is_x0[3*k+s] :
-          (!rs_is_x0[3*k+s] && !rs_bypass[3*k+s] && !gen_valid[rs_tag[3*k+s]]);
+          (!rs_is_x0[3*k+s] && !rs_bypass[3*k+s] &&
+           (32'(rs_tag[3*k+s]) < 32'(DSP_ENTRIES)) &&
+           !gen_valid[(32'(rs_tag[3*k+s]) < 32'(DSP_ENTRIES)) ? rs_tag[3*k+s] : {DSP_TAG_W{1'b0}}]);
 `else
       assign init_fold[3*k+s] = !rs_is_x0[3*k+s] && !rs_bypass[3*k+s] &&
-                               !gen_valid[rs_tag[3*k+s]];
+                                (32'(rs_tag[3*k+s]) < 32'(DSP_ENTRIES)) &&
+                                !gen_valid[(32'(rs_tag[3*k+s]) < 32'(DSP_ENTRIES)) ? rs_tag[3*k+s] : {DSP_TAG_W{1'b0}}];
 `endif
     end
     always_comb begin
@@ -2095,10 +2100,16 @@ module mosaic_dispatch #(
                                               : mosaic_uop_pkg::UOP_ALU;
 
   always_comb begin
-    s1_has_cls        = !head.s1_x0 && !head.s1_const && tag_cluster_valid_q[head.s1_tag];
-    s2_has_cls        = !head.s2_x0 && !head.s2_const && tag_cluster_valid_q[head.s2_tag];
+    s1_has_cls        = !head.s1_x0 && !head.s1_const &&
+                        (32'(head.s1_tag) < 32'(DSP_ENTRIES)) &&
+                        tag_cluster_valid_q[(32'(head.s1_tag) < 32'(DSP_ENTRIES)) ? head.s1_tag : {DSP_TAG_W{1'b0}}];
+    s2_has_cls        = !head.s2_x0 && !head.s2_const &&
+                        (32'(head.s2_tag) < 32'(DSP_ENTRIES)) &&
+                        tag_cluster_valid_q[(32'(head.s2_tag) < 32'(DSP_ENTRIES)) ? head.s2_tag : {DSP_TAG_W{1'b0}}];
     head_has_locality = s1_has_cls || s2_has_cls;
-    head_prod_cluster = s1_has_cls ? tag_cluster_q[head.s1_tag] : tag_cluster_q[head.s2_tag];
+    head_prod_cluster = s1_has_cls
+                        ? tag_cluster_q[(32'(head.s1_tag) < 32'(DSP_ENTRIES)) ? head.s1_tag : {DSP_TAG_W{1'b0}}]
+                        : tag_cluster_q[(32'(head.s2_tag) < 32'(DSP_ENTRIES)) ? head.s2_tag : {DSP_TAG_W{1'b0}}];
     case (fab_sched_mode)
       2'd1: begin
         steer_req_locality_en = 1'b1;
@@ -2301,15 +2312,20 @@ module mosaic_dispatch #(
     logic [DSP_EX_SLOT_N-1:0] hx_set_v, hx_clr_v;
     logic                   agu0_clr_v, agu1_clr_v, agu2_clr_v;
 
-    h0_oh_v   = (!head.dst_x0 && (head.dst_tag != {DSP_TAG_W{1'b0}}))
+    h0_oh_v   = (!head.dst_x0 && (head.dst_tag != {DSP_TAG_W{1'b0}}) &&
+                 (32'(head.dst_tag) < 32'(DSP_ENTRIES)))
                 ? ({{(DSP_ENTRIES-1){1'b0}}, 1'b1} << head.dst_tag) : {DSP_ENTRIES{1'b0}};
-    h1_oh_v   = (!head1.dst_x0 && (head1.dst_tag != {DSP_TAG_W{1'b0}}))
+    h1_oh_v   = (!head1.dst_x0 && (head1.dst_tag != {DSP_TAG_W{1'b0}}) &&
+                 (32'(head1.dst_tag) < 32'(DSP_ENTRIES)))
                 ? ({{(DSP_ENTRIES-1){1'b0}}, 1'b1} << head1.dst_tag) : {DSP_ENTRIES{1'b0}};
-    agu0_oh_v = (!agu0_ent_c.dst_x0 && (agu0_ent_c.dst_tag != {DSP_TAG_W{1'b0}}))
+    agu0_oh_v = (!agu0_ent_c.dst_x0 && (agu0_ent_c.dst_tag != {DSP_TAG_W{1'b0}}) &&
+                 (32'(agu0_ent_c.dst_tag) < 32'(DSP_ENTRIES)))
                 ? ({{(DSP_ENTRIES-1){1'b0}}, 1'b1} << agu0_ent_c.dst_tag) : {DSP_ENTRIES{1'b0}};
-    agu1_oh_v = (DSP_DUAL_MEM && !agu1_ent_c.dst_x0 && (agu1_ent_c.dst_tag != {DSP_TAG_W{1'b0}}))
+    agu1_oh_v = (DSP_DUAL_MEM && !agu1_ent_c.dst_x0 && (agu1_ent_c.dst_tag != {DSP_TAG_W{1'b0}}) &&
+                 (32'(agu1_ent_c.dst_tag) < 32'(DSP_ENTRIES)))
                 ? ({{(DSP_ENTRIES-1){1'b0}}, 1'b1} << agu1_ent_c.dst_tag) : {DSP_ENTRIES{1'b0}};
-    agu2_oh_v = (DSP_LSU_2L1S && !agu2_ent_c.dst_x0 && (agu2_ent_c.dst_tag != {DSP_TAG_W{1'b0}}))
+    agu2_oh_v = (DSP_LSU_2L1S && !agu2_ent_c.dst_x0 && (agu2_ent_c.dst_tag != {DSP_TAG_W{1'b0}}) &&
+                 (32'(agu2_ent_c.dst_tag) < 32'(DSP_ENTRIES)))
                 ? ({{(DSP_ENTRIES-1){1'b0}}, 1'b1} << agu2_ent_c.dst_tag) : {DSP_ENTRIES{1'b0}};
 
     h0_clu_acc_v = ins_ok_cluster && c_ins_ready[fab_cluster_eff];
@@ -2340,7 +2356,8 @@ module mosaic_dispatch #(
     if (DSP_EXTRA_ISS > 0) begin
       for (int e = 0; e < int'(DSP_EXTRA_ISS); e++) begin
         logic e_is_sh_v, e_clu_acc_v;
-        hx_oh_v[e]  = (!hx_ent[e].dst_x0 && (hx_ent[e].dst_tag != {DSP_TAG_W{1'b0}}))
+        hx_oh_v[e]  = (!hx_ent[e].dst_x0 && (hx_ent[e].dst_tag != {DSP_TAG_W{1'b0}}) &&
+                       (32'(hx_ent[e].dst_tag) < 32'(DSP_ENTRIES)))
                       ? ({{(DSP_ENTRIES-1){1'b0}}, 1'b1} << hx_ent[e].dst_tag) : {DSP_ENTRIES{1'b0}};
         e_is_sh_v   = (hx_meta[e].class_ == mosaic_uop_pkg::UOP_MULDIV) ||
                       (hx_meta[e].class_ == mosaic_uop_pkg::UOP_FP);
@@ -4539,10 +4556,16 @@ module mosaic_dispatch #(
       h1_uses_ins1   = (h0_clu_k_c == 2'd2) ? h1_sl1_sp_c[2]
                      : ((h0_clu_k_c == 2'd1) ? h1_sl1_sp_c[1] : h1_sl1_sp_c[0]);
     end else begin
-      h1_s1_loc_v    = !head1.s1_x0 && !head1.s1_const && tag_cluster_valid_q[head1.s1_tag];
-      h1_s2_loc_v    = !head1.s2_x0 && !head1.s2_const && tag_cluster_valid_q[head1.s2_tag];
+      h1_s1_loc_v    = !head1.s1_x0 && !head1.s1_const &&
+                       (32'(head1.s1_tag) < 32'(DSP_ENTRIES)) &&
+                       tag_cluster_valid_q[(32'(head1.s1_tag) < 32'(DSP_ENTRIES)) ? head1.s1_tag : {DSP_TAG_W{1'b0}}];
+      h1_s2_loc_v    = !head1.s2_x0 && !head1.s2_const &&
+                       (32'(head1.s2_tag) < 32'(DSP_ENTRIES)) &&
+                       tag_cluster_valid_q[(32'(head1.s2_tag) < 32'(DSP_ENTRIES)) ? head1.s2_tag : {DSP_TAG_W{1'b0}}];
       h1_prod_v      = h1_s1_loc_v || h1_s2_loc_v;
-      h1_prod_c      = h1_s1_loc_v ? tag_cluster_q[head1.s1_tag] : tag_cluster_q[head1.s2_tag];
+      h1_prod_c      = h1_s1_loc_v
+                       ? tag_cluster_q[(32'(head1.s1_tag) < 32'(DSP_ENTRIES)) ? head1.s1_tag : {DSP_TAG_W{1'b0}}]
+                       : tag_cluster_q[(32'(head1.s2_tag) < 32'(DSP_ENTRIES)) ? head1.s2_tag : {DSP_TAG_W{1'b0}}];
       h1_pref_c      = ((DSP_CLUSTERS >= 3) && h1_prod_v &&
                         (c_count_i[h1_prod_c] <= (c_count_i[head1.cluster] + 32'd2)))
                      ? h1_prod_c : head1.cluster;
@@ -4761,10 +4784,16 @@ module mosaic_dispatch #(
           hx_s2_val[e]  = d1_s2_val_eff[slot_v];
           hx_s3_val[e]  = d1_s3_val_eff[slot_v];
 
-          e_s1_loc_v    = !ent_v.s1_x0 && !ent_v.s1_const && tag_cluster_valid_q[ent_v.s1_tag];
-          e_s2_loc_v    = !ent_v.s2_x0 && !ent_v.s2_const && tag_cluster_valid_q[ent_v.s2_tag];
+          e_s1_loc_v    = !ent_v.s1_x0 && !ent_v.s1_const &&
+                          (32'(ent_v.s1_tag) < 32'(DSP_ENTRIES)) &&
+                          tag_cluster_valid_q[(32'(ent_v.s1_tag) < 32'(DSP_ENTRIES)) ? ent_v.s1_tag : {DSP_TAG_W{1'b0}}];
+          e_s2_loc_v    = !ent_v.s2_x0 && !ent_v.s2_const &&
+                          (32'(ent_v.s2_tag) < 32'(DSP_ENTRIES)) &&
+                          tag_cluster_valid_q[(32'(ent_v.s2_tag) < 32'(DSP_ENTRIES)) ? ent_v.s2_tag : {DSP_TAG_W{1'b0}}];
           e_prod_v      = e_s1_loc_v || e_s2_loc_v;
-          e_prod_c      = e_s1_loc_v ? tag_cluster_q[ent_v.s1_tag] : tag_cluster_q[ent_v.s2_tag];
+          e_prod_c      = e_s1_loc_v
+                          ? tag_cluster_q[(32'(ent_v.s1_tag) < 32'(DSP_ENTRIES)) ? ent_v.s1_tag : {DSP_TAG_W{1'b0}}]
+                          : tag_cluster_q[(32'(ent_v.s2_tag) < 32'(DSP_ENTRIES)) ? ent_v.s2_tag : {DSP_TAG_W{1'b0}}];
           hx_pref_c[e]  = ((DSP_CLUSTERS >= 3) && e_prod_v &&
                            (c_count_i[e_prod_c] <= (c_count_i[ent_v.cluster] + 32'd2)))
                         ? e_prod_c : ent_v.cluster;

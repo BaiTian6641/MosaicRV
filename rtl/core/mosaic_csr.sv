@@ -699,7 +699,7 @@ module mosaic_csr #(
   // Zkr `seed` (0x015) internal 16-bit Galois LFSR conditioned with entropy_seed_i
   logic [15:0] seed_lfsr_q, seed_lfsr_d;
   // S-mode Chimera context-switch CSRs (0x5C0..0x5C4) + M-mode monotonic Chimera lock (0x7C3)
-  logic [11:0] scfg_chimera_q, scfg_chimera_d;
+  logic [13:0] scfg_chimera_q, scfg_chimera_d;
   logic [1:0]  mchimera_cfg_lock_q, mchimera_cfg_lock_d;
   logic [63:0] slinmem_base_q, slinmem_base_d;
   logic [63:0] slinmem_limit_q, slinmem_limit_d;
@@ -1916,7 +1916,7 @@ module mosaic_csr #(
     // 0x500..0x5FF: S-mode custom Chimera context-switch CSRs
 `ifdef MOSAIC_CSR_HAS_S
     case (csr_addr_i[7:0])
-      CSR_SCFG_CHIMERA[7:0]:   rdata_scfg_c = ENABLE_W22_CSRS ? {52'd0, scfg_chimera_q} : 64'd0;
+      CSR_SCFG_CHIMERA[7:0]:   rdata_scfg_c = ENABLE_W22_CSRS ? {50'd0, scfg_chimera_q} : 64'd0;
       CSR_SAUX6[7:0]:          rdata_scfg_c = ENABLE_W22_CSRS ? {58'd0, aux6_rdata_i}   : 64'd0;
       CSR_SLINMEM_BASE[7:0]:   rdata_scfg_c = ENABLE_W22_CSRS ? slinmem_base_q          : 64'd0;
       CSR_SLINMEM_LIMIT[7:0]:    rdata_scfg_c = ENABLE_W22_CSRS ? slinmem_limit_q    : 64'd0;
@@ -3440,7 +3440,7 @@ module mosaic_csr #(
           end
         end
         // Wave 22 + Wave 25 + W4 v3.0: S-mode Chimera context & guest segment/TLS CSRs (0x5C0..0x5C7).
-        CSR_SCFG_CHIMERA:     if (ENABLE_W22_CSRS) scfg_chimera_d     = csr_op_result[11:0];
+        CSR_SCFG_CHIMERA:     if (ENABLE_W22_CSRS) scfg_chimera_d     = csr_op_result[13:0];
         CSR_SLINMEM_BASE:     if (ENABLE_W22_CSRS) slinmem_base_d     = csr_op_result;
         CSR_SLINMEM_LIMIT:    if (ENABLE_W22_CSRS) slinmem_limit_d    = csr_op_result;
         CSR_SSYS_INTERCEPT:   if (ENABLE_W22_CSRS) ssys_intercept_d   = csr_op_result;
@@ -3724,7 +3724,7 @@ module mosaic_csr #(
       hcfg_mmu_deleg_q <= 1'b0;
       mseccfg_q           <= 64'd0;
       seed_lfsr_q         <= 16'hACE1;
-      scfg_chimera_q      <= 12'd0;
+      scfg_chimera_q      <= 14'd0;
       mchimera_cfg_lock_q <= 2'b00;
       slinmem_base_q   <= 64'd0;
       slinmem_limit_q  <= 64'd0;
@@ -4149,7 +4149,7 @@ module mosaic_csr #(
   assign cfi_ssp_wdata_o    = {csr_op_result[63:3], 3'b000};
   assign aux6_we_o             = ENABLE_W22_CSRS && wr_accept && (csr_addr_i == CSR_SAUX6);
   assign aux6_wdata_o          = csr_op_result[5:0];
-  assign o_scfg_chimera_o      = ENABLE_W22_CSRS ? {52'd0, scfg_chimera_q} : 64'd0;
+  assign o_scfg_chimera_o      = ENABLE_W22_CSRS ? {50'd0, scfg_chimera_q} : 64'd0;
   assign o_slinmem_base_o      = ENABLE_W22_CSRS ? slinmem_base_q          : 64'd0;
   assign o_slinmem_limit_o     = ENABLE_W22_CSRS ? slinmem_limit_q         : 64'd0;
   assign o_ssys_intercept_o    = ENABLE_W22_CSRS ? ssys_intercept_q        : 64'd0;

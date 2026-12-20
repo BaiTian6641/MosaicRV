@@ -157,13 +157,23 @@ module w4_v30_peephole_equiv_harness (
     wire [31:0]  o_mov_unused, o_addim_unused, o_shx_unused, o_sp_unused;
     wire [3:0]   f_s1_del_w;
 
-    mosaic_chimera_peephole #(.EMIT_W(4)) dut (
+`ifdef FORMAL_EXT_DISJOINT
+    localparam bit H_EXT_DISJOINT = 1'b1;
+`else
+    localparam bit H_EXT_DISJOINT = 1'b0;
+`endif
+
+    mosaic_chimera_peephole #(
+        .EMIT_W                  (4),
+        .EXT_DISJOINT_SCRATCH_EN (H_EXT_DISJOINT)
+    ) dut (
         .clk_i                 (clk_i),
         .rst_n_i               (1'b1),
         .rf_valid_i            (1'b0),
         .sp_reg_id_i           (sp_reg_id_i),
         .peep_en_i             (eff_peep_en_w),
         .sp_fold_en_i          (eff_sp_en_w),
+        .ext_rat_en_i          (H_EXT_DISJOINT),
         .in_uop_valid_i        (in_uop_valid_i),
         .in_uop_cls_i          (in_uop_cls_i),
         .in_uop_dom_i          (in_uop_dom_i),
@@ -230,13 +240,21 @@ module w4_v30_peephole_equiv_harness (
     );
 
     // -------------------------------------------------------------------------
-    // Independent Harness Semantic Helpers (Exact 32-Reg Physical Bridge Model)
+    // Independent Harness Semantic Helpers (32-Reg Legacy & 48-RAT Disjoint)
     // -------------------------------------------------------------------------
     function automatic logic [4:0] h_map_reg6_to_rv5(input logic [5:0] r6);
         if (!r6[5]) begin
             h_map_reg6_to_rv5 = r6[4:0];
         end else begin
             h_map_reg6_to_rv5 = r6[3] ? (5'd16 + {2'b00, r6[2:0]}) : (5'd24 + {2'b00, r6[2:0]});
+        end
+    endfunction
+
+    function automatic logic [5:0] h_map_reg6_phys(input logic [5:0] r6);
+        if (H_EXT_DISJOINT) begin
+            h_map_reg6_phys = r6[5] ? {2'b10, r6[3:0]} : {1'b0, r6[4:0]};
+        end else begin
+            h_map_reg6_phys = {1'b0, h_map_reg6_to_rv5(r6)};
         end
     endfunction
 
@@ -266,54 +284,54 @@ module w4_v30_peephole_equiv_harness (
         input logic amo, input logic lm, input logic [2:0] aux,
         input logic f0, input logic f1, input logic [5:0] r
     );
-        logic [4:0] r5, r1_5, r2_5, r3_5;
+        logic [5:0] r6, r1_6, r2_6, r3_6;
         logic u1, u2, u3;
-        r5   = h_map_reg6_to_rv5(r);
-        r1_5 = h_map_reg6_to_rv5(rs1);
-        r2_5 = h_map_reg6_to_rv5(rs2);
-        r3_5 = h_map_reg6_to_rv5(rs3);
+        r6   = h_map_reg6_phys(r);
+        r1_6 = h_map_reg6_phys(rs1);
+        r2_6 = h_map_reg6_phys(rs2);
+        r3_6 = h_map_reg6_phys(rs3);
         u1 = 1'b0; u2 = 1'b0; u3 = 1'b0;
-        if (v && (r5 != 5'd0)) begin
+        if (v && (r6 != 6'd0)) begin
             if (dom != 2'd0) begin
-                u1 = (r1_5 == r5); u2 = (r2_5 == r5); u3 = (r3_5 == r5);
+                u1 = (r1_6 == r6); u2 = (r2_6 == r6); u3 = (r3_6 == r6);
             end else begin
                 case (cls)
                     UOP_ALU: begin
                         if (ext || amo || lm || (aux != 3'd0) || f0 || f1) begin
-                            u1 = (r1_5 == r5); u2 = (r2_5 == r5); u3 = (r3_5 == r5);
+                            u1 = (r1_6 == r6); u2 = (r2_6 == r6); u3 = (r3_6 == r6);
                         end else if (op == ALU_ZERO) begin
                             u1 = 1'b0; u2 = 1'b0;
                         end else if (op == ALU_PASSB) begin
-                            u2 = !uimm && (r2_5 == r5);
+                            u2 = !uimm && (r2_6 == r6);
                         end else begin
-                            u1 = (r1_5 == r5);
-                            u2 = !uimm && (r2_5 == r5);
+                            u1 = (r1_6 == r6);
+                            u2 = !uimm && (r2_6 == r6);
                         end
                     end
                     UOP_MULDIV: begin
-                        u1 = (r1_5 == r5); u2 = (r2_5 == r5);
-                        u3 = (ext || amo || lm) && (r3_5 == r5);
+                        u1 = (r1_6 == r6); u2 = (r2_6 == r6);
+                        u3 = (ext || amo || lm) && (r3_6 == r6);
                     end
                     UOP_BRANCH: begin
                         if (ext) begin
-                            u1 = (r1_5 == r5); u2 = (r2_5 == r5); u3 = (r3_5 == r5);
+                            u1 = (r1_6 == r6); u2 = (r2_6 == r6); u3 = (r3_6 == r6);
                         end else begin
-                            u1 = (op != 6'd4) && (r1_5 == r5);
-                            u2 = (op != 6'd4) && (op != 6'd5) && (r2_5 == r5);
+                            u1 = (op != 6'd4) && (r1_6 == r6);
+                            u2 = (op != 6'd4) && (op != 6'd5) && (r2_6 == r6);
                         end
                     end
                     UOP_LOAD: begin
-                        u1 = (r1_5 == r5);
+                        u1 = (r1_6 == r6);
                         if (ext || amo || lm || !uimm) begin
-                            u2 = (r2_5 == r5); u3 = (r3_5 == r5);
+                            u2 = (r2_6 == r6); u3 = (r3_6 == r6);
                         end
                     end
                     UOP_STORE: begin
-                        u1 = (r1_5 == r5); u2 = (r2_5 == r5);
-                        if (ext || amo || lm || !uimm) u3 = (r3_5 == r5);
+                        u1 = (r1_6 == r6); u2 = (r2_6 == r6);
+                        if (ext || amo || lm || !uimm) u3 = (r3_6 == r6);
                     end
                     default: begin
-                        u1 = (r1_5 == r5); u2 = (r2_5 == r5); u3 = (r3_5 == r5);
+                        u1 = (r1_6 == r6); u2 = (r2_6 == r6); u3 = (r3_6 == r6);
                     end
                 endcase
             end
@@ -321,36 +339,36 @@ module w4_v30_peephole_equiv_harness (
         h_reads_reg = u1 || u2 || u3;
     endfunction
 
-    // Independent conservative register-write predicate (32-reg physical)
+    // Independent conservative register-write predicate
     function automatic logic h_may_write_reg(
         input logic v, input logic [2:0] cls, input logic [1:0] dom,
         input logic ext, input logic amo, input logic lm,
         input logic [5:0] rd, input logic [5:0] r
     );
-        logic [4:0] r5, rd5;
-        r5  = h_map_reg6_to_rv5(r);
-        rd5 = h_map_reg6_to_rv5(rd);
-        if (!v || (r5 == 5'd0)) begin
+        logic [5:0] r6, rd6;
+        r6  = h_map_reg6_phys(r);
+        rd6 = h_map_reg6_phys(rd);
+        if (!v || (r6 == 6'd0)) begin
             h_may_write_reg = 1'b0;
         end else if ((dom != 2'd0) || ext || amo || lm) begin
-            h_may_write_reg = (rd5 == r5);
+            h_may_write_reg = (rd6 == r6);
         end else begin
-            h_may_write_reg = ((cls != UOP_STORE) && (cls != UOP_BRANCH)) && (rd5 == r5);
+            h_may_write_reg = ((cls != UOP_STORE) && (cls != UOP_BRANCH)) && (rd6 == r6);
         end
     endfunction
 
-    // Unconditional full 64-bit trap-free overwrite (32-reg physical)
+    // Unconditional full 64-bit trap-free overwrite
     function automatic logic h_safe_ovw(
         input logic v, input logic [2:0] cls, input logic [1:0] dom,
         input logic ext, input logic amo, input logic lm,
         input logic [2:0] aux, input logic f0, input logic f1,
         input logic [5:0] rd, input logic [5:0] r
     );
-        logic [4:0] r5;
-        r5 = h_map_reg6_to_rv5(r);
+        logic [5:0] r6;
+        r6 = h_map_reg6_phys(r);
         h_safe_ovw = v && (dom == 2'd0) && (cls == UOP_ALU) &&
                      !ext && !amo && !lm && (aux == 3'd0) && !f0 && !f1 &&
-                     (r5 != 5'd0) && (h_map_reg6_to_rv5(rd) == r5);
+                     (r6 != 6'd0) && (h_map_reg6_phys(rd) == r6);
     endfunction
 
     // Full 64-bit ALU semantic function
@@ -394,7 +412,7 @@ module w4_v30_peephole_equiv_harness (
         eval_alu64 = raux ? (base_v ^ {58'd0, aux6}) : base_v;
     endfunction
 
-    // Ackermannized 32-entry x 64-bit symbolic physical register file (exact map_reg6_to_rv5!)
+    // Ackermannized 32/48-entry x 64-bit symbolic physical register file
     function automatic logic [63:0] rf_ack64(
         input logic [5:0]  r,
         input logic [5:0]  id0, input logic [5:0] id1, input logic [5:0] id2,
@@ -402,14 +420,14 @@ module w4_v30_peephole_equiv_harness (
         input logic [63:0] v0,  input logic [63:0] v1,  input logic [63:0] v2,
         input logic [63:0] v3,  input logic [63:0] v4,  input logic [63:0] vdef
     );
-        logic [4:0] r5;
-        r5 = h_map_reg6_to_rv5(r);
-        if      (r5 == 5'd0)                     rf_ack64 = 64'd0;
-        else if (r5 == h_map_reg6_to_rv5(id0))   rf_ack64 = v0;
-        else if (r5 == h_map_reg6_to_rv5(id1))   rf_ack64 = v1;
-        else if (r5 == h_map_reg6_to_rv5(id2))   rf_ack64 = v2;
-        else if (r5 == h_map_reg6_to_rv5(id3))   rf_ack64 = v3;
-        else if (r5 == h_map_reg6_to_rv5(id4))   rf_ack64 = v4;
+        logic [5:0] r6;
+        r6 = h_map_reg6_phys(r);
+        if      (r6 == 6'd0)                     rf_ack64 = 64'd0;
+        else if (r6 == h_map_reg6_phys(id0))     rf_ack64 = v0;
+        else if (r6 == h_map_reg6_phys(id1))     rf_ack64 = v1;
+        else if (r6 == h_map_reg6_phys(id2))     rf_ack64 = v2;
+        else if (r6 == h_map_reg6_phys(id3))     rf_ack64 = v3;
+        else if (r6 == h_map_reg6_phys(id4))     rf_ack64 = v4;
         else                                     rf_ack64 = vdef;
     endfunction
 
@@ -475,6 +493,15 @@ module w4_v30_peephole_equiv_harness (
         cover (opt_sp_folded_w >= 3'd2);
         cover ((opt_sp_folded_w >= 3'd2) && (out_valid_w == 4'b0000));
         cover ((opt_addi_mem_folded_w >= 3'd1) && (opt_sp_folded_w >= 3'd1));
+`ifdef FORMAL_EXT_DISJOINT
+        // Prove disjoint e8..e15 unlocks exit-dead L2B (ADDI+STORE) & L2C (SLLI+ADD) without overwrite,
+        // and Lever L3 folds SP mapped to e0 (6'd32)!
+        cover ((opt_addi_mem_folded_w >= 3'd1) && (in_uop_rd_i[5:0] == 6'd40) &&
+               (in_uop_cls_i[5:3] == UOP_STORE) && (in_uop_valid_i == 4'b0011));
+        cover ((opt_shxadd_folded_w >= 3'd1) && (in_uop_rd_i[5:0] == 6'd41) &&
+               (in_uop_rd_i[11:6] != 6'd41) && (in_uop_valid_i == 4'b0011));
+        cover ((opt_sp_folded_w >= 3'd1) && (sp_reg_id_i == 6'd32));
+`endif
 `endif
     end
 
@@ -517,6 +544,7 @@ module w4_v30_peephole_equiv_harness (
 
         // Post-Stage-1 deadness / precise-exception / IRQ check on output stream
         logic        seen_rd, seen_ovw, trap_bef_ovw;
+        logic        h_is_ext_scratch, h_macro_closed_out, h_macro_noirq_ok;
 
         assume (sym_i_i <= 2'd2);
 
@@ -671,6 +699,7 @@ module w4_v30_peephole_equiv_harness (
         j_u1 = 1'b1; j_u2 = 1'b1; j_u3 = 1'b1;
         case_mov = 1'b0; case_mem = 1'b0; case_shx = 1'b0;
         seen_rd = 1'b0; seen_ovw = 1'b0; trap_bef_ovw = 1'b0;
+        h_is_ext_scratch = 1'b0; h_macro_closed_out = 1'b0; h_macro_noirq_ok = 1'b0;
 
         if (f_s1_del_w[si]) begin
             // Producer must be pure trap-free non-flag integer ALU writing i_rd != 0
@@ -699,13 +728,13 @@ module w4_v30_peephole_equiv_harness (
             tgt_val = eval_alu64(i_op, i_ext, i_aux, i_f0, i_f1, i_raux, sym_aux6_i, a1, b1, 64'd0, i_imm, i_uimm);
 
             // Compute exact 64-bit operands seen by Orig Step 2 (`in[sj]`) vs Single Opt Uop (`out[sd]`)
-            a2 = (h_map_reg6_to_rv5(j_rs1) == h_map_reg6_to_rv5(i_rd)) ? tgt_val
+            a2 = (h_map_reg6_phys(j_rs1) == h_map_reg6_phys(i_rd)) ? tgt_val
                  : rf_ack64(j_rs1, i_rs1, i_rs2, j_rs1, j_rs2, j_rs3,
                             sym_v0_i, sym_v1_i, sym_v2_i, sym_v3_i, sym_v4_i, sym_vdef_i);
-            b2 = (h_map_reg6_to_rv5(j_rs2) == h_map_reg6_to_rv5(i_rd)) ? tgt_val
+            b2 = (h_map_reg6_phys(j_rs2) == h_map_reg6_phys(i_rd)) ? tgt_val
                  : rf_ack64(j_rs2, i_rs1, i_rs2, j_rs1, j_rs2, j_rs3,
                             sym_v0_i, sym_v1_i, sym_v2_i, sym_v3_i, sym_v4_i, sym_vdef_i);
-            c2 = (h_map_reg6_to_rv5(j_rs3) == h_map_reg6_to_rv5(i_rd)) ? tgt_val
+            c2 = (h_map_reg6_phys(j_rs3) == h_map_reg6_phys(i_rd)) ? tgt_val
                  : rf_ack64(j_rs3, i_rs1, i_rs2, j_rs1, j_rs2, j_rs3,
                             sym_v0_i, sym_v1_i, sym_v2_i, sym_v3_i, sym_v4_i, sym_vdef_i);
             ao = rf_ack64(d_rs1, i_rs1, i_rs2, j_rs1, j_rs2, j_rs3,
@@ -743,7 +772,7 @@ module w4_v30_peephole_equiv_harness (
             case_mem = (j_dom == 2'd0) && ((j_cls == UOP_LOAD) || (j_cls == UOP_STORE)) &&
                        !j_ext && !j_amo && !j_lm && !j_waux && !j_raux && j_uimm &&
                        (d_op == j_op) && d_uimm &&
-                       (i_op == ALU_ADD) && i_uimm && (h_map_reg6_to_rv5(j_rs1) == h_map_reg6_to_rv5(i_rd)) &&
+                       (i_op == ALU_ADD) && i_uimm && (h_map_reg6_phys(j_rs1) == h_map_reg6_phys(i_rd)) &&
                        (ao == a1) && ((i_imm + j_imm) == d_imm) &&
                        ((j_cls != UOP_STORE) || (bo == b2));
 
@@ -762,20 +791,33 @@ module w4_v30_peephole_equiv_harness (
             // Assert 100% Full 64-Bit Semantic Equivalence of (in[si], in[sj]) vs out[sd]
             assert (case_mov || case_mem || case_shx);
 
-            // 4. Verify eliminated physical target `h_map_reg6_to_rv5(i_rd)` is provably dead across ALL
-            //    subsequent surviving output lanes (P0-3: ZERO rd>=32 exemption — true 32-reg soundness!)
+            // 4. Verify eliminated physical target `h_map_reg6_phys(i_rd)` is provably dead across ALL
+            //    subsequent surviving output lanes:
+            //    - Legacy 32-reg (`H_EXT_DISJOINT==0`): ZERO exit-dead exemption on any reg.
+            //    - 48-RAT (`H_EXT_DISJOINT==1`): x0..x31 & persistent e0..e7 (32..39) stay 100%
+            //      conservative; ONLY disjoint intra-macro scratch e8..e15 (40..47) may be exit-dead
+            //      when same-macro, macro closes in bundle, unread after sd, and noirq=1 across macro.
             seen_ovw = (h_safe_ovw(d_v, d_cls, d_dom, d_ext, d_amo, d_lm, d_aux, d_f0, d_f1, d_rd, i_rd) &&
                         ((i_mnext && j_mprev) || !d_mnext)) ||
                        ((i_mnext && j_mprev) && (d_dom == 2'd0) && (d_cls == UOP_LOAD) &&
                         !d_ext && !d_amo && !d_lm && !d_waux && !d_raux && d_uimm &&
-                        (h_map_reg6_to_rv5(d_rd) == h_map_reg6_to_rv5(i_rd)));
+                        (h_map_reg6_phys(d_rd) == h_map_reg6_phys(i_rd)));
             trap_bef_ovw = seen_ovw ? 1'b0
                          : (h_can_trap_or_ctrl(d_v, d_cls, d_dom, d_ext, d_amo, d_lm) &&
                             !((i_mnext && j_mprev) && (d_dom == 2'd0) && (d_cls == UOP_LOAD) &&
                               !d_ext && !d_amo && !d_lm && !d_waux && !d_raux && d_uimm));
             seen_rd = 1'b0;
+            h_is_ext_scratch   = H_EXT_DISJOINT &&
+                                 (h_map_reg6_phys(i_rd) >= 6'd40) &&
+                                 (h_map_reg6_phys(i_rd) <= 6'd47);
+            h_macro_closed_out = d_v && !d_mnext;
+            h_macro_noirq_ok   = d_noirq;
 
             for (int m = 0; m < 4; m = m + 1) begin
+                if ((m > int'(sd)) && out_valid_w[m] && !h_macro_closed_out) begin
+                    if (!out_noirq_w[m]) h_macro_noirq_ok = 1'b0;
+                    if (!out_mnext_w[m]) h_macro_closed_out = 1'b1;
+                end
                 if ((m > int'(sd)) && out_valid_w[m] && !seen_ovw) begin
                     if (h_reads_reg(out_valid_w[m], out_cls_w[m*3 +: 3], out_dom_w[m*2 +: 2],
                                     out_rs1_w[m*6 +: 6], out_rs2_w[m*6 +: 6], out_rs3_w[m*6 +: 6],
@@ -788,9 +830,9 @@ module w4_v30_peephole_equiv_harness (
                                             out_rd_w[m*6 +: 6], i_rd) &&
                                  !out_mnext_w[m]) begin
                         seen_ovw = 1'b1;
-                        assert (out_noirq_w[m] == 1'b1);
+                        if (!h_is_ext_scratch) assert (out_noirq_w[m] == 1'b1);
                     end else begin
-                        assert (out_noirq_w[m] == 1'b1);
+                        if (!h_is_ext_scratch) assert (out_noirq_w[m] == 1'b1);
                         if (h_can_trap_or_ctrl(out_valid_w[m], out_cls_w[m*3 +: 3], out_dom_w[m*2 +: 2],
                                                out_ext_w[m], out_amo_w[m], out_linmem_w[m])) begin
                             trap_bef_ovw = 1'b1;
@@ -800,7 +842,12 @@ module w4_v30_peephole_equiv_harness (
             end
 
             assert (!seen_rd);
-            assert (seen_ovw && !trap_bef_ovw);
+            if (seen_ovw && !trap_bef_ovw) begin
+                assert (1'b1);
+            end else begin
+                assert (h_is_ext_scratch && (i_mnext && j_mprev) &&
+                        h_macro_closed_out && h_macro_noirq_ok);
+            end
         end
     end
 `endif
@@ -861,8 +908,8 @@ module w4_v30_peephole_equiv_harness (
             o_mgid[k] = 3'd0; p_mgid[k] = 3'd0;
         end
 
-        // Exact disabled bypass (`map_reg6_to_rv5(sp_reg_id_i) == 0` -> bit-identical output!)
-        if (h_map_reg6_to_rv5(sp_reg_id_i) == 5'd0) begin
+        // Exact disabled bypass (`h_map_reg6_phys(sp_reg_id_i) == 0` -> bit-identical output!)
+        if (h_map_reg6_phys(sp_reg_id_i) == 6'd0) begin
             assert (out_valid_w == in_uop_valid_i);
             for (int k = 0; k < 4; k = k + 1) begin
                 if (in_uop_valid_i[k]) begin
@@ -905,8 +952,8 @@ module w4_v30_peephole_equiv_harness (
                                                  in_uop_is_linmem_i[k], in_uop_is_amo_i[k],
                                                  in_uop_aux_i[k*3 +: 3], in_uop_flag0_i[k], in_uop_flag1_i[k]) &&
                                    (op_v == ALU_ADD) && in_uop_use_imm_i[k] &&
-                                   (h_map_reg6_to_rv5(rd_v) == h_map_reg6_to_rv5(sp_reg_id_i)) &&
-                                   (h_map_reg6_to_rv5(r1_v) == h_map_reg6_to_rv5(sp_reg_id_i));
+                                   (h_map_reg6_phys(rd_v) == h_map_reg6_phys(sp_reg_id_i)) &&
+                                   (h_map_reg6_phys(r1_v) == h_map_reg6_phys(sp_reg_id_i));
 
                     if (is_sp_addi_v) begin
                         o_cur_sp = o_cur_sp + in_imm64_w[k*64 +: 64];
@@ -914,9 +961,9 @@ module w4_v30_peephole_equiv_harness (
                         is_sp_mem_v = (dm_v == 2'd0) && ((c_v == UOP_LOAD) || (c_v == UOP_STORE)) &&
                                       !in_uop_ext_alu_i[k] && !in_uop_wr_aux6_i[k] && !in_uop_rd_aux6_i[k] &&
                                       !in_uop_is_linmem_i[k] && !in_uop_is_amo_i[k] && in_uop_use_imm_i[k] &&
-                                      (h_map_reg6_to_rv5(r1_v) == h_map_reg6_to_rv5(sp_reg_id_i)) &&
-                                      ((c_v == UOP_LOAD) ? (h_map_reg6_to_rv5(rd_v) != h_map_reg6_to_rv5(sp_reg_id_i))
-                                                         : (h_map_reg6_to_rv5(r2_v) != h_map_reg6_to_rv5(sp_reg_id_i)));
+                                      (h_map_reg6_phys(r1_v) == h_map_reg6_phys(sp_reg_id_i)) &&
+                                      ((c_v == UOP_LOAD) ? (h_map_reg6_phys(rd_v) != h_map_reg6_phys(sp_reg_id_i))
+                                                         : (h_map_reg6_phys(r2_v) != h_map_reg6_phys(sp_reg_id_i)));
                         writes_sp_v = h_may_write_reg(1'b1, c_v, dm_v, in_uop_ext_alu_i[k],
                                                       in_uop_is_amo_i[k], in_uop_is_linmem_i[k], rd_v, sp_reg_id_i);
 
@@ -991,8 +1038,8 @@ module w4_v30_peephole_equiv_harness (
                                                  out_linmem_w[k], out_amo_w[k],
                                                  out_aux_w[k*3 +: 3], out_f0_w[k], out_f1_w[k]) &&
                                    (op_v == ALU_ADD) && out_uimm_w[k] &&
-                                   (h_map_reg6_to_rv5(rd_v) == h_map_reg6_to_rv5(sp_reg_id_i)) &&
-                                   (h_map_reg6_to_rv5(r1_v) == h_map_reg6_to_rv5(sp_reg_id_i));
+                                   (h_map_reg6_phys(rd_v) == h_map_reg6_phys(sp_reg_id_i)) &&
+                                   (h_map_reg6_phys(r1_v) == h_map_reg6_phys(sp_reg_id_i));
 
                     if (is_sp_addi_v) begin
                         p_cur_sp = p_cur_sp + out_imm_w[k*64 +: 64];
@@ -1000,9 +1047,9 @@ module w4_v30_peephole_equiv_harness (
                         is_sp_mem_v = (dm_v == 2'd0) && ((c_v == UOP_LOAD) || (c_v == UOP_STORE)) &&
                                       !out_ext_w[k] && !out_waux_w[k] && !out_raux_w[k] &&
                                       !out_linmem_w[k] && !out_amo_w[k] && out_uimm_w[k] &&
-                                      (h_map_reg6_to_rv5(r1_v) == h_map_reg6_to_rv5(sp_reg_id_i)) &&
-                                      ((c_v == UOP_LOAD) ? (h_map_reg6_to_rv5(rd_v) != h_map_reg6_to_rv5(sp_reg_id_i))
-                                                         : (h_map_reg6_to_rv5(r2_v) != h_map_reg6_to_rv5(sp_reg_id_i)));
+                                      (h_map_reg6_phys(r1_v) == h_map_reg6_phys(sp_reg_id_i)) &&
+                                      ((c_v == UOP_LOAD) ? (h_map_reg6_phys(rd_v) != h_map_reg6_phys(sp_reg_id_i))
+                                                         : (h_map_reg6_phys(r2_v) != h_map_reg6_phys(sp_reg_id_i)));
                         writes_sp_v = h_may_write_reg(1'b1, c_v, dm_v, out_ext_w[k],
                                                       out_amo_w[k], out_linmem_w[k], rd_v, sp_reg_id_i);
 

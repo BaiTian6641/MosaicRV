@@ -42,6 +42,7 @@ from mosaic import build_identity  # noqa: E402
 DEFAULT_TRACKED_ARTIFACTS = [
     "rtl/core/mosaic_core.sv",
     "rtl/core/mosaic_vec_exec_pool.sv",
+    "rtl/core/mosaic_uvrf.sv",
     "rtl/core/mosaic_vrf.sv",
     "rtl/core/mosaic_interrupt.sv",
     "rtl/core/mosaic_predictor.sv",

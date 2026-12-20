@@ -539,6 +539,7 @@ REGISTRY_ENTRY_TEMPLATE = {
         "rtl/core/mosaic_vec_fp.sv",
         "rtl/core/mosaic_vec_lsu.sv",
         "rtl/core/mosaic_vec_restart.sv",
+        "rtl/core/mosaic_uvrf.sv",
         "rtl/core/mosaic_vrf.sv",
     ],
     "sv": ["sim/tb/mosaic_core_tb.sv"],
