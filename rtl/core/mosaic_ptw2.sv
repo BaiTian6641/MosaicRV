@@ -160,6 +160,7 @@ module mosaic_ptw2 #(
     output logic        pte_rsp_ready_o,
     input  logic [63:0] pte_rsp_rdata_i,
     input  logic        pte_rsp_fault_i,
+    input  logic        pte_rsp_cas_abort_i = 1'b0,
 
     // ------------------------------------------------------------- observability
     output logic        o_busy,
@@ -357,7 +358,7 @@ module mosaic_ptw2 #(
   logic        vs_pte_req_valid, vs_pte_req_ready, vs_pte_req_we;
   logic [63:0] vs_pte_req_addr, vs_pte_req_wdata;
   logic [7:0]  vs_pte_req_wstrb;
-  logic        vs_pte_rsp_valid, vs_pte_rsp_fault;
+  logic        vs_pte_rsp_valid, vs_pte_rsp_fault, vs_pte_rsp_cas_abort;
   logic [63:0] vs_pte_rsp_rdata;
   logic        vs_busy;
   logic [31:0] vs_walk_ctr, vs_leaf_ctr, vs_fault_ctr, vs_ad_fault_ctr, vs_cancel_ctr;
@@ -448,10 +449,15 @@ module mosaic_ptw2 #(
   assign c_vs_pte_rsp_rdata = pte_rsp_rdata_i;
   assign c_vs_pte_rsp_fault = pte_rsp_fault_i;
 
-  assign vs_pte_req_ready = v ? c_vs_pte_ready      : pte_req_ready_i;
-  assign vs_pte_rsp_valid = v ? c_vs_pte_rsp_valid  : pte_rsp_valid_i;
-  assign vs_pte_rsp_rdata = v ? c_vs_pte_rsp_rdata  : pte_rsp_rdata_i;
-  assign vs_pte_rsp_fault = v ? c_vs_pte_rsp_fault  : pte_rsp_fault_i;
+  assign vs_pte_req_ready     = v ? c_vs_pte_ready      : pte_req_ready_i;
+  assign vs_pte_rsp_valid     = v ? c_vs_pte_rsp_valid  : pte_rsp_valid_i;
+  assign vs_pte_rsp_rdata     = v ? c_vs_pte_rsp_rdata  : pte_rsp_rdata_i;
+  assign vs_pte_rsp_fault     = v ? c_vs_pte_rsp_fault  : pte_rsp_fault_i;
+  assign vs_pte_rsp_cas_abort = v
+                              ? (pte_rsp_cas_abort_i &&
+                                 (((state_q == S_VPTE_RD) && vpte_sent_q) ||
+                                  ((state_q == S_VS_WAIT) && !implicit_g_c)))
+                              : pte_rsp_cas_abort_i;
 
   // -------------------------------------------------------------- u_g drive
   // Any implicit VS-stage Svadu CAS beat (`vpte_we_q` or compare-read with
@@ -520,8 +526,12 @@ module mosaic_ptw2 #(
   assign g_pte_rsp_valid = ((state_q == S_VPTE_G) || (state_q == S_VPTE_GW) ||
                             (state_q == S_G_DATA) || (state_q == S_G_DATAW))
                            ? pte_rsp_valid_i : 1'b0;
-  assign g_pte_rsp_rdata = pte_rsp_rdata_i;
-  assign g_pte_rsp_fault = pte_rsp_fault_i;
+  logic g_pte_rsp_cas_abort;
+  assign g_pte_rsp_rdata     = pte_rsp_rdata_i;
+  assign g_pte_rsp_fault     = pte_rsp_fault_i;
+  assign g_pte_rsp_cas_abort = ((state_q == S_VPTE_G) || (state_q == S_VPTE_GW) ||
+                                (state_q == S_G_DATA) || (state_q == S_G_DATAW))
+                               ? pte_rsp_cas_abort_i : 1'b0;
 
   assign pte_req_valid_o = v ? c_pte_req_valid : vs_pte_req_valid;
   assign pte_req_addr_o  = v ? c_pte_addr      : vs_pte_req_addr;
@@ -637,8 +647,9 @@ module mosaic_ptw2 #(
       .pte_req_wstrb_o (vs_pte_req_wstrb),
       .pte_rsp_valid_i (vs_pte_rsp_valid),
       .pte_rsp_ready_o (),
-      .pte_rsp_rdata_i (vs_pte_rsp_rdata),
-      .pte_rsp_fault_i (vs_pte_rsp_fault),
+      .pte_rsp_rdata_i     (vs_pte_rsp_rdata),
+      .pte_rsp_fault_i     (vs_pte_rsp_fault),
+      .pte_rsp_cas_abort_i (vs_pte_rsp_cas_abort),
       .o_busy          (vs_busy),
       .o_walk_ctr      (vs_walk_ctr),
       .o_bare_ctr      (),
@@ -707,8 +718,9 @@ module mosaic_ptw2 #(
       .pte_req_wstrb_o (g_pte_req_wstrb),
       .pte_rsp_valid_i (g_pte_rsp_valid),
       .pte_rsp_ready_o (),
-      .pte_rsp_rdata_i (g_pte_rsp_rdata),
-      .pte_rsp_fault_i (g_pte_rsp_fault),
+      .pte_rsp_rdata_i     (g_pte_rsp_rdata),
+      .pte_rsp_fault_i     (g_pte_rsp_fault),
+      .pte_rsp_cas_abort_i (g_pte_rsp_cas_abort),
       .o_busy          (),
       .o_walk_ctr      (g_walk_ctr),
       .o_bare_ctr      (),

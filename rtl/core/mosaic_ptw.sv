@@ -284,6 +284,7 @@ module mosaic_ptw #(
     output logic        pte_rsp_ready_o,
     input  logic [63:0] pte_rsp_rdata_i,
     input  logic        pte_rsp_fault_i,
+    input  logic        pte_rsp_cas_abort_i = 1'b0,
 
     // ------------------------------------------------------------- observability
     output logic        o_busy,
@@ -1355,6 +1356,20 @@ module mosaic_ptw #(
               last_fault_cause_q <= {60'd0, access_cause_c};
               last_fault_tval_q  <= va_q;
               state_q            <= ST_DONE;
+            end else if (pte_rsp_cas_abort_i) begin
+              // Phase-2 Svadu CAS aborted before hitting memory (snoop/write collision):
+              // restart cleanly from root page table without clobbering peer PTE updates.
+              level_q        <= sv48_q ? 2'd3 : 2'd2;
+              table_ppn_q    <= root_ppn_q;
+              arm_aptable_q  <= 2'b00;
+              arm_uxntable_q <= 1'b0;
+              arm_pxntable_q <= 1'b0;
+              x64_rw_acc_q   <= 1'b1;
+              x64_us_acc_q   <= 1'b1;
+              x64_nx_acc_q   <= 1'b0;
+              x64_nl_need_q  <= 3'd0;
+              x64_nl_upd_q   <= 1'b0;
+              state_q        <= ST_READ;
             end else if (x64_nl_upd_eff_c) begin
               x64_nl_need_q <= x64_nl_rem_c;
               if (x64_nl_rem_c != 3'd0) begin

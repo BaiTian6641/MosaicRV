@@ -422,7 +422,9 @@ void TestUchimeraUexitAndFsVsExports(CsrHarness& h) {
     Check(!r2.illegal && r2.data == 0ull, "M-mode read uchimera_exit_info == 0");
   }
 
-  // 2. U/S/HS/VS/VU/M R/W across all privilege modes (including odd-VA bit[0] preservation!)
+  // 2. M/HS/U R/W across host modes (uchimera_handler is WARL 2-byte aligned per C-ext;
+  //    uchimera_exit_pc preserves bit[0] for byte-aligned guest ISAs), while V=1 (VS/VU)
+  //    traps with EXC_VIRTUAL_INSN without leaking or clobbering host 0x800..0x802 CSRs!
   const struct {
     uint8_t priv;
     bool    v;
@@ -430,17 +432,16 @@ void TestUchimeraUexitAndFsVsExports(CsrHarness& h) {
     uint64_t val_h;
     uint64_t val_pc;
     uint64_t val_info;
-  } modes[5] = {
-      {PRIV_M, false, "M",  0x0000000080010000ull, 0x0000000000001005ull, 0x1122334404010201ull},
-      {PRIV_S, false, "HS", 0x0000000080020000ull, 0x00007FFF00002007ull, 0x5566778803020401ull},
-      {PRIV_U, false, "U",  0x0000000000402000ull, 0x0000555512345679ull, 0xAABBCCDD06030901ull},
-      {PRIV_S, true,  "VS", 0x0000000080030000ull, 0xFFFFFFFF80003003ull, 0xCAFEBABE02040A01ull},
-      {PRIV_U, true,  "VU", 0x0000000000504000ull, 0x0000444498765431ull, 0xDEADBEEF05050B01ull},
+  } host_modes[3] = {
+      {PRIV_M, false, "M",  0x0000000080010001ull, 0x0000000000001005ull, 0x1122334404010201ull},
+      {PRIV_S, false, "HS", 0x0000000080020001ull, 0x00007FFF00002007ull, 0x5566778803020401ull},
+      {PRIV_U, false, "U",  0x0000000000402001ull, 0x0000555512345679ull, 0xAABBCCDD06030901ull},
   };
-  for (const auto& m : modes) {
+  for (const auto& m : host_modes) {
     h.EnterMode(m.priv, m.v);
+    const uint64_t exp_h = m.val_h & ~1ull;
     Check(h.WriteCsr(CSR_UCHIMERA_HANDLER,   m.val_h),
-          std::string("Write uchimera_handler in ") + m.name);
+          std::string("Write uchimera_handler (WARL odd bit[0] cleared) in ") + m.name);
     Check(h.WriteCsr(CSR_UCHIMERA_EXIT_PC,   m.val_pc),
           std::string("Write uchimera_exit_pc (odd VA) in ") + m.name);
     Check(h.WriteCsr(CSR_UCHIMERA_EXIT_INFO, m.val_info),
@@ -449,15 +450,38 @@ void TestUchimeraUexitAndFsVsExports(CsrHarness& h) {
     auto rh = h.ReadCsr(CSR_UCHIMERA_HANDLER);
     auto rp = h.ReadCsr(CSR_UCHIMERA_EXIT_PC);
     auto ri = h.ReadCsr(CSR_UCHIMERA_EXIT_INFO);
-    Check(!rh.illegal && !rh.virtual_insn && rh.data == m.val_h,
-          std::string("Read uchimera_handler matches in ") + m.name);
+    Check(!rh.illegal && !rh.virtual_insn && rh.data == exp_h && (rh.data & 1ull) == 0ull,
+          std::string("Read uchimera_handler WARL clears odd bit[0] in ") + m.name);
     Check(!rp.illegal && !rp.virtual_insn && rp.data == m.val_pc && (rp.data & 1ull) == 1ull,
           std::string("Read uchimera_exit_pc preserves odd bit[0] in ") + m.name);
     Check(!ri.illegal && !ri.virtual_insn && ri.data == m.val_info,
           std::string("Read uchimera_exit_info matches in ") + m.name);
-    CheckEq(h.dut.o_uchimera_handler_o,   m.val_h,    std::string("o_uchimera_handler_o in ") + m.name);
+    CheckEq(h.dut.o_uchimera_handler_o,   exp_h,      std::string("o_uchimera_handler_o in ") + m.name);
     CheckEq(h.dut.o_uchimera_exit_pc_o,   m.val_pc,   std::string("o_uchimera_exit_pc_o in ") + m.name);
     CheckEq(h.dut.o_uchimera_exit_info_o, m.val_info, std::string("o_uchimera_exit_info_o in ") + m.name);
+  }
+
+  // 2b. V=1 (VS/VU) virtualization isolation: reading or writing 0x800..0x802 MUST trap
+  //     with virtual_insn=1 (EXC_VIRTUAL_INSN) and leave host state completely untouched!
+  const uint64_t host_h_saved    = h.dut.o_uchimera_handler_o;
+  const uint64_t host_pc_saved   = h.dut.o_uchimera_exit_pc_o;
+  const uint64_t host_info_saved = h.dut.o_uchimera_exit_info_o;
+  const struct { uint8_t priv; const char* name; } v_modes[2] = {
+      {PRIV_S, "VS"},
+      {PRIV_U, "VU"},
+  };
+  for (const auto& vm : v_modes) {
+    h.EnterMode(vm.priv, true);
+    for (uint16_t addr : {CSR_UCHIMERA_HANDLER, CSR_UCHIMERA_EXIT_PC, CSR_UCHIMERA_EXIT_INFO}) {
+      auto rr = h.ReadCsr(addr);
+      Check(rr.illegal && rr.virtual_insn,
+            std::string("V=1 read traps EXC_VIRTUAL_INSN in ") + vm.name);
+      Check(!h.WriteCsr(addr, 0xDEADBEEF12345678ull),
+            std::string("V=1 write refused in ") + vm.name);
+    }
+    CheckEq(h.dut.o_uchimera_handler_o,   host_h_saved,    std::string("host handler intact after ") + vm.name);
+    CheckEq(h.dut.o_uchimera_exit_pc_o,   host_pc_saved,   std::string("host exit_pc intact after ") + vm.name);
+    CheckEq(h.dut.o_uchimera_exit_info_o, host_info_saved, std::string("host exit_info intact after ") + vm.name);
   }
 
   // Test CSR_RS and CSR_RC in U-mode on uchimera_exit_info

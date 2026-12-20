@@ -172,6 +172,7 @@ module mosaic_uvrf #(
     input  logic                                mirror_wr_valid_i     = 1'b0,
     input  logic [2:0]                          mirror_wr_idx_i       = 3'd0,
     input  logic [63:0]                         mirror_wr_data_i      = 64'd0,
+    input  logic                                mirror_wr_en_i        = 1'b0,
     output logic                                mirror_wr_ready_o,
 
     // --------------------------------------------------- Status & Observability
@@ -742,9 +743,11 @@ module mosaic_uvrf #(
         wb0_fmt_data_c   = format_uvrf_wdata(wb0_data_i, wb0_old_data_i, wb0_upper_mode_i, wb0_width_i);
         wb1_fmt_data_c   = format_uvrf_wdata(wb1_data_i, wb1_old_data_i, wb1_upper_mode_i, wb1_width_i);
 
-        // Direct e0..e7 -> f0..f7 committed mirror write (active strictly in overlay mode)
+        // Direct e0..e7 -> f0..f7 committed mirror write (active in overlay mode or
+        // when mirror_wr_en_i drains already-committed e0..e7 writes across trap exit)
         mirror_wtag_c      = cmt_rat_q[{{(UV_IDX_W-3){1'b0}}, mirror_wr_idx_i}];
-        mirror_wr_req_c    = overlay_fp_vec_i && mirror_wr_valid_i && tag_in_range(mirror_wtag_c) &&
+        mirror_wr_req_c    = (overlay_fp_vec_i || mirror_wr_en_i) && mirror_wr_valid_i &&
+                             tag_in_range(mirror_wtag_c) &&
                              !free_mask_q[mirror_wtag_c] && !reclaim_mask_c[mirror_wtag_c] &&
                              !alloc_take_mask_c[mirror_wtag_c];
         mirror_wdata_ext_c = {{(UVRF_W-64){1'b0}}, mirror_wr_data_i};

@@ -338,10 +338,13 @@ module mosaic_chimera_uop_bridge #(
                 ctl_v                   = '0;
                 ctl_v.valid             = 1'b1;
                 ctl_v.illegal           = 1'b0;
-                if (trap_valid_i && !oob_trap_i && !virtual_trap_i && uexit_en_i) begin
+                if (trap_valid_i && !oob_trap_i && !virtual_trap_i && uexit_en_i &&
+                    (trap_code_i != 8'd5) && (trap_code_i != 8'd24) &&
+                    (trap_code_i != 8'd26) && (trap_code_i != 8'd27)) begin
                     // W4 v4.0: Non-OOB pack fallback / undef template in U-mode with
                     // uchimera_handler != 0 routes to 4-cycle CHIMERA.UEXIT (zero kernel trap!).
-                    // Security boundary: oob_trap_i (I08 bounds) & cfi_trap_valid_i ALWAYS trap S/M!
+                    // Security boundary: oob_trap_i (I08 bounds), FAULT_EXEC_PERM (5),
+                    // FAULT_LINMEM_OOB (24), FAULT_CSTACK_* (26/27) & cfi_trap_valid_i ALWAYS trap S/M!
                     ctl_v.uses_alu          = 1'b1;
                     ctl_v.alu_op            = mosaic_pkg::ALU_ADD;
                     ctl_v.uses_imm          = 1'b1;
@@ -361,7 +364,7 @@ module mosaic_chimera_uop_bridge #(
                 comb_inj_pc_c[0 +: XLEN]   = trap_valid_i ? trap_pc_i[XLEN-1:0] : solo_cfi_pc_v[XLEN-1:0];
                 comb_inj_ctl_c[0 +: CTL_W] = ctl_v;
                 comb_inj_len_c[0 +: 3]     = 3'd4;
-                comb_inj_bits_c[0 +: 32]   = (trap_valid_i && !oob_trap_i && !virtual_trap_i && uexit_en_i)
+                comb_inj_bits_c[0 +: 32]   = comb_inj_is_uexit_c[0]
                                              ? 32'h4348_00C4 : 32'h0000_0073;
                 comb_inj_guest_len_c[3:0]  = 4'd4;
                 comb_inj_macro_first_c[0]  = 1'b1;
@@ -641,8 +644,10 @@ module mosaic_chimera_uop_bridge #(
                                     end
                                 end
                                 UOP_SYSTEM: begin
-                                    if (uexit_en_i && (op_v == SYS_OP_UEXIT)) begin
-                                        // W4 v4.0: Generic user-mode CHIMERA.UEXIT micro-op
+                                    if (op_v == SYS_OP_UEXIT) begin
+                                        // W4 v4.0 (P0-2): Always mark SYS_OP_UEXIT with is_uexit_v=1 so
+                                        // uexit_en_i=0 falls back cleanly to uexit_fallback_trap_now_c
+                                        // (EXC_ILLEGAL_INSN / EXC_VIRTUAL_INSN) instead of a silent NOP.
                                         ctl_v.uses_alu   = 1'b1;
                                         ctl_v.alu_op     = mosaic_pkg::ALU_ADD;
                                         ctl_v.uses_imm   = 1'b1;
@@ -658,7 +663,7 @@ module mosaic_chimera_uop_bridge #(
                                         is_uexit_v       = 1'b1;
                                         uexit_reason_v   = imm_v[7:0];
                                         uexit_raw_v      = imm_v[39:8];
-                                        squash_younger_v = 1'b1;
+                                        squash_younger_v = uexit_en_i;
                                     end else begin
                                         ctl_v.is_system = 1'b1;
                                         ctl_v.is_ecall  = (op_v == 6'd0);

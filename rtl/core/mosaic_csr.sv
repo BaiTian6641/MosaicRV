@@ -1657,7 +1657,8 @@ module mosaic_csr #(
   //   - `seed` (0x015, Zkr) requires write intent (`csr_write_intent_i == 1`)
   //     and M-mode OR `mseccfg.sseed` (S/HS) OR `mseccfg.useed` (U).
   //   - `ssp` (0x011, Zicfiss) requires M-mode OR active-privilege `xenvcfg.SSE`.
-  logic w22_hcfg_illegal_c, w22_seed_illegal_c, w22_ssp_illegal_c, w22_csr_illegal_c;
+  logic w22_hcfg_illegal_c, w22_seed_illegal_c, w22_ssp_illegal_c;
+  logic w22_uchimera_v_illegal_c, w22_csr_illegal_c;
   logic w22_sse_active_c;
   always_comb begin
     w22_sse_active_c = (priv_q == mosaic_csr_pkg::MOSAIC_PRIV_M);
@@ -1686,8 +1687,16 @@ module mosaic_csr #(
                            (v_q ||
                             ((priv_q == mosaic_csr_pkg::MOSAIC_PRIV_S) && !mseccfg_q[9]) ||
                             ((priv_q == mosaic_csr_pkg::MOSAIC_PRIV_U) && !mseccfg_q[8]))));
-    w22_ssp_illegal_c  = ENABLE_W22_CSRS && (csr_addr_i == CSR_SSP) && !w22_sse_active_c;
-    w22_csr_illegal_c  = w22_hcfg_illegal_c | w22_seed_illegal_c | w22_ssp_illegal_c;
+    w22_ssp_illegal_c        = ENABLE_W22_CSRS && (csr_addr_i == CSR_SSP) && !w22_sse_active_c;
+    // W4 v4.0 (P1-3): Unvirtualized 0x800..0x802 host CHIMERA.UEXIT CSRs trap
+    // with EXC_VIRTUAL_INSN (cause=22) whenever V=1 (VS/VU), preventing guest
+    // disclosure or clobbering of host uchimera_* state.
+    w22_uchimera_v_illegal_c = ENABLE_W22_CSRS && v_q &&
+                               ((csr_addr_i == CSR_UCHIMERA_HANDLER) ||
+                                (csr_addr_i == CSR_UCHIMERA_EXIT_PC) ||
+                                (csr_addr_i == CSR_UCHIMERA_EXIT_INFO));
+    w22_csr_illegal_c        = w22_hcfg_illegal_c | w22_seed_illegal_c |
+                               w22_ssp_illegal_c  | w22_uchimera_v_illegal_c;
   end
 
   `ifdef MOSAIC_CSR_HAS_H
@@ -3481,8 +3490,9 @@ module mosaic_csr #(
                           ^ mcycle_q[15:0] ^ entropy_seed_i ^ csr_op_result[15:0]);
         end
         // W4 v4.0: User-mode CHIMERA.UEXIT fast-exit CSRs (0x800..0x802, 64b U/S/M R/W;
+        // uchimera_handler is WARL 2-byte aligned per C-extension PC alignment, while
         // uchimera_exit_pc preserves bit [0] for byte-aligned guest ISAs).
-        CSR_UCHIMERA_HANDLER:   if (ENABLE_W22_CSRS) uchimera_handler_d   = csr_op_result;
+        CSR_UCHIMERA_HANDLER:   if (ENABLE_W22_CSRS) uchimera_handler_d   = {csr_op_result[63:1], 1'b0};
         CSR_UCHIMERA_EXIT_PC:   if (ENABLE_W22_CSRS) uchimera_exit_pc_d   = csr_op_result;
         CSR_UCHIMERA_EXIT_INFO: if (ENABLE_W22_CSRS) uchimera_exit_info_d = csr_op_result;
         // medeleg and mideleg need no arm here: the generator gives them a write

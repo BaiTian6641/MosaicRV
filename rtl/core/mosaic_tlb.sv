@@ -253,6 +253,7 @@ module mosaic_tlb #(
     output logic        pte_rsp_ready_o,
     input  logic [63:0] pte_rsp_rdata_i,
     input  logic        pte_rsp_fault_i,
+    input  logic        pte_rsp_cas_abort_i = 1'b0,
 
     // ------------------------------------------------------------- observability
     output logic        o_busy,
@@ -1233,8 +1234,9 @@ module mosaic_tlb #(
       .pte_req_wstrb_o (pte_req_wstrb_o),
       .pte_rsp_valid_i (pte_rsp_valid_i),
       .pte_rsp_ready_o (pte_rsp_ready_o),
-      .pte_rsp_rdata_i (pte_rsp_rdata_i),
-      .pte_rsp_fault_i (pte_rsp_fault_i),
+      .pte_rsp_rdata_i     (pte_rsp_rdata_i),
+      .pte_rsp_fault_i     (pte_rsp_fault_i),
+      .pte_rsp_cas_abort_i (pte_rsp_cas_abort_i),
       .o_busy          (),
       .o_walk_ctr      (ptw_walk_ctr),
       .o_guest_fault_ctr (),
