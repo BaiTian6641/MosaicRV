@@ -1,0 +1,71 @@
+[tasks]
+bmc_rat
+bmc_data
+prove_rat
+prove_data
+cover
+mutant_alias_native_fv
+mutant_clobber_keep128
+mutant_skip_ckpt_restore
+
+[options]
+bmc_rat: mode bmc
+bmc_rat: depth 6
+bmc_data: mode bmc
+bmc_data: depth 10
+prove_rat: mode prove
+prove_rat: depth 1
+prove_data: mode prove
+prove_data: depth 1
+cover: mode cover
+cover: depth 8
+mutant_alias_native_fv: mode bmc
+mutant_alias_native_fv: depth 3
+mutant_alias_native_fv: expect fail
+mutant_clobber_keep128: mode bmc
+mutant_clobber_keep128: depth 4
+mutant_clobber_keep128: expect fail
+mutant_skip_ckpt_restore: mode bmc
+mutant_skip_ckpt_restore: depth 4
+mutant_skip_ckpt_restore: expect fail
+
+[engines]
+bmc_rat: abc bmc3
+bmc_data: abc bmc3
+prove_rat: smtbmc --nopresat z3
+prove_data: smtbmc --nopresat z3
+cover: smtbmc --nopresat z3
+mutant_alias_native_fv: smtbmc --nopresat z3
+mutant_clobber_keep128: smtbmc --nopresat z3
+mutant_skip_ckpt_restore: smtbmc --nopresat z3
+
+[script]
+--pycode-begin--
+import os
+from pathlib import Path
+local_slang = Path.home() / "mosaic-ref/eda/yosys-slang/build/slang.so"
+output("plugin -i " + os.environ.get("YOSYS_SLANG_SO", str(local_slang) if local_slang.is_file() else "slang"))
+--pycode-end--
+
+bmc_rat: read_slang --single-unit --std 1800-2017 -D FORMAL -G ENTRIES=18 -G LANES=2 -G COMMIT_LANES=2 -G NUM_BR_CKPT=2 -G EN_RENAME=1 -G EN_STORAGE=0 -G EN_CMT_ALL_PAIRS=0 -I. --top w4_v40_uvrf_alias_harness mosaic_uvrf.sv w4_v40_uvrf_alias_harness.sv
+bmc_data: read_slang --single-unit --std 1800-2017 -D FORMAL -G EN_RENAME=0 -G EN_STORAGE=1 -I. --top w4_v40_uvrf_alias_harness mosaic_uvrf.sv w4_v40_uvrf_alias_harness.sv
+prove_rat: read_slang --single-unit --std 1800-2017 -D FORMAL -G ENTRIES=18 -G LANES=1 -G COMMIT_LANES=1 -G NUM_BR_CKPT=1 -G EN_RENAME=1 -G EN_STORAGE=0 -I. --top w4_v40_uvrf_alias_harness mosaic_uvrf.sv w4_v40_uvrf_alias_harness.sv
+prove_data: read_slang --single-unit --std 1800-2017 -D FORMAL -G EN_RENAME=0 -G EN_STORAGE=1 -I. --top w4_v40_uvrf_alias_harness mosaic_uvrf.sv w4_v40_uvrf_alias_harness.sv
+cover: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_COVER -G EN_RENAME=1 -G EN_STORAGE=1 -I. --top w4_v40_uvrf_alias_harness mosaic_uvrf.sv w4_v40_uvrf_alias_harness.sv
+mutant_alias_native_fv: read_slang --single-unit --std 1800-2017 -D FORMAL -D MOSAIC_UVRF_MUTANT_ALIAS_NATIVE_FV -G EN_RENAME=1 -G EN_STORAGE=0 -I. --top w4_v40_uvrf_alias_harness mosaic_uvrf.sv w4_v40_uvrf_alias_harness.sv
+mutant_clobber_keep128: read_slang --single-unit --std 1800-2017 -D FORMAL -D MOSAIC_UVRF_MUTANT_CLOBBER_KEEP128 -G EN_RENAME=0 -G EN_STORAGE=1 -I. --top w4_v40_uvrf_alias_harness mosaic_uvrf.sv w4_v40_uvrf_alias_harness.sv
+mutant_skip_ckpt_restore: read_slang --single-unit --std 1800-2017 -D FORMAL -D MOSAIC_UVRF_MUTANT_SKIP_CKPT_RESTORE -G EN_RENAME=1 -G EN_STORAGE=0 -I. --top w4_v40_uvrf_alias_harness mosaic_uvrf.sv w4_v40_uvrf_alias_harness.sv
+prep -flatten -top w4_v40_uvrf_alias_harness
+opt -full
+bmc_rat: memory_map
+bmc_rat: techmap
+bmc_rat: opt -fast
+bmc_rat: setundef -anyseq
+bmc_data: memory_map
+bmc_data: techmap
+bmc_data: opt -fast
+bmc_data: setundef -anyseq
+
+[files]
+rtl/core/mosaic_uvrf.sv
+formal/w4_v40_uvrf_alias_harness.sv
