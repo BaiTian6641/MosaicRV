@@ -9,7 +9,8 @@ bmc_bndry
 cover_bndry
 mutant_bndry_smc_noop
 mutant_bndry_slot_mix
-prove_d0
+bmc_d0_fast
+bmc_d0_p01_repair
 cover_d0
 mutant_d0_drop_last_byte
 prove_ustate
@@ -44,12 +45,14 @@ mutant_bndry_slot_mix: mode bmc
 mutant_bndry_slot_mix: depth 4
 mutant_bndry_slot_mix: expect fail
 
-prove_d0: mode bmc
-prove_d0: depth 1
+bmc_d0_fast: mode bmc
+bmc_d0_fast: depth 5
+bmc_d0_p01_repair: mode bmc
+bmc_d0_p01_repair: depth 7
 cover_d0: mode cover
-cover_d0: depth 1
+cover_d0: depth 8
 mutant_d0_drop_last_byte: mode bmc
-mutant_d0_drop_last_byte: depth 1
+mutant_d0_drop_last_byte: depth 4
 mutant_d0_drop_last_byte: expect fail
 mutant_d0_drop_last_byte: aigsmt none
 
@@ -60,7 +63,7 @@ bmc_ustate: depth 6
 cover_ustate: mode cover
 cover_ustate: depth 6
 mutant_ustate_ckpt_corrupt: mode bmc
-mutant_ustate_ckpt_corrupt: depth 4
+mutant_ustate_ckpt_corrupt: depth 5
 mutant_ustate_ckpt_corrupt: expect fail
 
 [engines]
@@ -76,7 +79,8 @@ cover_bndry: smtbmc --nopresat z3
 mutant_bndry_smc_noop: smtbmc --nopresat z3
 mutant_bndry_slot_mix: smtbmc --nopresat z3
 
-prove_d0: abc bmc3
+bmc_d0_fast: abc bmc3
+bmc_d0_p01_repair: abc bmc3
 cover_d0: smtbmc --nopresat z3
 mutant_d0_drop_last_byte: abc bmc3
 
@@ -105,7 +109,8 @@ cover_bndry: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_INIT_R
 mutant_bndry_smc_noop: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_INIT_RESET -D SEL_BNDRY -D MOSAIC_BNDRY_MUTANT_SMC_NOOP -I. --top w4_v31_p2a_fe_blocks_formal mosaic_chimera_bndry_predec.sv w4_v31_p2a_fe_blocks.sv
 mutant_bndry_slot_mix: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_INIT_RESET -D SEL_BNDRY -D MOSAIC_BNDRY_MUTANT_SLOT_MIX -I. --top w4_v31_p2a_fe_blocks_formal mosaic_chimera_bndry_predec.sv w4_v31_p2a_fe_blocks.sv
 
-prove_d0: read_slang --single-unit --std 1800-2017 -D FORMAL -D SEL_D0 -D CHECK_D0_BYTES -I. --top w4_v31_p2a_fe_blocks_formal mosaic_chimera_d0_slicer.sv w4_v31_p2a_fe_blocks.sv
+bmc_d0_fast: read_slang --single-unit --std 1800-2017 -D FORMAL -D SEL_D0 -D CHECK_D0_BYTES -I. --top w4_v31_p2a_fe_blocks_formal mosaic_chimera_d0_slicer.sv w4_v31_p2a_fe_blocks.sv
+bmc_d0_p01_repair: read_slang --single-unit --std 1800-2017 -D FORMAL -D SEL_D0 -D CHECK_P01_SOUND_REPAIR -I. --top w4_v31_p2a_fe_blocks_formal mosaic_chimera_d0_slicer.sv w4_v31_p2a_fe_blocks.sv
 cover_d0: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_COVER -D SEL_D0 -I. --top w4_v31_p2a_fe_blocks_formal mosaic_chimera_d0_slicer.sv w4_v31_p2a_fe_blocks.sv
 mutant_d0_drop_last_byte: read_slang --single-unit --std 1800-2017 -D FORMAL -D SEL_D0 -D MOSAIC_D0_MUTANT_DROP_LAST_BYTE -I. --top w4_v31_p2a_fe_blocks_formal mosaic_chimera_d0_slicer.sv w4_v31_p2a_fe_blocks.sv
 
@@ -120,10 +125,14 @@ bmc_hook: memory_map
 bmc_hook: techmap
 bmc_hook: opt -fast
 bmc_hook: setundef -anyseq
-prove_d0: memory_map
-prove_d0: techmap
-prove_d0: opt -fast
-prove_d0: setundef -anyseq
+bmc_d0_fast: memory_map
+bmc_d0_fast: techmap
+bmc_d0_fast: opt -fast
+bmc_d0_fast: setundef -anyseq
+bmc_d0_p01_repair: memory_map
+bmc_d0_p01_repair: techmap
+bmc_d0_p01_repair: opt -fast
+bmc_d0_p01_repair: setundef -anyseq
 mutant_d0_drop_last_byte: memory_map
 mutant_d0_drop_last_byte: techmap
 mutant_d0_drop_last_byte: opt -fast

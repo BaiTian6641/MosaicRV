@@ -92,26 +92,28 @@ module mosaic_slot0_hook_cam #(
   assign cfg_wr_accept_c = cfg_we_i && !cfg_locked_q;
 `endif
 
-  always_ff @(posedge clk_i) begin : ff_hook_cfg
+  // Data-only CAM entry payload storage (NO synchronous reset overhead: `valid_q` gates all reads!)
+  always_ff @(posedge clk_i) begin : ff_hook_cfg_data
+    if (cfg_wr_accept_c) begin
+      mask_q[cfg_idx_i]        <= cfg_mask_i;
+      // Pre-mask match value at write time to remove one gate level on lookup
+      match_q[cfg_idx_i]       <= cfg_match_i & cfg_mask_i;
+      target_slot_q[cfg_idx_i] <= cfg_target_slot_i;
+      rule_tag_q[cfg_idx_i]    <= cfg_rule_tag_i;
+      allow_u_q[cfg_idx_i]     <= cfg_allow_u_i;
+      allow_s_q[cfg_idx_i]     <= cfg_allow_s_i;
+    end
+  end
+
+  // Control registers (only 17 FFs reset!)
+  always_ff @(posedge clk_i) begin : ff_hook_cfg_ctrl
     if (!rst_n_i) begin
-      valid_q       <= '0;
-      mask_q        <= '0;
-      match_q       <= '0;
-      target_slot_q <= '0;
-      rule_tag_q    <= '0;
-      allow_u_q     <= '0;
-      allow_s_q     <= '0;
-      cfg_locked_q  <= 1'b0;
+      valid_q      <= '0;
+      cfg_locked_q <= 1'b0;
     end else begin
       if (cfg_wr_accept_c) begin
-        valid_q[cfg_idx_i]       <= cfg_valid_i;
-        mask_q[cfg_idx_i]        <= cfg_mask_i;
-        // Pre-mask match value at write time to remove one gate level on lookup
-        match_q[cfg_idx_i]       <= cfg_match_i & cfg_mask_i;
-        target_slot_q[cfg_idx_i] <= cfg_target_slot_i;
-        rule_tag_q[cfg_idx_i]    <= cfg_rule_tag_i;
-        allow_u_q[cfg_idx_i]     <= cfg_allow_u_i;
-        allow_s_q[cfg_idx_i]     <= cfg_allow_s_i;
+        // P2-3 guard: reject target_slot == 2'b00 to prevent Slot-0 self-redirect loop
+        valid_q[cfg_idx_i] <= cfg_valid_i && (cfg_target_slot_i != 2'b00);
       end
       if (cfg_lock_i) begin
         cfg_locked_q <= 1'b1;
@@ -119,18 +121,18 @@ module mosaic_slot0_hook_cam #(
     end
   end
 
-  // Shared privilege qualification across all lanes (1 logic level)
+  // Shared privilege and non-zero target-slot qualification across all lanes
   logic [ENTRIES-1:0] entry_en_c;
   always_comb begin : comb_priv_gate
     for (int e = 0; e < int'(ENTRIES); e = e + 1) begin
 `ifdef MOSAIC_HOOK_MUTANT_PRIV_IGNORE
       // NEGATIVE CONTROL: ignores privilege gating completely
-      entry_en_c[e] = valid_q[e];
+      entry_en_c[e] = valid_q[e] && (target_slot_q[e] != 2'b00);
 `else
       logic priv_ok_c;
       priv_ok_c     = ((priv_i == PRIV_U) && allow_u_q[e]) ||
                       ((priv_i == PRIV_S) && allow_s_q[e]);
-      entry_en_c[e] = valid_q[e] && priv_ok_c;
+      entry_en_c[e] = valid_q[e] && (target_slot_q[e] != 2'b00) && priv_ok_c;
 `endif
     end
   end

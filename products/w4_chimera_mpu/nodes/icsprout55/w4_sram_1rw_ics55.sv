@@ -45,7 +45,7 @@ module w4_sram_1rw_ics55 #(
 );
 
 `ifdef USE_ICS55_SRAM_MACROS
-  localparam bit HARD_EN = 1'b1;
+  localparam bit HARD_EN = 1'b1 | USE_HARD_SRAM;
 `else
   localparam bit HARD_EN = USE_HARD_SRAM;
 `endif

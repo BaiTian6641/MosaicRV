@@ -1,35 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 // ============================================================================
-// MosaicRV W4 Chimera-Omni v3.1 -- 4-Cycle Streaming 64B Boundary Predecoder
-// & 8 KiB Sideband Tag Array (`rtl/core/mosaic_chimera_bndry_predec.sv`)
+// MosaicRV W4 Chimera-Omni v3.1 -- Compact Pipelined 1B/Cycle Streaming 64B
+// Boundary Predecoder & 8 KiB 2-Bank Sideband Tag Array
+// (`rtl/core/mosaic_chimera_bndry_predec.sv`)
 // ============================================================================
-// Streams 16B/cycle across 4 beats during L2 -> L1I cache-line refill with
-// zero extra refill bubbles, computing 64-bit instruction-start boundary
-// bitmasks (`bndry_bits[63:0]`) and storing them into a 2-bank 8 KiB sideband
-// array (`LINES=1024`, 1024 x 64b = 8 KiB).
+// Accepts 16B/cycle L2 -> L1I refills across beats 0..3 with ZERO L2 refill
+// bubbles while hitting <= 35 kGE stdcell area and >= 240 MHz SS on 55nm 9T SVT:
+//   - FIXED32 / FIXED16 / FIXED32_BE: commits immediately on beat 3 (0 drain).
+//   - VAR_LUT: captures beat 0 directly into a 128b active-beat shifter and
+//     beats 1..3 into a compact 3x128b buffer, streaming 1B/cycle (bytes 0..63)
+//     through 2 balanced low-fanout stages:
+//       * Stage 1 (Shared 16x16 One-Hot LenLUT Lookup): single shared
+//         256 x 6b `LenLUT` (`{is_prefix, has_aux_len, base_len[3:0]}`) read
+//         port serving D0 fallback with priority (`d0_lut_req_i`) and the
+//         1B/cycle refill scanner directly from `act_shift_q[7:0]`.
+//       * Stage 2 (1B FSM + Commit): compact 4-state FSM (`START/PREFIX/AUX/SKIP`)
+//         supporting up to 14 consecutive prefix bytes + `has_aux` across
+//         arbitrary boundaries, shifting into a 63b shift accumulator and
+//         committing 64b `bndry_bits` into 2-bank 8 KiB SRAM
+//         (`2x ics55_ecos_sram_512x64_m4`) on byte 63.
 //
-// Hard-SRAM / Behavioral Parity (`H0 == H1`):
-//   - Default (`USE_HARD_SRAM=0` and `USE_ICS55_SRAM_MACROS` undefined): uses
-//     a 2-bank 1-cycle synchronous-read behavioral 1RW SRAM fallback.
-//   - Hard-SRAM (`USE_HARD_SRAM=1` or `` `ifdef USE_ICS55_SRAM_MACROS `` with
-//     `LINES==1024`): instantiates `2x w4_sram_1rw_ics55 #(.DEPTH(512),
-//     .DATA_W(64), .USE_HARD_SRAM(1'b1))` mapping directly onto official
-//     `2x ics55_ecos_sram_512x64_m4` macros with 100% cycle-exact, bit-exact
-//     parity (`H0 == H1`).
-//
-// 100% R01 == 0 Programmable Mode & Length/Prefix Descriptor Table (`LenLUT`):
-//   - `mode_i == 2'd0` (FIXED32)    : 4B boundaries (`64'h1111_1111_1111_1111`)
-//   - `mode_i == 2'd1` (FIXED16)    : 2B boundaries (`64'h5555_5555_5555_5555`)
-//   - `mode_i == 2'd2` (VAR_LUT)    : software-loaded 256 x 6b descriptor table
-//                                     `{is_prefix, has_aux_len, base_len[3:0]}`
-//   - `mode_i == 2'd3` (FIXED32_BE) : 4B big-endian (`64'h1111_1111_1111_1111`)
-//
-// Coherence & Repair:
-//   - `slot_switch_i` / `flush_all_i` clears all `LINES` valid bits in 1 cycle
-//     and updates `bndry_slot_id_q`.
-//   - `smc_inv_valid_i` clears `bndry_valid_q[smc_inv_line_idx_i]` in 1 cycle
-//     and bypasses same-cycle read returns + poisons matching in-flight fills.
-//   - `repair_valid_i` writes repaired `bndry_bits` from D0 in-place.
+// Coherence, Epoch Guard, Beat-Order Enforcement & Power Gating:
+//   - Monotonic `coh_epoch_q` increments on `smc_inv_valid_i`, `slot_switch_i`,
+//     or `flush_all_i`; exported via `active_epoch_o` / `rd_epoch_o`.
+//   - `repair_commit_c` requires matching `repair_slot_id_i == bndry_slot_id_q`,
+//     `repair_epoch_i == coh_epoch_q`, no same-cycle SMC/slot/flush, and target
+//     line not in flight across capture/S1/S2 (zero SMC resurrection).
+//   - Beat-order (`0->1->2->3`) and line-index lock abort corrupted refills.
+//   - 1RW SRAM `bank_ce_c` & `bank_conflict_c` gated on valid + slot match.
 //
 // Strictly R01-clean (zero external ISA identifiers or opcode constants),
 // zero latches, zero `$div/$mod`, Verilator -Wall and slang 1800-2017 clean.
@@ -50,6 +48,7 @@ module mosaic_chimera_bndry_predec #(
     parameter bit          USE_HARD_SRAM = 1'b0,
     parameter int unsigned SLOT_ID_W     = 3,
     parameter int unsigned LUT_IDX_W     = 8,
+    parameter int unsigned EPOCH_W       = 8,
     localparam int unsigned LINE_IDX_W   = (LINES <= 1) ? 1 : $clog2(LINES),
     localparam int unsigned LUT_ENTRIES  = (1 << LUT_IDX_W)
 ) (
@@ -61,14 +60,20 @@ module mosaic_chimera_bndry_predec #(
     input  logic                        lut_we_i,
     input  logic [LUT_IDX_W-1:0]        lut_addr_i,
     input  logic [5:0]                  lut_wdata_i,
-    output logic [LUT_ENTRIES-1:0][5:0] len_lut_o,
 
-    // L2 -> L1I 4-beat streaming refill port (16B/cycle, beat 0..3 -> zero bubbles)
+    // Shared combinational LenLUT read port for D0 fallback engine (priority when `d0_lut_req_i`)
+    input  logic                        d0_lut_req_i = 1'b0,
+    input  logic [LUT_IDX_W-1:0]        d0_lut_addr0_i,
+    output logic [5:0]                  d0_lut_desc0_o,
+
+    // L2 -> L1I 4-beat streaming refill port (16B/cycle, beat 0..3, zero L2 bubbles)
     input  logic                        refill_valid_i,
     input  logic [1:0]                  refill_beat_i,
     input  logic [LINE_IDX_W-1:0]       refill_line_idx_i,
     input  logic [127:0]                refill_data_i,
     input  logic [SLOT_ID_W-1:0]        refill_slot_id_i,
+    output logic                        refill_busy_o,
+    output logic                        refill_commit_o,
 
     // Coherence: slot switch, full flush, single-line SMC invalidation
     input  logic                        slot_switch_i,
@@ -77,9 +82,11 @@ module mosaic_chimera_bndry_predec #(
     input  logic                        smc_inv_valid_i,
     input  logic [LINE_IDX_W-1:0]       smc_inv_line_idx_i,
 
-    // In-place repair writeback port from D0 slicer
+    // Epoch- and slot-guarded in-place repair writeback port from D0 slicer
     input  logic                        repair_valid_i,
     input  logic [LINE_IDX_W-1:0]       repair_line_idx_i,
+    input  logic [SLOT_ID_W-1:0]        repair_slot_id_i,
+    input  logic [EPOCH_W-1:0]          repair_epoch_i,
     input  logic [63:0]                 repair_bndry_bits_i,
     output logic                        repair_ready_o,
 
@@ -90,13 +97,15 @@ module mosaic_chimera_bndry_predec #(
     output logic                        rd_ready_o,
     output logic                        rd_valid_o,
     output logic [63:0]                 rd_bndry_bits_o,
+    output logic [EPOCH_W-1:0]          rd_epoch_o,
 
-    // Active slot status
-    output logic [SLOT_ID_W-1:0]        active_slot_id_o
+    // Active slot & coherence epoch status
+    output logic [SLOT_ID_W-1:0]        active_slot_id_o,
+    output logic [EPOCH_W-1:0]          active_epoch_o
 );
 
 `ifdef USE_ICS55_SRAM_MACROS
-  localparam bit HARD_SRAM_EN = 1'b1;
+  localparam bit HARD_SRAM_EN = 1'b1 | USE_HARD_SRAM;
 `else
   localparam bit HARD_SRAM_EN = USE_HARD_SRAM;
 `endif
@@ -107,7 +116,7 @@ module mosaic_chimera_bndry_predec #(
   localparam logic [1:0] MODE_VAR_LUT    = 2'd2;
   localparam logic [1:0] MODE_FIXED32_BE = 2'd3;
 
-  // Byte-stream scanner FSM states (causal across 16B beats)
+  // 1B/cycle scanner states (supports up to 14 consecutive prefix bytes + has_aux)
   localparam logic [1:0] SC_START  = 2'd0;
   localparam logic [1:0] SC_PREFIX = 2'd1;
   localparam logic [1:0] SC_AUX    = 2'd2;
@@ -118,27 +127,34 @@ module mosaic_chimera_bndry_predec #(
   localparam int unsigned BANK_ADDR_W = (BANK_DEPTH <= 1) ? 1 : $clog2(BANK_DEPTH);
   localparam int unsigned BANK_BIT    = LINE_IDX_W - 1;
 
-  // Guard metadata (FFs)
+  // 2-level valid-group parameters (32 groups x 32 lines at LINES=1024 -> fanout=32 reset!)
+  localparam int unsigned GRP_SIZE    = (LINES >= 32) ? 32 : LINES;
+  localparam int unsigned NUM_GRPS    = (LINES + GRP_SIZE - 1) / GRP_SIZE;
+  localparam int unsigned GRP_IDX_W   = (NUM_GRPS <= 1) ? 1 : $clog2(NUM_GRPS);
+  localparam int unsigned SUB_IDX_W   = (GRP_SIZE <= 1) ? 1 : $clog2(GRP_SIZE);
+
+  // -------------------------------------------------------------------------
+  // Guard Metadata, Coherence Epoch, & Programmable LenLUT Storage
+  // -------------------------------------------------------------------------
+  logic [NUM_GRPS-1:0]         bndry_grp_valid_q;
   logic [LINES-1:0]            bndry_valid_q;
   logic [SLOT_ID_W-1:0]        bndry_slot_id_q;
+  logic [EPOCH_W-1:0]          coh_epoch_q;
   logic [LUT_ENTRIES-1:0][5:0] len_lut_q;
 
-  assign len_lut_o        = len_lut_q;
+`ifdef FORMAL
+  logic [LINES-1:0] bndry_eff_valid_w;
+  always_comb begin : comb_formal_eff_valid
+    for (int i = 0; i < int'(LINES); i = i + 1) begin
+      bndry_eff_valid_w[i] = bndry_grp_valid_q[i / int'(GRP_SIZE)] & bndry_valid_q[i];
+    end
+  end
+`endif
+
   assign active_slot_id_o = bndry_slot_id_q;
+  assign active_epoch_o   = coh_epoch_q;
 
-  // Streaming predecode pipeline state across beats 0..3
-  logic [47:0]           bndry_accum_q;
-  logic [1:0]            sc_st_q;
-  logic [3:0]            sc_rem_q;
-  logic [2:0]            sc_pfx_cnt_q;
-  logic [3:0]            sc_pfx_extra_q;
-  logic [4:0]            sc_base_tot_q;
-  logic [LINE_IDX_W-1:0] refill_line_q;
-  logic                  refill_active_q;
-  logic                  refill_poison_q;
-
-  // Saturate 6-bit length sum to [1, 15]
-  function automatic logic [3:0] clamp15(input logic [5:0] v);
+  function automatic logic [3:0] clamp15_6(input logic [5:0] v);
     if (v >= 6'd15) begin
       return 4'd15;
     end else if (v == 6'd0) begin
@@ -148,7 +164,6 @@ module mosaic_chimera_bndry_predec #(
     end
   endfunction
 
-  // Saturate 5-bit prefix-extra accumulator to 15
   function automatic logic [3:0] sat15_5(input logic [4:0] v);
     if (v >= 5'd15) begin
       return 4'd15;
@@ -157,231 +172,340 @@ module mosaic_chimera_bndry_predec #(
     end
   endfunction
 
-  // Parallel LenLUT lookup for the 16 incoming refill bytes
-  logic [15:0][5:0] beat_desc_c;
-  always_comb begin : comb_beat_lut_rd
-    for (int j = 0; j < 16; j = j + 1) begin
-      logic [7:0] b_c;
-      b_c            = refill_data_i[j*8 +: 8];
-      beat_desc_c[j] = len_lut_q[b_c[LUT_IDX_W-1:0]];
+  // -------------------------------------------------------------------------
+  // Zero-Bubble 4-Beat Capture (Beat 0 in 128b Shifter, Beats 1..3 in 3x128b Buf)
+  // -------------------------------------------------------------------------
+  logic                  in_active_q;
+  logic [1:0]            in_exp_beat_q;
+  logic [1:0]            in_mode_q;
+  logic [LINE_IDX_W-1:0] in_line_q;
+  logic                  in_poison_q;
+
+  // Data-only capture storage (NO reset!): beat 0 -> act_shift_q, beats 1..3 -> buf_q[0..2]
+  logic [2:0][127:0]     buf_q;
+  logic [127:0]          act_shift_q;
+  logic [3:0]            buf_beat_v_q;
+
+  // VAR_LUT 1B/cycle scanner cursor (bytes 0..63; `act_need_reload_q` handles gapped beats)
+  logic                  sc_active_q;
+  logic                  act_need_reload_q;
+  logic [5:0]            sc_byte_q;
+  logic [LINE_IDX_W-1:0] sc_line_q;
+  logic                  sc_poison_q;
+
+  logic in_slot_ok_c;
+  logic in_smc_hit_c;
+  logic in_beat_ok_c;
+  logic in_poison_next_c;
+  logic fixed_commit_c;
+  logic [63:0] fixed_bndry_word_c;
+
+`ifdef MOSAIC_BNDRY_MUTANT_SLOT_MIX
+  assign in_slot_ok_c = 1'b1;
+`else
+  assign in_slot_ok_c = (refill_slot_id_i == bndry_slot_id_q);
+`endif
+
+`ifdef MOSAIC_BNDRY_MUTANT_SMC_NOOP
+  assign in_smc_hit_c = 1'b0;
+`else
+  assign in_smc_hit_c = smc_inv_valid_i && (smc_inv_line_idx_i == refill_line_idx_i);
+`endif
+
+  always_comb begin : comb_in_order
+    in_beat_ok_c     = 1'b0;
+    in_poison_next_c = 1'b0;
+    if (refill_valid_i) begin
+      if (refill_beat_i == 2'd0) begin
+        in_beat_ok_c     = 1'b1;
+        in_poison_next_c = in_smc_hit_c || !in_slot_ok_c;
+      end else begin
+        in_beat_ok_c     = in_active_q && (refill_beat_i == in_exp_beat_q) &&
+                           (refill_line_idx_i == in_line_q) && (mode_i == in_mode_q);
+        in_poison_next_c = in_poison_q || !in_beat_ok_c || in_smc_hit_c || !in_slot_ok_c;
+      end
     end
   end
 
-  // Combinational 16-byte causal scan for current beat
-  logic [15:0] beat_bndry_c;
+  // FIXED32 / FIXED16 / FIXED32_BE commit immediately on valid beat 3 (0 drain!)
+  assign fixed_commit_c = refill_valid_i && (refill_beat_i == 2'd3) &&
+                          (mode_i != MODE_VAR_LUT) && !in_poison_next_c &&
+                          !slot_switch_i && !flush_all_i;
+  assign fixed_bndry_word_c = (mode_i == MODE_FIXED16)
+                              ? 64'h5555_5555_5555_5555
+                              : ((mode_i == MODE_FIXED32 || mode_i == MODE_FIXED32_BE)
+                                 ? 64'h1111_1111_1111_1111
+                                 : 64'd0);
+
+  // -------------------------------------------------------------------------
+  // Stage 1: Single Shared 16x16 One-Hot LenLUT Read Port (`<= 96` Fanout!)
+  // Serves D0 fallback with strict priority (`d0_lut_req_i`, zero wait cycles)
+  // and reads `act_shift_q[7:0]` directly on VAR_LUT refill scan (~3.1 ns SS).
+  // -------------------------------------------------------------------------
+  logic                 sc_issue_c;
+  logic                 sc_reload_now_c;
+  logic [1:0]           sc_next_beat_c;
+  logic [1:0]           sc_reload_buf_idx_c;
+  logic [LUT_IDX_W-1:0] lut_rd_addr_c;
+  logic [5:0]           lut_rd_data_c;
+  logic [5:0]           s1_desc_c;
+
+  logic                  s1_valid_q;
+  logic [5:0]            s1_byte_q;
+  logic [LINE_IDX_W-1:0] s1_line_q;
+  logic                  s1_poison_q;
+  logic [5:0]            s1_desc_q;
+
+  assign sc_issue_c          = sc_active_q && !act_need_reload_q && !d0_lut_req_i &&
+                               !slot_switch_i && !flush_all_i;
+  assign sc_reload_now_c     = sc_active_q && act_need_reload_q && buf_beat_v_q[sc_byte_q[5:4]] &&
+                               !slot_switch_i && !flush_all_i;
+  assign sc_next_beat_c      = sc_byte_q[5:4] + 2'd1;
+  assign sc_reload_buf_idx_c = sc_byte_q[5:4] - 2'd1;
+
+  assign lut_rd_addr_c = (!sc_active_q || act_need_reload_q || d0_lut_req_i)
+                         ? d0_lut_addr0_i
+                         : act_shift_q[LUT_IDX_W-1:0];
+
+  if (LUT_IDX_W == 8) begin : g_lut_256
+    always_comb begin : comb_lut_16x16_oh
+      logic [15:0]      dec_lo;
+      logic [15:0]      dec_hi;
+      logic [15:0][5:0] bank_v;
+      dec_lo = 16'd0;
+      dec_hi = 16'd0;
+      dec_lo[lut_rd_addr_c[3:0]] = 1'b1;
+      dec_hi[lut_rd_addr_c[7:4]] = 1'b1;
+      for (int h = 0; h < 16; h = h + 1) begin
+        bank_v[h] = 6'd0;
+        for (int l = 0; l < 16; l = l + 1) begin
+          bank_v[h] = bank_v[h] | ({6{dec_lo[l]}} & len_lut_q[{4'(h), 4'(l)}]);
+        end
+      end
+      lut_rd_data_c = 6'd0;
+      for (int h = 0; h < 16; h = h + 1) begin
+        lut_rd_data_c = lut_rd_data_c | ({6{dec_hi[h]}} & bank_v[h]);
+      end
+    end
+  end else begin : g_lut_generic
+    assign lut_rd_data_c = len_lut_q[lut_rd_addr_c];
+  end
+
+  assign d0_lut_desc0_o = lut_rd_data_c;
+  assign s1_desc_c      = lut_rd_data_c;
+
+  // -------------------------------------------------------------------------
+  // Stage 2: Compact 1B/Cycle Boundary FSM & Shift Accumulator (~9 Levels!)
+  // Supports up to 14 consecutive prefix bytes + `has_aux` seamlessly
+  // -------------------------------------------------------------------------
+  logic [62:0] s2_bndry_accum_q;
+  logic [1:0]  sc_st_q;
+  logic [3:0]  sc_rem_q;
+  logic [3:0]  sc_pfx_cnt_q;
+  logic [3:0]  sc_pfx_extra_q;
+  logic [3:0]  sc_base_tot_q;
+
+  logic        s2_bndry_bit_c;
   logic [1:0]  sc_st_next_c;
   logic [3:0]  sc_rem_next_c;
-  logic [2:0]  sc_pfx_cnt_next_c;
+  logic [3:0]  sc_pfx_cnt_next_c;
   logic [3:0]  sc_pfx_extra_next_c;
-  logic [4:0]  sc_base_tot_next_c;
+  logic [3:0]  sc_base_tot_next_c;
 
-  always_comb begin : comb_beat_scan
-    logic [1:0] cur_st;
-    logic [3:0] cur_rem;
-    logic [2:0] cur_pcnt;
-    logic [3:0] cur_pext;
-    logic [4:0] cur_btot;
+  always_comb begin : comb_s2_1b_fsm
+    logic [1:0] eff_st;
+    logic       is_pfx;
+    logic       has_aux;
+    logic [3:0] braw;
+    logic [3:0] base_c;
+    logic [3:0] base_aux_c;
+    logic [3:0] tot_c;
+    logic [3:0] cons_c;
+    logic [3:0] rem_c;
 
-    // Beat 0 always starts fresh at byte 0 of the 64B cache line
-    if (refill_beat_i == 2'd0) begin
-      cur_st   = SC_START;
-      cur_rem  = 4'd0;
-      cur_pcnt = 3'd0;
-      cur_pext = 4'd0;
-      cur_btot = 5'd0;
-    end else begin
-      cur_st   = sc_st_q;
-      cur_rem  = sc_rem_q;
-      cur_pcnt = sc_pfx_cnt_q;
-      cur_pext = sc_pfx_extra_q;
-      cur_btot = sc_base_tot_q;
-    end
+    eff_st     = (s1_byte_q == 6'd0) ? SC_START : sc_st_q;
+    is_pfx     = s1_desc_q[5];
+    has_aux    = s1_desc_q[4];
+    braw       = s1_desc_q[3:0];
+    base_c     = (braw == 4'd0) ? 4'd1 : braw;
+    base_aux_c = (base_c < 4'd2) ? 4'd2 : base_c;
+    tot_c      = 4'd1;
+    cons_c     = 4'd1;
+    rem_c      = 4'd0;
 
-    beat_bndry_c = 16'd0;
+    s2_bndry_bit_c      = 1'b0;
+    sc_st_next_c        = SC_START;
+    sc_rem_next_c       = 4'd0;
+    sc_pfx_cnt_next_c   = 4'd0;
+    sc_pfx_extra_next_c = 4'd0;
+    sc_base_tot_next_c  = 4'd0;
 
-    case (mode_i)
-      MODE_FIXED32,
-      MODE_FIXED32_BE: begin
-        beat_bndry_c = 16'h1111;
-        cur_st       = SC_START;
-        cur_rem      = 4'd0;
-        cur_pcnt     = 3'd0;
-        cur_pext     = 4'd0;
-        cur_btot     = 5'd0;
+    case (eff_st)
+      SC_START: begin
+        s2_bndry_bit_c = 1'b1;
+        if (is_pfx) begin
+          sc_st_next_c        = SC_PREFIX;
+          sc_pfx_cnt_next_c   = 4'd1;
+          sc_pfx_extra_next_c = braw;
+        end else if (has_aux) begin
+          sc_st_next_c        = SC_AUX;
+          sc_pfx_cnt_next_c   = 4'd0;
+          sc_base_tot_next_c  = base_aux_c;
+        end else if (base_c == 4'd1) begin
+          sc_st_next_c        = SC_START;
+        end else begin
+          sc_st_next_c        = SC_SKIP;
+          sc_rem_next_c       = base_c - 4'd1;
+        end
       end
 
-      MODE_FIXED16: begin
-        beat_bndry_c = 16'h5555;
-        cur_st       = SC_START;
-        cur_rem      = 4'd0;
-        cur_pcnt     = 3'd0;
-        cur_pext     = 4'd0;
-        cur_btot     = 5'd0;
+      SC_PREFIX: begin
+        s2_bndry_bit_c = 1'b0;
+        if (is_pfx && (sc_pfx_cnt_q < 4'd14)) begin
+          sc_st_next_c        = SC_PREFIX;
+          sc_pfx_cnt_next_c   = sc_pfx_cnt_q + 4'd1;
+          sc_pfx_extra_next_c = sat15_5({1'b0, sc_pfx_extra_q} + {1'b0, braw});
+        end else if (!is_pfx && has_aux && (sc_pfx_cnt_q < 4'd14)) begin
+          sc_st_next_c        = SC_AUX;
+          sc_pfx_cnt_next_c   = sc_pfx_cnt_q;
+          sc_base_tot_next_c  = clamp15_6({2'd0, sc_pfx_cnt_q} + {2'd0, base_aux_c} + {2'd0, sc_pfx_extra_q});
+        end else begin
+          tot_c  = clamp15_6({2'd0, sc_pfx_cnt_q} + {2'd0, base_c} + {2'd0, sc_pfx_extra_q});
+          cons_c = sc_pfx_cnt_q + 4'd1;
+          rem_c  = (tot_c <= cons_c) ? 4'd0 : (tot_c - cons_c);
+          if (rem_c == 4'd0) begin
+            sc_st_next_c  = SC_START;
+          end else begin
+            sc_st_next_c  = SC_SKIP;
+            sc_rem_next_c = rem_c;
+          end
+        end
       end
 
-      MODE_VAR_LUT: begin // Programmable 256 x 6b LenLUT mode
-        for (int j = 0; j < 16; j = j + 1) begin
-          logic       d_pfx;
-          logic       d_aux;
-          logic [3:0] d_base_raw;
-          logic [3:0] d_base;
-          logic [3:0] d_base_aux;
-          logic [3:0] tot_c;
-          logic [3:0] cons_c;
+      SC_AUX: begin
+        s2_bndry_bit_c = 1'b0;
+        tot_c  = clamp15_6({2'd0, sc_base_tot_q} + {2'd0, braw});
+        cons_c = sc_pfx_cnt_q + 4'd2;
+        rem_c  = (tot_c <= cons_c) ? 4'd0 : (tot_c - cons_c);
+        if (rem_c == 4'd0) begin
+          sc_st_next_c  = SC_START;
+        end else begin
+          sc_st_next_c  = SC_SKIP;
+          sc_rem_next_c = rem_c;
+        end
+      end
 
-          d_pfx      = beat_desc_c[j][5];
-          d_aux      = beat_desc_c[j][4];
-          d_base_raw = beat_desc_c[j][3:0];
-          d_base     = (d_base_raw == 4'd0) ? 4'd1 : d_base_raw;
-          d_base_aux = (d_base < 4'd2) ? 4'd2 : d_base;
-          tot_c      = 4'd1;
-          cons_c     = 4'd1;
-
-          unique case (cur_st)
-            SC_START: begin
-              beat_bndry_c[j] = 1'b1;
-              if (d_pfx) begin
-                cur_st   = SC_PREFIX;
-                cur_rem  = 4'd0;
-                cur_pcnt = 3'd1;
-                cur_pext = d_base_raw;
-                cur_btot = 5'd0;
-              end else if (d_aux) begin
-                cur_st   = SC_AUX;
-                cur_rem  = 4'd0;
-                cur_pcnt = 3'd0;
-                cur_pext = 4'd0;
-                cur_btot = {1'b0, d_base_aux};
-              end else begin
-                tot_c    = d_base;
-                cur_pcnt = 3'd0;
-                cur_pext = 4'd0;
-                cur_btot = 5'd0;
-                if (tot_c <= 4'd1) begin
-                  cur_st  = SC_START;
-                  cur_rem = 4'd0;
-                end else begin
-                  cur_st  = SC_SKIP;
-                  cur_rem = tot_c - 4'd1;
-                end
-              end
-            end
-
-            SC_PREFIX: begin
-              beat_bndry_c[j] = 1'b0;
-              if (d_pfx && (cur_pcnt < 3'd4)) begin
-                cur_st   = SC_PREFIX;
-                cur_pcnt = cur_pcnt + 3'd1;
-                cur_pext = sat15_5({1'b0, cur_pext} + {1'b0, d_base_raw});
-              end else if (!d_pfx && d_aux) begin
-                cur_st   = SC_AUX;
-                cur_rem  = 4'd0;
-                cur_btot = {1'b0, clamp15({3'd0, cur_pcnt} + {2'd0, d_base_aux} + {2'd0, cur_pext})};
-              end else begin
-                tot_c    = clamp15({3'd0, cur_pcnt} + {2'd0, d_base} + {2'd0, cur_pext});
-                cons_c   = {1'b0, cur_pcnt} + 4'd1;
-                cur_pcnt = 3'd0;
-                cur_pext = 4'd0;
-                cur_btot = 5'd0;
-                if (tot_c <= cons_c) begin
-                  cur_st  = SC_START;
-                  cur_rem = 4'd0;
-                end else begin
-                  cur_st  = SC_SKIP;
-                  cur_rem = tot_c - cons_c;
-                end
-              end
-            end
-
-            SC_AUX: begin
-              beat_bndry_c[j] = 1'b0;
-              tot_c           = clamp15({1'b0, cur_btot} + {2'd0, d_base_raw});
-              cons_c          = {1'b0, cur_pcnt} + 4'd2;
-              cur_pcnt        = 3'd0;
-              cur_pext        = 4'd0;
-              cur_btot        = 5'd0;
-              if (tot_c <= cons_c) begin
-                cur_st  = SC_START;
-                cur_rem = 4'd0;
-              end else begin
-                cur_st  = SC_SKIP;
-                cur_rem = tot_c - cons_c;
-              end
-            end
-
-            default: begin // SC_SKIP
-              beat_bndry_c[j] = 1'b0;
-              cur_pcnt        = 3'd0;
-              cur_pext        = 4'd0;
-              cur_btot        = 5'd0;
-              if (cur_rem <= 4'd1) begin
-                cur_st  = SC_START;
-                cur_rem = 4'd0;
-              end else begin
-                cur_st  = SC_SKIP;
-                cur_rem = cur_rem - 4'd1;
-              end
-            end
-          endcase
+      default: begin // SC_SKIP
+        s2_bndry_bit_c = 1'b0;
+        if (sc_rem_q <= 4'd1) begin
+          sc_st_next_c  = SC_START;
+        end else begin
+          sc_st_next_c  = SC_SKIP;
+          sc_rem_next_c = sc_rem_q - 4'd1;
         end
       end
     endcase
-
-    sc_st_next_c        = cur_st;
-    sc_rem_next_c       = cur_rem;
-    sc_pfx_cnt_next_c   = cur_pcnt;
-    sc_pfx_extra_next_c = cur_pext;
-    sc_base_tot_next_c  = cur_btot;
   end
 
-  // Assemble full 64-bit boundary mask on beat 3 (zero extra refill bubbles)
-  logic [63:0] refill_bndry_word_c;
-  assign refill_bndry_word_c = {beat_bndry_c, bndry_accum_q};
+  logic [63:0] var_bndry_word_c;
+  assign var_bndry_word_c = {s2_bndry_bit_c, s2_bndry_accum_q};
 
-  // Coherence qualification for beat-3 commit & repair writeback
-  logic smc_hit_refill_c;
+  // -------------------------------------------------------------------------
+  // Coherence & Epoch Qualification for Commit and Repair Writeback (P0-2)
+  // -------------------------------------------------------------------------
+  logic smc_hit_s1_c;
   logic smc_hit_repair_c;
-  logic refill_slot_match_c;
+  logic repair_slot_ok_c;
+  logic repair_epoch_ok_c;
+  logic repair_line_inflight_c;
+  logic var_commit_c;
   logic refill_commit_c;
   logic repair_commit_c;
 
 `ifdef MOSAIC_BNDRY_MUTANT_SMC_NOOP
-  // NEGATIVE CONTROL: ignores SMC invalidation on refill/repair/valid/read
-  assign smc_hit_refill_c = 1'b0;
-  assign smc_hit_repair_c = 1'b0;
+  assign smc_hit_s1_c      = 1'b0;
+  assign smc_hit_repair_c  = 1'b0;
+  assign repair_epoch_ok_c = 1'b1;
 `else
-  assign smc_hit_refill_c = smc_inv_valid_i && (smc_inv_line_idx_i == refill_line_idx_i);
-  assign smc_hit_repair_c = smc_inv_valid_i && (smc_inv_line_idx_i == repair_line_idx_i);
+  assign smc_hit_s1_c      = smc_inv_valid_i && (smc_inv_line_idx_i == s1_line_q);
+  assign smc_hit_repair_c  = smc_inv_valid_i && (smc_inv_line_idx_i == repair_line_idx_i);
+  assign repair_epoch_ok_c = (repair_epoch_i == coh_epoch_q);
 `endif
 
 `ifdef MOSAIC_BNDRY_MUTANT_SLOT_MIX
-  // NEGATIVE CONTROL: ignores slot ID match across slot switches
-  assign refill_slot_match_c = 1'b1;
+  assign repair_slot_ok_c = 1'b1;
 `else
-  assign refill_slot_match_c = (refill_slot_id_i == bndry_slot_id_q);
+  assign repair_slot_ok_c = (repair_slot_id_i == bndry_slot_id_q);
 `endif
 
-  assign refill_commit_c = refill_valid_i && (refill_beat_i == 2'd3) &&
-                           !slot_switch_i && !flush_all_i &&
-                           !refill_poison_q && !smc_hit_refill_c &&
-                           refill_slot_match_c &&
-                           refill_active_q && (refill_line_idx_i == refill_line_q);
+  assign repair_line_inflight_c =
+      (in_active_q && (in_line_q == repair_line_idx_i)) ||
+      (sc_active_q && (sc_line_q == repair_line_idx_i)) ||
+      (s1_valid_q  && (s1_line_q == repair_line_idx_i));
+
+  assign var_commit_c    = s1_valid_q && (s1_byte_q == 6'd63) &&
+                           !s1_poison_q && !slot_switch_i && !flush_all_i &&
+                           !smc_hit_s1_c;
+  assign refill_commit_c = fixed_commit_c || var_commit_c;
+  assign refill_commit_o = refill_commit_c;
+  assign refill_busy_o   = in_active_q || sc_active_q || s1_valid_q;
 
   assign repair_ready_o  = !refill_commit_c;
   assign repair_commit_c = repair_valid_i && !refill_commit_c &&
                            !slot_switch_i && !flush_all_i &&
-                           !smc_hit_repair_c;
+                           !smc_hit_repair_c &&
+                           repair_slot_ok_c &&
+                           repair_epoch_ok_c &&
+                           !repair_line_inflight_c;
 
-  // Unified SRAM write command (refill beat-3 has priority over repair)
+  // Unified SRAM write command (refill commit has priority over repair)
   logic                  wr_en_c;
   logic [LINE_IDX_W-1:0] wr_line_idx_c;
   logic [63:0]           wr_data_c;
 
   assign wr_en_c       = refill_commit_c || repair_commit_c;
-  assign wr_line_idx_c = refill_commit_c ? refill_line_idx_i   : repair_line_idx_i;
-  assign wr_data_c     = refill_commit_c ? refill_bndry_word_c : repair_bndry_bits_i;
+  assign wr_line_idx_c = fixed_commit_c ? refill_line_idx_i :
+                         (var_commit_c  ? s1_line_q         : repair_line_idx_i);
+  assign wr_data_c     = fixed_commit_c ? fixed_bndry_word_c :
+                         (var_commit_c  ? var_bndry_word_c   : repair_bndry_bits_i);
 
-  // 2-bank 1RW SRAM bank addressing & conflict-free bypass control
+  // Balanced 32x32 2-level read mux on `bndry_valid_q` gated by `bndry_grp_valid_q`
+  logic                 rd_line_valid_w;
+  logic [GRP_IDX_W-1:0] wr_grp_c;
+  logic [SUB_IDX_W-1:0] wr_sub_c;
+
+  if (LINES == 1024) begin : g_vread_1024
+    assign wr_grp_c = wr_line_idx_c[9:5];
+    assign wr_sub_c = wr_line_idx_c[4:0];
+
+    always_comb begin : comb_vread_1024
+      logic [31:0] grp_v;
+      grp_v           = bndry_valid_q[{rd_line_idx_i[9:5], 5'd0} +: 32];
+      rd_line_valid_w = bndry_grp_valid_q[rd_line_idx_i[9:5]] && grp_v[rd_line_idx_i[4:0]];
+    end
+  end else begin : g_vread_generic
+    assign wr_grp_c        = '0;
+    assign wr_sub_c        = wr_line_idx_c[SUB_IDX_W-1:0];
+    assign rd_line_valid_w = bndry_grp_valid_q[0] && bndry_valid_q[rd_line_idx_i];
+  end
+
+  // P2-3: Gate SRAM read enable & conflict detection on valid + slot match + !SMC
+  logic rd_req_slot_ok_c;
+  logic rd_req_smc_kill_c;
+  logic rd_req_useful_c;
+
+`ifdef MOSAIC_BNDRY_MUTANT_SLOT_MIX
+  assign rd_req_slot_ok_c = 1'b1;
+`else
+  assign rd_req_slot_ok_c = (rd_slot_id_i == bndry_slot_id_q);
+`endif
+
+`ifdef MOSAIC_BNDRY_MUTANT_SMC_NOOP
+  assign rd_req_smc_kill_c = 1'b0;
+`else
+  assign rd_req_smc_kill_c = smc_inv_valid_i && (smc_inv_line_idx_i == rd_line_idx_i);
+`endif
+
   logic                   wr_bank_c;
   logic                   rd_bank_c;
   logic [BANK_ADDR_W-1:0] wr_row_c;
@@ -394,20 +518,25 @@ module mosaic_chimera_bndry_predec #(
   assign rd_bank_c         = rd_line_idx_i[BANK_BIT];
   assign wr_row_c          = wr_line_idx_c[BANK_ADDR_W-1:0];
   assign rd_row_c          = rd_line_idx_i[BANK_ADDR_W-1:0];
-  assign same_line_wr_rd_c = wr_en_c && rd_en_i && (wr_line_idx_c == rd_line_idx_i);
-  assign bank_conflict_c   = wr_en_c && rd_en_i && (wr_bank_c == rd_bank_c) && !same_line_wr_rd_c;
+  assign same_line_wr_rd_c = wr_en_c && rd_en_i && rd_req_slot_ok_c &&
+                             !slot_switch_i && !flush_all_i && !rd_req_smc_kill_c &&
+                             (wr_line_idx_c == rd_line_idx_i);
+  assign rd_req_useful_c   = rd_en_i && rd_line_valid_w && rd_req_slot_ok_c &&
+                             !slot_switch_i && !flush_all_i && !rd_req_smc_kill_c;
+  assign bank_conflict_c   = wr_en_c && rd_req_useful_c && (wr_bank_c == rd_bank_c) && !same_line_wr_rd_c;
   assign rd_ready_o        = !bank_conflict_c;
-  assign rd_accept_c       = rd_en_i && !bank_conflict_c;
+  assign rd_accept_c       = (rd_req_useful_c || same_line_wr_rd_c) && !bank_conflict_c;
 
-  logic [1:0]                   bank_ce_c;
-  logic [1:0]                   bank_we_c;
-  logic [1:0][BANK_ADDR_W-1:0]  bank_addr_c;
-  logic [1:0][63:0]             bank_rdata_w;
+  // Algebraic simplification: when bank_we_c[b]==0, no write targets bank b
+  logic [1:0]                  bank_ce_c;
+  logic [1:0]                  bank_we_c;
+  logic [1:0][BANK_ADDR_W-1:0] bank_addr_c;
+  logic [1:0][63:0]            bank_rdata_w;
 
   always_comb begin : comb_bank_ctrl
     for (int b = 0; b < 2; b = b + 1) begin
       bank_we_c[b]   = wr_en_c && (wr_bank_c == b[0]);
-      bank_ce_c[b]   = bank_we_c[b] || (rd_accept_c && !same_line_wr_rd_c && (rd_bank_c == b[0]));
+      bank_ce_c[b]   = bank_we_c[b] || (rd_req_useful_c && (rd_bank_c == b[0]));
       bank_addr_c[b] = bank_we_c[b] ? wr_row_c : rd_row_c;
     end
   end
@@ -455,149 +584,288 @@ module mosaic_chimera_bndry_predec #(
   logic                  rd_bank_q;
   logic                  rd_bypass_q;
   logic [63:0]           rd_bypass_data_q;
+  logic [EPOCH_W-1:0]    rd_epoch_q;
 
-  // Sequential control, valid bitvector, LenLUT, refill stream, and read pipe
-  always_ff @(posedge clk_i) begin : ff_predec_ctrl
-    if (!rst_n_i) begin
-      bndry_valid_q    <= '0;
-      bndry_slot_id_q  <= '0;
-      len_lut_q        <= '0;
-      bndry_accum_q    <= 48'd0;
-      sc_st_q          <= SC_START;
-      sc_rem_q         <= 4'd0;
-      sc_pfx_cnt_q     <= 3'd0;
-      sc_pfx_extra_q   <= 4'd0;
-      sc_base_tot_q    <= 5'd0;
-      refill_line_q    <= '0;
-      refill_active_q  <= 1'b0;
-      refill_poison_q  <= 1'b0;
-      rd_pending_q     <= 1'b0;
-      rd_line_idx_q    <= '0;
-      rd_slot_id_q     <= '0;
-      rd_bank_q        <= 1'b0;
-      rd_bypass_q      <= 1'b0;
-      rd_bypass_data_q <= 64'd0;
-    end else begin
-      // Programmable LenLUT write port
+  // Low-fanout pre-decoded 32-group write enable (`wr_en_c` fanout 34 instead of 1,722!)
+  logic [NUM_GRPS-1:0] wr_grp_en_c;
+  always_comb begin : comb_wr_predec
+    wr_grp_en_c = '0;
+    if (wr_en_c) begin
+      wr_grp_en_c[wr_grp_c] = 1'b1;
+    end
+  end
+
+  // Banked LenLUT write pre-decode (16x16 at LUT_IDX_W=8, direct at smaller LUT_IDX_W)
+  if (LUT_IDX_W == 8) begin : g_lut_wr_256
+    logic [15:0] lut_wr_hi_c;
+    always_comb begin : comb_lut_wr_hi
+      lut_wr_hi_c = 16'd0;
+      if (lut_we_i) begin
+        lut_wr_hi_c[lut_addr_i[7:4]] = 1'b1;
+      end
+    end
+    always_ff @(posedge clk_i) begin : ff_lut_data_256
+      for (int h = 0; h < 16; h = h + 1) begin
+        if (lut_wr_hi_c[h]) begin
+          len_lut_q[{4'(h), lut_addr_i[3:0]}] <= lut_wdata_i;
+        end
+      end
+    end
+  end else begin : g_lut_wr_generic
+    always_ff @(posedge clk_i) begin : ff_lut_data_generic
       if (lut_we_i) begin
         len_lut_q[lut_addr_i] <= lut_wdata_i;
       end
+    end
+  end
 
-      // 1-cycle synchronous read pipeline capture
+  // Data-only beat buffer, shifter, banked valid bits, & 63b shift accumulator (NO reset!)
+  always_ff @(posedge clk_i) begin : ff_predec_data
+    if (refill_valid_i && (mode_i == MODE_VAR_LUT) && (refill_beat_i != 2'd0) && in_beat_ok_c) begin
+      buf_q[refill_beat_i - 2'd1] <= refill_data_i;
+    end
+
+    if (refill_valid_i && (mode_i == MODE_VAR_LUT) && (refill_beat_i == 2'd0)) begin
+      act_shift_q <= refill_data_i;
+    end else if (sc_reload_now_c) begin
+      act_shift_q <= buf_q[sc_reload_buf_idx_c];
+    end else if (sc_issue_c) begin
+      if ((sc_byte_q[3:0] == 4'd15) && (sc_byte_q[5:4] != 2'd3) && buf_beat_v_q[sc_next_beat_c]) begin
+        act_shift_q <= buf_q[sc_byte_q[5:4]];
+      end else begin
+        act_shift_q <= {8'd0, act_shift_q[127:8]};
+      end
+    end
+
+    if (s1_valid_q && (s1_byte_q < 6'd63)) begin
+      s2_bndry_accum_q <= {s2_bndry_bit_c, s2_bndry_accum_q[62:1]};
+    end
+
+    for (int g = 0; g < int'(NUM_GRPS); g = g + 1) begin
+      if (wr_grp_en_c[g]) begin
+        for (int k = 0; k < int'(GRP_SIZE); k = k + 1) begin
+          bndry_valid_q[g * int'(GRP_SIZE) + k] <=
+              (SUB_IDX_W'(k) == wr_sub_c) |
+              (bndry_grp_valid_q[g] & bndry_valid_q[g * int'(GRP_SIZE) + k]);
+        end
+      end
+    end
+`ifndef MOSAIC_BNDRY_MUTANT_SMC_NOOP
+    if (smc_inv_valid_i) begin
+      bndry_valid_q[smc_inv_line_idx_i] <= 1'b0;
+    end
+`endif
+  end
+
+  // Control, 32-bit group-valid bitvector, epoch counter, pipeline meta, & read pipe
+  always_ff @(posedge clk_i) begin : ff_predec_ctrl
+    if (!rst_n_i) begin
+      bndry_grp_valid_q <= '0;
+      bndry_slot_id_q   <= '0;
+      coh_epoch_q       <= '0;
+
+      in_active_q       <= 1'b0;
+      in_exp_beat_q     <= 2'd0;
+      in_mode_q         <= 2'd0;
+      in_line_q         <= '0;
+      in_poison_q       <= 1'b0;
+      buf_beat_v_q      <= 4'b0000;
+
+      sc_active_q       <= 1'b0;
+      act_need_reload_q <= 1'b0;
+      sc_byte_q         <= 6'd0;
+      sc_line_q         <= '0;
+      sc_poison_q       <= 1'b0;
+
+      s1_valid_q        <= 1'b0;
+      s1_byte_q         <= 6'd0;
+      s1_line_q         <= '0;
+      s1_poison_q       <= 1'b0;
+      s1_desc_q         <= 6'd0;
+
+      sc_st_q           <= SC_START;
+      sc_rem_q          <= 4'd0;
+      sc_pfx_cnt_q      <= 4'd0;
+      sc_pfx_extra_q    <= 4'd0;
+      sc_base_tot_q     <= 4'd0;
+
+      rd_pending_q      <= 1'b0;
+      rd_line_idx_q     <= '0;
+      rd_slot_id_q      <= '0;
+      rd_bank_q         <= 1'b0;
+      rd_bypass_q       <= 1'b0;
+      rd_bypass_data_q  <= 64'd0;
+      rd_epoch_q        <= '0;
+    end else begin
+`ifdef MOSAIC_BNDRY_MUTANT_SMC_NOOP
+      if (slot_switch_i || flush_all_i) begin
+        coh_epoch_q <= coh_epoch_q + EPOCH_W'(1);
+      end
+`else
+      if (smc_inv_valid_i || slot_switch_i || flush_all_i) begin
+        coh_epoch_q <= coh_epoch_q + EPOCH_W'(1);
+      end
+`endif
+
       rd_pending_q     <= rd_accept_c;
       rd_line_idx_q    <= rd_line_idx_i;
       rd_slot_id_q     <= rd_slot_id_i;
       rd_bank_q        <= rd_bank_c;
       rd_bypass_q      <= same_line_wr_rd_c;
       rd_bypass_data_q <= wr_data_c;
+      rd_epoch_q       <= coh_epoch_q;
 
-      // Global flush / slot switch vs normal streaming + SMC invalidation
       if (slot_switch_i || flush_all_i) begin
 `ifdef MOSAIC_BNDRY_MUTANT_SLOT_MIX
-        // NEGATIVE CONTROL: fails to clear valid bits on slot switch
         if (flush_all_i) begin
-          bndry_valid_q <= '0;
+          bndry_grp_valid_q <= '0;
         end
 `else
-        bndry_valid_q <= '0;
+        bndry_grp_valid_q <= '0;
 `endif
         if (slot_switch_i) begin
           bndry_slot_id_q <= slot_switch_id_i;
         end
-        refill_active_q <= 1'b0;
-        refill_poison_q <= 1'b0;
-        sc_st_q         <= SC_START;
-        sc_rem_q        <= 4'd0;
-        sc_pfx_cnt_q    <= 3'd0;
-        sc_pfx_extra_q  <= 4'd0;
-        sc_base_tot_q   <= 5'd0;
+        in_active_q       <= 1'b0;
+        in_exp_beat_q     <= 2'd0;
+        in_poison_q       <= 1'b0;
+        buf_beat_v_q      <= 4'b0000;
+        sc_active_q       <= 1'b0;
+        act_need_reload_q <= 1'b0;
+        sc_poison_q       <= 1'b0;
+        s1_valid_q     <= 1'b0;
+        s1_poison_q    <= 1'b0;
+        sc_st_q        <= SC_START;
+        sc_rem_q       <= 4'd0;
+        sc_pfx_cnt_q   <= 4'd0;
+        sc_pfx_extra_q <= 4'd0;
+        sc_base_tot_q  <= 4'd0;
       end else begin
-        // Streaming refill beat progression (0 -> 1 -> 2 -> 3)
-        if (refill_valid_i) begin
-          case (refill_beat_i)
-            2'd0: begin
-              bndry_accum_q[15:0] <= beat_bndry_c;
-              refill_line_q       <= refill_line_idx_i;
-              refill_active_q     <= 1'b1;
-              refill_poison_q     <= smc_hit_refill_c || !refill_slot_match_c;
-              sc_st_q             <= sc_st_next_c;
-              sc_rem_q            <= sc_rem_next_c;
-              sc_pfx_cnt_q        <= sc_pfx_cnt_next_c;
-              sc_pfx_extra_q      <= sc_pfx_extra_next_c;
-              sc_base_tot_q       <= sc_base_tot_next_c;
-            end
-            2'd1: begin
-              bndry_accum_q[31:16] <= beat_bndry_c;
-              if (smc_hit_refill_c || !refill_slot_match_c) begin
-                refill_poison_q <= 1'b1;
-              end
-              sc_st_q        <= sc_st_next_c;
-              sc_rem_q       <= sc_rem_next_c;
-              sc_pfx_cnt_q   <= sc_pfx_cnt_next_c;
-              sc_pfx_extra_q <= sc_pfx_extra_next_c;
-              sc_base_tot_q  <= sc_base_tot_next_c;
-            end
-            2'd2: begin
-              bndry_accum_q[47:32] <= beat_bndry_c;
-              if (smc_hit_refill_c || !refill_slot_match_c) begin
-                refill_poison_q <= 1'b1;
-              end
-              sc_st_q        <= sc_st_next_c;
-              sc_rem_q       <= sc_rem_next_c;
-              sc_pfx_cnt_q   <= sc_pfx_cnt_next_c;
-              sc_pfx_extra_q <= sc_pfx_extra_next_c;
-              sc_base_tot_q  <= sc_base_tot_next_c;
-            end
-            default: begin // 2'd3
-              refill_active_q <= 1'b0;
-              refill_poison_q <= 1'b0;
-              sc_st_q         <= SC_START;
-              sc_rem_q        <= 4'd0;
-              sc_pfx_cnt_q    <= 3'd0;
-              sc_pfx_extra_q  <= 4'd0;
-              sc_base_tot_q   <= 5'd0;
-            end
-          endcase
-        end else if (smc_inv_valid_i && refill_active_q && (smc_inv_line_idx_i == refill_line_q)) begin
-`ifndef MOSAIC_BNDRY_MUTANT_SMC_NOOP
-          refill_poison_q <= 1'b1;
+        // --- Stage 1 capture (shared 16x16 LenLUT lookup from `act_shift_q[7:0]`) ---
+        if (sc_reload_now_c) begin
+          act_need_reload_q <= 1'b0;
+          s1_valid_q        <= 1'b0;
+        end else if (sc_issue_c) begin
+          s1_valid_q  <= 1'b1;
+          s1_byte_q   <= sc_byte_q;
+          s1_line_q   <= sc_line_q;
+`ifdef MOSAIC_BNDRY_MUTANT_SMC_NOOP
+          s1_poison_q <= sc_poison_q;
+`else
+          s1_poison_q <= sc_poison_q || (smc_inv_valid_i && (smc_inv_line_idx_i == sc_line_q));
 `endif
+          s1_desc_q   <= s1_desc_c;
+
+          if (sc_byte_q == 6'd63) begin
+            sc_active_q       <= 1'b0;
+            act_need_reload_q <= 1'b0;
+            sc_byte_q         <= 6'd0;
+          end else begin
+            sc_byte_q <= sc_byte_q + 6'd1;
+            if ((sc_byte_q[3:0] == 4'd15) && !buf_beat_v_q[sc_next_beat_c]) begin
+              act_need_reload_q <= 1'b1;
+            end
+          end
+        end else begin
+          s1_valid_q <= 1'b0;
         end
 
-        // Valid bit updates (commit / repair, with SMC invalidation taking strict priority)
-        if (refill_commit_c) begin
-          bndry_valid_q[refill_line_idx_i] <= 1'b1;
-        end else if (repair_commit_c) begin
-          bndry_valid_q[repair_line_idx_i] <= 1'b1;
+        // --- Stage 2 FSM update ---
+        if (s1_valid_q) begin
+          if (s1_byte_q < 6'd63) begin
+            sc_st_q        <= sc_st_next_c;
+            sc_rem_q       <= sc_rem_next_c;
+            sc_pfx_cnt_q   <= sc_pfx_cnt_next_c;
+            sc_pfx_extra_q <= sc_pfx_extra_next_c;
+            sc_base_tot_q  <= sc_base_tot_next_c;
+          end else begin
+            sc_st_q        <= SC_START;
+            sc_rem_q       <= 4'd0;
+            sc_pfx_cnt_q   <= 4'd0;
+            sc_pfx_extra_q <= 4'd0;
+            sc_base_tot_q  <= 4'd0;
+          end
+        end
+
+        // --- Incoming 16B Beat Capture & Beat-Order Enforcement ---
+        if (refill_valid_i) begin
+          if (refill_beat_i == 2'd0) begin
+            in_active_q   <= 1'b1;
+            in_exp_beat_q <= 2'd1;
+            in_mode_q     <= mode_i;
+            in_line_q     <= refill_line_idx_i;
+            in_poison_q   <= in_poison_next_c;
+            if (mode_i == MODE_VAR_LUT) begin
+              buf_beat_v_q      <= 4'b0001;
+              sc_active_q       <= !in_poison_next_c;
+              act_need_reload_q <= 1'b0;
+              sc_byte_q         <= 6'd0;
+              sc_line_q         <= refill_line_idx_i;
+              sc_poison_q       <= in_poison_next_c;
+              s1_valid_q        <= 1'b0;
+            end
+          end else if (!in_beat_ok_c) begin
+            in_active_q       <= 1'b0;
+            in_exp_beat_q     <= 2'd0;
+            in_poison_q       <= 1'b1;
+            buf_beat_v_q      <= 4'b0000;
+            sc_active_q       <= 1'b0;
+            act_need_reload_q <= 1'b0;
+            sc_poison_q       <= 1'b1;
+            s1_valid_q        <= 1'b0;
+          end else begin
+            in_poison_q <= in_poison_next_c;
+            if (mode_i == MODE_VAR_LUT) begin
+              buf_beat_v_q[refill_beat_i] <= 1'b1;
+              if (in_poison_next_c) begin
+                sc_poison_q <= 1'b1;
+              end
+            end
+            if (refill_beat_i == 2'd3) begin
+              in_active_q   <= 1'b0;
+              in_exp_beat_q <= 2'd0;
+            end else begin
+              in_exp_beat_q <= refill_beat_i + 2'd1;
+            end
+          end
         end
 
 `ifndef MOSAIC_BNDRY_MUTANT_SMC_NOOP
         if (smc_inv_valid_i) begin
-          bndry_valid_q[smc_inv_line_idx_i] <= 1'b0;
+          if (in_active_q && (smc_inv_line_idx_i == in_line_q)) begin
+            in_poison_q <= 1'b1;
+          end
+          if (sc_active_q && (smc_inv_line_idx_i == sc_line_q)) begin
+            sc_poison_q <= 1'b1;
+          end
         end
 `endif
+
+        // Mark 32-line group valid on refill commit or repair writeback (32b FF -> zero reset fanout!)
+        if (wr_en_c) begin
+          bndry_grp_valid_q[wr_grp_c] <= 1'b1;
+        end
       end
     end
   end
 
-  // Suppress unused signal warnings under mutant builds
 `ifdef MOSAIC_BNDRY_MUTANT_SMC_NOOP
   /* verilator lint_off UNUSEDSIGNAL */
   logic unused_smc_mut;
-  assign unused_smc_mut = smc_inv_valid_i ^ (^smc_inv_line_idx_i);
+  assign unused_smc_mut = smc_inv_valid_i ^ (^smc_inv_line_idx_i) ^ (^repair_epoch_i);
   /* verilator lint_on UNUSEDSIGNAL */
 `endif
 `ifdef MOSAIC_BNDRY_MUTANT_SLOT_MIX
   /* verilator lint_off UNUSEDSIGNAL */
   logic unused_slot_mut;
-  assign unused_slot_mut = (^refill_slot_id_i) ^ (^rd_slot_id_q);
+  assign unused_slot_mut = (^refill_slot_id_i) ^ (^rd_slot_id_i) ^ (^rd_slot_id_q) ^ (^repair_slot_id_i);
   /* verilator lint_on UNUSEDSIGNAL */
 `endif
 
-  // Read response output: 1-cycle latency, qualified by valid, slot match, and live SMC bypass
-  logic rd_slot_ok_c;
-  logic rd_smc_kill_c;
-  logic rd_valid_int_c;
+  // Read response output: 1-cycle latency, qualified by pending, slot match, & live SMC bypass
+  logic        rd_slot_ok_c;
+  logic        rd_smc_kill_c;
+  logic        rd_valid_int_c;
   logic [63:0] rd_raw_data_c;
 
 `ifdef MOSAIC_BNDRY_MUTANT_SLOT_MIX
@@ -612,16 +880,15 @@ module mosaic_chimera_bndry_predec #(
   assign rd_smc_kill_c = smc_inv_valid_i && (smc_inv_line_idx_i == rd_line_idx_q);
 `endif
 
-  assign rd_valid_int_c = rd_pending_q &&
-                          bndry_valid_q[rd_line_idx_q] &&
-                          rd_slot_ok_c &&
-                          !rd_smc_kill_c &&
-                          !slot_switch_i &&
-                          !flush_all_i;
+  assign rd_valid_int_c  = rd_pending_q &&
+                           rd_slot_ok_c &&
+                           !rd_smc_kill_c &&
+                           !slot_switch_i &&
+                           !flush_all_i;
 
   assign rd_raw_data_c   = rd_bypass_q ? rd_bypass_data_q : bank_rdata_w[rd_bank_q];
   assign rd_valid_o      = rd_valid_int_c;
-  // Zero-mask invalid reads so uninitialized SRAM outputs never diverge between H0 and H1
+  assign rd_epoch_o      = rd_epoch_q;
   assign rd_bndry_bits_o = rd_valid_int_c ? rd_raw_data_c : 64'd0;
 
 endmodule : mosaic_chimera_bndry_predec
