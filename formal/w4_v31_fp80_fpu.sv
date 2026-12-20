@@ -15,6 +15,9 @@
 //                             div-by-0 & INT_MIN/-1 RISC-V exact semantics + Zkt.
 //   5. FORMAL_MDU_4S_PFLUSH : mosaic_md_unit (PIPE_MUL_4S=1) 4-stage II=1 pflush
 //                             younger-ROB cancellation soundness + counter conservation.
+//   6. FORMAL_MDU_4S_2ENG   : mosaic_md_unit (MOSAIC_MULDIV_UNITS=2, PIPE_MUL_4S=1)
+//                             mixed MUL+DIV/REM + pflush + dual-dest MAC arbitration +
+//                             WB-winner lock + counter conservation across both engines.
 // ============================================================================
 
 `default_nettype none
@@ -233,12 +236,350 @@ module w4_v31_fp80_fpu_formal (
   end
 `endif
 
+`elsif FORMAL_MDU_4S_2ENG
+  // ==========================================================================
+  // Proof 6: mosaic_md_unit (MOSAIC_MULDIV_UNITS=2, PIPE_MUL_4S=1) Mixed
+  // MUL + DIV/REM + pflush + Dual-Dest MAC Arbitration & WB-Winner Lock
+  // ==========================================================================
+  localparam int unsigned ROB_N = mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES; // 8 in SBY
+  localparam int unsigned IDX_W = mosaic_id_pkg::MOSAIC_ID_W_ROB_INDEX; // 3
+  localparam int unsigned OCC_W = $clog2(ROB_N + 1); // 4
+  localparam int unsigned TAG_W = mosaic_id_pkg::MOSAIC_ID_W_PRF_TAG; // 4
+
+  mosaic_pkg::md_op_e mdu_op_c;
+  always_comb begin
+    case (mdu_req_op_raw)
+      3'd0:    mdu_op_c = mosaic_pkg::MD_MUL;
+      3'd1:    mdu_op_c = mosaic_pkg::MD_MULH;
+      3'd2:    mdu_op_c = mosaic_pkg::MD_MULHSU;
+      3'd3:    mdu_op_c = mosaic_pkg::MD_MULHU;
+      3'd4:    mdu_op_c = mosaic_pkg::MD_DIV;
+      3'd5:    mdu_op_c = mosaic_pkg::MD_DIVU;
+      3'd6:    mdu_op_c = mosaic_pkg::MD_REM;
+      default: mdu_op_c = mosaic_pkg::MD_REMU;
+    endcase
+  end
+
+  logic                      mdu_req_ready;
+  mosaic_uop_pkg::wb_event_t mdu_wb_ev, mdu_wb2_ev;
+  logic                      mdu_wb_valid, mdu_wb2_valid, mdu_busy;
+  logic [31:0]               mdu_acc_ctr, mdu_cmp_ctr, mdu_can_ctr, mdu_kill_ctr;
+
+  mosaic_md_unit #(
+      .HART_ID(0),
+      .PIPE_MUL_4S(1'b1)
+  ) u_mdu (
+      .clk(clk), .rst(rst),
+      .req_valid(mdu_req_valid), .req_ready(mdu_req_ready),
+      .req_op(mdu_op_c), .req_w(mdu_req_w),
+      .req_a({60'd0, mdu_req_a_lo}), .req_b({60'd0, mdu_req_b_lo}),
+      .req_rob_index(mdu_req_rob), .req_rob_gen(4'd1), .req_uop_index(2'd0),
+      .req_dst_tag(mdu_req_tag1), .req_dst_gen(4'd1),
+      .flush_i(mdu_flush),
+      .wb_ev(mdu_wb_ev), .wb_valid(mdu_wb_valid), .wb_ready(mdu_wb_ready),
+      .o_busy(mdu_busy),
+      .o_accepted_ctr(mdu_acc_ctr), .o_completed_ctr(mdu_cmp_ctr),
+      .o_cancelled_ctr(mdu_can_ctr), .o_killed_res_ctr(mdu_kill_ctr),
+      .fast_mul_en_i(1'b1),
+      .pflush_valid_i(mdu_pflush_v),
+      .pflush_head_i(mdu_pflush_head),
+      .pflush_keep_i(mdu_pflush_keep),
+      .req_mac_valid_i(mdu_mac_v),
+      .req_mac_addw_i(1'b0),
+      .req_mac_dst2_v_i(mdu_mac_v && mdu_mac_dst2_v),
+      .req_mac_c_i(64'd0),
+      .req_dst2_tag_i(mdu_req_tag2),
+      .req_dst2_gen_i(4'd2),
+      .wb2_valid_o(mdu_wb2_valid),
+      .wb2_ev_o(mdu_wb2_ev),
+      .wb2_ready_i(mdu_wb2_ready)
+  );
+
+  // Independent canonical modular-distance circular ROB age specification
+  function automatic logic spec_younger(input logic [IDX_W-1:0] idx);
+    logic [OCC_W-1:0] dist_v;
+    if (idx >= mdu_pflush_head) dist_v = OCC_W'(idx) - OCC_W'(mdu_pflush_head);
+    else                        dist_v = (OCC_W'(ROB_N) - OCC_W'(mdu_pflush_head)) + OCC_W'(idx);
+    spec_younger = mdu_pflush_v && (dist_v >= mdu_pflush_keep);
+  endfunction
+
+  // Structural 2-engine architectural shadow specification (engines 0 & 1):
+  //   Each engine holds either 1 iterative DIV/REM op (with exact DIEL countdown)
+  //   OR a 4-stage II=1 pipelined MUL/MAC (slots 0=M1a..3=M3), coordinated by
+  //   round-robin request/WB dispatch, WB-winner lock, dual-dest MAC split WB,
+  //   and independent modular-distance circular ROB pflush cancellation.
+  logic [1:0]       sh_iv;
+  logic [IDX_W-1:0] sh_irob   [2];
+  logic [TAG_W-1:0] sh_itag1  [2];
+  logic [6:0]       sh_icnt   [2];
+  logic [3:0]       sh_pv     [2];
+  logic [IDX_W-1:0] sh_prob   [2][4];
+  logic [TAG_W-1:0] sh_ptag1  [2][4];
+  logic [TAG_W-1:0] sh_ptag2  [2][4];
+  logic [3:0]       sh_pdual  [2];
+  logic             sh_req_rr, sh_res_rr, sh_hold_v, sh_hold_e;
+  logic             sh_sent1, sh_sent2;
+  logic [31:0]      sh_acc_e [2];
+  logic [31:0]      sh_cmp_e [2];
+  logic [31:0]      sh_can_e [2];
+
+  always_comb begin
+    assume (mdu_pflush_keep <= OCC_W'(ROB_N));
+  end
+
+  logic [1:0]       sh_idone, sh_ikill, sh_out_v, sh_out_kill, sh_out_live, sh_out_dual;
+  logic [3:0]       sh_pkill [2];
+  logic [IDX_W-1:0] sh_out_rob  [2];
+  logic [TAG_W-1:0] sh_out_tag1 [2];
+  logic [TAG_W-1:0] sh_out_tag2 [2];
+  logic [1:0]       sh_rdy2, sh_res_rdy_nopf, sh_eng_rdy, sh_eng_res_rdy, sh_eng_acc, sh_eng_adv;
+  logic             sh_res_e, sh_res_v, sh_res_nopf_e, sh_res_nopf_v;
+  logic             sh_req_e, sh_req_sel_v, sh_req_ready, sh_req_fire;
+  logic             sh_is_dual, sh_wb1_v, sh_wb2_v, sh_wb1_fire, sh_wb2_fire;
+  logic             sh_done1, sh_done2, sh_res_done, sh_req_is_mul;
+  logic [31:0]      sh_occ_e [2];
+  logic [31:0]      sh_can_inc_e [2];
+  logic [31:0]      sh_occ;
+
+  always_comb begin
+    sh_req_is_mul = !mdu_req_op_raw[2];
+    for (int e = 0; e < 2; e++) begin
+      sh_idone[e]    = sh_iv[e] && (sh_icnt[e] == 7'd0);
+      sh_ikill[e]    = sh_iv[e] && spec_younger(sh_irob[e]);
+      for (int k = 0; k < 4; k++) begin
+        sh_pkill[e][k] = sh_pv[e][k] && spec_younger(sh_prob[e][k]);
+      end
+      sh_out_kill[e] = sh_iv[e] ? sh_ikill[e] : sh_pkill[e][3];
+      sh_out_v[e]    = !rst && !mdu_flush && (sh_idone[e] || sh_pv[e][3]);
+      sh_out_live[e] = sh_out_v[e] && !sh_out_kill[e];
+      sh_out_dual[e] = !sh_iv[e] && sh_pdual[e][3];
+      sh_out_rob[e]  = sh_iv[e] ? sh_irob[e]  : sh_prob[e][3];
+      sh_out_tag1[e] = sh_iv[e] ? sh_itag1[e] : sh_ptag1[e][3];
+      sh_out_tag2[e] = sh_ptag2[e][3];
+      sh_rdy2[e]     = !sh_out_dual[e] || sh_sent2 || mdu_wb2_ready;
+      sh_occ_e[e]    = {31'd0, sh_iv[e]} +
+                       {31'd0, sh_pv[e][0]} + {31'd0, sh_pv[e][1]} +
+                       {31'd0, sh_pv[e][2]} + {31'd0, sh_pv[e][3]};
+      sh_can_inc_e[e] = mdu_flush
+                        ? sh_occ_e[e]
+                        : ({31'd0, sh_ikill[e]} +
+                           {31'd0, sh_pkill[e][0]} + {31'd0, sh_pkill[e][1]} +
+                           {31'd0, sh_pkill[e][2]} + {31'd0, sh_pkill[e][3]});
+    end
+    sh_occ = sh_occ_e[0] + sh_occ_e[1];
+
+    // Pflush-free WB winner for PIPE_MUL_4S admission ready
+    if (sh_hold_v) begin
+      sh_res_nopf_e = sh_hold_e;
+      sh_res_nopf_v = sh_out_v[sh_hold_e];
+    end else if (sh_out_v[sh_res_rr]) begin
+      sh_res_nopf_e = sh_res_rr;
+      sh_res_nopf_v = 1'b1;
+    end else if (sh_out_v[~sh_res_rr]) begin
+      sh_res_nopf_e = ~sh_res_rr;
+      sh_res_nopf_v = 1'b1;
+    end else begin
+      sh_res_nopf_e = 1'b0;
+      sh_res_nopf_v = 1'b0;
+    end
+
+    // Actual WB winner (excluding pflush-killed outputs)
+    if (sh_hold_v) begin
+      sh_res_e = sh_hold_e;
+      sh_res_v = sh_out_live[sh_hold_e];
+    end else if (sh_out_live[sh_res_rr]) begin
+      sh_res_e = sh_res_rr;
+      sh_res_v = 1'b1;
+    end else if (sh_out_live[~sh_res_rr]) begin
+      sh_res_e = ~sh_res_rr;
+      sh_res_v = 1'b1;
+    end else begin
+      sh_res_e = 1'b0;
+      sh_res_v = 1'b0;
+    end
+
+    sh_is_dual  = sh_res_v && sh_out_dual[sh_res_e];
+    sh_wb1_v    = sh_res_v && !sh_sent1;
+    sh_wb2_v    = sh_is_dual && !sh_sent2;
+    sh_wb1_fire = sh_wb1_v && mdu_wb_ready;
+    sh_wb2_fire = sh_wb2_v && mdu_wb2_ready;
+    sh_done1    = sh_sent1 || sh_wb1_fire;
+    sh_done2    = !sh_is_dual || sh_sent2 || sh_wb2_fire;
+    sh_res_done = sh_res_v && sh_done1 && sh_done2;
+
+    for (int e = 0; e < 2; e++) begin
+      sh_res_rdy_nopf[e] = !rst && !mdu_flush && (sh_res_nopf_e == e[0]) &&
+                           (sh_sent1 || mdu_wb_ready) && sh_rdy2[e];
+      sh_eng_rdy[e]      = !rst && !mdu_flush && !sh_iv[e] &&
+                           (sh_req_is_mul ? (!sh_pv[e][3] || sh_res_rdy_nopf[e])
+                                          : (sh_pv[e] == 4'd0));
+      sh_eng_res_rdy[e]  = !rst && !mdu_flush && !sh_out_kill[e] && (sh_res_e == e[0]) &&
+                           (sh_sent1 || mdu_wb_ready) && sh_rdy2[e];
+      sh_eng_adv[e]      = !sh_pv[e][3] || sh_pkill[e][3] || sh_eng_res_rdy[e];
+    end
+
+    if (sh_eng_rdy[sh_req_rr]) begin
+      sh_req_e     = sh_req_rr;
+      sh_req_sel_v = 1'b1;
+    end else if (sh_eng_rdy[~sh_req_rr]) begin
+      sh_req_e     = ~sh_req_rr;
+      sh_req_sel_v = 1'b1;
+    end else begin
+      sh_req_e     = 1'b0;
+      sh_req_sel_v = 1'b0;
+    end
+
+    sh_req_ready = sh_req_sel_v && !rst && !mdu_flush && !mdu_pflush_v;
+    sh_req_fire  = mdu_req_valid && sh_req_ready;
+    for (int e = 0; e < 2; e++) begin
+      sh_eng_acc[e] = sh_req_fire && (sh_req_e == e[0]);
+    end
+  end
+
+  always_ff @(posedge clk) begin
+    if (rst) begin
+      sh_iv       <= 2'b00;
+      sh_pv[0]    <= 4'b0000;
+      sh_pv[1]    <= 4'b0000;
+      sh_req_rr   <= 1'b0;
+      sh_res_rr   <= 1'b0;
+      sh_hold_v   <= 1'b0;
+      sh_hold_e   <= 1'b0;
+      sh_sent1    <= 1'b0;
+      sh_sent2    <= 1'b0;
+      sh_acc_e[0] <= 32'd0; sh_acc_e[1] <= 32'd0;
+      sh_cmp_e[0] <= 32'd0; sh_cmp_e[1] <= 32'd0;
+      sh_can_e[0] <= 32'd0; sh_can_e[1] <= 32'd0;
+    end else begin
+      for (int e = 0; e < 2; e++) begin
+        if (sh_eng_acc[e])                                 sh_acc_e[e] <= sh_acc_e[e] + 32'd1;
+        if (sh_res_done && (sh_res_e == e[0]))             sh_cmp_e[e] <= sh_cmp_e[e] + 32'd1;
+        if (sh_can_inc_e[e] != 32'd0)                      sh_can_e[e] <= sh_can_e[e] + sh_can_inc_e[e];
+      end
+      if (mdu_flush) begin
+        sh_iv     <= 2'b00;
+        sh_pv[0]  <= 4'b0000;
+        sh_pv[1]  <= 4'b0000;
+        sh_req_rr <= 1'b0;
+        sh_res_rr <= 1'b0;
+        sh_hold_v <= 1'b0;
+        sh_hold_e <= 1'b0;
+        sh_sent1  <= 1'b0;
+        sh_sent2  <= 1'b0;
+      end else begin
+        if (sh_req_fire) sh_req_rr <= ~sh_req_e;
+        if (sh_res_done || (sh_hold_v && sh_out_kill[sh_hold_e])) begin
+          if (sh_res_done) sh_res_rr <= ~sh_res_e;
+          sh_hold_v <= 1'b0;
+          sh_sent1  <= 1'b0;
+          sh_sent2  <= 1'b0;
+        end else if (sh_res_v) begin
+          sh_hold_v <= 1'b1;
+          sh_hold_e <= sh_res_e;
+          if (sh_wb1_fire) sh_sent1 <= 1'b1;
+          if (sh_wb2_fire) sh_sent2 <= 1'b1;
+        end
+
+        for (int e = 0; e < 2; e++) begin
+          // Iterative DIV/REM tracking
+          if (sh_eng_acc[e] && !sh_req_is_mul) begin
+            sh_iv[e]    <= 1'b1;
+            sh_irob[e]  <= mdu_req_rob;
+            sh_itag1[e] <= mdu_req_tag1;
+            sh_icnt[e]  <= mdu_req_w ? 7'd32 : 7'd64;
+          end else if (sh_ikill[e] || (sh_idone[e] && sh_eng_res_rdy[e])) begin
+            sh_iv[e]    <= 1'b0;
+            sh_icnt[e]  <= 7'd0;
+          end else if (sh_iv[e] && (sh_icnt[e] != 7'd0)) begin
+            sh_icnt[e]  <= sh_icnt[e] - 7'd1;
+          end
+
+          // 4-stage II=1 pipelined MUL/MAC tracking
+          if (sh_eng_adv[e]) begin
+            sh_pv[e][3] <= sh_pv[e][2] && !sh_pkill[e][2];
+            sh_pv[e][2] <= sh_pv[e][1] && !sh_pkill[e][1];
+            sh_pv[e][1] <= sh_pv[e][0] && !sh_pkill[e][0];
+            sh_pv[e][0] <= sh_eng_acc[e] && sh_req_is_mul;
+            for (int k = 3; k >= 1; k--) begin
+              sh_prob[e][k]  <= sh_prob[e][k-1];
+              sh_ptag1[e][k] <= sh_ptag1[e][k-1];
+              sh_ptag2[e][k] <= sh_ptag2[e][k-1];
+              sh_pdual[e][k] <= sh_pdual[e][k-1];
+            end
+            sh_prob[e][0]  <= mdu_req_rob;
+            sh_ptag1[e][0] <= mdu_req_tag1;
+            sh_ptag2[e][0] <= mdu_req_tag2;
+            sh_pdual[e][0] <= mdu_mac_v && mdu_mac_dst2_v;
+          end else begin
+            sh_pv[e][3] <= 1'b1;
+            sh_pv[e][2] <= sh_pv[e][2] && !sh_pkill[e][2];
+            sh_pv[e][1] <= sh_pv[e][1] && !sh_pkill[e][1];
+            sh_pv[e][0] <= sh_pv[e][0] && !sh_pkill[e][0];
+          end
+        end
+      end
+    end
+  end
+
+  always_comb begin
+    if (f_past_valid && !rst) begin
+      // Exact 2-engine ready, busy, WB1, WB2, and WB-winner lock equivalence
+      assert (mdu_req_ready == sh_req_ready);
+      assert (mdu_busy      == ((|sh_iv) || (|sh_pv[0]) || (|sh_pv[1])));
+      assert (mdu_wb_valid  == sh_wb1_v);
+      assert (mdu_wb2_valid == sh_wb2_v);
+      // No squashed younger ROB entry & exact PRF identity on WB1/WB2 across engines
+      if (mdu_wb_valid) begin
+        assert (!spec_younger(mdu_wb_ev.id.rob_index));
+        assert (mdu_wb_ev.id.rob_index == sh_out_rob[sh_res_e]);
+        assert (mdu_wb_ev.dst.tag      == sh_out_tag1[sh_res_e]);
+      end
+      if (mdu_wb2_valid) begin
+        assert (!spec_younger(mdu_wb2_ev.id.rob_index));
+        assert (!sh_iv[sh_res_e]);
+        assert (mdu_wb2_ev.id.rob_index == sh_out_rob[sh_res_e]);
+        assert (mdu_wb2_ev.dst.tag      == sh_out_tag2[sh_res_e]);
+      end
+      // Exact per-engine event-counter agreement & conservation across BOTH engines
+      assert (mdu_acc_ctr == (sh_acc_e[0] + sh_acc_e[1]));
+      assert (mdu_cmp_ctr == (sh_cmp_e[0] + sh_cmp_e[1]));
+      assert (mdu_can_ctr == (sh_can_e[0] + sh_can_e[1]));
+      assert (sh_acc_e[0] == (sh_cmp_e[0] + sh_can_e[0] + sh_occ_e[0]));
+      assert (sh_acc_e[1] == (sh_cmp_e[1] + sh_can_e[1] + sh_occ_e[1]));
+    end
+  end
+
+`ifdef FORMAL_COVER
+  always_ff @(posedge clk) begin
+    if (f_past_valid && !rst) begin
+      // Witness 1: DIV/REM in one engine coexisting with >= 3 pipelined 4S MULs in the other!
+      cover ((|sh_iv) && (sh_occ >= 32'd4));
+      // Witness 2: Dual-dest MAC retires while a DIV/REM is active in the other engine + pflush cancel!
+      cover (mdu_wb_valid && mdu_wb2_valid && (|sh_iv) && (mdu_can_ctr >= 32'd1));
+      // Witness 3: Stalled dual-dest MAC locks WB winner across cycles (WB1 fires, WB2 stalls then fires)!
+      cover (sh_hold_v && mdu_wb2_valid && !mdu_wb_valid && mdu_wb2_ready);
+    end
+  end
+`endif
+
 `else
   // ==========================================================================
   // Proofs 1..4: mosaic_fpu Native x87 FP80 & Idle Integer Borrow
   // ==========================================================================
   localparam bit FPU_FAST_DIV =
 `ifdef FORMAL_INT_BORROW
+      1'b1;
+`else
+      1'b0;
+`endif
+  localparam bit FPU_PIPE_FMA =
+`ifdef FORMAL_FPU_DEEP
+      1'b1;
+`else
+      1'b0;
+`endif
+  localparam bit FPU_PIPE_DEEP =
+`ifdef FORMAL_FPU_DEEP
       1'b1;
 `else
       1'b0;
@@ -263,8 +604,8 @@ module w4_v31_fp80_fpu_formal (
 
   mosaic_fpu #(
       .FAST_DIV_SQRT(FPU_FAST_DIV),
-      .PIPE_FMA(1'b0),
-      .PIPE_FMA_DEEP(1'b0),
+      .PIPE_FMA(FPU_PIPE_FMA),
+      .PIPE_FMA_DEEP(FPU_PIPE_DEEP),
       .SLIM_VPU_FP64(1'b0),
       .FP80_EN(1'b1)
   ) u_fpu (

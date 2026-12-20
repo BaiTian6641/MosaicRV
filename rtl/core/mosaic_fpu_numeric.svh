@@ -989,7 +989,7 @@
   //
   // When USE_FP80 == 0 (FP80_EN=0 or SLIM_VPU_FP64=1):
   //   MANT_W=53, EXP_W=14, ALIGN_W=108, SUM_W=109, SIG_W=56, DS_SUB_W=60
-  // When USE_FP80 == 1 (FP80_EN=1 && !SLIM_VPU_FP64 && !USE_PIPE_DEEP):
+  // When USE_FP80 == 1 (FP80_EN=1 && !SLIM_VPU_FP64):
   //   MANT_W=64, EXP_W=18, ALIGN_W=130, SUM_W=131, SIG_W=67, DS_SUB_W=70
   // ==========================================================================
   localparam logic [2:0] FPU_FMT3_FP80 = 3'd4;
@@ -1464,7 +1464,9 @@
       end else begin
         r.of = 1'b0;
         r.nx = MutDropNx ? 1'b0 : inexact;
-        r.uf = (MutTininessBefore ? is_tiny_in : (exp_field_s == exp_ext_s_t'(0))) & inexact;
+        // Intel x87 (SDM Vol. 1 4.9.1.5) detects FP80 underflow tininess before rounding;
+        // RISC-V FP64/32/16/BF16 detect tininess strictly after rounding.
+        r.uf = ((is_fp80 || MutTininessBefore) ? is_tiny_in : (exp_field_s == exp_ext_s_t'(0))) & inexact;
         r.c1 = inc;
         if (MutFlushSub && (exp_field_s == exp_ext_s_t'(0)) && inexact) begin
           r.c1   = 1'b0;

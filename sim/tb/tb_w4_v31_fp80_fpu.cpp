@@ -7,13 +7,19 @@
 // Apple Silicon arm64 where `long double` is 64-bit IEEE double).
 //
 // Compile modes:
-//   -DTB_P3A_FPU_MODE    : top `Vmosaic_fpu` (test both PIPE_FMA=0 and PIPE_FMA=1,
-//                          and verify all 4 MOSAIC_FPU_MUTANT_* kills)
+//   -DTB_P3A_FPU_MODE    : top `Vmosaic_fpu` (test PIPE_FMA=0, PIPE_FMA=1,
+//                          PIPE_FMA_DEEP=1, PIPE_FMA_SPLIT=1, and verify all 4
+//                          MOSAIC_FPU_MUTANT_* kills)
 //     -DTB_PIPE_FMA=0|1
+//     -DTB_PIPE_DEEP=0|1
 //     -DTB_FAST_DIV=0|1
 //   -DTB_P3A_MDU_4S_MODE : top `Vmosaic_md_unit` with PIPE_MUL_4S=1
 //                          (II=1 4-stage streaming, dual-dest MAC, pflush, DIV/REM)
 // ============================================================================
+
+#ifndef TB_PIPE_DEEP
+#define TB_PIPE_DEEP 0
+#endif
 
 #include <algorithm>
 #include <array>
@@ -525,7 +531,9 @@ FpVal RoundPackExact(bool sign, const U256& mag, int32_t lsb_exp, bool sticky_be
   }
 
   if (inexact) r.flags |= FLG_NX;
-  if (exp_field == 0 && inexact) r.flags |= FLG_UF;
+  // Intel x87 FP80 detects underflow tininess before rounding (SDM Vol. 1 4.9.1.5);
+  // RISC-V FP64/32/16/BF16 detect tininess strictly after rounding.
+  if (((fmt == FMT_FP80) ? (exp < emin) : (exp_field == 0)) && inexact) r.flags |= FLG_UF;
   if (set_fp80_cc && inc) r.cc = 0x2u; // C1
 
   if (carry) q_rnd >>= 1;
@@ -832,14 +840,16 @@ FpVal RefCvtFI(uint64_t a_lo, uint16_t a_hi, uint8_t src_fmt, uint8_t rm,
   u128 neg_lim = is_i16 ? 0x8000u : (iw ? (static_cast<u128>(1) << 63) : 0x80000000u);
   u128 pos_lim = is_i16 ? 0x7FFFu : (iw ? 0x7FFFFFFFFFFFFFFFULL : 0x7FFFFFFFu);
 
+  bool is_fp80 = (src_fmt == FMT_FP80);
+  uint64_t s_indef = is_fp80 ? smin : smax;
   if (ua.is_nan) {
     r.flags = FLG_NV;
-    r.lo = is_signed ? smax : umax;
+    r.lo = is_signed ? s_indef : umax;
     return r;
   }
   if (ua.is_inf || ua.exp >= 64) {
     r.flags = FLG_NV;
-    r.lo = is_signed ? (ua.sign ? smin : smax) : (ua.sign ? 0ULL : umax);
+    r.lo = is_signed ? ((is_fp80 || ua.sign) ? smin : smax) : (ua.sign ? 0ULL : umax);
     return r;
   }
   if (ua.is_zero) {
@@ -879,6 +889,7 @@ FpVal RefCvtFI(uint64_t a_lo, uint16_t a_hi, uint8_t src_fmt, uint8_t rm,
   if (!is_signed) {
     if (ua.sign) {
       if (mag != 0) r.flags = FLG_NV;
+      else if (inexact) r.flags = FLG_NX;
       r.lo = 0ULL;
     } else if (mag > umax) {
       r.flags = FLG_NV;
@@ -902,7 +913,7 @@ FpVal RefCvtFI(uint64_t a_lo, uint16_t a_hi, uint8_t src_fmt, uint8_t rm,
     } else {
       if (mag > pos_lim) {
         r.flags = FLG_NV;
-        r.lo = smax;
+        r.lo = s_indef;
       } else {
         r.lo = static_cast<uint64_t>(mag);
         if (inexact) r.flags = FLG_NX;
@@ -996,7 +1007,7 @@ FpVal RefFscale(uint64_t a_lo, uint16_t a_hi, uint64_t b_lo, uint16_t b_hi,
     int32_t k = 0;
     if (ub.is_zero || ub.exp < 0) {
       k = 0;
-    } else if (ub.exp >= 17) {
+    } else if (ub.exp >= 16) {
       k = ub.sign ? -65536 : 65536;
     } else {
       uint32_t mag = static_cast<uint32_t>(ub.mant >> (63 - ub.exp));
@@ -1418,6 +1429,87 @@ void RunFpuSuite() {
         CheckFpVal(got, exp, "fcw_pc_1p2m60");
       }
     }
+
+    // Directed Red-Team regression vectors:
+    // (a) FSCALE |b| in [98306, 131072) positive & negative wrap guard (P0-2)
+    {
+      const struct { uint16_t ahi; uint64_t alo; uint16_t bhi; uint64_t blo; } fscale_cases[] = {
+          {0x3FFFu, 0x8000000000000000ULL, 0x400Fu, 0xEA60000000000000ULL}, // 1.0 * 2^+120000
+          {0x3FFFu, 0x8000000000000000ULL, 0x400Fu, 0xE001000000000000ULL}, // 1.0 * 2^+114689
+          {0x7FFEu, 0x8000000000000000ULL, 0x400Fu, 0xEA60000000000000ULL}, // 2^16383 * 2^+120000
+          {0x0000u, 0x0000000000000001ULL, 0xC00Fu, 0xEA60000000000000ULL}, // 2^-16445 * 2^-120000
+          {0x0000u, 0x0000000000000001ULL, 0xC00Fu, 0xFFFF800000000000ULL}, // 2^-16445 * 2^-131071
+      };
+      for (const auto& fc : fscale_cases) {
+        FpuReq q;
+        q.fp80_en = true;
+        q.fp80_aux_op = 2;
+        q.a = fc.alo; q.a_hi = fc.ahi;
+        q.b = fc.blo; q.b_hi = fc.bhi;
+        q.rm = RM_RNE;
+        CheckFpVal(h.RunOne(q), RefFscale(q.a, q.a_hi, q.b, q.b_hi, false, q.rm), "directed_fscale_wrap");
+      }
+    }
+    // (b) Negative fraction -> unsigned 0 preserves NX (P1-1) & x87 FISTP indefinite smin (P1-2)
+    {
+      for (int kind = 0; kind < 3; ++kind) {
+        FpuReq q;
+        q.op = FP_CVT_FI;
+        q.fp80_en = true;
+        q.iw = (kind == 2);
+        q.is_signed = false;
+        q.fmt_ext_en = (kind == 0);
+        q.fmt_ext = (kind == 0) ? FMT_H : 0;
+        q.rm = RM_RTZ;
+        q.a = 0x8000000000000000ULL; q.a_hi = 0xBFFDu; // -0.25
+        FpVal got = h.RunOne(q);
+        CheckFpVal(got, RefCvtFI(q.a, q.a_hi, FMT_FP80, q.rm, q.iw, false, q.fmt_ext_en), "directed_neg_uint_nx");
+        Check(got.flags == FLG_NX && got.lo == 0ULL, "directed_neg_uint_nx_flags");
+      }
+      FpuReq q;
+      q.op = FP_CVT_FI; q.fp80_en = true; q.iw = true; q.is_signed = true; q.rm = RM_RNE;
+      q.a = 0xC000000000000000ULL; q.a_hi = 0xFFFFu; // QNaN -> 0x8000...
+      CheckFpVal(h.RunOne(q), FpVal{0x8000000000000000ULL, 0u, FLG_NV, 0u}, "directed_fistp_qnan_smin");
+      q.a = 0x8000000000000000ULL; q.a_hi = 0x403Eu; // +2^63 -> 0x8000...
+      CheckFpVal(h.RunOne(q), FpVal{0x8000000000000000ULL, 0u, FLG_NV, 0u}, "directed_fistp_ovf_smin");
+    }
+    // (c) FP80 pre-rounding tininess boundary: 2^-16382 * (1 - 2^-64) rounds to 2^-16382 with UF=1, NX=1 (P2-1)
+    {
+      FpuReq q;
+      q.op = FP_MUL; q.fp80_en = true; q.fp80_pc = 3; q.rm = RM_RNE;
+      q.a = 0x8000000000000000ULL; q.a_hi = 0x0001u; // +2^-16382
+      q.b = 0xFFFFFFFFFFFFFFFFULL; q.b_hi = 0x3FFEu; // 1 - 2^-64 -> product = 2^-16382 * (1 - 2^-64)
+      FpVal got = h.RunOne(q);
+      FpVal exp = RefFma(q.a, q.a_hi, q.b, q.b_hi, 0, 0, FMT_FP80, 3, RM_RNE, false, false, false, true);
+      CheckFpVal(got, exp, "directed_fp80_preround_uf");
+      Check((got.flags & (FLG_UF | FLG_NX)) == (FLG_UF | FLG_NX), "directed_fp80_preround_uf_flag");
+    }
+    // (d) Simultaneous res_ready_i=1 + req_valid_i=1 + pflush_valid_i=1 duplicate-WB guard (P0-3)
+    {
+      h.Reset();
+      FpuReq q;
+      q.op = FP_ADD; q.fp80_en = true; q.rob = 5;
+      q.a = 0x8000000000000000ULL; q.a_hi = 0x3FFFu;
+      q.b = 0x8000000000000000ULL; q.b_hi = 0x4000u;
+      h.dut->res_ready_i = 1;
+      h.DriveReq(q, true);
+      h.Step();
+      h.ClearReq();
+      for (int w = 0; w < 16 && !h.dut->res_valid_o; ++w) h.Step();
+      Check(h.dut->res_valid_o != 0, "pflush_dupwb_first_res");
+      q.rob = 6;
+      h.DriveReq(q, true);
+      h.dut->pflush_valid_i = 1;
+      h.dut->pflush_head_i = 5;
+      h.dut->pflush_keep_i = 1;
+      h.dut->res_ready_i = 1;
+      h.Step();
+      h.ClearReq();
+      h.dut->pflush_valid_i = 0;
+      h.dut->eval();
+      Check(h.dut->res_valid_o == 0, "pflush_dupwb_no_phantom");
+      Check(h.dut->o_accepted_ctr == 1 && h.dut->o_completed_ctr == 1, "pflush_dupwb_ctrs");
+    }
   }
 
   // 2. Randomized extFloat80 suite (>= 24,000 vectors across ALL ops & RMs & PCs)
@@ -1753,7 +1845,7 @@ void RunFpuSuite() {
     }
     uint64_t elapsed = h.cyc - t_start;
     Check(retired == 200, "II=1 stream did not retire 200 ops");
-    Check(elapsed <= 205, "II=1 stream throughput degraded (>205 cycles for 200 ops)");
+    Check(elapsed <= (TB_PIPE_DEEP ? 215ULL : 205ULL), "II=1 stream throughput degraded");
     Check(h.dut->o_accepted_ctr == h.dut->o_completed_ctr + h.dut->o_cancelled_ctr,
           "II=1 counter conservation mismatch");
 
@@ -1785,7 +1877,7 @@ void RunFpuSuite() {
     h.dut->pflush_valid_i = 0;
     h.dut->res_ready_i    = 1;
     std::vector<std::pair<uint8_t, uint64_t>> got_pf;
-    for (int k = 0; k < 10; ++k) {
+    for (int k = 0; k < 24; ++k) {
       h.dut->eval();
       if (h.dut->res_valid_o) {
         got_pf.push_back({h.dut->res_rob_index_o, h.dut->res_data_o});
@@ -1823,9 +1915,9 @@ void RunFpuSuite() {
   }
 #endif
 
-  std::printf("PASS tb_w4_v31_fp80_fpu [PIPE_FMA=%d FAST_DIV=%d]: "
+  std::printf("PASS tb_w4_v31_fp80_fpu [PIPE_FMA=%d PIPE_DEEP=%d FAST_DIV=%d]: "
               "fp80=%llu legacy_fp=%llu int_borrow=%llu total_checks=%llu errors=%llu\n",
-              TB_PIPE_FMA, TB_FAST_DIV,
+              TB_PIPE_FMA, TB_PIPE_DEEP, TB_FAST_DIV,
               static_cast<unsigned long long>(fp80_vecs),
               static_cast<unsigned long long>(legacy_vecs),
               static_cast<unsigned long long>(int_vecs),

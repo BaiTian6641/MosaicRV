@@ -1117,7 +1117,7 @@ void PhaseCvt(Vmosaic_core_tb* dut, mosaic::Reporter* reporter,
       {0, 0, 2, 1, 0x0000'0000'7FFF'FFFFull, FL_NV, "fcvt.w.s NaN saturates and sets NV"},
       {0, 1, 4, 1, 0x0000'0000'FFFF'FFFFull, FL_NV, "fcvt.wu.s +inf saturates to UINT32_MAX with NV"},
       {0, 1, 6, 1, 0x0000'0000'0000'0000ull, FL_NV, "fcvt.wu.s -1.0 saturates to 0 with NV"},
-      {0, 1, 5, 1, 0x0000'0000'0000'0000ull, 0, "fcvt.wu.s -0.5 RTZ rounds to 0 with no exception"},
+      {0, 1, 5, 1, 0x0000'0000'0000'0000ull, FL_NX, "fcvt.wu.s -0.5 RTZ rounds to 0 with NX (no NV)"},
       {0, 0, 3, 1, 0x0000'0000'0000'0001ull, FL_NX, "fcvt.w.s 1.5 RTZ = 1 with NX"},
       {1, 0, 0, 1, 0xFFFF'FFFF'4B80'0000ull, FL_NX, "fcvt.s.w 16777217 rounds to 2^24, NX"},
   };
