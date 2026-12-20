@@ -14463,7 +14463,7 @@ module mosaic_core #(
       logic                       uv_wbq_head_live_c, uv_wbq_pop_c;
 
       assign uv_wbq_nonempty_c  = (uv_wbq_cnt_q != {(UV_WBQ_W+1){1'b0}});
-      assign uv_wbq_full_c      = (uv_wbq_cnt_q >= (UV_WBQ_W+1)'(10));
+      assign uv_wbq_full_c      = (uv_wbq_cnt_q >= (UV_WBQ_W+1)'(8));
       assign uv_wbq_head_live_c = uv_wbq_nonempty_c &&
                                   (32'(uv_wbq_ptag_q[uv_wbq_head_q]) < 32'(CORE_UVRF_ENTRIES)) &&
                                   !uv_free_mask_w[uv_wbq_ptag_q[uv_wbq_head_q]] &&
@@ -24100,8 +24100,8 @@ module mosaic_core #(
 `else
   assign ptw_is_cas_c          = (ptw_mem_wstrb == 8'hFF);
   assign iptw_is_cas_c         = (iptw_mem_wstrb == 8'hFF);
-  assign ptw_cas_snoop_hit_c   = ext_write_valid &&
-                                 (ext_write_addr[63:6] == ptw_cas_line_q);
+  assign ptw_cas_snoop_hit_c   = loc_snoop_all_i ||
+                                 (ext_write_valid && (ext_write_addr[63:6] == ptw_cas_line_q));
   assign ptw_cas_local_wr_c    = (cache_en_i && dc_cpu_req_valid &&
                                   (dc_cpu_req.we || dc_cpu_req.amo || dc_cpu_req.size[2])) ||
                                  ptw_st_draining_c;
@@ -24359,7 +24359,8 @@ module mosaic_core #(
           ptw_cas_line_q         <= ptw_mem_addr[63:6];
           ptw_cas_exp_q          <= ptw_mem_wdata;
           ptw_inflight_cas_cmp_q <= 1'b1;
-          ptw_cas_snooped_q      <= (ext_write_valid && (ext_write_addr[63:6] == ptw_mem_addr[63:6])) ||
+          ptw_cas_snooped_q      <= loc_snoop_all_i ||
+                                    (ext_write_valid && (ext_write_addr[63:6] == ptw_mem_addr[63:6])) ||
                                     ptw_cas_local_wr_c;
         end else if ((ptw_cas_lock_q == 2'd1) && ptw_is_cas_c && ptw_mem_we) begin
           ptw_cas_lock_q    <= 2'd0;
@@ -24373,7 +24374,8 @@ module mosaic_core #(
           ptw_cas_line_q          <= iptw_mem_addr[63:6];
           ptw_cas_exp_q           <= iptw_mem_wdata;
           iptw_inflight_cas_cmp_q <= 1'b1;
-          ptw_cas_snooped_q       <= (ext_write_valid && (ext_write_addr[63:6] == iptw_mem_addr[63:6])) ||
+          ptw_cas_snooped_q       <= loc_snoop_all_i ||
+                                     (ext_write_valid && (ext_write_addr[63:6] == iptw_mem_addr[63:6])) ||
                                      ptw_cas_local_wr_c;
         end else if ((ptw_cas_lock_q == 2'd2) && iptw_is_cas_c && iptw_mem_we) begin
           ptw_cas_lock_q    <= 2'd0;

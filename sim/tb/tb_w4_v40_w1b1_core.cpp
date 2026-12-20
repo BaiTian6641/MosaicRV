@@ -515,6 +515,8 @@ struct SimOpts {
   uint64_t slow_delay           = 25ULL;
   bool     snoop_between_v1_cas = false;
   bool     snoop_on_v0_upd      = false;
+  bool     snoop_on_v0_cmp      = false;
+  bool     snoop_use_all        = false;
   uint64_t snoop_target_pte_pa  = 0ULL;
   uint64_t snoop_peer_pte_val   = 0ULL;
 };
@@ -766,8 +768,8 @@ SimRes RunCoreSim(SparseRam* ram, const SimOpts& opts) {
     dut->dmem_req_ready_i = (stall_dmem_cyc > 0) ? 0 : ((dm_q.size() < 4u) ? 1 : 0);
     if (snoop_pulse_cyc > 0) {
       dut->snoop_inv_valid_i = 1;
-      dut->snoop_inv_all_i   = 0;
-      dut->snoop_inv_pa_i    = opts.snoop_target_pte_pa & ~63ULL;
+      dut->snoop_inv_all_i   = opts.snoop_use_all ? 1 : 0;
+      dut->snoop_inv_pa_i    = opts.snoop_use_all ? 0ULL : (opts.snoop_target_pte_pa & ~63ULL);
     } else {
       dut->snoop_inv_valid_i = 0;
       dut->snoop_inv_all_i   = 0;
@@ -872,6 +874,7 @@ SimRes RunCoreSim(SparseRam* ram, const SimOpts& opts) {
       DmBeat b{};
       b.pa        = dm_a;
       b.is_cas_rd = false;
+      uint64_t lat = 1ULL;
       if (dm_amo && dm_aop == 9u) {
         // Svadu 2-beat atomic CAS
         if (!dm_we) {
@@ -879,6 +882,13 @@ SimRes RunCoreSim(SparseRam* ram, const SimOpts& opts) {
           b.is_cas_rd = true;
           if ((dm_a & ~7ULL) == (opts.snoop_target_pte_pa & ~7ULL)) seen_cas_rd_target = true;
           b.rdata = ram->Read64(dm_a & ~7ULL);
+          if (opts.snoop_on_v0_cmp && !res.snoop_injected &&
+              ((dm_a & ~7ULL) == (opts.snoop_target_pte_pa & ~7ULL))) {
+            ram->Write64(opts.snoop_target_pte_pa, opts.snoop_peer_pte_val);
+            snoop_pulse_cyc    = 2;
+            res.snoop_injected = true;
+            lat = 3ULL;
+          }
         } else {
           ++res.cas_writes;
           if ((dm_a & ~7ULL) == (opts.snoop_target_pte_pa & ~7ULL) && res.snoop_injected) {
@@ -893,7 +903,6 @@ SimRes RunCoreSim(SparseRam* ram, const SimOpts& opts) {
       } else {
         b.rdata = ram->Read64(dm_a & ~7ULL);
       }
-      uint64_t lat = 1ULL;
       if (opts.slow_pa != 0ULL && !dm_we && ((dm_a & ~0xFFFULL) == (opts.slow_pa & ~0xFFFULL))) {
         lat = opts.slow_delay;
       }
@@ -2741,6 +2750,149 @@ void Test6_RedTeamM0Regressions() {
     Check(r.halted && r.tohost == 1ULL, "T6_8 UOC ext_rat_en toggle halted");
     CheckEq(ram.Read64(kResultPa + 0x08), 0x1616161616161616ULL, "T6_8 x16 NOT clobbered by stale UOC after ext_rat_en 1->0");
     std::printf("  [PARITY] test6_8 cycles=%llu\n", static_cast<unsigned long long>(r.cycles));
+  }
+
+  // --------------------------------------------------------------------------
+  // T6-9 (P0-R2-1): Broadcast Snoop (snoop_inv_all_i=1, pa=0) Svadu CAS Abort
+  //                 across V=0 DTLB P1/P2, V=1 DTLB G-walk, and V=0 ITLB P2
+  // --------------------------------------------------------------------------
+  for (int phase = 0; phase < 2; ++phase) {
+    // T6-9A (phase==0: Beat-1 compare window) & T6-9B (phase==1: Phase-2 update window)
+    SparseRam ram;
+    constexpr uint64_t kSCodePa = 0x80044000ULL, kLoadPa = 0x80054000ULL;
+    constexpr uint64_t kSCodeVa = 0x00044000ULL, kLoadVa = 0x00054000ULL;
+    ram.Write64(kLoadPa, 0xCAFEBABE00001234ULL);
+    MapSv48(&ram, false, kSCodeVa, kSCodePa, RV_V | RV_R | RV_X | RV_U | RV_A);
+    MapSv48(&ram, false, kLoadVa,  kLoadPa,  RV_V | RV_R | RV_W | RV_U);  // A=0!
+    const uint64_t pte_pa = kPtL0User + ((kLoadVa >> 12) & 0x1FFULL) * 8ULL;
+    { RvAsm u(&ram, kSCodePa); u.Li32(5, static_cast<uint32_t>(kLoadVa)); u.Ld(10, 5, 0); u.Ecall(); }
+    {
+      RvAsm m(&ram, kResetPa);
+      m.Li32(10, static_cast<uint32_t>(kTrapMPa)); m.Csrrw(0, CSR_MTVEC, 10);
+      m.Csrrw(0, CSR_MEDELEG, 0);
+      m.Addi(10, 0, -1); m.Csrrw(0, CSR_PMPADDR0, 10);
+      m.Addi(10, 0, 0x1F); m.Csrrw(0, CSR_PMPCFG0, 10);
+      m.Li64(10, 1ULL << 61); m.Csrrw(0, CSR_MENVCFG, 10);
+      m.Li64(10, (9ULL << 60) | (1ULL << 44) | (kPtL3 >> 12)); m.Csrrw(0, CSR_SATP, 10);
+      m.SfenceVma();
+      m.Csrrw(0, CSR_MSTATUS, 0);
+      m.Li32(10, static_cast<uint32_t>(kSCodeVa)); m.Csrrw(0, CSR_MEPC, 10);
+      m.Mret();
+    }
+    {
+      RvAsm mt(&ram, kTrapMPa);
+      mt.Li32(28, static_cast<uint32_t>(kResultPa));
+      mt.Csrrs(5, CSR_MCAUSE, 0); mt.Sd(5, 28, 0);
+      mt.EmitFlushAndExit(kResultPa, 2, 1);
+    }
+    SimOpts o{};
+    o.snoop_use_all       = true;
+    o.snoop_on_v0_cmp     = (phase == 0);
+    o.snoop_on_v0_upd     = (phase == 1);
+    o.snoop_target_pte_pa = pte_pa;
+    o.snoop_peer_pte_val  = 0ULL;
+    const SimRes r = RunCoreSim(&ram, o);
+    const char* tag = (phase == 0) ? "T6_9A V=0 DTLB P1" : "T6_9B V=0 DTLB P2";
+    Check(r.halted && r.snoop_injected && !r.cas_clobbered_peer, std::string(tag) + " snoop_inv_all aborted CAS");
+    CheckEq(r.cas_writes, 0ULL, std::string(tag) + " 0 bus writes after broadcast snoop");
+    CheckEq(ram.Read64(pte_pa), 0ULL, std::string(tag) + " peer PTE 0x0 uncorrupted");
+    CheckEq(ram.Read64(kResultPa), 13ULL, std::string(tag) + " re-walk trapped cause=13");
+    std::printf("  [PARITY] test6_9%c cycles=%llu cas_wr=%llu\n",
+                (phase == 0) ? 'a' : 'b',
+                static_cast<unsigned long long>(r.cycles),
+                static_cast<unsigned long long>(r.cas_writes));
+  }
+  {
+    // T6-9C: V=1 DTLB A=0 broadcast snoop during G-walk
+    SparseRam ram;
+    constexpr uint64_t kVCodeVa = 0x00044000ULL, kVDataVa = 0x00054000ULL;
+    constexpr uint64_t kVCodePa = 0x80044000ULL, kVDataPa = 0x80054000ULL;
+    ram.Write64(kVDataPa, 0x123456789ABCDEF0ULL);
+    const uint64_t kGRwx = RV_V | RV_R | RV_W | RV_X | RV_U | RV_A | RV_D;
+    const uint64_t kGRw  = RV_V | RV_R | RV_W | RV_U | RV_A | RV_D;
+    MapGStageSv48x4(&ram, kVCodePa, kVCodePa, kGRwx);
+    MapGStageSv48x4(&ram, kVDataPa, kVDataPa, kGRw);
+    MapGStageSv48x4(&ram, kVsPtL3,  kVsPtL3,  kGRw);
+    MapGStageSv48x4(&ram, kVsPtL2,  kVsPtL2,  kGRw);
+    MapGStageSv48x4(&ram, kVsPtL1,  kVsPtL1,  kGRw);
+    MapGStageSv48x4(&ram, kVsPtL0,  kVsPtL0,  kGRw);
+    MapVsStageSv48(&ram, kVCodeVa, kVCodePa, RV_V | RV_R | RV_X | RV_U | RV_A | RV_D);
+    MapVsStageSv48(&ram, kVDataVa, kVDataPa, RV_V | RV_R | RV_W | RV_U);
+    const uint64_t pte_pa = kVsPtL0 + ((kVDataVa >> 12) & 0x1FFULL) * 8ULL;
+    { RvAsm vu(&ram, kVCodePa); vu.Li32(5, static_cast<uint32_t>(kVDataVa)); vu.Ld(10, 5, 0); vu.Ecall(); }
+    {
+      RvAsm m(&ram, kResetPa);
+      m.Li32(10, static_cast<uint32_t>(kTrapMPa)); m.Csrrw(0, CSR_MTVEC, 10);
+      m.Csrrw(0, CSR_MEDELEG, 0); m.Csrrw(0, CSR_HEDELEG, 0);
+      m.Addi(10, 0, -1); m.Csrrw(0, CSR_PMPADDR0, 10);
+      m.Addi(10, 0, 0x1F); m.Csrrw(0, CSR_PMPCFG0, 10);
+      m.Li64(10, 1ULL << 61); m.Csrrw(0, CSR_MENVCFG, 10); m.Csrrw(0, CSR_HENVCFG, 10);
+      m.Csrrw(0, CSR_HPTW_GUEST_FMT, 0);
+      m.Li64(10, (9ULL << 60) | (kGPtL3 >> 12));  m.Csrrw(0, CSR_HGATP, 10);
+      m.Li64(10, (9ULL << 60) | (kVsPtL3 >> 12)); m.Csrrw(0, CSR_VSATP, 10);
+      m.HfenceGvma(); m.HfenceVvma();
+      m.Li64(10, 1ULL << 39); m.Csrrw(0, CSR_MSTATUS, 10);
+      m.Li32(10, static_cast<uint32_t>(kVCodeVa)); m.Csrrw(0, CSR_MEPC, 10);
+      m.Mret();
+    }
+    {
+      RvAsm mt(&ram, kTrapMPa);
+      mt.Li32(28, static_cast<uint32_t>(kResultPa));
+      mt.Csrrs(5, CSR_MCAUSE, 0); mt.Sd(5, 28, 0);
+      mt.EmitFlushAndExit(kResultPa, 2, 1);
+    }
+    SimOpts o{};
+    o.max_cycles           = 10000ULL;
+    o.snoop_use_all        = true;
+    o.snoop_between_v1_cas = true;
+    o.snoop_target_pte_pa  = pte_pa;
+    o.snoop_peer_pte_val   = 0ULL;
+    const SimRes r = RunCoreSim(&ram, o);
+    Check(r.halted && r.snoop_injected && !r.cas_clobbered_peer, "T6_9C V=1 DTLB G-walk snoop_inv_all aborted CAS");
+    CheckEq(r.cas_writes, 0ULL, "T6_9C V=1 DTLB G-walk 0 bus writes after broadcast snoop");
+    CheckEq(ram.Read64(pte_pa), 0ULL, "T6_9C V=1 peer PTE 0x0 uncorrupted");
+    CheckEq(ram.Read64(kResultPa), 13ULL, "T6_9C V=1 re-walk trapped cause=13");
+    std::printf("  [PARITY] test6_9c cycles=%llu cas_wr=%llu\n",
+                static_cast<unsigned long long>(r.cycles), static_cast<unsigned long long>(r.cas_writes));
+  }
+  {
+    // T6-9D: V=0 ITLB A=0 broadcast snoop during Phase-2 update window
+    SparseRam ram;
+    constexpr uint64_t kICodePa = 0x80044000ULL, kICodeVa = 0x00044000ULL;
+    MapSv48(&ram, false, kICodeVa, kICodePa, RV_V | RV_R | RV_X | RV_U);  // A=0 on CODE page!
+    const uint64_t pte_pa = kPtL0User + ((kICodeVa >> 12) & 0x1FFULL) * 8ULL;
+    { RvAsm u(&ram, kICodePa); u.Addi(20, 0, 0x555); u.Ecall(); }
+    {
+      RvAsm m(&ram, kResetPa);
+      m.Li32(10, static_cast<uint32_t>(kTrapMPa)); m.Csrrw(0, CSR_MTVEC, 10);
+      m.Csrrw(0, CSR_MEDELEG, 0);
+      m.Addi(10, 0, -1); m.Csrrw(0, CSR_PMPADDR0, 10);
+      m.Addi(10, 0, 0x1F); m.Csrrw(0, CSR_PMPCFG0, 10);
+      m.Li64(10, 1ULL << 61); m.Csrrw(0, CSR_MENVCFG, 10);
+      m.Li64(10, (9ULL << 60) | (1ULL << 44) | (kPtL3 >> 12)); m.Csrrw(0, CSR_SATP, 10);
+      m.SfenceVma();
+      m.Csrrw(0, CSR_MSTATUS, 0);
+      m.Li32(10, static_cast<uint32_t>(kICodeVa)); m.Csrrw(0, CSR_MEPC, 10);
+      m.Mret();
+    }
+    {
+      RvAsm mt(&ram, kTrapMPa);
+      mt.Li32(28, static_cast<uint32_t>(kResultPa));
+      mt.Csrrs(5, CSR_MCAUSE, 0); mt.Sd(5, 28, 0);
+      mt.EmitFlushAndExit(kResultPa, 2, 1);
+    }
+    SimOpts o{};
+    o.snoop_use_all       = true;
+    o.snoop_on_v0_upd     = true;
+    o.snoop_target_pte_pa = pte_pa;
+    o.snoop_peer_pte_val  = 0ULL;
+    const SimRes r = RunCoreSim(&ram, o);
+    Check(r.halted && r.snoop_injected && !r.cas_clobbered_peer, "T6_9D V=0 ITLB P2 snoop_inv_all aborted CAS");
+    CheckEq(r.cas_writes, 0ULL, "T6_9D V=0 ITLB P2 0 bus writes after broadcast snoop");
+    CheckEq(ram.Read64(pte_pa), 0ULL, "T6_9D V=0 ITLB peer PTE 0x0 uncorrupted");
+    CheckEq(ram.Read64(kResultPa), 12ULL, "T6_9D V=0 ITLB re-walk trapped cause=12");
+    std::printf("  [PARITY] test6_9d cycles=%llu cas_wr=%llu\n",
+                static_cast<unsigned long long>(r.cycles), static_cast<unsigned long long>(r.cas_writes));
   }
 }
 
