@@ -154,6 +154,11 @@ lint_off -rule PINMISSING -file "*" -match "*o_sguest_base1_alt_o*"
 lint_off -rule PINMISSING -file "*" -match "*o_ml2uoc_cfg_o*"
 lint_off -rule PINMISSING -file "*" -match "*o_ml2uoc_base_o*"
 lint_off -rule PINMISSING -file "*" -match "*o_ml2uoc_mask_o*"
+lint_off -rule PINMISSING -file "*" -match "*o_uchimera_handler_o*"
+lint_off -rule PINMISSING -file "*" -match "*o_uchimera_exit_pc_o*"
+lint_off -rule PINMISSING -file "*" -match "*o_uchimera_exit_info_o*"
+lint_off -rule PINMISSING -file "*" -match "*o_mstatus_fs_o*"
+lint_off -rule PINMISSING -file "*" -match "*o_mstatus_vs_o*"
 `verilog
 `endif
 
@@ -490,7 +495,17 @@ module mosaic_csr #(
     output logic [63:0]            o_sguest_base1_alt_o,
     output logic [1:0]             o_ml2uoc_cfg_o,
     output logic [63:0]            o_ml2uoc_base_o,
-    output logic [63:0]            o_ml2uoc_mask_o
+    output logic [63:0]            o_ml2uoc_mask_o,
+    // W4 v4.0 CHIMERA.UEXIT user-mode fast-exit CSRs & FS/VS exports
+    // (all inputs defaulted to '0 so legacy callers need zero edits)
+    input  logic                   uexit_commit_i        = 1'b0,
+    input  logic [63:0]            uexit_pc_i            = 64'd0,
+    input  logic [63:0]            uexit_info_i          = 64'd0,
+    output logic [63:0]            o_uchimera_handler_o,
+    output logic [63:0]            o_uchimera_exit_pc_o,
+    output logic [63:0]            o_uchimera_exit_info_o,
+    output logic [1:0]             o_mstatus_fs_o,
+    output logic [1:0]             o_mstatus_vs_o
 );
 
 /* verilator lint_on UNUSEDSIGNAL */
@@ -610,6 +625,11 @@ module mosaic_csr #(
   localparam logic [11:0] CSR_ML2UOC_BASE      = 12'h7C5; // M-only RW 64b (4 KiB aligned)
   localparam logic [11:0] CSR_ML2UOC_MASK      = 12'h7C6; // M-only RW 64b
   localparam logic [11:0] CSR_ML2UOC_MAC_ERR   = 12'hFC0; // M-only RO 32b MAC err counter
+  // W4 v4.0 User-mode CHIMERA.UEXIT fast-exit custom CSRs (U/S/M R/W, standard
+  // U-mode custom range 0x800..0x8FF; gated under ENABLE_W22_CSRS):
+  localparam logic [11:0] CSR_UCHIMERA_HANDLER   = 12'h800; // U/S/M RW 64b fast-exit target PC
+  localparam logic [11:0] CSR_UCHIMERA_EXIT_PC   = 12'h801; // U/S/M RW 64b guest PC (preserves bit [0])
+  localparam logic [11:0] CSR_UCHIMERA_EXIT_INFO = 12'h802; // U/S/M RW 64b exit descriptor
   // Wave 22 extra writable bits when ENABLE_W22_CSRS=1:
   //   menvcfg/henvcfg: ADUE(61) | SSE(3) | LPE(2)
   //   senvcfg:         SSE(3) | LPE(2)
@@ -692,6 +712,10 @@ module mosaic_csr #(
   logic [1:0]  ml2uoc_cfg_q, ml2uoc_cfg_d;
   logic [63:0] ml2uoc_base_q, ml2uoc_base_d;
   logic [63:0] ml2uoc_mask_q, ml2uoc_mask_d;
+  // W4 v4.0 User-mode CHIMERA.UEXIT fast-exit CSR state
+  logic [63:0] uchimera_handler_q, uchimera_handler_d;
+  logic [63:0] uchimera_exit_pc_q, uchimera_exit_pc_d;
+  logic [63:0] uchimera_exit_info_q, uchimera_exit_info_d;
 
   // The implemented Zihpm counters (I-076). Five events already have a pulse in
   // mosaic_core.sv and a row in the PMU mapping, so hpmcounter3..7 are real
@@ -1289,6 +1313,14 @@ module mosaic_csr #(
       addr_impl = 1'b1;
       wr_legal  = 1'b1;
     end
+    // W4 v4.0: User-mode CHIMERA.UEXIT fast-exit CSRs (0x800..0x802, U/S/M R/W).
+    if (ENABLE_W22_CSRS &&
+        ((csr_addr_i == CSR_UCHIMERA_HANDLER) ||
+         (csr_addr_i == CSR_UCHIMERA_EXIT_PC) ||
+         (csr_addr_i == CSR_UCHIMERA_EXIT_INFO))) begin
+      addr_impl = 1'b1;
+      wr_legal  = 1'b1;
+    end
 
     `ifdef MOSAIC_CSR_MUTANT_RO_WRITE_ACCEPTED
       // MUTANT: every implemented CSR is treated as writable, so a write to a
@@ -1746,23 +1778,24 @@ module mosaic_csr #(
   // 9-stage sequential overriding `$pmux` priority cascade feeding `csr_op_result`).
   logic [63:0] rdata_u_c, rdata_s_c, rdata_vs_c, rdata_m0_c, rdata_m1_c;
   logic [63:0] rdata_scfg_c;
-  logic [63:0] rdata_h_c, rdata_mcfg_c, rdata_mcnt_c, rdata_ucnt_c, rdata_ro_c;
+  logic [63:0] rdata_h_c, rdata_mcfg_c, rdata_uchimera_c, rdata_mcnt_c, rdata_ucnt_c, rdata_ro_c;
   logic [63:0] rdata_quad_c;
   logic [15:0] seed_out_16_c;
   assign seed_out_16_c = (entropy_seed_i != 16'd0) ? (entropy_seed_i ^ seed_lfsr_q) : seed_lfsr_q;
 
   always_comb begin
-    rdata_u_c    = 64'd0;
-    rdata_s_c    = 64'd0;
-    rdata_vs_c   = 64'd0;
-    rdata_m0_c   = 64'd0;
-    rdata_m1_c   = 64'd0;
-    rdata_scfg_c = 64'd0;
-    rdata_h_c    = 64'd0;
-    rdata_mcfg_c = 64'd0;
-    rdata_mcnt_c = 64'd0;
-    rdata_ucnt_c = 64'd0;
-    rdata_ro_c   = 64'd0;
+    rdata_u_c        = 64'd0;
+    rdata_s_c        = 64'd0;
+    rdata_vs_c       = 64'd0;
+    rdata_m0_c       = 64'd0;
+    rdata_m1_c       = 64'd0;
+    rdata_scfg_c     = 64'd0;
+    rdata_h_c        = 64'd0;
+    rdata_mcfg_c     = 64'd0;
+    rdata_uchimera_c = 64'd0;
+    rdata_mcnt_c     = 64'd0;
+    rdata_ucnt_c     = 64'd0;
+    rdata_ro_c       = 64'd0;
 
     // 0x000..0x0FF: U-mode FP, Zicfiss (`ssp` 0x011), & Zkr (`seed` 0x015) CSRs
     case (csr_addr_i[7:0])
@@ -1942,6 +1975,14 @@ module mosaic_csr #(
       default:            rdata_mcfg_c = 64'd0;
     endcase
 
+    // 0x800..0x8FF: U-mode custom CHIMERA.UEXIT fast-exit CSRs
+    case (csr_addr_i[7:0])
+      CSR_UCHIMERA_HANDLER[7:0]:   rdata_uchimera_c = ENABLE_W22_CSRS ? uchimera_handler_q   : 64'd0;
+      CSR_UCHIMERA_EXIT_PC[7:0]:   rdata_uchimera_c = ENABLE_W22_CSRS ? uchimera_exit_pc_q   : 64'd0;
+      CSR_UCHIMERA_EXIT_INFO[7:0]: rdata_uchimera_c = ENABLE_W22_CSRS ? uchimera_exit_info_q : 64'd0;
+      default:                     rdata_uchimera_c = 64'd0;
+    endcase
+
     // 0xB00..0xBFF: M-mode writable counters
     case (csr_addr_i[7:0])
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_MCYCLE[7:0]:   rdata_mcnt_c = mcycle_q;
@@ -2004,6 +2045,7 @@ module mosaic_csr #(
       4'h5:    rdata_quad_c = rdata_scfg_c;
       4'h6:    rdata_quad_c = rdata_h_c;
       4'h7:    rdata_quad_c = rdata_mcfg_c;
+      4'h8:    rdata_quad_c = rdata_uchimera_c;
       4'hb:    rdata_quad_c = rdata_mcnt_c;
       4'hc:    rdata_quad_c = rdata_ucnt_c;
       4'hd,
@@ -2612,6 +2654,9 @@ module mosaic_csr #(
     ml2uoc_cfg_d       = ml2uoc_cfg_q;
     ml2uoc_base_d      = ml2uoc_base_q;
     ml2uoc_mask_d      = ml2uoc_mask_q;
+    uchimera_handler_d   = uchimera_handler_q;
+    uchimera_exit_pc_d   = uchimera_exit_pc_q;
+    uchimera_exit_info_d = uchimera_exit_info_q;
     medeleg_d  = medeleg_q;
     mideleg_d  = mideleg_q;
     mcounteren_d = mcounteren_q;
@@ -3435,12 +3480,27 @@ module mosaic_csr #(
                             seed_lfsr_q[15] ^ seed_lfsr_q[13] ^ seed_lfsr_q[12] ^ seed_lfsr_q[10]}
                           ^ mcycle_q[15:0] ^ entropy_seed_i ^ csr_op_result[15:0]);
         end
+        // W4 v4.0: User-mode CHIMERA.UEXIT fast-exit CSRs (0x800..0x802, 64b U/S/M R/W;
+        // uchimera_exit_pc preserves bit [0] for byte-aligned guest ISAs).
+        CSR_UCHIMERA_HANDLER:   if (ENABLE_W22_CSRS) uchimera_handler_d   = csr_op_result;
+        CSR_UCHIMERA_EXIT_PC:   if (ENABLE_W22_CSRS) uchimera_exit_pc_d   = csr_op_result;
+        CSR_UCHIMERA_EXIT_INFO: if (ENABLE_W22_CSRS) uchimera_exit_info_d = csr_op_result;
         // medeleg and mideleg need no arm here: the generator gives them a write
         // mask of 0, because p0 has no S or U mode for a delegation target to be,
         // so an accepted write canonicalises to zero by construction. mip has no
         // state in this module either -- its write is forwarded on mip_we_o.
         default: ;
       endcase
+    end
+
+    // W4 v4.0: Atomic hardware CHIMERA.UEXIT commit (zero kernel trap):
+    // latches exact guest PC (preserving bit [0]) and exit descriptor, and clears
+    // scfg_chimera_q[10:3] (mode_key -> 0) to resume Native RV64 in 1 cycle.
+    if (ENABLE_W22_CSRS && uexit_commit_i &&
+        !trap_valid_i && !mret_valid_i && !sret_valid_i) begin
+      uchimera_exit_pc_d   = uexit_pc_i;
+      uchimera_exit_info_d = uexit_info_i;
+      scfg_chimera_d[10:3] = 8'd0;
     end
 
     `ifdef MOSAIC_CSR_MUTANT_MIE_KEPT
@@ -3676,6 +3736,9 @@ module mosaic_csr #(
       ml2uoc_cfg_q       <= 2'b00;
       ml2uoc_base_q      <= 64'd0;
       ml2uoc_mask_q      <= 64'd0;
+      uchimera_handler_q   <= 64'd0;
+      uchimera_exit_pc_q   <= 64'd0;
+      uchimera_exit_info_q <= 64'd0;
       `ifdef MOSAIC_CSR_HAS_HPM
         // The Zihpm counters reset to the generated zero (I-076). A counter with
         // no event source is never assigned here or below, so it holds the read
@@ -3806,6 +3869,9 @@ module mosaic_csr #(
       ml2uoc_cfg_q       <= ml2uoc_cfg_d;
       ml2uoc_base_q      <= ml2uoc_base_d;
       ml2uoc_mask_q      <= ml2uoc_mask_d;
+      uchimera_handler_q   <= uchimera_handler_d;
+      uchimera_exit_pc_q   <= uchimera_exit_pc_d;
+      uchimera_exit_info_q <= uchimera_exit_info_d;
       priv_q     <= priv_d;
       // V follows the same boundary as the privilege: it is the mode state the
       // trap, MRET and SRET transitions above produce.
@@ -4095,6 +4161,11 @@ module mosaic_csr #(
   assign o_ml2uoc_cfg_o        = ENABLE_W22_CSRS ? ml2uoc_cfg_q            : 2'b00;
   assign o_ml2uoc_base_o       = ENABLE_W22_CSRS ? ml2uoc_base_q           : 64'd0;
   assign o_ml2uoc_mask_o       = ENABLE_W22_CSRS ? ml2uoc_mask_q           : 64'd0;
+  assign o_uchimera_handler_o   = ENABLE_W22_CSRS ? uchimera_handler_q   : 64'd0;
+  assign o_uchimera_exit_pc_o   = ENABLE_W22_CSRS ? uchimera_exit_pc_q   : 64'd0;
+  assign o_uchimera_exit_info_o = ENABLE_W22_CSRS ? uchimera_exit_info_q : 64'd0;
+  assign o_mstatus_fs_o         = mstatus_q[14:13];
+  assign o_mstatus_vs_o         = mstatus_q[10:9];
 
 endmodule : mosaic_csr
 

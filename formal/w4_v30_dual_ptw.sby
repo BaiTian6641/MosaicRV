@@ -6,16 +6,18 @@ cover
 cover_gstage
 mutant_x64_ignore_nx
 mutant_arm_ignore_uxn
+mutant_x64_ad_on_fault
+mutant_arm_dbm_on_ro
 
 [options]
 bmc: mode bmc
-bmc: depth 18
+bmc: depth 20
 bmc_gstage: mode bmc
 bmc_gstage: depth 28
 prove: mode prove
 prove: depth 4
 cover: mode cover
-cover: depth 18
+cover: depth 20
 cover_gstage: mode cover
 cover_gstage: depth 36
 mutant_x64_ignore_nx: mode bmc
@@ -24,6 +26,12 @@ mutant_x64_ignore_nx: expect fail
 mutant_arm_ignore_uxn: mode bmc
 mutant_arm_ignore_uxn: depth 16
 mutant_arm_ignore_uxn: expect fail
+mutant_x64_ad_on_fault: mode bmc
+mutant_x64_ad_on_fault: depth 16
+mutant_x64_ad_on_fault: expect fail
+mutant_arm_dbm_on_ro: mode bmc
+mutant_arm_dbm_on_ro: depth 16
+mutant_arm_dbm_on_ro: expect fail
 
 [engines]
 bmc: smtbmc --nopresat z3
@@ -33,6 +41,8 @@ cover: smtbmc --nopresat z3
 cover_gstage: smtbmc --nopresat z3
 mutant_x64_ignore_nx: smtbmc --nopresat z3
 mutant_arm_ignore_uxn: smtbmc --nopresat z3
+mutant_x64_ad_on_fault: smtbmc --nopresat z3
+mutant_arm_dbm_on_ro: smtbmc --nopresat z3
 
 [script]
 --pycode-begin--
@@ -48,6 +58,8 @@ cover: read_slang --single-unit -I. -DFORMAL_SLICE_COVER --top w4_v30_dual_ptw_c
 cover_gstage: read_slang --single-unit -I. -DFORMAL_SLICE_GSTAGE -DFORMAL_COVER_GSTAGE --top w4_v30_dual_ptw_gstage mosaic_pkg.sv mosaic_ptw.sv mosaic_ptw2.sv w4_v30_dual_ptw.sv
 mutant_x64_ignore_nx: read_slang --single-unit -I. -DFORMAL_SLICE_PTW -DMOSAIC_PTW_MUTANT_X64_IGNORE_NX --top w4_v30_dual_ptw mosaic_pkg.sv mosaic_ptw.sv w4_v30_dual_ptw.sv
 mutant_arm_ignore_uxn: read_slang --single-unit -I. -DFORMAL_SLICE_PTW -DMOSAIC_PTW_MUTANT_ARM_IGNORE_UXN --top w4_v30_dual_ptw mosaic_pkg.sv mosaic_ptw.sv w4_v30_dual_ptw.sv
+mutant_x64_ad_on_fault: read_slang --single-unit -I. -DFORMAL_SLICE_PTW -DMOSAIC_PTW_MUTANT_X64_AD_ON_FAULT --top w4_v30_dual_ptw mosaic_pkg.sv mosaic_ptw.sv w4_v30_dual_ptw.sv
+mutant_arm_dbm_on_ro: read_slang --single-unit -I. -DFORMAL_SLICE_PTW -DMOSAIC_PTW_MUTANT_ARM_DBM_ON_RO --top w4_v30_dual_ptw mosaic_pkg.sv mosaic_ptw.sv w4_v30_dual_ptw.sv
 bmc: prep -flatten -top w4_v30_dual_ptw
 bmc_gstage: prep -flatten -top w4_v30_dual_ptw_gstage
 prove: prep -flatten -top w4_v30_dual_ptw
@@ -55,6 +67,8 @@ cover: prep -flatten -top w4_v30_dual_ptw_cover
 cover_gstage: prep -flatten -top w4_v30_dual_ptw_gstage
 mutant_x64_ignore_nx: prep -flatten -top w4_v30_dual_ptw
 mutant_arm_ignore_uxn: prep -flatten -top w4_v30_dual_ptw
+mutant_x64_ad_on_fault: prep -flatten -top w4_v30_dual_ptw
+mutant_arm_dbm_on_ro: prep -flatten -top w4_v30_dual_ptw
 memory_map
 opt -full
 
