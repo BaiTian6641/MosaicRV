@@ -207,7 +207,18 @@ module mosaic_chimera_peephole #(
                        !ext && !waux && !raux && !linmem && !amo && uimm;
     endfunction
 
-    // Conservative register-read test: returns 1 if lane may read register `r`
+    // Exact bridge physical register mapping from mosaic_chimera_uop_bridge.sv:164-171:
+    // 0..31 -> x0..x31; 32..39 -> x24..x31; 40..47 -> x16..x23; 48..63 -> x16..x31.
+    // P0-3: All RAW/WAW/WAR and sp_reg_id_i checks MUST compare canonical 5-bit RV indices!
+    function automatic logic [4:0] map_reg6_to_rv5(input logic [5:0] r6);
+        if (!r6[5]) begin
+            map_reg6_to_rv5 = r6[4:0];
+        end else begin
+            map_reg6_to_rv5 = r6[3] ? (5'd16 + {2'b00, r6[2:0]}) : (5'd24 + {2'b00, r6[2:0]});
+        end
+    endfunction
+
+    // Conservative register-read test: returns 1 if lane may read physical register map_reg6_to_rv5(`r`)
     function automatic logic lane_reads_reg(
         input logic       v,
         input logic [2:0] cls,
@@ -225,71 +236,76 @@ module mosaic_chimera_peephole #(
         input logic       f1,
         input logic [5:0] r
     );
+        logic [4:0] r5_v, r1_5_v, r2_5_v, r3_5_v;
         logic r1_v, r2_v, r3_v;
-        r1_v = 1'b0;
-        r2_v = 1'b0;
-        r3_v = 1'b0;
-        if (v && (r != 6'd0)) begin
+        r5_v   = map_reg6_to_rv5(r);
+        r1_5_v = map_reg6_to_rv5(rs1);
+        r2_5_v = map_reg6_to_rv5(rs2);
+        r3_5_v = map_reg6_to_rv5(rs3);
+        r1_v   = 1'b0;
+        r2_v   = 1'b0;
+        r3_v   = 1'b0;
+        if (v && (r5_v != 5'd0)) begin
             if (dom != 2'd0) begin
-                r1_v = (rs1 == r);
-                r2_v = (rs2 == r);
-                r3_v = (rs3 == r);
+                r1_v = (r1_5_v == r5_v);
+                r2_v = (r2_5_v == r5_v);
+                r3_v = (r3_5_v == r5_v);
             end else begin
                 case (cls)
                     UOP_ALU: begin
                         if (ext || amo || lm || (aux != 3'd0) || f0 || f1) begin
-                            r1_v = (rs1 == r);
-                            r2_v = (rs2 == r);
-                            r3_v = (rs3 == r);
+                            r1_v = (r1_5_v == r5_v);
+                            r2_v = (r2_5_v == r5_v);
+                            r3_v = (r3_5_v == r5_v);
                         end else if (op == ALU_ZERO) begin
                             r1_v = 1'b0;
                             r2_v = 1'b0;
                         end else if (op == ALU_PASSB) begin
                             r1_v = 1'b0;
-                            r2_v = !uimm && (rs2 == r);
+                            r2_v = !uimm && (r2_5_v == r5_v);
                         end else begin
-                            r1_v = (rs1 == r);
-                            r2_v = !uimm && (rs2 == r);
+                            r1_v = (r1_5_v == r5_v);
+                            r2_v = !uimm && (r2_5_v == r5_v);
                         end
                     end
                     UOP_MULDIV: begin
-                        r1_v = (rs1 == r);
-                        r2_v = (rs2 == r);
-                        r3_v = (ext || amo || lm) && (rs3 == r);
+                        r1_v = (r1_5_v == r5_v);
+                        r2_v = (r2_5_v == r5_v);
+                        r3_v = (ext || amo || lm) && (r3_5_v == r5_v);
                     end
                     UOP_BRANCH: begin
                         if (ext) begin
-                            r1_v = (rs1 == r);
-                            r2_v = (rs2 == r);
-                            r3_v = (rs3 == r);
+                            r1_v = (r1_5_v == r5_v);
+                            r2_v = (r2_5_v == r5_v);
+                            r3_v = (r3_5_v == r5_v);
                         end else begin
-                            r1_v = (op != 6'd4) && (rs1 == r);
-                            r2_v = (op != 6'd4) && (op != 6'd5) && (rs2 == r);
+                            r1_v = (op != 6'd4) && (r1_5_v == r5_v);
+                            r2_v = (op != 6'd4) && (op != 6'd5) && (r2_5_v == r5_v);
                         end
                     end
                     UOP_LOAD: begin
                         if (ext || amo || lm || !uimm) begin
-                            r1_v = (rs1 == r);
-                            r2_v = (rs2 == r);
-                            r3_v = (rs3 == r);
+                            r1_v = (r1_5_v == r5_v);
+                            r2_v = (r2_5_v == r5_v);
+                            r3_v = (r3_5_v == r5_v);
                         end else begin
-                            r1_v = (rs1 == r);
+                            r1_v = (r1_5_v == r5_v);
                         end
                     end
                     UOP_STORE: begin
                         if (ext || amo || lm || !uimm) begin
-                            r1_v = (rs1 == r);
-                            r2_v = (rs2 == r);
-                            r3_v = (rs3 == r);
+                            r1_v = (r1_5_v == r5_v);
+                            r2_v = (r2_5_v == r5_v);
+                            r3_v = (r3_5_v == r5_v);
                         end else begin
-                            r1_v = (rs1 == r);
-                            r2_v = (rs2 == r);
+                            r1_v = (r1_5_v == r5_v);
+                            r2_v = (r2_5_v == r5_v);
                         end
                     end
                     default: begin
-                        r1_v = (rs1 == r);
-                        r2_v = (rs2 == r);
-                        r3_v = (rs3 == r);
+                        r1_v = (r1_5_v == r5_v);
+                        r2_v = (r2_5_v == r5_v);
+                        r3_v = (r3_5_v == r5_v);
                     end
                 endcase
             end
@@ -297,7 +313,7 @@ module mosaic_chimera_peephole #(
         lane_reads_reg = r1_v || r2_v || r3_v;
     endfunction
 
-    // True iff lane unconditionally writes full 64-bit integer register `r` with 0 trap risk
+    // True iff lane unconditionally writes full 64-bit physical integer register map_reg6_to_rv5(`r`) with 0 trap risk
     function automatic logic lane_overwrites_reg_safe(
         input logic       v,
         input logic [2:0] cls,
@@ -311,10 +327,12 @@ module mosaic_chimera_peephole #(
         input logic [5:0] rd,
         input logic [5:0] r
     );
+        logic [4:0] r5_v;
+        r5_v = map_reg6_to_rv5(r);
         lane_overwrites_reg_safe = v && (cls == UOP_ALU) && (dom == 2'd0) &&
                                    !ext && !amo && !linmem &&
                                    (aux == 3'd0) && !f0 && !f1 &&
-                                   (r != 6'd0) && (rd == r);
+                                   (r5_v != 5'd0) && (map_reg6_to_rv5(rd) == r5_v);
     endfunction
 
     // True iff lane may synchronously trap, redirect control flow, or serialize
@@ -384,17 +402,16 @@ module mosaic_chimera_peephole #(
         logic [5:0]        pcoff_v [0:EMIT_W-1];
         logic [63:0]       imm_v   [0:EMIT_W-1];
 
-        logic              last_mnext_v;
         logic [2:0]        mov_c_v, addim_c_v, shx_c_v;
         logic              alu_i_v, alu_j_v, mem_j_v;
-        logic              is_temp_v;
         logic [5:0]        tgt_r_v;
+        logic [4:0]        tgt_r5_v, rd_j5_v, rs1_j5_v, rs2_j5_v;
         logic              j_can_trap_v;
         logic              j_same_macro_v;
-        logic              ovw_by_j_v;
+        logic              ovw_by_j_alu_v, ovw_by_j_ld_v, ovw_by_j_v;
         logic              seen_rd_v, seen_ovw_v, trap_bef_ovw_v;
         logic [2:0]        ovw_idx_v;
-        logic              dead_for_l2a_v, dead_for_temp_v;
+        logic              dead_after_v;
         logic              is_slli123_v, match_l2c_v, l2c_swap_v;
         logic              is_addi_v, match_l2b_v;
         logic [34:0]       sum35_v;
@@ -429,17 +446,21 @@ module mosaic_chimera_peephole #(
         alu_i_v        = 1'b0;
         alu_j_v        = 1'b0;
         mem_j_v        = 1'b0;
-        is_temp_v      = 1'b0;
         tgt_r_v        = 6'd0;
+        tgt_r5_v       = 5'd0;
+        rd_j5_v        = 5'd0;
+        rs1_j5_v       = 5'd0;
+        rs2_j5_v       = 5'd0;
         j_can_trap_v   = 1'b0;
         j_same_macro_v = 1'b0;
+        ovw_by_j_alu_v = 1'b0;
+        ovw_by_j_ld_v  = 1'b0;
         ovw_by_j_v     = 1'b0;
         seen_rd_v      = 1'b0;
         seen_ovw_v     = 1'b0;
         trap_bef_ovw_v = 1'b0;
         ovw_idx_v      = 3'd0;
-        dead_for_l2a_v = 1'b0;
-        dead_for_temp_v = 1'b0;
+        dead_after_v   = 1'b0;
         is_slli123_v   = 1'b0;
         match_l2c_v    = 1'b0;
         l2c_swap_v     = 1'b0;
@@ -456,7 +477,6 @@ module mosaic_chimera_peephole #(
         found_prv_v    = 1'b0;
         dst_v          = 3'd0;
 
-        last_mnext_v = 1'b0;
         for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
             cls_v[k]   = in_uop_cls_i[k*3 +: 3];
             dom_v[k]   = in_uop_dom_i[k*2 +: 2];
@@ -469,16 +489,16 @@ module mosaic_chimera_peephole #(
             aux_v[k]   = in_uop_aux_i[k*3 +: 3];
             pcoff_v[k] = in_uop_pcoff_i[k*6 +: 6];
             imm_v[k]   = in_uop_imm_i[k*64 +: 64];
-            if (v_v[k]) begin
-                last_mnext_v = mnext_v[k];
-            end
         end
 
         // Greedy adjacent-pair peephole pass (handles (0,1) + (2,3) simultaneously!)
         if (peep_en_i) begin
             for (int unsigned i = 0; i < (EMIT_W - 1); i = i + 1) begin
                 tgt_r_v        = rd_v[i];
-                is_temp_v      = tgt_r_v[5]; // >= 32 Chimera scratch temp
+                tgt_r5_v       = map_reg6_to_rv5(rd_v[i]);
+                rd_j5_v        = map_reg6_to_rv5(rd_v[i+1]);
+                rs1_j5_v       = map_reg6_to_rv5(rs1_v[i+1]);
+                rs2_j5_v       = map_reg6_to_rv5(rs2_v[i+1]);
                 alu_i_v        = is_pure_int_alu(v_v[i], cls_v[i], dom_v[i], ext_v[i], waux_v[i], raux_v[i],
                                                  lm_v[i], amo_v[i], aux_v[i], f0_v[i], f1_v[i]);
                 alu_j_v        = is_pure_int_alu(v_v[i+1], cls_v[i+1], dom_v[i+1], ext_v[i+1], waux_v[i+1], raux_v[i+1],
@@ -489,17 +509,24 @@ module mosaic_chimera_peephole #(
                                                        ext_v[i+1], amo_v[i+1], lm_v[i+1]);
                 j_same_macro_v = mnext_v[i] && mprev_v[i+1];
 
-                // Liveness analysis of tgt_r_v strictly after lane i+1
-                // Note: for arch GPR (<32), an overwrite only guarantees deadness across
-                // macro rollback if the overwriting lane closes its macro (!mnext_v[k])!
-                ovw_by_j_v     = lane_overwrites_reg_safe(v_v[i+1], cls_v[i+1], dom_v[i+1],
+                // P0-3: Exact 32-register physical liveness analysis (NO rd>=32 exit-dead exemption!).
+                // Because r32..r47 alias x24..x31 / x16..x23 in mosaic_chimera_uop_bridge, deleting
+                // lane i requires an explicit later overwrite of physical register tgt_r5_v within
+                // this superblock with zero intervening reads or trap/ctrl hazards.
+                ovw_by_j_alu_v = lane_overwrites_reg_safe(v_v[i+1], cls_v[i+1], dom_v[i+1],
                                                           ext_v[i+1], amo_v[i+1], lm_v[i+1],
                                                           aux_v[i+1], f0_v[i+1], f1_v[i+1],
                                                           rd_v[i+1], tgt_r_v) &&
-                                 (is_temp_v || !mnext_v[i+1]);
+                                 (j_same_macro_v || !mnext_v[i+1]);
+                ovw_by_j_ld_v  = j_same_macro_v && mem_j_v && (cls_v[i+1] == UOP_LOAD) &&
+                                 (tgt_r5_v != 5'd0) && (rd_j5_v == tgt_r5_v);
+                ovw_by_j_v     = ovw_by_j_alu_v || ovw_by_j_ld_v;
                 seen_rd_v      = 1'b0;
                 seen_ovw_v     = ovw_by_j_v;
-                trap_bef_ovw_v = ovw_by_j_v ? 1'b0 : j_can_trap_v;
+                // A same-macro plain LOAD fault rolls back to before lane i (so lane i's write was
+                // never committed); STORE/BRANCH/cross-macro ops can trap or trigger SMC replay.
+                trap_bef_ovw_v = ovw_by_j_v ? 1'b0
+                               : (j_can_trap_v && !(j_same_macro_v && mem_j_v && (cls_v[i+1] == UOP_LOAD)));
                 ovw_idx_v      = 3'(i + 1);
 
                 for (int unsigned k = 0; k < EMIT_W; k = k + 1) begin
@@ -512,7 +539,7 @@ module mosaic_chimera_peephole #(
                                                               ext_v[k], amo_v[k], lm_v[k],
                                                               aux_v[k], f0_v[k], f1_v[k],
                                                               rd_v[k], tgt_r_v) &&
-                                     (is_temp_v || !mnext_v[k])) begin
+                                     !mnext_v[k]) begin
                             seen_ovw_v = 1'b1;
                             ovw_idx_v  = 3'(k);
                         end else if (lane_can_trap_or_ctrl(v_v[k], cls_v[k], dom_v[k],
@@ -522,45 +549,43 @@ module mosaic_chimera_peephole #(
                     end
                 end
 
-                dead_for_temp_v = is_temp_v && !seen_rd_v && (seen_ovw_v || !last_mnext_v);
-                dead_for_l2a_v  = dead_for_temp_v ||
-                                  (!is_temp_v && (tgt_r_v != 6'd0) && !seen_rd_v && seen_ovw_v && !trap_bef_ovw_v);
+                dead_after_v = (tgt_r5_v != 5'd0) && !seen_rd_v && seen_ovw_v && !trap_bef_ovw_v;
 
                 // --- Lever L2C: SLLI {1,2,3} + ADD -> SH1ADD/SH2ADD/SH3ADD ---
-                is_slli123_v = alu_i_v && is_temp_v && (op_v[i] == ALU_SLL) && uimm_v[i] &&
+                is_slli123_v = alu_i_v && (op_v[i] == ALU_SLL) && uimm_v[i] &&
                                ((imm_v[i] == 64'd1) || (imm_v[i] == 64'd2) || (imm_v[i] == 64'd3));
-                l2c_swap_v   = (rs2_v[i+1] == tgt_r_v) && (rs1_v[i+1] != tgt_r_v);
+                l2c_swap_v   = (rs2_j5_v == tgt_r5_v) && (rs1_j5_v != tgt_r5_v);
                 match_l2c_v  = !consumed_v[i] && !consumed_v[i+1] && v_v[i] && v_v[i+1] &&
                                is_slli123_v && alu_j_v && (op_v[i+1] == ALU_ADD) && !uimm_v[i+1] &&
-                               dead_for_temp_v &&
-                               (((rs1_v[i+1] == tgt_r_v) && (rs2_v[i+1] != tgt_r_v)) || l2c_swap_v);
+                               dead_after_v &&
+                               (((rs1_j5_v == tgt_r5_v) && (rs2_j5_v != tgt_r5_v)) || l2c_swap_v);
 
                 // --- Lever L2B: ADDI + LD/ST Address Folding ---
-                is_addi_v    = alu_i_v && is_temp_v && (op_v[i] == ALU_ADD) && uimm_v[i] &&
+                is_addi_v    = alu_i_v && (op_v[i] == ALU_ADD) && uimm_v[i] &&
                                (imm_v[i] != 64'd0) && fits_s32_hi33(imm_v[i][63:31]);
                 sum35_v      = {{3{imm_v[i][31]}}, imm_v[i][31:0]} + {{3{imm_v[i+1][31]}}, imm_v[i+1][31:0]};
                 match_l2b_v  = !consumed_v[i] && !consumed_v[i+1] && v_v[i] && v_v[i+1] &&
                                !match_l2c_v && is_addi_v && mem_j_v &&
                                fits_s32_hi33(imm_v[i+1][63:31]) &&
                                (MUT_SKIP_OVF_CHK || (sum35_v[34:31] == {4{sum35_v[31]}})) &&
-                               (rs1_v[i+1] == tgt_r_v) &&
-                               ((cls_v[i+1] != UOP_STORE) || (rs2_v[i+1] != tgt_r_v)) &&
-                               dead_for_temp_v;
+                               (rs1_j5_v == tgt_r5_v) &&
+                               ((cls_v[i+1] != UOP_STORE) || (rs2_j5_v != tgt_r5_v)) &&
+                               dead_after_v;
 
-                // --- Lever L2A: Temp / Dead-GPR MOV Forwarding & Elision ---
+                // --- Lever L2A: Dead-Reg MOV Forwarding & Elision ---
                 is_mov_v  = 1'b0;
                 mov_src_v = 6'd0;
-                if (alu_i_v && (tgt_r_v != 6'd0)) begin
+                if (alu_i_v && (tgt_r5_v != 5'd0)) begin
                     if ((op_v[i] == ALU_PASSB) && !uimm_v[i]) begin
                         is_mov_v  = 1'b1;
                         mov_src_v = rs2_v[i];
                     end else if ((op_v[i] == ALU_ADD) && uimm_v[i] && (imm_v[i] == 64'd0)) begin
                         is_mov_v  = 1'b1;
                         mov_src_v = rs1_v[i];
-                    end else if ((op_v[i] == ALU_ADD) && !uimm_v[i] && (rs2_v[i] == 6'd0)) begin
+                    end else if ((op_v[i] == ALU_ADD) && !uimm_v[i] && (map_reg6_to_rv5(rs2_v[i]) == 5'd0)) begin
                         is_mov_v  = 1'b1;
                         mov_src_v = rs1_v[i];
-                    end else if ((op_v[i] == ALU_ADD) && !uimm_v[i] && (rs1_v[i] == 6'd0)) begin
+                    end else if ((op_v[i] == ALU_ADD) && !uimm_v[i] && (map_reg6_to_rv5(rs1_v[i]) == 5'd0)) begin
                         is_mov_v  = 1'b1;
                         mov_src_v = rs2_v[i];
                     end
@@ -569,8 +594,7 @@ module mosaic_chimera_peephole #(
                 j_ok_l2a_v   = v_v[i+1] && (dom_v[i+1] == 2'd0) && !ext_v[i+1] && !amo_v[i+1] && !lm_v[i+1] &&
                                (((cls_v[i+1] == UOP_ALU) && (aux_v[i+1] == 3'd0) && !f0_v[i+1] && !f1_v[i+1]) ||
                                 (cls_v[i+1] == UOP_MULDIV) ||
-                                (((cls_v[i+1] == UOP_LOAD) || (cls_v[i+1] == UOP_STORE)) && uimm_v[i+1]) ||
-                                (is_temp_v && (cls_v[i+1] == UOP_BRANCH)));
+                                (((cls_v[i+1] == UOP_LOAD) || (cls_v[i+1] == UOP_STORE)) && uimm_v[i+1]));
                 j_uses_rs1_v = 1'b0;
                 j_uses_rs2_v = 1'b0;
                 if (j_ok_l2a_v) begin
@@ -590,10 +614,6 @@ module mosaic_chimera_peephole #(
                             j_uses_rs1_v = 1'b1;
                             j_uses_rs2_v = 1'b1;
                         end
-                        UOP_BRANCH: begin
-                            j_uses_rs1_v = (op_v[i+1] != 6'd4);
-                            j_uses_rs2_v = (op_v[i+1] != 6'd4) && (op_v[i+1] != 6'd5);
-                        end
                         default: begin
                             j_uses_rs1_v = 1'b0;
                             j_uses_rs2_v = 1'b0;
@@ -603,9 +623,9 @@ module mosaic_chimera_peephole #(
 
                 match_l2a_v = !consumed_v[i] && !consumed_v[i+1] && v_v[i] && v_v[i+1] &&
                               !match_l2c_v && !match_l2b_v &&
-                              is_mov_v && j_ok_l2a_v && dead_for_l2a_v &&
-                              ((j_uses_rs1_v && (rs1_v[i+1] == tgt_r_v)) ||
-                               (j_uses_rs2_v && (rs2_v[i+1] == tgt_r_v)));
+                              is_mov_v && j_ok_l2a_v && dead_after_v &&
+                              ((j_uses_rs1_v && (rs1_j5_v == tgt_r5_v)) ||
+                               (j_uses_rs2_v && (rs2_j5_v == tgt_r5_v)));
 
                 if (match_l2c_v) begin
                     del_v[i]        = 1'b1;
@@ -626,7 +646,14 @@ module mosaic_chimera_peephole #(
                     uimm_v[i+1]  = 1'b0;
                     imm_v[i+1]   = 64'd0;
                     pcoff_v[i+1] = j_same_macro_v ? pcoff_v[i] : pcoff_v[i+1];
-                    noirq_v[i+1] = noirq_v[i] || noirq_v[i+1] || !j_same_macro_v;
+                    noirq_v[i+1] = 1'b1;
+                    if (ovw_idx_v > 3'(i + 1)) begin
+                        for (int unsigned m = 0; m < EMIT_W; m = m + 1) begin
+                            if ((m > (i + 1)) && (m <= int'(ovw_idx_v)) && v_v[m]) begin
+                                noirq_v[m] = 1'b1;
+                            end
+                        end
+                    end
                     shx_c_v      = shx_c_v + 3'd1;
                 end else if (match_l2b_v) begin
                     del_v[i]        = 1'b1;
@@ -635,21 +662,28 @@ module mosaic_chimera_peephole #(
                     rs1_v[i+1]      = rs1_v[i];
                     imm_v[i+1]      = {{32{sum35_v[31]}}, sum35_v[31:0]};
                     pcoff_v[i+1]    = j_same_macro_v ? pcoff_v[i] : pcoff_v[i+1];
-                    noirq_v[i+1]    = noirq_v[i] || noirq_v[i+1] || !j_same_macro_v;
+                    noirq_v[i+1]    = 1'b1;
+                    if (ovw_idx_v > 3'(i + 1)) begin
+                        for (int unsigned m = 0; m < EMIT_W; m = m + 1) begin
+                            if ((m > (i + 1)) && (m <= int'(ovw_idx_v)) && v_v[m]) begin
+                                noirq_v[m] = 1'b1;
+                            end
+                        end
+                    end
                     addim_c_v       = addim_c_v + 3'd1;
                 end else if (match_l2a_v) begin
                     del_v[i]        = 1'b1;
                     consumed_v[i]   = 1'b1;
                     consumed_v[i+1] = 1'b1;
-                    if (j_uses_rs1_v && (rs1_v[i+1] == tgt_r_v)) begin
+                    if (j_uses_rs1_v && (rs1_j5_v == tgt_r5_v)) begin
                         rs1_v[i+1] = mov_src_v;
                     end
-                    if (j_uses_rs2_v && (rs2_v[i+1] == tgt_r_v)) begin
+                    if (j_uses_rs2_v && (rs2_j5_v == tgt_r5_v)) begin
                         rs2_v[i+1] = mov_src_v;
                     end
                     pcoff_v[i+1] = j_same_macro_v ? pcoff_v[i] : pcoff_v[i+1];
-                    noirq_v[i+1] = noirq_v[i] || noirq_v[i+1] || !j_same_macro_v || !is_temp_v;
-                    if (!is_temp_v && (ovw_idx_v > 3'(i + 1))) begin
+                    noirq_v[i+1] = 1'b1;
+                    if (ovw_idx_v > 3'(i + 1)) begin
                         for (int unsigned m = 0; m < EMIT_W; m = m + 1) begin
                             if ((m > (i + 1)) && (m <= int'(ovw_idx_v)) && v_v[m]) begin
                                 noirq_v[m] = 1'b1;
@@ -766,9 +800,14 @@ module mosaic_chimera_peephole #(
     logic [EMIT_W-1:0] sp_is_nonsp_alu_c;
 
     always_comb begin : comb_sp_classify
-        logic pure_alu_v, plain_mem_v;
+        logic       pure_alu_v, plain_mem_v;
+        logic [4:0] sp5_v, k_rd5_v, k_rs1_5_v, k_rs2_5_v;
         pure_alu_v        = 1'b0;
         plain_mem_v       = 1'b0;
+        sp5_v             = map_reg6_to_rv5(sp_reg_id_i);
+        k_rd5_v           = 5'd0;
+        k_rs1_5_v         = 5'd0;
+        k_rs2_5_v         = 5'd0;
         sp_is_addi_c      = '0;
         sp_is_mem_c       = '0;
         sp_is_nonsp_alu_c = '0;
@@ -779,20 +818,23 @@ module mosaic_chimera_peephole #(
             plain_mem_v = is_plain_mem(s1_valid_c[k], s1_cls_c[k], s1_dom_c[k], s1_ext_c[k],
                                        s1_waux_c[k], s1_raux_c[k], s1_linmem_c[k], s1_amo_c[k],
                                        s1_uimm_c[k]);
+            k_rd5_v     = map_reg6_to_rv5(s1_rd_c[k]);
+            k_rs1_5_v   = map_reg6_to_rv5(s1_rs1_c[k]);
+            k_rs2_5_v   = map_reg6_to_rv5(s1_rs2_c[k]);
 
             sp_is_addi_c[k]      = pure_alu_v && (s1_op_c[k] == ALU_ADD) && s1_uimm_c[k] &&
-                                   (sp_reg_id_i != 6'd0) &&
-                                   (s1_rd_c[k] == sp_reg_id_i) && (s1_rs1_c[k] == sp_reg_id_i) &&
+                                   (sp5_v != 5'd0) &&
+                                   (k_rd5_v == sp5_v) && (k_rs1_5_v == sp5_v) &&
                                    fits_s32_hi33(s1_imm_c[k][63:31]);
 
-            sp_is_mem_c[k]       = plain_mem_v && (sp_reg_id_i != 6'd0) &&
-                                   (s1_rs1_c[k] == sp_reg_id_i) &&
-                                   ((s1_cls_c[k] == UOP_LOAD) ? (s1_rd_c[k] != sp_reg_id_i)
-                                                              : (s1_rs2_c[k] != sp_reg_id_i)) &&
+            sp_is_mem_c[k]       = plain_mem_v && (sp5_v != 5'd0) &&
+                                   (k_rs1_5_v == sp5_v) &&
+                                   ((s1_cls_c[k] == UOP_LOAD) ? (k_rd5_v != sp5_v)
+                                                              : (k_rs2_5_v != sp5_v)) &&
                                    fits_s32_hi33(s1_imm_c[k][63:31]);
 
-            sp_is_nonsp_alu_c[k] = pure_alu_v && (sp_reg_id_i != 6'd0) &&
-                                   (s1_rd_c[k] != sp_reg_id_i) &&
+            sp_is_nonsp_alu_c[k] = pure_alu_v && (sp5_v != 5'd0) &&
+                                   (k_rd5_v != sp5_v) &&
                                    !lane_reads_reg(s1_valid_c[k], s1_cls_c[k], s1_dom_c[k],
                                                    s1_rs1_c[k], s1_rs2_c[k], s1_rs3_c[k],
                                                    s1_op_c[k], s1_uimm_c[k], s1_ext_c[k],
@@ -922,7 +964,7 @@ module mosaic_chimera_peephole #(
         cand_s[4] = 2'd1; cand_e[4] = 2'd2; // (1,2)
         cand_s[5] = 2'd2; cand_e[5] = 2'd3; // (2,3)
 
-        sp_en_v   = sp_fold_en_i && (sp_reg_id_i != 6'd0);
+        sp_en_v   = sp_fold_en_i && (map_reg6_to_rv5(sp_reg_id_i) != 5'd0);
         cand_ok_v = 6'd0;
 
         for (int unsigned ci = 0; ci < 6; ci = ci + 1) begin
@@ -951,6 +993,11 @@ module mosaic_chimera_peephole #(
                             ok_v = 1'b0;
                         end
                         if (!MUT_SKIP_PREC_EXC && (ret_d_v != 35'd0)) begin
+                            ok_v = 1'b0;
+                        end
+                        // P0-2: Never defer a non-zero SP delta across a macro-ending UOP_STORE,
+                        // which retires glast=1 and may trigger R2-P0-1 SMC replay of the next PC!
+                        if (!MUT_SKIP_PREC_EXC && (s1_cls_c[k] == UOP_STORE) && !s1_mnext_c[k] && (cur_d_v != 35'd0)) begin
                             ok_v = 1'b0;
                         end
                         if (!s1_mnext_c[k]) begin

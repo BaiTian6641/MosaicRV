@@ -557,7 +557,7 @@ module mosaic_cache_bank #(
   assign s0_mshr_room_c = L1_REG_DOUT_EN
                         ? (s0_dup_found_c || (mshr_free_eff_c != {ENT_CNT_BITS{1'b0}}))
                         : (s0_dup_found_c ||
-                           (s1_valid_q && !s1_hit_c && !s1_we_q && !req_we_i && (s1_line_q == s0_line_c)) ||
+                           (s1_valid_q && !s1_hit_c && !s1_hit_only_q && !s1_we_q && !req_we_i && (s1_line_q == s0_line_c)) ||
                            (mshr_free_eff_c != {ENT_CNT_BITS{1'b0}}));
 
   // Block S0 when bank SRAM is needed by install/flush/inv/CBO, or when S1 store-hit cannot defer.

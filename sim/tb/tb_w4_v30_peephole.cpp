@@ -116,9 +116,15 @@ Uop make_st(uint8_t base, uint8_t src, int64_t off, uint8_t msz = 3) {
     return u;
 }
 
+// Exact bridge physical register mapping from rtl/core/mosaic_chimera_uop_bridge.sv:164-171
+inline uint8_t map_reg6_to_rv5(uint8_t r6) {
+    if ((r6 & 32U) == 0U) return static_cast<uint8_t>(r6 & 31U);
+    return (r6 & 8U) ? static_cast<uint8_t>(16U + (r6 & 7U))
+                     : static_cast<uint8_t>(24U + (r6 & 7U));
+}
+
 struct ExecState {
     std::array<uint64_t, 32> regs{};
-    std::array<uint64_t, 16> temps{};
     uint8_t aux6 = 0;
     bool faulted = false;
     struct MemOp {
@@ -132,16 +138,13 @@ struct ExecState {
 };
 
 uint64_t rd_reg(const ExecState& s, uint8_t r) {
-    if (r == 0) return 0;
-    if (r < 32) return s.regs[r];
-    if (r < 48) return s.temps[r - 32];
-    return 0;
+    uint8_t r5 = map_reg6_to_rv5(r);
+    return (r5 == 0U) ? 0ULL : s.regs[r5];
 }
 
 void wr_reg(ExecState& s, uint8_t r, uint64_t v) {
-    if (r == 0) return;
-    if (r < 32) s.regs[r] = v;
-    else if (r < 48) s.temps[r - 32] = v;
+    uint8_t r5 = map_reg6_to_rv5(r);
+    if (r5 != 0U) s.regs[r5] = v;
 }
 
 ExecState exec_bundle(const Bundle& b, const ExecState& init, bool fault_en, uint64_t fault_addr) {
@@ -382,38 +385,38 @@ int main(int argc, char** argv) {
     PeepholeBench tb;
     ExecState base_st{};
     for (int i = 1; i < 32; ++i) base_st.regs[i] = 0x10000ULL + i * 0x123ULL;
-    for (int i = 0; i < 16; ++i) base_st.temps[i] = 0x90000ULL + i * 0x77ULL;
 
     // =========================================================================
-    // Test 1: Lever L2A — Temp & Dead-GPR MOV Forwarding & Elision
+    // Test 1: Lever L2A — Dead-Reg MOV Forwarding/Elision & Aliasing Safety
     // =========================================================================
     {
-        // 1a: PASSB temp MOV -> ADD
+        // 1a: PASSB MOV -> ADD overwriting same physical reg (r32 == x24)
         Bundle b{};
-        b[0] = make_alu(ALU_PASSB, 32, 0, 5, false, 0); // T0 = r5
-        b[1] = make_alu(ALU_ADD, 6, 32, 7, false, 0);   // r6 = T0 + r7
+        b[0] = make_alu(ALU_PASSB, 32, 0, 5, false, 0); // x24 = r5
+        b[1] = make_alu(ALU_ADD, 32, 32, 7, false, 0);  // x24 = x24 + r7
         auto o = tb.run(b, 0, true, true, true);
         assert(count_valid(o) == 1 && tb.dut.opt_mov_elided_o == 1);
-        assert(o[0].op == ALU_ADD && o[0].rd == 6 && o[0].rs1 == 5 && o[0].rs2 == 7);
+        assert(o[0].op == ALU_ADD && o[0].rd == 32 && o[0].rs1 == 5 && o[0].rs2 == 7);
         assert_equiv(b, o, base_st);
     }
     {
-        // 1b: ADDI imm==0 temp MOV -> LD
+        // 1b: ADDI imm==0 MOV -> same-macro LD overwriting r33 (x25)
         Bundle b{};
-        b[0] = make_alu(ALU_ADD, 33, 4, 0, true, 0); // T1 = r4 + 0
-        b[1] = make_ld(8, 33, 24);                   // r8 = [T1 + 24]
+        b[0] = make_alu(ALU_ADD, 33, 4, 0, true, 0); b[0].mcont_next = true;
+        b[1] = make_ld(33, 33, 24);                  b[1].mcont_prev = true;
         auto o = tb.run(b, 0, true, true, true);
         assert(count_valid(o) == 1 && tb.dut.opt_mov_elided_o == 1);
-        assert(o[0].cls == UOP_LOAD && o[0].rs1 == 4 && o[0].imm == 24);
+        assert(o[0].cls == UOP_LOAD && o[0].rd == 33 && o[0].rs1 == 4 && o[0].imm == 24);
         assert_equiv(b, o, base_st);
+        assert_equiv(b, o, base_st, true, base_st.regs[4] + 24);
     }
     {
-        // 1c: Dual-pair simultaneous L2A elision (4 -> 2 uops)
+        // 1c: Dual-pair simultaneous L2A elision (4 -> 2 uops, both overwritten!)
         Bundle b{};
         b[0] = make_alu(ALU_PASSB, 32, 0, 1, false, 0);
-        b[1] = make_alu(ALU_ADD, 2, 32, 3, false, 0);
+        b[1] = make_alu(ALU_ADD, 24, 32, 3, false, 0);  // r24 aliases r32 (x24)!
         b[2] = make_alu(ALU_ADD, 33, 4, 0, true, 0);
-        b[3] = make_alu(ALU_SUB, 5, 6, 33, false, 0);
+        b[3] = make_alu(ALU_SUB, 33, 6, 33, false, 0);
         auto o = tb.run(b, 0, true, true, true);
         assert(count_valid(o) == 2 && tb.dut.opt_mov_elided_o == 2);
         assert_equiv(b, o, base_st);
@@ -428,55 +431,75 @@ int main(int argc, char** argv) {
         assert_equiv(b, o, base_st);
     }
     {
-        // 1e: Live temp read by lane 2 -> MUST NOT elide!
+        // 1e: P0-3 aliasing & live-at-exit refusal (r32 == x24 read by r24 or live at exit!)
         Bundle b{};
         b[0] = make_alu(ALU_PASSB, 32, 0, 1, false, 0);
         b[1] = make_alu(ALU_ADD, 2, 32, 3, false, 0);
-        b[2] = make_alu(ALU_ADD, 4, 32, 5, false, 0);
+        b[2] = make_alu(ALU_ADD, 4, 24, 5, false, 0); // r24 aliases r32!
         auto o = tb.run(b);
         assert(count_valid(o) == 3 && tb.dut.opt_mov_elided_o == 0);
         assert_equiv(b, o, base_st);
+
+        // Live-at-exit r32 (no overwrite of x24) -> MUST NOT elide!
+        Bundle b_exit{};
+        b_exit[0] = make_alu(ALU_PASSB, 32, 0, 1, false, 0);
+        b_exit[1] = make_alu(ALU_ADD, 2, 32, 3, false, 0);
+        auto o_exit = tb.run(b_exit);
+        assert(count_valid(o_exit) == 2 && tb.dut.opt_mov_elided_o == 0);
+        assert_equiv(b_exit, o_exit, base_st);
     }
-    std::printf("[PASS] Test 1: Lever L2A MOV forwarding/elision & live-reg refusal\n");
+    std::printf("[PASS] Test 1: Lever L2A MOV forwarding/elision & P0-3 aliasing/live-exit refusals\n");
 
     // =========================================================================
     // Test 2: Lever L2B — ADDI + LD/ST Address Folding & Safety Refusals
     // =========================================================================
     {
-        // 2a: ADDI + LD fold
+        // 2a: Same-macro ADDI + LD fold overwriting target (r32 == x24)
         Bundle b{};
-        b[0] = make_alu(ALU_ADD, 32, 1, 0, true, 16);
-        b[1] = make_ld(2, 32, 8);
+        b[0] = make_alu(ALU_ADD, 32, 1, 0, true, 16); b[0].mcont_next = true;
+        b[1] = make_ld(32, 32, 8);                    b[1].mcont_prev = true;
         auto o = tb.run(b, 0, true, true, true);
         assert(count_valid(o) == 1 && tb.dut.opt_addi_mem_folded_o == 1);
-        assert(o[0].cls == UOP_LOAD && o[0].rs1 == 1 && static_cast<int64_t>(o[0].imm) == 24);
+        assert(o[0].cls == UOP_LOAD && o[0].rd == 32 && o[0].rs1 == 1 && static_cast<int64_t>(o[0].imm) == 24);
         assert_equiv(b, o, base_st);
+        assert_equiv(b, o, base_st, true, base_st.regs[1] + 24);
     }
     {
-        // 2b: ADDI + ST fold (rs2 != T0)
+        // 2b: Same-macro ADDI + LD followed by safe overwrite of r32 (r24)
         Bundle b{};
-        b[0] = make_alu(ALU_ADD, 32, 1, 0, true, -32);
-        b[1] = make_st(32, 3, 16);
+        b[0] = make_alu(ALU_ADD, 32, 1, 0, true, -32); b[0].mcont_next = true;
+        b[1] = make_ld(3, 32, 16);                     b[1].mcont_prev = true;
+        b[2] = make_alu(ALU_ADD, 24, 5, 0, true, 0);   // overwrites x24!
         auto o = tb.run(b, 0, true, true, true);
-        assert(count_valid(o) == 1 && tb.dut.opt_addi_mem_folded_o == 1);
-        assert(o[0].cls == UOP_STORE && o[0].rs1 == 1 && o[0].rs2 == 3 &&
+        assert(count_valid(o) == 2 && tb.dut.opt_addi_mem_folded_o == 1);
+        assert(o[0].cls == UOP_LOAD && o[0].rs1 == 1 && o[0].rd == 3 &&
                static_cast<int64_t>(o[0].imm) == -16);
         assert_equiv(b, o, base_st);
+        assert_equiv(b, o, base_st, true, base_st.regs[1] - 16);
     }
     {
-        // 2c: Store-data hazard (rs2 == T0) -> MUST REFUSE!
+        // 2c: P0-3 aliasing & store-data hazard & live-exit -> MUST REFUSE!
         Bundle b{};
-        b[0] = make_alu(ALU_ADD, 32, 1, 0, true, 16);
-        b[1] = make_st(32, 32, 8);
+        b[0] = make_alu(ALU_ADD, 32, 1, 0, true, 16); b[0].mcont_next = true;
+        b[1] = make_st(32, 24, 8);                    b[1].mcont_prev = true; // rs2=24 aliases r32!
         auto o = tb.run(b);
         assert(count_valid(o) == 2 && tb.dut.opt_addi_mem_folded_o == 0);
         assert_equiv(b, o, base_st);
+
+        // ADDI r32 + LD r3, [r32] + ADD r11, r24, 5 (r24 reads r32!) -> MUST REFUSE!
+        Bundle b_al{};
+        b_al[0] = make_alu(ALU_ADD, 32, 1, 0, true, 8);
+        b_al[1] = make_ld(3, 32, 0);
+        b_al[2] = make_alu(ALU_ADD, 11, 24, 0, true, 5);
+        auto o_al = tb.run(b_al);
+        assert(count_valid(o_al) == 3 && tb.dut.opt_addi_mem_folded_o == 0);
+        assert_equiv(b_al, o_al, base_st);
     }
     {
         // 2d: Signed 32-bit immediate overflow -> MUST REFUSE!
         Bundle b{};
-        b[0] = make_alu(ALU_ADD, 32, 1, 0, true, 0x7FFFFFF0LL);
-        b[1] = make_ld(2, 32, 0x20LL);
+        b[0] = make_alu(ALU_ADD, 32, 1, 0, true, 0x7FFFFFF0LL); b[0].mcont_next = true;
+        b[1] = make_ld(32, 32, 0x20LL);                         b[1].mcont_prev = true;
         auto o = tb.run(b);
         assert(count_valid(o) == 2 && tb.dut.opt_addi_mem_folded_o == 0);
         assert_equiv(b, o, base_st);
@@ -484,8 +507,8 @@ int main(int argc, char** argv) {
     {
         // 2e: Linear-memory guard / AMO -> MUST REFUSE!
         Bundle b{};
-        b[0] = make_alu(ALU_ADD, 32, 1, 0, true, 16);
-        b[1] = make_ld(2, 32, 8);
+        b[0] = make_alu(ALU_ADD, 32, 1, 0, true, 16); b[0].mcont_next = true;
+        b[1] = make_ld(32, 32, 8);                    b[1].mcont_prev = true;
         b[1].is_linmem = true;
         auto o = tb.run(b);
         assert(count_valid(o) == 2 && tb.dut.opt_addi_mem_folded_o == 0);
@@ -495,36 +518,36 @@ int main(int argc, char** argv) {
         o = tb.run(b);
         assert(count_valid(o) == 2 && tb.dut.opt_addi_mem_folded_o == 0);
     }
-    std::printf("[PASS] Test 2: Lever L2B ADDI+LD/ST folding & overflow/store-data/linmem refusals\n");
+    std::printf("[PASS] Test 2: Lever L2B ADDI+LD/ST folding & P0-3/overflow/store-data/linmem refusals\n");
 
     // =========================================================================
     // Test 3: Lever L2C — SLLI {1,2,3} + ADD -> Zba SH1ADD/SH2ADD/SH3ADD
     // =========================================================================
     for (int sh = 1; sh <= 3; ++sh) {
         const uint8_t exp_op = static_cast<uint8_t>(ALU_SH1ADD + (sh - 1));
-        // Direct order: rs1 == T0
+        // Direct order: rs1 == r32, overwritten by r24 (aliases r32 == x24!)
         Bundle b1{};
         b1[0] = make_alu(ALU_SLL, 32, 4, 0, true, sh);
-        b1[1] = make_alu(ALU_ADD, 5, 32, 6, false, 0);
+        b1[1] = make_alu(ALU_ADD, 24, 32, 6, false, 0);
         auto o1 = tb.run(b1, 0, true, true, true);
         assert(count_valid(o1) == 1 && tb.dut.opt_shxadd_folded_o == 1);
-        assert(o1[0].op == exp_op && o1[0].rd == 5 && o1[0].rs1 == 4 && o1[0].rs2 == 6);
+        assert(o1[0].op == exp_op && o1[0].rd == 24 && o1[0].rs1 == 4 && o1[0].rs2 == 6);
         assert_equiv(b1, o1, base_st);
 
-        // Swapped order: rs2 == T0 -> must put shifted r4 in rs1, unshifted r6 in rs2!
+        // Swapped order: rs2 == r5, overwritten by r5 -> shifted r4 in rs1, unshifted r6 in rs2!
         Bundle b2{};
-        b2[0] = make_alu(ALU_SLL, 32, 4, 0, true, sh);
-        b2[1] = make_alu(ALU_ADD, 5, 6, 32, false, 0);
+        b2[0] = make_alu(ALU_SLL, 5, 4, 0, true, sh);
+        b2[1] = make_alu(ALU_ADD, 5, 6, 5, false, 0);
         auto o2 = tb.run(b2, 0, true, true, true);
         assert(count_valid(o2) == 1 && tb.dut.opt_shxadd_folded_o == 1);
         assert(o2[0].op == exp_op && o2[0].rd == 5 && o2[0].rs1 == 4 && o2[0].rs2 == 6);
         assert_equiv(b2, o2, base_st);
     }
     {
-        // Self-add refusal (T0 + T0 != SHxADD) & shamt==4 refusal
+        // Self-add refusal (r32 + r24 aliases x24 + x24!) & shamt==4 refusal
         Bundle b{};
         b[0] = make_alu(ALU_SLL, 32, 4, 0, true, 2);
-        b[1] = make_alu(ALU_ADD, 5, 32, 32, false, 0);
+        b[1] = make_alu(ALU_ADD, 24, 32, 24, false, 0);
         auto o = tb.run(b);
         assert(count_valid(o) == 2 && tb.dut.opt_shxadd_folded_o == 0);
 
@@ -533,10 +556,10 @@ int main(int argc, char** argv) {
         o = tb.run(b);
         assert(count_valid(o) == 2 && tb.dut.opt_shxadd_folded_o == 0);
     }
-    std::printf("[PASS] Test 3: Lever L2C SLLI+ADD -> SH1ADD/SH2ADD/SH3ADD both orders & refusals\n");
+    std::printf("[PASS] Test 3: Lever L2C SLLI+ADD -> SH1ADD/SH2ADD/SH3ADD both orders & P0-3 refusals\n");
 
     // =========================================================================
-    // Test 4: Lever L3 — Hardware SP-Delta Engine & Precise-Exception Refusals
+    // Test 4: Lever L3 — Hardware SP-Delta Engine & P0-2/P0-3/Precise-Exc Refusals
     // =========================================================================
     const uint8_t SP = 2;
     {
@@ -564,19 +587,32 @@ int main(int argc, char** argv) {
         assert_equiv(b, o, base_st);
     }
     {
-        // 4c: Single-macro PUSH (ADDI -8; ST [sp]) + ADD sp, +8 -> ST [sp-8] (0 ADDI sp!)
+        // 4c: P0-2 CRITICAL SMC SAFETY REFUSAL — macro-ending PUSH STORE + ADD/SUB sp MUST NOT defer SP!
         Bundle b{};
         b[0] = make_alu(ALU_ADD, SP, SP, 0, true, -8);
         b[0].mcont_prev = false; b[0].mcont_next = true;
         b[1] = make_st(SP, 5, 0);
         b[1].mcont_prev = true;  b[1].mcont_next = false;
         b[2] = make_alu(ALU_ADD, SP, SP, 0, true, +8);
-        auto o = tb.run(b, SP, true, true, true);
-        assert(count_valid(o) == 1 && tb.dut.opt_sp_folded_o == 2);
-        assert(o[0].cls == UOP_STORE && static_cast<int64_t>(o[0].imm) == -8 && !o[0].mcont_next);
+        auto o = tb.run(b, SP);
+        assert(count_valid(o) == 3 && tb.dut.opt_sp_folded_o == 0);
         assert_equiv(b, o, base_st);
-        // Fault at ST address (SP - 8) -> exact SP_init in BOTH orig & opt!
-        assert_equiv(b, o, base_st, true, base_st.regs[SP] - 8);
+
+        b[2].imm = static_cast<uint64_t>(-16);
+        o = tb.run(b, SP);
+        assert(count_valid(o) == 3 && tb.dut.opt_sp_folded_o == 0);
+        assert_equiv(b, o, base_st);
+
+        // Positive single-macro LOAD + SP cancel (ADDI -8; LD [sp]; ADDI +8 all in 1 macro -> LD [sp-8]!)
+        Bundle b_ld{};
+        b_ld[0] = make_alu(ALU_ADD, SP, SP, 0, true, -8); b_ld[0].mcont_next = true;
+        b_ld[1] = make_ld(5, SP, 0);                      b_ld[1].mcont_prev = true; b_ld[1].mcont_next = true;
+        b_ld[2] = make_alu(ALU_ADD, SP, SP, 0, true, +8); b_ld[2].mcont_prev = true;
+        auto o_ld = tb.run(b_ld, SP, true, true, true);
+        assert(count_valid(o_ld) == 1 && tb.dut.opt_sp_folded_o == 2);
+        assert(o_ld[0].cls == UOP_LOAD && static_cast<int64_t>(o_ld[0].imm) == -8);
+        assert_equiv(b_ld, o_ld, base_st);
+        assert_equiv(b_ld, o_ld, base_st, true, base_st.regs[SP] - 8);
     }
     {
         // 4d: Single-macro LDP stack coalescing (4 -> 3 uops)
@@ -620,7 +656,7 @@ int main(int argc, char** argv) {
         assert_equiv(b, o, base_st, true, base_st.regs[SP] - 16);
     }
     {
-        // 4g: Signed 32-bit overflow refusal & SP-data store refusal in Lever L3
+        // 4g: Signed 32-bit overflow refusal, SP-data store refusal & P0-3 SP aliasing (sp=24, r32 reads x24!)
         Bundle b_ovf{};
         b_ovf[0] = make_alu(ALU_ADD, SP, SP, 0, true, 0x7FFFFFF0LL);
         b_ovf[1] = make_alu(ALU_ADD, SP, SP, 0, true, 0x20LL);
@@ -633,24 +669,32 @@ int main(int argc, char** argv) {
         b_spdata[2] = make_alu(ALU_ADD, SP, SP, 0, true, +8);
         auto o_spdata = tb.run(b_spdata, SP);
         assert(count_valid(o_spdata) == 3 && tb.dut.opt_sp_folded_o == 0);
+
+        Bundle b_spalias{};
+        b_spalias[0] = make_alu(ALU_ADD, 24, 24, 0, true, -8);
+        b_spalias[1] = make_alu(ALU_ADD, 11, 32, 0, true, 0); // r32 aliases x24!
+        b_spalias[2] = make_alu(ALU_ADD, 24, 24, 0, true, -16);
+        auto o_spalias = tb.run(b_spalias, 24);
+        assert(count_valid(o_spalias) == 3 && tb.dut.opt_sp_folded_o == 0);
+        assert_equiv(b_spalias, o_spalias, base_st);
     }
-    std::printf("[PASS] Test 4: Lever L3 SP-Delta (cancel, LDP/STP, sp_reg_id==0, precise-exc & overflow refusals)\n");
+    std::printf("[PASS] Test 4: Lever L3 SP-Delta (cancel, LDP, sp_reg_id==0, P0-2/P0-3/precise-exc/overflow refusals)\n");
 
     // =========================================================================
     // Test 5: Composed L2 + L3 & Live 32-Bit Telemetry Counters
     // =========================================================================
     {
-        // Stage 1 folds ADDI T0, sp, 16 + LD r5, [T0+8] -> LD r5, [sp+24];
-        // Stage 2 folds ADDI sp, -8 + LD r5, [sp+24] + ADDI sp, +8 -> LD r5, [sp+16]!
+        // Stage 1 folds ADDI r32, sp, 16 + LD r32, [r32+8] -> LD r32, [sp+24];
+        // Stage 2 folds ADDI sp, -8 + LD r32, [sp+24] + ADDI sp, +8 -> LD r32, [sp+16]!
         Bundle b{};
         b[0] = make_alu(ALU_ADD, SP, SP, 0, true, -8); b[0].mcont_next = true;
         b[1] = make_alu(ALU_ADD, 32, SP, 0, true, 16); b[1].mcont_prev = true; b[1].mcont_next = true;
-        b[2] = make_ld(5, 32, 8);                      b[2].mcont_prev = true; b[2].mcont_next = true;
+        b[2] = make_ld(32, 32, 8);                     b[2].mcont_prev = true; b[2].mcont_next = true;
         b[3] = make_alu(ALU_ADD, SP, SP, 0, true, +8); b[3].mcont_prev = true;
         auto o = tb.run(b, SP, true, true, true);
         assert(count_valid(o) == 1);
         assert(tb.dut.opt_addi_mem_folded_o == 1 && tb.dut.opt_sp_folded_o == 2);
-        assert(o[0].cls == UOP_LOAD && o[0].rs1 == SP && static_cast<int64_t>(o[0].imm) == 16);
+        assert(o[0].cls == UOP_LOAD && o[0].rd == 32 && o[0].rs1 == SP && static_cast<int64_t>(o[0].imm) == 16);
         assert_equiv(b, o, base_st);
         assert_equiv(b, o, base_st, true, base_st.regs[SP] + 16);
 
@@ -663,18 +707,19 @@ int main(int argc, char** argv) {
     std::printf("[PASS] Test 5: Composed L2B+L3 (4 -> 1 uop) & live 32b telemetry counters\n");
 
     // =========================================================================
-    // Test 6: 10,000 Randomized 4-Uop Bundles Equivalence + Precise-Exception Fuzz!
+    // Test 6: 10,000 Randomized 4-Uop Bundles Equivalence + Aliasing + Precise-Exc Fuzz!
     // =========================================================================
     std::mt19937_64 rng(0xB430CAFEULL ^ 0x20261219ULL);
-    const std::array<uint8_t, 8> reg_pool = {0, 1, 2, 3, 4, 32, 33, 34};
+    const std::array<uint8_t, 11> reg_pool = {0, 1, 2, 3, 16, 24, 25, 32, 33, 40, 41};
     const std::array<uint8_t, 6> alu_pool = {ALU_ADD, ALU_SUB, ALU_SLL, ALU_XOR, ALU_PASSB, ALU_OR};
     const std::array<int64_t, 8> imm_pool = {0, 1, 2, 3, 8, -8, -16, 0x7FFFFFF0LL};
+    const std::array<uint8_t, 5> sp_pool  = {0, 2, 12, 24, 32};
 
     uint64_t tot_mov = 0, tot_addim = 0, tot_shx = 0, tot_sp = 0;
     for (int iter = 0; iter < 10000; ++iter) {
         Bundle b{};
         int n = 1 + static_cast<int>(rng() % 4);
-        uint8_t sp = static_cast<uint8_t>(rng() % 5); // 0..4
+        uint8_t sp = sp_pool[rng() % sp_pool.size()];
         for (int k = 0; k < n; ++k) {
             int kind = static_cast<int>(rng() % 12);
             if (kind < 2 && sp != 0) {
@@ -720,8 +765,7 @@ int main(int argc, char** argv) {
 
         // Verify no-fault equivalence
         ExecState st{};
-        for (int r = 1; r < 8; ++r) st.regs[r] = rng();
-        for (int t = 0; t < 4; ++t) st.temps[t] = rng();
+        for (int r = 1; r < 32; ++r) st.regs[r] = rng();
         st.aux6 = static_cast<uint8_t>(rng() & 0x3FU);
         assert_equiv(b, o, st);
 

@@ -113,7 +113,9 @@ CORE_SLANG   := $(CORE_RTL_DIR)/mosaic_ztso_snoop.sv \
                 $(CORE_RTL_DIR)/mosaic_chimera_cbc.sv \
                 $(CORE_RTL_DIR)/mosaic_chimera_ctrl.sv \
                 $(CORE_RTL_DIR)/mosaic_chimera_emitter.sv \
+                $(CORE_RTL_DIR)/mosaic_chimera_l2_uoc.sv \
                 $(CORE_RTL_DIR)/mosaic_chimera_parsevm.sv \
+                $(CORE_RTL_DIR)/mosaic_chimera_peephole.sv \
                 $(CORE_RTL_DIR)/mosaic_chimera_uop_bridge.sv \
                 $(CORE_RTL_DIR)/mosaic_chimera_uop_cache.sv \
                 $(CORE_RTL_DIR)/mosaic_chimera_v2_fe.sv \
@@ -145,6 +147,7 @@ CORE_SLANG   := $(CORE_RTL_DIR)/mosaic_ztso_snoop.sv \
                 $(CORE_RTL_DIR)/mosaic_macro_desc.sv \
                 $(CORE_RTL_DIR)/mosaic_md_unit.sv \
                 $(CORE_RTL_DIR)/mosaic_mpp_gate.sv \
+                $(CORE_RTL_DIR)/mosaic_postdec_mpp.sv \
                 $(CORE_RTL_DIR)/mosaic_mshr.sv \
                 $(CORE_RTL_DIR)/mosaic_muldiv.sv \
                 $(CORE_RTL_DIR)/mosaic_owner_fsm.sv \

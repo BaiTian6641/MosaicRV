@@ -104,6 +104,8 @@ CHIMERA_V25_UOC_SRCS = [
 
 CHIMERA_V25_SRCS = CHIMERA_CORE_SRCS + [
     str(REPO_ROOT / "rtl/core/mosaic_chimera_uop_cache.sv"),
+    str(REPO_ROOT / "rtl/core/mosaic_chimera_l2_uoc.sv"),
+    str(REPO_ROOT / "rtl/core/mosaic_chimera_peephole.sv"),
     str(REPO_ROOT / "rtl/core/mosaic_chimera_v25_fe.sv"),
 ]
 

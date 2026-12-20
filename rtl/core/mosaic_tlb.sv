@@ -666,6 +666,7 @@ module mosaic_tlb #(
 
   assign sfence_is_sv48_c   = (probe_satp_mode_i == SATP_MODE_SV48) ||
                               (xl_satp_mode_i == SATP_MODE_SV48) ||
+                              hptw_fmt_is_4level_c ||
                               (|(ent_valid_q & ~ent_v_q & ent_sv48_q));
   assign sfence_canonical_c = sfence_is_sv48_c
                               ? (sfence_va_i[63:48] == {16{sfence_va_i[47]}})
@@ -673,6 +674,7 @@ module mosaic_tlb #(
   assign sfence_effective_c = !(sfence_has_va_i && !sfence_canonical_c);
 
   assign hf_vvma_is_sv48_c   = (xl_vsatp_mode_i == SATP_MODE_SV48) ||
+                               hptw_fmt_is_4level_c ||
                                (|(ent_valid_q & ent_v_q & ent_sv48_q));
   assign hf_vvma_canonical_c = hf_vvma_is_sv48_c
                                ? (hfence_vvma_va_i[63:48] == {16{hfence_vvma_va_i[47]}})
@@ -930,7 +932,7 @@ module mosaic_tlb #(
       vs_perm_ok_c = mosaic_pkg::leaf_perm_ok(ent_perms_q[hit_idx_c], xl_kind_i,
                                               eff_perm_kind_c, xl_priv_i, xl_sum_i, xl_mxr_i) &&
                      (sse_en_i || !hit_pte_ss_c) &&
-                     (xl_pbmte_i || (ent_pbmt_q[hit_idx_c] == 2'd0));
+                     (hptw_fmt_is_4level_c || xl_pbmte_i || (ent_pbmt_q[hit_idx_c] == 2'd0));
       g_perm_ok_c  = 1'b1;
       a_ok_c       = ent_a_q[hit_idx_c];
       d_ok_sel_c   = (xl_kind_i != KIND_STORE) || ent_d_q[hit_idx_c];
@@ -941,7 +943,7 @@ module mosaic_tlb #(
                                                eff_perm_kind_c, xl_priv_i,
                                                xl_vs_sum_i, xl_vs_mxr_i | xl_mxr_i) &&
                       (vs_sse_en_i || !hit_pte_ss_c) &&
-                      (xl_vs_pbmte_i || (ent_pbmt_q[hit_idx_c] == 2'd0)));
+                      (hptw_fmt_is_4level_c || xl_vs_pbmte_i || (ent_pbmt_q[hit_idx_c] == 2'd0)));
       g_perm_ok_c  = !req_g_paged_c ||
                      (mosaic_pkg::leaf_perm_ok(ent_g_perms_q[hit_idx_c], xl_kind_i,
                                                eff_perm_kind_c, 2'b00, 1'b0, xl_mxr_i) &&
@@ -1076,7 +1078,7 @@ module mosaic_tlb #(
                                                     probe_priv_i, probe_sum_i, probe_mxr_i) &&
                            ((probe_v_i ? vs_sse_en_i : sse_en_i) ||
                             (ent_perms_q[probe_hit_idx_c][3:1] != 3'b010)) &&
-                           (probe_pbmte_i || (ent_pbmt_q[probe_hit_idx_c] == 2'd0));
+                           (hptw_fmt_is_4level_c || probe_pbmte_i || (ent_pbmt_q[probe_hit_idx_c] == 2'd0));
   assign probe_a_ok_o    = probe_hit_c && ent_a_q[probe_hit_idx_c];
   assign probe_pbmt_o    = probe_hit_c ? ent_pbmt_q[probe_hit_idx_c] : 2'd0;
 

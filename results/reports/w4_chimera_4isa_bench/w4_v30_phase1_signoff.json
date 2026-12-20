@@ -1,11 +1,12 @@
 {
   "schema_version": "w4_v30_phase1_signoff_v1",
-  "generated_utc": "2026-12-19T23:59:32Z",
+  "generated_utc": "2026-12-20T02:26:40Z",
   "branch": "feat/w4-v30-phase1-os-perf",
-  "wave": "Wave 2B (Lever L6 MDP/PA-Disambiguation + Lever L8 Post-Decode Speculative Memory Preview)",
+  "wave": "Wave 2B + Independent Red-Team Closure (6 P0 + 2 P1 + 3 P2 Closed)",
   "base_commits": {
     "certified_v27": "4bf5fec2",
-    "wave2a_phase1": "fed46ad8"
+    "wave2a_phase1": "fed46ad8",
+    "wave2b_pre_redteam": "66a1258d"
   },
   "implemented_levers": {
     "L6A": {
@@ -1731,6 +1732,55 @@
       "pass": true,
       "checks_passed": 1878,
       "checks_failed": 0
+    },
+    "tb_w4_v30_l2_uoc": {
+      "pass": true,
+      "summary": "ALL 7/7 W4 v3.0 L2-UOC VERILATOR TESTS PASSED!"
+    },
+    "tb_w4_v30_peephole": {
+      "pass": true,
+      "summary": "ALL 6/6 W4 v3.0 PEEPHOLE/SP-DELTA VERILATOR TESTS PASSED! (32-reg map_reg6_to_rv5 + 10000 random aliasing bundles)"
+    },
+    "tb_w4_v30_dual_ptw": {
+      "pass": true,
+      "checks_passed": 71,
+      "checks_failed": 0
+    },
+    "tb_w4_v30_os_csrs": {
+      "pass": true,
+      "checks_passed": 158,
+      "checks_failed": 0
+    }
+  },
+  "red_team_closure": {
+    "audit_source": "Independent Hostile Red-Team Audit (e9fc5640) on 66a1258d",
+    "findings_closed": {
+      "p0": 6,
+      "p1": 2,
+      "p2": 3,
+      "total": 11
+    },
+    "items": {
+      "P0-1": "L2-UOC CL2_WAIT_RSP deadlock on XCMD_INVALIDATE / decode-epoch change (mosaic_chimera_v25_fe.sv, mosaic_core.sv)",
+      "P0-2": "Peephole Lever L3 SP-delta defer across macro-ending UOP_STORE on SMC replay (mosaic_chimera_peephole.sv)",
+      "P0-3": "Peephole map_reg6_to_rv5 physical register aliasing (r32..r47 -> x16..x31) + removal of unsound rd>=32 exit-deadness (mosaic_chimera_peephole.sv, formal/w4_v30_peephole_equiv_harness.sv, sim/tb/tb_w4_v30_peephole.cpp)",
+      "P0-4": "TLB SFENCE.VMA / HFENCE.VVMA 48-bit VA sign-extension under ARMv8/x86-64 4-level guest PTW (mosaic_tlb.sv)",
+      "P0-5": "TLB spurious page fault on 2nd hit for ARMv8 AttrIndx=1/2 & x86-64 PCD=1 when menvcfg.PBMTE==0 (mosaic_tlb.sv)",
+      "P0-6": "Cache bank s0_mshr_room_c demand load drop under req_hit_only_i when MSHRs full (mosaic_cache_bank.sv)",
+      "P1-1": "PG16K sub-page PPN capture into cvm_uoc_ppn_q / fetch_phys_page_i & s1_sitlb_hit_c gating of fetch_exec_perm_ok_i (mosaic_core.sv)",
+      "P1-2": "CSR_HPTW_GUEST_FMT (0x6C1) serializing front-end redirect in sys_w22_redir_csr_c (mosaic_core.sv)",
+      "P2-1": "L2-UOC ST_SP_WR0 valid/ready hold on SMC + paired Beat-1 completion + strict size_mask[6:0]==7'h7F guard (mosaic_chimera_l2_uoc.sv, formal/w4_v30_l2_uoc_sec_harness.sv)",
+      "P2-2": "L8 coherence mux concurrent AMO/CMO/evict snoop coverage in l8_snoop_wr_all_c (mosaic_core.sv)",
+      "P2-3": "Synthesis & FPGA sizing script CORE_RTL hygiene adding mosaic_chimera_l2_uoc.sv, mosaic_chimera_peephole.sv, mosaic_postdec_mpp.sv across 8 scripts"
+    },
+    "reproducers_all_clean": true,
+    "reproducers": {
+      "tb_redteam_fullcore_h0": "ALL CLEAN (1A-CTRL, 1A-EXPLOIT final_cl2_st=0, 1B, 2A, 2A-A64, 4A, 4B, 4C, 5&6 5/5)",
+      "tb_redteam_fullcore_h1": "ALL CLEAN (1A-CTRL, 1A-EXPLOIT final_cl2_st=0, 1B, 2A, 2A-A64, 4A, 4B, 4C, 5&6 5/5; H0 == H1 cycle-exact)",
+      "repro_peephole_front2": "ALL CLEAN (ATTACK 2A + 2B-1/2/3 bit-exact)",
+      "repro_tlb_front4": "ALL CLEAN (ATTACK 4A + 4B-ARM8 + 4B-X64)",
+      "repro_cache_bank_front6": "CLEAN + RETRY PASS (backpressured on cycle T, retried -> seen_id7=1, o_outstanding=0)",
+      "repro_l2uoc_front1": "ALL CLEAN (1C-1 valid/ready hold + 1C-2 mask=0x3F; 64-bit mask bounds proved by SBY k-induction)"
     }
   }
 }

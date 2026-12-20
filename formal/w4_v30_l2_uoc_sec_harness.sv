@@ -265,6 +265,7 @@ module w4_v30_l2_uoc_sec_harness (
     wire [63:0] base_al_c = {l2uoc_base_i[63:7], 7'd0};
     wire [63:0] mask_al_c = {l2uoc_size_mask_i[63:7], 7'd0};
     wire [64:0] region_end65_c = {1'b0, base_al_c} + {1'b0, mask_al_c} + 65'd64;
+    wire        hw_gate_ok_c = l2uoc_en_i && l2uoc_lock_i && (l2uoc_size_mask_i[6:0] == 7'h7F);
     wire        smc_inv_c = coh_inv_valid_i || fence_i_i || inv_all_i;
 
     wire [3:0] spill_uop_v_c = spill_hdr_i[51 +: 4];
@@ -292,7 +293,7 @@ module w4_v30_l2_uoc_sec_harness (
             // -----------------------------------------------------------------
             // P1: Layer 1 Boot-Lock, ExecPerm, Hardware SRC_ID & Address Bounds
             // -----------------------------------------------------------------
-            if (!(l2uoc_en_i && l2uoc_lock_i)) begin
+            if (!hw_gate_ok_c) begin
                 assert (!mem_req_valid_o);
                 assert (!lk_req_ready_o);
                 assert (!spill_ready_o);
@@ -306,7 +307,16 @@ module w4_v30_l2_uoc_sec_harness (
                 assert (mem_req_src_id_o == SRC_L2UOC_HW);
                 assert (mem_req_addr_o >= base_al_c);
                 assert (mem_req_addr_o <= region_end65_c[63:0]);
+                assert (mem_req_addr_o <= (base_al_c + l2uoc_size_mask_i));
                 assert (mem_req_addr_o[5:0] == 6'd0);
+            end
+            // P2-1: Valid/ready request hold & payload stability across stalls (while hw_gate_ok_c holds)
+            if ($past(rst_n_i) && $past(hw_gate_ok_c) && hw_gate_ok_c &&
+                $past(mem_req_valid_o) && !$past(eff_mem_req_ready)) begin
+                assert (mem_req_valid_o);
+                assert (mem_req_we_o    == $past(mem_req_we_o));
+                assert (mem_req_addr_o  == $past(mem_req_addr_o));
+                assert (mem_req_wdata_o == $past(mem_req_wdata_o));
             end
 
             // -----------------------------------------------------------------

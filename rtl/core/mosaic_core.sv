@@ -20846,14 +20846,15 @@ module mosaic_core #(
   // already delivered (in the decode buffer, in dispatch, in the pipeline) is
   // discarded, and the fetch that follows is a fresh one with the redirect's
   // epoch. See results/reports/I-037-fence.md.
-  // Wave 22: Redirect to PC+4 on committed writes to mseccfg (0x747), mcfg_mmu (0x7c2),
-  // hcfg_mmu (0x6c0), or scfg_chimera (0x5c0) so prefetched instructions immediately obey
-  // updated Smepmp permissions, 4KB/16KB page granules, or Chimera VM fetch mode.
+  // Wave 22 + W4 v3.0: Redirect to PC+4 on committed writes to mseccfg (0x747), mcfg_mmu (0x7c2),
+  // hcfg_mmu (0x6c0), hptw_guest_fmt (0x6c1), or scfg_chimera (0x5c0) so prefetched instructions
+  // immediately obey updated Smepmp permissions, 4KB/16KB granules, PTW format, or Chimera fetch mode.
   logic sys_w22_redir_csr_c;
   assign sys_w22_redir_csr_c = ENABLE_W22_CSRS && sys_head && sys_csr_writes_q &&
                                ((sys_csr_addr_q == 12'h747) ||
                                 (sys_csr_addr_q == 12'h7c2) ||
                                 (sys_csr_addr_q == 12'h6c0) ||
+                                (sys_csr_addr_q == 12'h6c1) ||
                                 (sys_csr_addr_q == 12'h5c0));
 `ifdef MOSAIC_CORE_MUTANT_FENCEI_SKIP
   // NEGATIVE CONTROL: FENCE.I resumes one instruction too far, so the first
@@ -34343,9 +34344,10 @@ module mosaic_core #(
                                    : (l0_inv_cmo_c  ? l0_inv_cmo_pa_c
                                    : (l0_inv_store_c? l0_inv_store_pa_c
                                    : (l0_upd_store_c? l0_upd_store_pa_c : dc_evict_pa))));
-          assign l8_snoop_wr_all_c = l0_inv_all_c ||
+          assign l8_snoop_wr_all_c = l0_inv_all_c || l0_inv_amo_c || l0_inv_cmo_c ||
                                      (l0_upd_store_c && l0_inv_store_c) ||
-                                     ((l0_upd_store_c || l0_inv_store_c) && (l0_snoop_eff_c || dc_evict_valid));
+                                     ((l0_upd_store_c || l0_inv_store_c) && (l0_snoop_eff_c || dc_evict_valid)) ||
+                                     (l0_snoop_eff_c && dc_evict_valid);
 
           mosaic_postdec_mpp #(
               .ALLOC_N   (CORE_ALLOC_N),
@@ -35700,6 +35702,7 @@ module mosaic_core #(
       assign cl2_abort_c  = cl2_active_c &&
                             (!cvm_active_c || cvm_redir_valid_c || rob_flush_pulse ||
                              cvm_tlb_or_all_inv_c || cvm_uoc_coh_inv_c || cvm_smc_hold_fe_c ||
+                             (cvm_fe_decode_epoch_w != cvm_prev_epoch_q) ||
                              cvm_uoc_scrub_busy_w || !cl2_en_c || ext_admit_hold_i);
       assign s2_eff_ppn_c = cvm_pg16k_eff_c ? {uoc_s2_ppn_q[43:2], uoc_s2_pc_q[13:12]} : uoc_s2_ppn_q;
 
@@ -36357,6 +36360,8 @@ module mosaic_core #(
       logic        s1_sitlb_hit_c, s1_sitlb_pmp_c;
       logic [5:0]  s1_sitlb_slot_c;
       logic [43:0] s1_sitlb_ppn_c;
+      logic [43:0] s1_eff_ppn_c;
+      assign s1_eff_ppn_c = cvm_pg16k_eff_c ? {s1_sitlb_ppn_c[43:2], uoc_s1_pc_q[13:12]} : s1_sitlb_ppn_c;
       logic        win_sitlb_hit_c, win_sitlb_free_c;
       logic [5:0]  win_sitlb_slot_c, win_sitlb_free_slot_c, win_sitlb_repl_slot_c, win_sitlb_eff_slot_c;
       logic [51:0] win_vpage_c;
@@ -37228,7 +37233,7 @@ module mosaic_core #(
                 logic [5:0]  cl_a_v, cl_b_v;
                 has_hi_v = 1'b0;
                 if (s2_hit_good_c && cvm_br_emit_ready_w && !cvm_hi_ppn_pend_q && !ic_pend_next_v) begin
-                  rec_ppn_v     = uoc_s2_from_stream_q ? uoc_s2_ppn_q : cvm_win_phys_page_w;
+                  rec_ppn_v     = uoc_s2_from_stream_q ? s2_eff_ppn_c : cvm_win_phys_page_w;
                   cl_a_v        = uoc_s2_pc_q[11:6];
                   cl_b_v        = (s2_end_last_byte_c[63:12] == uoc_s2_pc_q[63:12]) ? s2_end_last_byte_c[11:6] : cl_a_v;
                   rec_cl_mask_v = (64'd1 << cl_a_v) | (64'd1 << cl_b_v);
@@ -37546,7 +37551,8 @@ module mosaic_core #(
             if (cl2_active_c) begin
               // ---------------- Hardware-Secured L2-UOC Lookup Service ----------------
               cvm_uoc_need_more_q <= 1'b0;
-              if (cvm_uoc_scrub_busy_w || !cl2_en_c || ext_admit_hold_i) begin
+              if (cvm_uoc_scrub_busy_w || !cl2_en_c || ext_admit_hold_i ||
+                  (cvm_fe_decode_epoch_w != cvm_prev_epoch_q)) begin
                 cl2_st_q <= CL2_IDLE;
                 if (cl2_from_stream_q) begin
                   cvm_stream_exit_redir_q <= 1'b1;
@@ -38094,9 +38100,10 @@ module mosaic_core #(
           .fetch_bytes_i            (cvm_win_bytes_w),
           .fetch_valid_bytes_i      (cvm_win_valid_bytes_w),
           .fetch_asid_i             (csr_v_xl ? csr_vsatp[59:44] : csr_satp[59:44]),
-          .fetch_phys_page_i        (uoc_stream_en_q ? s1_sitlb_ppn_c : cvm_win_phys_page_w),
+          .fetch_phys_page_i        (uoc_stream_en_q ? s1_eff_ppn_c : cvm_win_phys_page_w),
           .fetch_code_gen_i         (16'd0),
-          .fetch_exec_perm_ok_i     ((uoc_stream_en_q || (cl2_active_c && cl2_from_stream_q)) ? 1'b1 : cvm_win_exec_perm_ok_w),
+          .fetch_exec_perm_ok_i     ((cl2_active_c && cl2_from_stream_q) ? 1'b1
+                                     : (uoc_stream_en_q ? s1_sitlb_hit_c : cvm_win_exec_perm_ok_w)),
           .fetch_bundle_flush_i     (1'b0),
           .fetch_linmem_addr_i      (64'd0),
           .cstack_cmd_valid_i       (1'b0),

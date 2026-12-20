@@ -45,6 +45,8 @@ FE_RTL_FILES = [
     "rtl/core/mosaic_chimera_emitter.sv",
     "rtl/core/mosaic_chimera_v2_fe.sv",
     "rtl/core/mosaic_chimera_uop_cache.sv",
+    "rtl/core/mosaic_chimera_l2_uoc.sv",
+    "rtl/core/mosaic_chimera_peephole.sv",
     "rtl/core/mosaic_chimera_v25_fe.sv",
 ]
 

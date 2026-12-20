@@ -150,6 +150,8 @@ V25_SRCS = [
     R("rtl/core/mosaic_chimera_emitter.sv"),
     R("rtl/core/mosaic_chimera_v2_fe.sv"),
     R("rtl/core/mosaic_chimera_uop_cache.sv"),
+    R("rtl/core/mosaic_chimera_l2_uoc.sv"),
+    R("rtl/core/mosaic_chimera_peephole.sv"),
     R("rtl/core/mosaic_chimera_v25_fe.sv"),
 ]
 DISP_SRCS = PKG_SRCS + [

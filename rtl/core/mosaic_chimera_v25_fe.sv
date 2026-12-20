@@ -3044,6 +3044,7 @@ module mosaic_chimera_v25_fe #(
     if (L2_UOC_EN && (EMIT_W == 4) && USTATE_TAG_EN) begin : g_l2_uoc
         logic                        l2_lk_inflight_q;
         logic                        l2_lk_aborted_q;
+        logic                        l2_lk_ext_aborted_q;
         logic [63:0]                 l2_lk_pc_q;
         logic [4:0]                  l2_lk_sp_q;
         logic [7:0]                  l2_lk_ustate_q;
@@ -3104,14 +3105,19 @@ module mosaic_chimera_v25_fe #(
 
         assign l2_warm_wake_c        = l2uoc_lk_valid_i || l2_lk_inflight_q || l2_lk_rsp_valid_w;
         assign l2uoc_lk_ready_o      = l2_lk_ready_w && !l2_lk_inflight_q;
-        assign l2uoc_lk_rsp_valid_o  = l2_lk_rsp_valid_w && l2_lk_rsp_ready_c && !l2_lk_aborted_q;
+        // P0-1: On internal abort (e.g. XCMD_INVALIDATE / base_uoc_inv_all_w) when caller did NOT
+        // assert l2uoc_lk_abort_i, still return l2uoc_lk_rsp_valid_o=1 with hit=0 (preventing
+        // CL2_WAIT_RSP deadlock). Suppress response only when caller itself externally aborted.
+        assign l2uoc_lk_rsp_valid_o  = l2_lk_rsp_valid_w && l2_lk_rsp_ready_c &&
+                                       !l2uoc_lk_abort_i && !l2_lk_ext_aborted_q;
         assign l2uoc_lk_rsp_hit_o    = l2_rf_fire_c && uc_rf_commit_written_w;
 
         always_ff @(posedge clk_i) begin : ff_l2uoc_bridge
             if (!rst_n_i) begin
-                l2_lk_inflight_q <= 1'b0;
-                l2_lk_aborted_q  <= 1'b0;
-                l2_lk_pc_q       <= 64'd0;
+                l2_lk_inflight_q    <= 1'b0;
+                l2_lk_aborted_q     <= 1'b0;
+                l2_lk_ext_aborted_q <= 1'b0;
+                l2_lk_pc_q          <= 64'd0;
                 l2_lk_sp_q       <= 5'd0;
                 l2_lk_ustate_q   <= 8'd0;
                 l2sp_pend_q      <= 1'b0;
@@ -3128,20 +3134,26 @@ module mosaic_chimera_v25_fe #(
                 l2sp_hdr_q       <= '0;
                 l2sp_cl_meta_q   <= 3'd0;
             end else begin
-                // Track in-flight lookup and abort flag cleanly on un-gated clk_i
+                // Track in-flight lookup and abort flags cleanly on un-gated clk_i
                 if (l2_lk_rsp_valid_w && l2_lk_rsp_ready_c) begin
-                    l2_lk_inflight_q <= 1'b0;
-                    l2_lk_aborted_q  <= 1'b0;
+                    l2_lk_inflight_q    <= 1'b0;
+                    l2_lk_aborted_q     <= 1'b0;
+                    l2_lk_ext_aborted_q <= 1'b0;
                 end else if (l2uoc_lk_valid_i && l2_lk_ready_w && !l2_lk_inflight_q && !l2uoc_lk_abort_i) begin
-                    l2_lk_inflight_q <= 1'b1;
-                    l2_lk_aborted_q  <= 1'b0;
-                    l2_lk_pc_q       <= l2uoc_lk_pc_i;
-                    l2_lk_sp_q       <= l2uoc_lk_sp_i;
-                    l2_lk_ustate_q   <= l2uoc_lk_ustate_i;
-                end else if (l2_lk_inflight_q &&
-                             (l2uoc_lk_abort_i || flush_i || rollback_valid_i ||
-                              uoc_inv_all_c || coh_inv_valid_i || uoc_scrub_busy_w)) begin
-                    l2_lk_aborted_q  <= 1'b1;
+                    l2_lk_inflight_q    <= 1'b1;
+                    l2_lk_aborted_q     <= 1'b0;
+                    l2_lk_ext_aborted_q <= 1'b0;
+                    l2_lk_pc_q          <= l2uoc_lk_pc_i;
+                    l2_lk_sp_q          <= l2uoc_lk_sp_i;
+                    l2_lk_ustate_q      <= l2uoc_lk_ustate_i;
+                end else if (l2_lk_inflight_q) begin
+                    if (l2uoc_lk_abort_i) begin
+                        l2_lk_aborted_q     <= 1'b1;
+                        l2_lk_ext_aborted_q <= 1'b1;
+                    end else if (flush_i || rollback_valid_i ||
+                                 uoc_inv_all_c || coh_inv_valid_i || uoc_scrub_busy_w) begin
+                        l2_lk_aborted_q     <= 1'b1;
+                    end
                 end
 
                 // Inclusive cold-refill spill skid buffer (flushed immediately on any SMC/inv_all)

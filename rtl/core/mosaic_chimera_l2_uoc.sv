@@ -386,12 +386,12 @@ module mosaic_chimera_l2_uoc #(
 
     /* verilator lint_off UNUSEDSIGNAL */
     logic [6:0] unused_base_lo_c;
-    logic [6:0] unused_mask_lo_c;
     assign unused_base_lo_c = l2uoc_base_i[6:0];
-    assign unused_mask_lo_c = l2uoc_size_mask_i[6:0];
     /* verilator lint_on UNUSEDSIGNAL */
 
-    assign hw_gate_ok_c      = l2uoc_en_i && l2uoc_lock_i;
+    // P2-1: Require size_mask[6:0] == 7'h7F (128B-aligned byte mask covering full 2-beat
+    // entry [base, base + mask]) so Beat 1 (+0x40..+0x7F) can never escape [base, base + mask].
+    assign hw_gate_ok_c      = l2uoc_en_i && l2uoc_lock_i && (l2uoc_size_mask_i[6:0] == 7'h7F);
     assign smc_inv_c         = coh_inv_valid_i || fence_i_i || inv_all_i;
     assign is_idle_c         = (state_q == ST_IDLE) && (sub_q == SUB_NONE);
     assign spill_uop_valid_c = spill_hdr_i[HDR_VALID_OFF +: EMIT_W];
@@ -609,10 +609,9 @@ module mosaic_chimera_l2_uoc #(
                     mem_req_valid_o = 1'b1;
                     mem_req_we_o    = 1'b1;
                     mem_req_addr_o  = req_line1_addr_q;
-                    // If SMC arrived during writeback, clear valid bit so stale entry can never hit
-                    mem_req_wdata_o = {line1_buf_q[511:448],
-                                       (MUT_SKIP_CODE_GEN || (!req_stale_q && !smc_inv_c)) ? 1'b1 : 1'b0,
-                                       line1_buf_q[446:0]};
+                    // P2-1: Drive strictly from registered line1_buf_q (valid bit latched at
+                    // ST_SP_WR0->ST_SP_WR1 edge) so wdata stays 100% stable across ready stalls!
+                    mem_req_wdata_o = line1_buf_q;
                 end
                 ST_LK_REQ0: begin
                     mem_req_valid_o = 1'b1;
@@ -878,11 +877,15 @@ module mosaic_chimera_l2_uoc #(
                         end
                     end
                     ST_SP_WR0: begin
-                        if (!hw_gate_ok_c || (!MUT_SKIP_CODE_GEN && (req_stale_q || smc_inv_c))) begin
+                        // P2-1: Never drop mem_req_valid_o on smc_inv_c while !mem_req_ready_i!
+                        // Hold Beat 0 until handshake, then ALWAYS emit paired Beat 1 (carrying
+                        // valid=0 if stale, plus the older code_gen in tag+MAC) to avoid torn writes.
+                        if (!hw_gate_ok_c) begin
                             state_q     <= ST_IDLE;
                             req_stale_q <= 1'b0;
                         end else if (mem_req_ready_i) begin
-                            state_q <= ST_SP_WR1;
+                            line1_buf_q[447] <= (MUT_SKIP_CODE_GEN || (!req_stale_q && !smc_inv_c)) ? 1'b1 : 1'b0;
+                            state_q          <= ST_SP_WR1;
                         end
                     end
                     ST_SP_WR1: begin

@@ -1148,6 +1148,8 @@ def run_sg13g2_nano_pnr(*, period_ns: float | None = None, threads: int = 4) -> 
         "rtl/core/mosaic_chimera_emitter.sv",
         "rtl/core/mosaic_chimera_v2_fe.sv",
         "rtl/core/mosaic_chimera_uop_cache.sv",
+        "rtl/core/mosaic_chimera_l2_uoc.sv",
+        "rtl/core/mosaic_chimera_peephole.sv",
         "rtl/core/mosaic_chimera_v25_fe.sv",
     ]
     synth_v = work_dir / f"{top}_sg13g2_synth.v"
@@ -1701,6 +1703,8 @@ def full_fe_sources(sram_wrapper_sv: Path) -> list[str]:
         "rtl/core/mosaic_chimera_emitter.sv",
         "rtl/core/mosaic_chimera_v2_fe.sv",
         "rtl/core/mosaic_chimera_uop_cache.sv",
+        "rtl/core/mosaic_chimera_l2_uoc.sv",
+        "rtl/core/mosaic_chimera_peephole.sv",
         "rtl/core/mosaic_chimera_v25_fe.sv",
     ]
 
