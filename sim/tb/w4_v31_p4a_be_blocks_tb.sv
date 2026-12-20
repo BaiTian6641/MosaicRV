@@ -125,7 +125,7 @@ module w4_v31_p4a_be_blocks_tb (
     input  logic [4:0]  agu_access_bytes_i,
     input  logic        agu_pmask_en_i,
     input  logic        agu_pmask_paged_i,
-    input  logic [1:0]  agu_pmlen_i,
+    input  logic [4:0]  agu_pmlen_i,
     output logic [63:0] agu_guest_off_o,
     output logic [63:0] agu_va_raw_o,
     output logic [63:0] agu_va_masked_o,

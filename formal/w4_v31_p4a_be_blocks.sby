@@ -1,5 +1,6 @@
 [tasks]
 bmc_dflags
+bmc_dflags_w4
 prove_dflags
 prove_alu
 prove_agu
@@ -14,6 +15,8 @@ mutant_agu_scale_drop
 [options]
 bmc_dflags: mode bmc
 bmc_dflags: depth 12
+bmc_dflags_w4: mode bmc
+bmc_dflags_w4: depth 10
 prove_dflags: mode prove
 prove_dflags: depth 4
 prove_alu: mode prove
@@ -43,6 +46,7 @@ mutant_agu_scale_drop: expect fail
 
 [engines]
 bmc_dflags: abc bmc3
+bmc_dflags_w4: abc bmc3
 prove_dflags: abc pdr
 prove_alu: smtbmc --nopresat z3
 prove_agu: smtbmc --nopresat z3
@@ -63,6 +67,7 @@ output("plugin -i " + os.environ.get("YOSYS_SLANG_SO", str(local_slang) if local
 --pycode-end--
 
 bmc_dflags: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_DFLAGS -I. --top w4_v31_p4a_be_blocks mosaic_dual_flags_rename.sv w4_v31_p4a_be_blocks.sv
+bmc_dflags_w4: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_DFLAGS_W4 -I. --top w4_v31_p4a_be_blocks mosaic_dual_flags_rename.sv w4_v31_p4a_be_blocks.sv
 prove_dflags: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_DFLAGS -I. --top w4_v31_p4a_be_blocks mosaic_dual_flags_rename.sv w4_v31_p4a_be_blocks.sv
 prove_alu: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_ALU -I. --top w4_v31_p4a_be_blocks mosaic_pkg.sv mosaic_alu.sv w4_v31_p4a_be_blocks.sv
 prove_agu: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_AGU -I. --top w4_v31_p4a_be_blocks mosaic_csa_agu.sv w4_v31_p4a_be_blocks.sv
@@ -79,6 +84,9 @@ opt -full
 bmc_dflags: techmap
 bmc_dflags: setundef -zero -params
 bmc_dflags: setundef -init -zero
+bmc_dflags_w4: techmap
+bmc_dflags_w4: setundef -zero -params
+bmc_dflags_w4: setundef -init -zero
 prove_dflags: techmap
 prove_dflags: setundef -zero -params
 prove_dflags: setundef -init -zero

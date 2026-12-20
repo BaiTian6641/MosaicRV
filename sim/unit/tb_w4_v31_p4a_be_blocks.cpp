@@ -346,6 +346,75 @@ static bool run_dual_flags_tests(Vw4_v31_p4a_be_blocks_tb& dut) {
     CHECK(dut.df_cf_free_count_o == 15 && dut.df_spazo_free_count_o == 15, "flush did not reclaim all tags");
 
     // -------------------------------------------------------------------------
+    // Directed P1-1 & P2-2 Regression Tests:
+    //   1. ckpt_save_i on stalled alloc bundle (alloc_ready_o == 0) MUST NOT set ckpt_valid_o
+    //   2. Stray/late WB targeting committed tag MUST NOT corrupt PRF or same-cycle rd_*_val_o
+    // -------------------------------------------------------------------------
+    dut.rst_n_i = 0;
+    clear_df_inputs(dut);
+    tick(dut);
+    dut.rst_n_i = 1;
+    dut.eval();
+
+    // P2-2: Set committed CF=1, SPAZO=0x15 via CSR write, then fire stray WB to committed tag 0
+    dut.df_csr_flags_we_i = 1;
+    dut.df_csr_cf_wdata_i = 1;
+    dut.df_csr_spazo_wdata_i = 0x15;
+    tick(dut);
+    clear_df_inputs(dut);
+    dut.df_wb_cf_valid_i = 0x1;
+    dut.df_wb_cf_tag_i = 0;
+    dut.df_wb_cf_val_i = 0;
+    dut.df_wb_spazo_valid_i = 0x1;
+    dut.df_wb_spazo_tag_i = 0;
+    dut.df_wb_spazo_val_i = 0x0A;
+    dut.df_rd_cf_tag_i = 0;
+    dut.df_rd_spazo_tag_i = 0;
+    dut.eval();
+    CHECK((dut.df_rd_cf_val_o & 1u) == 1u && dut.df_csr_cf_rdata_o == 1u,
+          "P2-2 same-cycle stray WB corrupted rd_cf_val(cmt)");
+    CHECK((dut.df_rd_spazo_val_o & 0x1Fu) == 0x15u && dut.df_csr_spazo_rdata_o == 0x15u,
+          "P2-2 same-cycle stray WB corrupted rd_spazo_val(cmt)");
+    CHECK(dut.df_wb_cf_wake_valid_o == 0 && dut.df_wb_spazo_wake_valid_o == 0,
+          "P2-2 stray WB to committed tag should not wake IQ");
+    tick(dut);
+    clear_df_inputs(dut);
+    dut.df_rd_cf_tag_i = 0;
+    dut.df_rd_spazo_tag_i = 0;
+    dut.eval();
+    CHECK((dut.df_rd_cf_val_o & 1u) == 1u && dut.df_csr_cf_rdata_o == 1u,
+          "P2-2 post-edge stray WB corrupted cf_prf_val_q(cmt)");
+    CHECK((dut.df_rd_spazo_val_o & 0x1Fu) == 0x15u && dut.df_csr_spazo_rdata_o == 0x15u,
+          "P2-2 post-edge stray WB corrupted spazo_prf_val_q(cmt)");
+
+    // P1-1: Drain CF freelist down to 2 free tags (13 allocs), then attempt stalled 4-wide alloc + ckpt_save_i
+    for (int b = 0; b < 3; ++b) {
+        clear_df_inputs(dut);
+        dut.df_alloc_valid_i = 0xF;
+        dut.df_alloc_wr_cf_i = 0xF;
+        tick(dut);
+    }
+    clear_df_inputs(dut);
+    dut.df_alloc_valid_i = 0x1;
+    dut.df_alloc_wr_cf_i = 0x1;
+    tick(dut);
+    clear_df_inputs(dut);
+    dut.df_alloc_valid_i = 0xF;
+    dut.df_alloc_wr_cf_i = 0xF;
+    dut.df_ckpt_save_i = 1;
+    dut.df_ckpt_save_id_i = 0;
+    dut.df_ckpt_save_at_lane_en_i = 1;
+    dut.df_ckpt_save_lane_i = 1;
+    dut.eval();
+    CHECK(dut.df_alloc_ready_o == 0 && dut.df_cf_free_count_o == 2, "P1-1 stall setup mismatch");
+    tick(dut);
+    clear_df_inputs(dut);
+    dut.eval();
+    CHECK(dut.df_ckpt_valid_o == 0, "P1-1 stalled alloc bundle MUST NOT allocate ckpt slot!");
+    CHECK(dut.df_cf_free_count_o == 2, "P1-1 stalled alloc mutated free count!");
+    if (!check_df_conservation(dut, "after_p1_1_stall_save")) return false;
+
+    // -------------------------------------------------------------------------
     // 50,000-cycle randomized lockstep stress test against Golden Reference
     // -------------------------------------------------------------------------
     dut.rst_n_i = 0;
@@ -1054,6 +1123,48 @@ static bool run_alu_tests(Vw4_v31_p4a_be_blocks_tb& dut) {
     dut.eval();
     CHECK(dut.alu_result_o == 0 && dut.alu_zero_o == 1, "cmov zero flag mismatch");
 
+    // P1-2: Post-CMOV zext32_i must zero upper 32 bits even when cmov_cond_i == 0 selects cmov_alt_i!
+    dut.alu_zext32_i = 1;
+    dut.alu_cmov_en_i = 1;
+    dut.alu_cmov_cond_i = 0;
+    dut.alu_cmov_alt_i = 0xDEADBEEF12345678ULL;
+    dut.eval();
+    CHECK(dut.alu_result_o == 0x0000000012345678ULL && dut.alu_zero_o == 0,
+          "P1-2 post-cmov zext32 nonzero alt mismatch: got 0x%016llx zero=%u",
+          (unsigned long long)dut.alu_result_o, dut.alu_zero_o);
+    dut.alu_cmov_alt_i = 0xDEADBEEF00000000ULL;
+    dut.eval();
+    CHECK(dut.alu_result_o == 0ULL && dut.alu_zero_o == 1,
+          "P1-2 post-cmov zext32 zero-low32 alt mismatch: got 0x%016llx zero=%u",
+          (unsigned long long)dut.alu_result_o, dut.alu_zero_o);
+
+    // P1-3: *W ops at default flag_size_i == 3 must clamp split flags to 32-bit!
+    {
+        const struct { uint8_t op; uint64_t a; uint64_t b; int kind; } w_cases[] = {
+            {ALU_SRAW, 0xFFFFFFFF80000000ULL, 1ULL, 2},
+            {ALU_SRAW, 0x0000000080000000ULL, 4ULL, 2},
+            {ALU_SLLW, 0x0000000040000000ULL, 1ULL, 0},
+            {ALU_SLLW, 0xFFFFFFFF80000001ULL, 1ULL, 0},
+            {ALU_SRLW, 0xFFFFFFFF80000001ULL, 1ULL, 1},
+            {ALU_ADDW, 0x000000007FFFFFFFULL, 1ULL, 3},
+            {ALU_SUBW, 0x0000000080000000ULL, 1ULL, 4},
+        };
+        for (const auto& tc : w_cases) {
+            clear_alu_inputs(dut);
+            dut.alu_op_i = tc.op;
+            dut.alu_a_i = tc.a;
+            dut.alu_b_i = tc.b;
+            dut.alu_flag_size_i = 3;  // default 64b port value must clamp to 32b on *W ops
+            dut.eval();
+            SplitFlags exp = (tc.kind <= 2)
+                                 ? ref_shift_flags(tc.a, tc.b, tc.kind, 32)
+                                 : ref_add_sub_flags(tc.a, tc.b, tc.kind == 4, 0, 32);
+            CHECK(dut.alu_cf_o == exp.cf && dut.alu_spazo_o == exp.spazo,
+                  "P1-3 *W flag_size=3 clamp failed op=%u: got (CF=%u,SPAZO=0x%02x) != (%u,0x%02x)",
+                  tc.op, dut.alu_cf_o, dut.alu_spazo_o, exp.cf, exp.spazo);
+        }
+    }
+
     // Native RV64 Zicond CZERO_EQZ / CZERO_NEZ
     clear_alu_inputs(dut);
     dut.alu_a_i = 0x123456789ABCDEF0ULL;
@@ -1274,10 +1385,14 @@ static bool run_alu_tests(Vw4_v31_p4a_be_blocks_tb& dut) {
         CHECK(dut.alu_tag_guard_fail_o == (exp_tg_fail ? 1 : 0), "rand[%d] tag_guard_fail mismatch", i);
 
         if (cmen && !cmcond) {
-            CHECK(dut.alu_result_o == cmalt, "rand[%d] cmov alt mismatch", i);
+            uint64_t exp_alt = z32 ? (cmalt & 0xFFFFFFFFULL) : cmalt;
+            CHECK(dut.alu_result_o == exp_alt, "rand[%d] cmov alt mismatch: got 0x%016llx != 0x%016llx",
+                  i, (unsigned long long)dut.alu_result_o, (unsigned long long)exp_alt);
+            CHECK(dut.alu_zero_o == (exp_alt == 0ULL ? 1 : 0), "rand[%d] cmov zero mismatch", i);
         } else if (z32) {
             CHECK((dut.alu_result_o >> 32) == 0ULL, "rand[%d] zext32 upper 32b nonzero", i);
         }
+        CHECK(dut.alu_zero_o == (dut.alu_result_o == 0ULL ? 1 : 0), "rand[%d] alu_zero != (result == 0)", i);
     }
 
     std::printf("  [PASS] mosaic_alu: directed zext32/cmov/tag_guard + 8/16/32/64b boundary sweep + 20,000 random vectors\n");
@@ -1315,17 +1430,17 @@ static AguRefOut ref_agu(uint64_t seg, uint64_t rs1, uint64_t rs2, uint8_t scale
 
     o.va_masked = o.va_raw;
     if (pm_en) {
-        if (pmlen == 1) {
+        if (pmlen == 7) {
+            // PMLEN=7 (Supm/Ssnpm/Smnpm, sign bit 56)
+            uint64_t lo = o.va_raw & ((1ULL << 57) - 1ULL);
+            uint64_t ext = (pm_paged && ((o.va_raw >> 56) & 1ULL)) ? 0xFE00000000000000ULL : 0ULL;
+            o.va_masked = ext | lo;
+        } else if (pmlen == 8) {
             // PMLEN=8 (top-byte ignore, sign bit 55)
             uint64_t lo = o.va_raw & ((1ULL << 56) - 1ULL);
             uint64_t ext = (pm_paged && ((o.va_raw >> 55) & 1ULL)) ? 0xFF00000000000000ULL : 0ULL;
             o.va_masked = ext | lo;
-        } else if (pmlen == 2) {
-            // PMLEN=7 (Supm/Ssnpm, sign bit 56)
-            uint64_t lo = o.va_raw & ((1ULL << 57) - 1ULL);
-            uint64_t ext = (pm_paged && ((o.va_raw >> 56) & 1ULL)) ? 0xFE00000000000000ULL : 0ULL;
-            o.va_masked = ext | lo;
-        } else if (pmlen == 3) {
+        } else if (pmlen == 16) {
             // PMLEN=16 (sign bit 47)
             uint64_t lo = o.va_raw & ((1ULL << 48) - 1ULL);
             uint64_t ext = (pm_paged && ((o.va_raw >> 47) & 1ULL)) ? 0xFFFF000000000000ULL : 0ULL;
@@ -1352,7 +1467,7 @@ static bool eval_and_check_agu(Vw4_v31_p4a_be_blocks_tb& dut, const char* tag,
     dut.agu_access_bytes_i = bytes & 0x1Fu;
     dut.agu_pmask_en_i = pm_en ? 1 : 0;
     dut.agu_pmask_paged_i = pm_paged ? 1 : 0;
-    dut.agu_pmlen_i = pmlen & 3u;
+    dut.agu_pmlen_i = pmlen & 0x1Fu;
     dut.eval();
 
     AguRefOut exp = ref_agu(seg, rs1, rs2, scale, disp, addr32, linmem_en,
@@ -1419,26 +1534,28 @@ static bool run_agu_tests(Vw4_v31_p4a_be_blocks_tb& dut) {
                             false, true, 0x10000ULL, 7ULL, 8, false, true, 0)) return false;
     CHECK(dut.agu_oob_fault_o == 1, "limit < access_bytes must fault OOB");
 
-    // 4. Pointer Masking PMLEN = 0 / 7 / 8 / 16 (paged vs bare, positive vs negative sign bit)
+    // 4. Pointer Masking PMLEN = 0 / 7 / 8 / 16 + unsupported values (bit-identical to mosaic_pmask.sv)
     const uint64_t tagged_addrs[] = {
         0xAB00000000001234ULL,  // sign bits 47,55,56 all 0
         0x55FF800000001234ULL,  // bit 55=1, bit 56=0, bit 47=1
         0x2201000000001234ULL,  // bit 56=1, bit 55=0, bit 47=0
         0x0000800000001234ULL,  // bit 47=1, bits 55,56=0
     };
+    const uint8_t pmlen_vals[] = {0, 7, 8, 16, 1, 2, 3, 15, 31};
     for (uint64_t va : tagged_addrs) {
-        for (int pml = 0; pml < 4; ++pml) {
+        for (uint8_t pml : pmlen_vals) {
             for (int paged = 0; paged < 2; ++paged) {
                 if (!eval_and_check_agu(dut, "pmask_sweep", 0, va, 0, 0, 0,
-                                        false, false, 0, 0, 8, true, paged != 0, static_cast<uint8_t>(pml))) return false;
+                                        false, false, 0, 0, 8, true, paged != 0, pml)) return false;
                 if (!eval_and_check_agu(dut, "pmask_off", 0, va, 0, 0, 0,
-                                        false, false, 0, 0, 8, false, paged != 0, static_cast<uint8_t>(pml))) return false;
+                                        false, false, 0, 0, 8, false, paged != 0, pml)) return false;
             }
         }
     }
 
     // 5. 10,000 randomized full-feature vectors
     std::mt19937_64 rng(0xC5AA600DULL);
+    const uint8_t rand_pmlens[8] = {0, 7, 8, 16, 7, 8, 16, 12};
     for (int i = 0; i < 10000; ++i) {
         uint64_t seg = ((rng() % 3) == 0) ? 0ULL : rng();
         uint64_t rs1 = rng();
@@ -1452,7 +1569,7 @@ static bool run_agu_tests(Vw4_v31_p4a_be_blocks_tb& dut) {
         uint8_t bytes = static_cast<uint8_t>(rng() % 17u);  // 0..16
         bool pm_en = ((rng() & 1u) != 0);
         bool pm_paged = ((rng() & 1u) != 0);
-        uint8_t pmlen = static_cast<uint8_t>(rng() & 3u);
+        uint8_t pmlen = rand_pmlens[rng() & 7u];
 
         // Inject extra near-limit & wrap-around vectors
         if ((i % 20) == 0 && lm_en && bytes > 0 && lm_limit >= bytes) {

@@ -3,8 +3,12 @@
 //
 // Purely combinational scalar integer ALU with no state, no clock and no reset.
 // Preserves 100% of the original 5-port interface `(a, b, op) -> (result, zero)`
-// and adds optional defaulted extension/flag-tap inputs so every existing
-// instantiation compiles with zero edits and zero warnings.
+// and adds optional defaulted extension/flag-tap inputs plus optional output
+// ports (`tag_guard_fail_o`, `alu_cf_o`, `alu_spazo_o`). Verilator `PINMISSING`
+// waivers below keep existing Verilator instantiations warning-free; callers
+// compiled under strict `slang -Werror` (`-Wunconnected-output-port`) should
+// tie off `.tag_guard_fail_o()`, `.alu_cf_o()`, `.alu_spazo_o()` explicitly
+// during core merge.
 //
 // Wave 13C-2 Shared-Datapath Architecture
 // ---------------------------------------
@@ -801,6 +805,8 @@ module mosaic_alu #(
       logic        sp_is_shl_v;
       logic        sp_is_shr_v;
       logic        sp_is_sra_v;
+      logic        sp_is_word_op_v;
+      logic [1:0]  sp_fsize_v;
       logic        sp_c_raw_v;
       logic        sp_sa_v, sp_sb_v;
       logic        sp_cf_v, sp_sf_v, sp_pf_v, sp_af_v, sp_zf_v, sp_of_v;
@@ -812,30 +818,35 @@ module mosaic_alu #(
       logic [5:0]  sp_sh_lidx_v;
       logic [5:0]  sp_sh_ridx_v;
 
-      sp_is_logic_v = ext_valid_i
-                      ? ((ext_op_i == EXT_ALU_FLAGS_AND) ||
-                         (ext_op_i == EXT_ALU_FLAGS_OR)  ||
-                         (ext_op_i == EXT_ALU_FLAGS_XOR))
-                      : ((op == mosaic_pkg::ALU_AND)  || (op == mosaic_pkg::ALU_OR)  ||
-                         (op == mosaic_pkg::ALU_XOR)  || (op == mosaic_pkg::ALU_ANDN) ||
-                         (op == mosaic_pkg::ALU_ORN)  || (op == mosaic_pkg::ALU_XNOR));
-      sp_is_shl_v   = !ext_valid_i && ((op == mosaic_pkg::ALU_SLL) || (op == mosaic_pkg::ALU_SLLW));
-      sp_is_shr_v   = !ext_valid_i && ((op == mosaic_pkg::ALU_SRL) || (op == mosaic_pkg::ALU_SRLW) ||
-                                       (op == mosaic_pkg::ALU_SRA) || (op == mosaic_pkg::ALU_SRAW));
-      sp_is_sra_v   = !ext_valid_i && ((op == mosaic_pkg::ALU_SRA) || (op == mosaic_pkg::ALU_SRAW));
+      sp_is_logic_v   = ext_valid_i
+                        ? ((ext_op_i == EXT_ALU_FLAGS_AND) ||
+                           (ext_op_i == EXT_ALU_FLAGS_OR)  ||
+                           (ext_op_i == EXT_ALU_FLAGS_XOR))
+                        : ((op == mosaic_pkg::ALU_AND)  || (op == mosaic_pkg::ALU_OR)  ||
+                           (op == mosaic_pkg::ALU_XOR)  || (op == mosaic_pkg::ALU_ANDN) ||
+                           (op == mosaic_pkg::ALU_ORN)  || (op == mosaic_pkg::ALU_XNOR));
+      sp_is_shl_v     = !ext_valid_i && ((op == mosaic_pkg::ALU_SLL) || (op == mosaic_pkg::ALU_SLLW));
+      sp_is_shr_v     = !ext_valid_i && ((op == mosaic_pkg::ALU_SRL) || (op == mosaic_pkg::ALU_SRLW) ||
+                                         (op == mosaic_pkg::ALU_SRA) || (op == mosaic_pkg::ALU_SRAW));
+      sp_is_sra_v     = !ext_valid_i && ((op == mosaic_pkg::ALU_SRA) || (op == mosaic_pkg::ALU_SRAW));
+      sp_is_word_op_v = !ext_valid_i && ((op == mosaic_pkg::ALU_ADDW) || (op == mosaic_pkg::ALU_SUBW) ||
+                                         (op == mosaic_pkg::ALU_SLLW) || (op == mosaic_pkg::ALU_SRLW) ||
+                                         (op == mosaic_pkg::ALU_SRAW));
+      // Clamp 64-bit default `flag_size_i == 2'd3` down to 32-bit (`2'd2`) on `*W` ops.
+      sp_fsize_v      = {flag_size_i[1], flag_size_i[0] & ~(flag_size_i[1] & sp_is_word_op_v)};
 
-      case (flag_size_i)
+      case (sp_fsize_v)
         2'd0:    begin sp_c_raw_v = c8_raw;   sp_w_bits_v = 7'd8;  end
         2'd1:    begin sp_c_raw_v = c16_raw;  sp_w_bits_v = 7'd16; end
         2'd2:    begin sp_c_raw_v = c32_raw;  sp_w_bits_v = 7'd32; end
         default: begin sp_c_raw_v = add_cout; sp_w_bits_v = 7'd64; end
       endcase
 
-      sp_shamt_v = (flag_size_i == 2'd3) ? b[5:0] : {1'b0, b[4:0]};
+      sp_shamt_v = (sp_fsize_v == 2'd3) ? b[5:0] : {1'b0, b[4:0]};
 
       // Sub-64b right-shift helper so 8b/16b/32b SRL/SRA flags are exact even
       // when upper bits of `a` are nonzero.
-      case (flag_size_i)
+      case (sp_fsize_v)
         2'd0:    sp_shr_in_v = sp_is_sra_v ? {{24{a[7]}},  a[7:0]}  : {24'd0, a[7:0]};
         2'd1:    sp_shr_in_v = sp_is_sra_v ? {{16{a[15]}}, a[15:0]} : {16'd0, a[15:0]};
         default: sp_shr_in_v = a[31:0];
@@ -848,9 +859,9 @@ module mosaic_alu #(
 
       sp_sh_res_v = 64'd0;
       if (sp_is_shl_v) begin
-        sp_sh_res_v = (flag_size_i == 2'd3) ? funnel_out : ({32'd0, a[31:0]} << sp_shamt_v[4:0]);
+        sp_sh_res_v = (sp_fsize_v == 2'd3) ? funnel_out : ({32'd0, a[31:0]} << sp_shamt_v[4:0]);
       end else if (sp_is_shr_v) begin
-        sp_sh_res_v = (flag_size_i == 2'd3) ? funnel_out : {32'd0, sp_shr_32_v};
+        sp_sh_res_v = (sp_fsize_v == 2'd3) ? funnel_out : {32'd0, sp_shr_32_v};
       end
 
       sp_sh_lidx_v = 6'(sp_w_bits_v - {1'b0, sp_shamt_v});
@@ -864,25 +875,25 @@ module mosaic_alu #(
       sp_of_v = 1'b0;
 
       if (sp_is_logic_v) begin
-        case (flag_size_i)
+        case (sp_fsize_v)
           2'd0:    sp_zf_v = (logic_res[7:0]  == 8'd0);
           2'd1:    sp_zf_v = (logic_res[15:0] == 16'd0);
           2'd2:    sp_zf_v = (logic_res[31:0] == 32'd0);
           default: sp_zf_v = (logic_res       == 64'd0);
         endcase
-        sp_sf_v = sign_at_sz({logic_res[63], logic_res[31], logic_res[15], logic_res[7]}, flag_size_i);
+        sp_sf_v = sign_at_sz({logic_res[63], logic_res[31], logic_res[15], logic_res[7]}, sp_fsize_v);
         sp_pf_v = ~(^logic_res[7:0]);
         sp_cf_v = 1'b0;
         sp_af_v = 1'b0;
         sp_of_v = 1'b0;
       end else if (sp_is_shl_v) begin
-        case (flag_size_i)
+        case (sp_fsize_v)
           2'd0:    sp_zf_v = (sp_sh_res_v[7:0]  == 8'd0);
           2'd1:    sp_zf_v = (sp_sh_res_v[15:0] == 16'd0);
           2'd2:    sp_zf_v = (sp_sh_res_v[31:0] == 32'd0);
           default: sp_zf_v = (sp_sh_res_v       == 64'd0);
         endcase
-        sp_sf_v = sign_at_sz({sp_sh_res_v[63], sp_sh_res_v[31], sp_sh_res_v[15], sp_sh_res_v[7]}, flag_size_i);
+        sp_sf_v = sign_at_sz({sp_sh_res_v[63], sp_sh_res_v[31], sp_sh_res_v[15], sp_sh_res_v[7]}, sp_fsize_v);
         sp_pf_v = ~(^sp_sh_res_v[7:0]);
         sp_af_v = 1'b0;
         if ((sp_shamt_v != 6'd0) && ({1'b0, sp_shamt_v} <= sp_w_bits_v)) begin
@@ -892,13 +903,13 @@ module mosaic_alu #(
         end
         sp_of_v = (sp_shamt_v == 6'd1) ? (sp_sf_v ^ sp_cf_v) : 1'b0;
       end else if (sp_is_shr_v) begin
-        case (flag_size_i)
+        case (sp_fsize_v)
           2'd0:    sp_zf_v = (sp_sh_res_v[7:0]  == 8'd0);
           2'd1:    sp_zf_v = (sp_sh_res_v[15:0] == 16'd0);
           2'd2:    sp_zf_v = (sp_sh_res_v[31:0] == 32'd0);
           default: sp_zf_v = (sp_sh_res_v       == 64'd0);
         endcase
-        sp_sf_v = sign_at_sz({sp_sh_res_v[63], sp_sh_res_v[31], sp_sh_res_v[15], sp_sh_res_v[7]}, flag_size_i);
+        sp_sf_v = sign_at_sz({sp_sh_res_v[63], sp_sh_res_v[31], sp_sh_res_v[15], sp_sh_res_v[7]}, sp_fsize_v);
         sp_pf_v = ~(^sp_sh_res_v[7:0]);
         sp_af_v = 1'b0;
         if (sp_shamt_v == 6'd0) begin
@@ -906,22 +917,22 @@ module mosaic_alu #(
         end else if ({1'b0, sp_shamt_v} <= sp_w_bits_v) begin
           sp_cf_v = a[sp_sh_ridx_v];
         end else begin
-          sp_cf_v = sp_is_sra_v ? sign_at_sz({a[63], a[31], a[15], a[7]}, flag_size_i) : 1'b0;
+          sp_cf_v = sp_is_sra_v ? sign_at_sz({a[63], a[31], a[15], a[7]}, sp_fsize_v) : 1'b0;
         end
         sp_of_v = (!sp_is_sra_v && (sp_shamt_v == 6'd1))
-                  ? sign_at_sz({a[63], a[31], a[15], a[7]}, flag_size_i)
+                  ? sign_at_sz({a[63], a[31], a[15], a[7]}, sp_fsize_v)
                   : 1'b0;
       end else begin
-        case (flag_size_i)
+        case (sp_fsize_v)
           2'd0:    sp_zf_v = add_z8;
           2'd1:    sp_zf_v = add_z16;
           2'd2:    sp_zf_v = add_z32;
           default: sp_zf_v = add_z64;
         endcase
-        sp_sf_v = sign_at_sz({add_sum[63], add_sum[31], add_sum[15], add_sum[7]}, flag_size_i);
+        sp_sf_v = sign_at_sz({add_sum[63], add_sum[31], add_sum[15], add_sum[7]}, sp_fsize_v);
         sp_pf_v = ~(^add_sum[7:0]);
-        sp_sa_v = sign_at_sz({a[63], a[31], a[15], a[7]}, flag_size_i);
-        sp_sb_v = sign_at_sz({add_b[63], add_b[31], add_b[15], add_b[7]}, flag_size_i);
+        sp_sa_v = sign_at_sz({a[63], a[31], a[15], a[7]}, sp_fsize_v);
+        sp_sb_v = sign_at_sz({add_b[63], add_b[31], add_b[15], add_b[7]}, sp_fsize_v);
         sp_cf_v = add_is_sub ? ~sp_c_raw_v : sp_c_raw_v;
         sp_of_v = (sp_sa_v == sp_sb_v) && (sp_sf_v != sp_sa_v);
         sp_af_v = add_is_sub ? ~c4_raw : c4_raw;
@@ -1269,14 +1280,8 @@ module mosaic_alu #(
 
     begin : blk_post_ext_cmov
       logic [XLEN-1:0] post_ext_res;
-      if (zext32_i) begin
-`ifdef MOSAIC_ALU_MUTANT_ZEXT32_SEXT
-        // NEGATIVE CONTROL: sign-extend 32b result when zext32_i is asserted!
-        post_ext_res = extend_word(raw_result[WLEN-1:0]);
-`else
-        post_ext_res = {{(XLEN - WLEN){1'b0}}, raw_result[WLEN-1:0]};
-`endif
-      end else if (is_word_sext) begin
+      logic [XLEN-1:0] cmov_res;
+      if (is_word_sext && !zext32_i) begin
         post_ext_res = extend_word(raw_result[WLEN-1:0]);
       end else if (is_word_zext) begin
         post_ext_res = {{(XLEN - WLEN){1'b0}}, raw_result[WLEN-1:0]};
@@ -1284,7 +1289,20 @@ module mosaic_alu #(
         post_ext_res = raw_result;
       end
 
-      result = (cmov_en_i && !cmov_cond_i) ? cmov_alt_i : post_ext_res;
+      cmov_res = (cmov_en_i && !cmov_cond_i) ? cmov_alt_i : post_ext_res;
+
+      // Apply `zext32_i` post-CMOV so 32-bit conditional moves zero-extend
+      // the upper 32 bits even when `cmov_cond_i == 0` selects `cmov_alt_i`.
+      if (zext32_i) begin
+`ifdef MOSAIC_ALU_MUTANT_ZEXT32_SEXT
+        // NEGATIVE CONTROL: sign-extend 32b result when zext32_i is asserted!
+        result = extend_word(cmov_res[WLEN-1:0]);
+`else
+        result = {{(XLEN - WLEN){1'b0}}, cmov_res[WLEN-1:0]};
+`endif
+      end else begin
+        result = cmov_res;
+      end
 
       z_is32_c  = zext32_i || is_word_sext || is_word_zext;
       z_lane0_c = z_is32_c ? add_zero32_fast_c : add_zero64_fast_c;
@@ -1316,7 +1334,7 @@ module mosaic_alu #(
           end
         endcase
       end
-      z_alt_c = is_zero64_tree(cmov_alt_i);
+      z_alt_c = zext32_i ? is_zero32_tree(cmov_alt_i[31:0]) : is_zero64_tree(cmov_alt_i);
 
 `ifdef MOSAIC_ALU_MUTANT_5
       // NEGATIVE CONTROL: zero reports on `a` instead of `result`.

@@ -35,11 +35,13 @@
 `default_nettype none
 
 `ifndef FORMAL_DFLAGS
+`ifndef FORMAL_DFLAGS_W4
 `ifndef FORMAL_ALU
 `ifndef FORMAL_AGU
 `define FORMAL_DFLAGS
 `define FORMAL_ALU
 `define FORMAL_AGU
+`endif
 `endif
 `endif
 `endif
@@ -81,6 +83,32 @@ module w4_v31_p4a_be_blocks (
     input  logic [4:0]  df_csr_spazo_wdata_i
 `endif
 
+`ifdef FORMAL_DFLAGS_W4
+    ,
+    input  logic [3:0]  w4_alloc_valid_i,
+    input  logic [3:0]  w4_alloc_wr_cf_i,
+    input  logic [3:0]  w4_alloc_wr_spazo_i,
+    input  logic [3:0]  w4_alloc_rd_cf_i,
+    input  logic [3:0]  w4_alloc_rd_spazo_i,
+    input  logic [1:0]  w4_wb_cf_valid_i,
+    input  logic [5:0]  w4_wb_cf_tag_i,
+    input  logic [1:0]  w4_wb_cf_val_i,
+    input  logic [1:0]  w4_wb_spazo_valid_i,
+    input  logic [5:0]  w4_wb_spazo_tag_i,
+    input  logic [9:0]  w4_wb_spazo_val_i,
+    input  logic        w4_ckpt_save_i,
+    input  logic [1:0]  w4_ckpt_save_id_i,
+    input  logic        w4_ckpt_save_at_lane_en_i,
+    input  logic [1:0]  w4_ckpt_save_lane_i,
+    input  logic        w4_ckpt_restore_i,
+    input  logic [1:0]  w4_ckpt_restore_id_i,
+    input  logic [2:0]  w4_ckpt_release_mask_i,
+    input  logic        w4_flush_i,
+    input  logic        w4_csr_flags_we_i,
+    input  logic        w4_csr_cf_wdata_i,
+    input  logic [4:0]  w4_csr_spazo_wdata_i
+`endif
+
 `ifdef FORMAL_ALU
     ,
     input  logic [63:0] alu_a_i,
@@ -113,7 +141,7 @@ module w4_v31_p4a_be_blocks (
     input  logic [4:0]  agu_access_bytes_i,
     input  logic        agu_pmask_en_i,
     input  logic        agu_pmask_paged_i,
-    input  logic [1:0]  agu_pmlen_i
+    input  logic [4:0]  agu_pmlen_i
 `endif
 );
 
@@ -317,17 +345,21 @@ module w4_v31_p4a_be_blocks (
     reg [2:0]  f_prev_rest_sp_tag;
     reg [5:0]  f_prev_rest_sp_ym;
     reg        f_prev_flush;
+    reg        f_prev_stalled_save;
+    reg        f_prev_save_id;
 
     initial begin
-        f_prev_inc_only    = 1'b0;
-        f_prev_spec_cf     = 3'd0;
-        f_prev_cf_free     = 6'd0;
-        f_prev_restore     = 1'b0;
-        f_prev_rest_cf_tag = 3'd0;
-        f_prev_rest_cf_ym  = 6'd0;
-        f_prev_rest_sp_tag = 3'd0;
-        f_prev_rest_sp_ym  = 6'd0;
-        f_prev_flush       = 1'b0;
+        f_prev_inc_only     = 1'b0;
+        f_prev_spec_cf      = 3'd0;
+        f_prev_cf_free      = 6'd0;
+        f_prev_restore      = 1'b0;
+        f_prev_rest_cf_tag  = 3'd0;
+        f_prev_rest_cf_ym   = 6'd0;
+        f_prev_rest_sp_tag  = 3'd0;
+        f_prev_rest_sp_ym   = 6'd0;
+        f_prev_flush        = 1'b0;
+        f_prev_stalled_save = 1'b0;
+        f_prev_save_id      = 1'b0;
     end
 
     always @(posedge clk_i) begin
@@ -352,7 +384,6 @@ module w4_v31_p4a_be_blocks (
         end
         if (df_ckpt_save_i) begin
             assume (!df_ckpt_valid[df_ckpt_save_id_i]);
-            if (|df_alloc_valid_i) assume (df_alloc_ready);
         end
         if (df_ckpt_restore_i) begin
             assume (df_ckpt_valid[df_ckpt_restore_id_i]);
@@ -457,22 +488,27 @@ module w4_v31_p4a_be_blocks (
         end
 
         if (!rst_n_i) begin
-            f_prev_inc_only <= 1'b0;
-            f_prev_restore  <= 1'b0;
-            f_prev_flush    <= 1'b0;
+            f_prev_inc_only     <= 1'b0;
+            f_prev_restore      <= 1'b0;
+            f_prev_flush        <= 1'b0;
+            f_prev_stalled_save <= 1'b0;
+            f_prev_save_id      <= 1'b0;
         end else begin
             // Record pre-edge state for next-cycle transition assertions
-            f_prev_inc_only    <= dff_alloc_fire && !df_flush_i && !dff_do_restore &&
-                                  (df_alloc_wr_cf_i == 2'b00) && (|(df_alloc_valid_i & df_alloc_wr_spazo_i)) &&
-                                  !cm_cf_f0 && !cm_cf_f1;
-            f_prev_spec_cf     <= df_spec_cf_tag;
-            f_prev_cf_free     <= df_cf_free_mask;
-            f_prev_restore     <= dff_do_restore && !df_flush_i;
-            f_prev_rest_cf_tag <= df_ckpt_restore_id_i ? ck_cf_tag1 : ck_cf_tag0;
-            f_prev_rest_cf_ym  <= df_ckpt_restore_id_i ? ck_cf_ym1  : ck_cf_ym0;
-            f_prev_rest_sp_tag <= df_ckpt_restore_id_i ? ck_sp_tag1 : ck_sp_tag0;
-            f_prev_rest_sp_ym  <= df_ckpt_restore_id_i ? ck_sp_ym1  : ck_sp_ym0;
-            f_prev_flush       <= df_flush_i;
+            f_prev_inc_only     <= dff_alloc_fire && !df_flush_i && !dff_do_restore &&
+                                   (df_alloc_wr_cf_i == 2'b00) && (|(df_alloc_valid_i & df_alloc_wr_spazo_i)) &&
+                                   !cm_cf_f0 && !cm_cf_f1;
+            f_prev_spec_cf      <= df_spec_cf_tag;
+            f_prev_cf_free      <= df_cf_free_mask;
+            f_prev_restore      <= dff_do_restore && !df_flush_i;
+            f_prev_rest_cf_tag  <= df_ckpt_restore_id_i ? ck_cf_tag1 : ck_cf_tag0;
+            f_prev_rest_cf_ym   <= df_ckpt_restore_id_i ? ck_cf_ym1  : ck_cf_ym0;
+            f_prev_rest_sp_tag  <= df_ckpt_restore_id_i ? ck_sp_tag1 : ck_sp_tag0;
+            f_prev_rest_sp_ym   <= df_ckpt_restore_id_i ? ck_sp_ym1  : ck_sp_ym0;
+            f_prev_flush        <= df_flush_i;
+            f_prev_stalled_save <= df_ckpt_save_i && !df_flush_i && !dff_do_restore &&
+                                   (|df_alloc_valid_i) && !df_alloc_ready;
+            f_prev_save_id      <= df_ckpt_save_id_i;
         end
 
         if (f_past_valid && f_prev_rst_n && rst_n_i) begin
@@ -523,6 +559,11 @@ module w4_v31_p4a_be_blocks (
                 assert ((df_spazo_in_flight_mask & f_prev_rest_sp_ym) == 6'd0);
             end
 
+            // ---- D3b: Stalled Alloc Bundle MUST NOT Allocate a Checkpoint Slot (P1-1) ----
+            if (f_prev_stalled_save) begin
+                assert (!df_ckpt_valid[f_prev_save_id]);
+            end
+
             // ---- D4: Full Flush Recovery Exactness ----
             if (f_prev_flush) begin
                 assert (df_spec_cf_tag == df_cmt_cf_tag);
@@ -554,10 +595,214 @@ module w4_v31_p4a_be_blocks (
             cover (f_prev_inc_only && (df_spazo_free_count < 3'd5));
             cover (f_prev_restore && (|f_prev_rest_cf_ym) && (|f_prev_rest_sp_ym));
             cover (f_prev_flush && (df_cmt_cf_tag != 3'd0) && (df_cmt_spazo_tag != 3'd0));
+            cover (f_prev_stalled_save && !df_ckpt_valid[f_prev_save_id]);
 `endif
         end
     end
 `endif  // FORMAL_DFLAGS
+
+    // =========================================================================
+    // PART D4: 4-Wide Dual-Flags BMC (N=8, ALLOC_W=4, NUM_CKPTS=3, P1-1 & P2-2)
+    // Exercises all 4 alloc pickers, 2-bit ckpt_save_lane_i, stalled-alloc
+    // ckpt_save_i immunity, and stray committed-tag WB immunity.
+    // =========================================================================
+`ifdef FORMAL_DFLAGS_W4
+    localparam int unsigned W4_N = 8;
+
+    wire        w4_alloc_ready;
+    wire [3:0]  w4_alloc_cf_wr_valid, w4_alloc_sp_wr_valid;
+    wire [11:0] w4_alloc_cf_wr_tag, w4_alloc_cf_wr_old_tag, w4_alloc_cf_rd_tag;
+    wire [3:0]  w4_alloc_cf_rd_ready, w4_alloc_cf_rd_val;
+    wire [11:0] w4_alloc_sp_wr_tag, w4_alloc_sp_wr_old_tag, w4_alloc_sp_rd_tag;
+    wire [3:0]  w4_alloc_sp_rd_ready;
+    wire [19:0] w4_alloc_sp_rd_val;
+    wire [7:0]  w4_cf_ready_mask, w4_sp_ready_mask;
+    wire [1:0]  w4_wb_cf_wake_v, w4_wb_sp_wake_v;
+    wire [5:0]  w4_wb_cf_wake_t, w4_wb_sp_wake_t;
+    wire [1:0]  w4_rd_cf_val, w4_rd_cf_rdy, w4_rd_sp_rdy;
+    wire [9:0]  w4_rd_sp_val;
+    wire        w4_csr_cf_rdata;
+    wire [4:0]  w4_csr_sp_rdata;
+    wire [2:0]  w4_cmt_cf_tag, w4_spec_cf_tag, w4_cmt_sp_tag, w4_spec_sp_tag;
+    wire [7:0]  w4_cf_free_mask, w4_cf_inf_mask, w4_sp_free_mask, w4_sp_inf_mask;
+    wire [3:0]  w4_cf_free_cnt, w4_sp_free_cnt;
+    wire [2:0]  w4_ckpt_valid;
+    wire [7:0]  w4_f_cf_rdy, w4_f_cf_val, w4_f_sp_rdy;
+    wire [39:0] w4_f_sp_val;
+    wire [8:0]  w4_f_ck_cf_tag, w4_f_ck_sp_tag;
+    wire [23:0] w4_f_ck_cf_ym, w4_f_ck_sp_ym;
+    wire [8:0]  w4_f_ck_yc;
+    wire        w4_f_do_restore, w4_f_alloc_fire;
+
+    mosaic_dual_flags_rename #(
+        .CF_ENTRIES    (W4_N),
+        .SPAZO_ENTRIES (W4_N),
+        .ALLOC_W       (4),
+        .WB_W          (2),
+        .RD_PORTS      (2),
+        .COMMIT_W      (2),
+        .NUM_CKPTS     (3)
+    ) u_dflags_w4 (
+        .clk_i                       (clk_i),
+        .rst_n_i                     (rst_n_i),
+        .alloc_valid_i               (w4_alloc_valid_i),
+        .alloc_wr_cf_i               (w4_alloc_wr_cf_i),
+        .alloc_wr_spazo_i            (w4_alloc_wr_spazo_i),
+        .alloc_rd_cf_i               (w4_alloc_rd_cf_i),
+        .alloc_rd_spazo_i            (w4_alloc_rd_spazo_i),
+        .alloc_ready_o               (w4_alloc_ready),
+        .alloc_cf_wr_valid_o         (w4_alloc_cf_wr_valid),
+        .alloc_cf_wr_tag_o           (w4_alloc_cf_wr_tag),
+        .alloc_cf_wr_old_tag_o       (w4_alloc_cf_wr_old_tag),
+        .alloc_cf_rd_tag_o           (w4_alloc_cf_rd_tag),
+        .alloc_cf_rd_ready_o         (w4_alloc_cf_rd_ready),
+        .alloc_cf_rd_val_o           (w4_alloc_cf_rd_val),
+        .alloc_spazo_wr_valid_o      (w4_alloc_sp_wr_valid),
+        .alloc_spazo_wr_tag_o        (w4_alloc_sp_wr_tag),
+        .alloc_spazo_wr_old_tag_o    (w4_alloc_sp_wr_old_tag),
+        .alloc_spazo_rd_tag_o        (w4_alloc_sp_rd_tag),
+        .alloc_spazo_rd_ready_o      (w4_alloc_sp_rd_ready),
+        .alloc_spazo_rd_val_o        (w4_alloc_sp_rd_val),
+        .wb_cf_valid_i               (w4_wb_cf_valid_i),
+        .wb_cf_tag_i                 (w4_wb_cf_tag_i),
+        .wb_cf_val_i                 (w4_wb_cf_val_i),
+        .wb_spazo_valid_i            (w4_wb_spazo_valid_i),
+        .wb_spazo_tag_i              (w4_wb_spazo_tag_i),
+        .wb_spazo_val_i              (w4_wb_spazo_val_i),
+        .cf_ready_mask_o             (w4_cf_ready_mask),
+        .spazo_ready_mask_o          (w4_sp_ready_mask),
+        .wb_cf_wake_valid_o          (w4_wb_cf_wake_v),
+        .wb_cf_wake_tag_o            (w4_wb_cf_wake_t),
+        .wb_spazo_wake_valid_o       (w4_wb_sp_wake_v),
+        .wb_spazo_wake_tag_o         (w4_wb_sp_wake_t),
+        .rd_cf_tag_i                 ({w4_cmt_cf_tag, w4_spec_cf_tag}),
+        .rd_cf_val_o                 (w4_rd_cf_val),
+        .rd_cf_ready_o               (w4_rd_cf_rdy),
+        .rd_spazo_tag_i              ({w4_cmt_sp_tag, w4_spec_sp_tag}),
+        .rd_spazo_val_o              (w4_rd_sp_val),
+        .rd_spazo_ready_o            (w4_rd_sp_rdy),
+        .ckpt_save_i                 (w4_ckpt_save_i),
+        .ckpt_save_id_i              (w4_ckpt_save_id_i),
+        .ckpt_save_at_lane_en_i      (w4_ckpt_save_at_lane_en_i),
+        .ckpt_save_lane_i            (w4_ckpt_save_lane_i),
+        .ckpt_restore_i              (w4_ckpt_restore_i),
+        .ckpt_restore_id_i           (w4_ckpt_restore_id_i),
+        .ckpt_release_mask_i         (w4_ckpt_release_mask_i),
+        .commit_valid_i              (2'b00),
+        .commit_wr_cf_i              (2'b00),
+        .commit_cf_tag_i             (6'd0),
+        .commit_wr_spazo_i           (2'b00),
+        .commit_spazo_tag_i          (6'd0),
+        .flush_i                     (w4_flush_i),
+        .csr_flags_we_i              (w4_csr_flags_we_i),
+        .csr_cf_wdata_i              (w4_csr_cf_wdata_i),
+        .csr_spazo_wdata_i           (w4_csr_spazo_wdata_i),
+        .csr_cf_rdata_o              (w4_csr_cf_rdata),
+        .csr_spazo_rdata_o           (w4_csr_sp_rdata),
+        .cmt_cf_tag_o                (w4_cmt_cf_tag),
+        .spec_cf_tag_o               (w4_spec_cf_tag),
+        .cmt_spazo_tag_o             (w4_cmt_sp_tag),
+        .spec_spazo_tag_o            (w4_spec_sp_tag),
+        .cf_free_mask_o              (w4_cf_free_mask),
+        .cf_in_flight_mask_o         (w4_cf_inf_mask),
+        .cf_free_count_o             (w4_cf_free_cnt),
+        .spazo_free_mask_o           (w4_sp_free_mask),
+        .spazo_in_flight_mask_o      (w4_sp_inf_mask),
+        .spazo_free_count_o          (w4_sp_free_cnt),
+        .ckpt_valid_o                (w4_ckpt_valid),
+        .f_cf_prf_ready_o            (w4_f_cf_rdy),
+        .f_cf_prf_val_o              (w4_f_cf_val),
+        .f_spazo_prf_ready_o         (w4_f_sp_rdy),
+        .f_spazo_prf_val_o           (w4_f_sp_val),
+        .f_ckpt_cf_spec_tag_o        (w4_f_ck_cf_tag),
+        .f_ckpt_cf_younger_mask_o    (w4_f_ck_cf_ym),
+        .f_ckpt_spazo_spec_tag_o     (w4_f_ck_sp_tag),
+        .f_ckpt_spazo_younger_mask_o (w4_f_ck_sp_ym),
+        .f_ckpt_younger_ckpts_o      (w4_f_ck_yc),
+        .f_do_restore_o              (w4_f_do_restore),
+        .f_alloc_fire_o              (w4_f_alloc_fire)
+    );
+
+    function automatic logic [3:0] popcnt8(input logic [7:0] v);
+        popcnt8 = {3'b000, v[0]} + {3'b000, v[1]} + {3'b000, v[2]} + {3'b000, v[3]} +
+                  {3'b000, v[4]} + {3'b000, v[5]} + {3'b000, v[6]} + {3'b000, v[7]};
+    endfunction
+
+    wire [7:0] w4_cf_cmt_oh = 8'd1 << w4_cmt_cf_tag;
+    wire [7:0] w4_sp_cmt_oh = 8'd1 << w4_cmt_sp_tag;
+
+    reg        w4_prev_stalled_save;
+    reg [1:0]  w4_prev_save_id;
+    initial begin
+        w4_prev_stalled_save = 1'b0;
+        w4_prev_save_id      = 2'd0;
+    end
+
+    always @(posedge clk_i) begin
+        if (f_past_valid) assume (rst_n_i);
+        assume (w4_ckpt_save_id_i < 2'd3);
+        assume (w4_ckpt_restore_id_i < 2'd3);
+        // Deliberately NO assumption blocking stalled alloc + ckpt_save_i (tests P1-1)
+        // and NO assumption blocking stray WB to committed/free tags (tests P2-2)!
+        if (w4_ckpt_save_i)    assume (!w4_ckpt_valid[w4_ckpt_save_id_i]);
+        if (w4_ckpt_restore_i) assume (w4_ckpt_valid[w4_ckpt_restore_id_i]);
+
+        if (!rst_n_i) begin
+            w4_prev_stalled_save <= 1'b0;
+            w4_prev_save_id      <= 2'd0;
+        end else begin
+            w4_prev_stalled_save <= w4_ckpt_save_i && !w4_flush_i && !w4_f_do_restore &&
+                                    (|w4_alloc_valid_i) && !w4_alloc_ready;
+            w4_prev_save_id      <= w4_ckpt_save_id_i;
+        end
+
+        if (f_past_valid && f_prev_rst_n && rst_n_i) begin
+            // 8-entry freelist conservation across all 4 alloc pickers & 3 nested checkpoints
+            assert ((w4_cf_free_mask & w4_cf_inf_mask) == 8'd0);
+            assert ((w4_cf_free_mask & w4_cf_cmt_oh) == 8'd0);
+            assert ((w4_cf_inf_mask & w4_cf_cmt_oh) == 8'd0);
+            assert ((w4_cf_free_mask | w4_cf_inf_mask | w4_cf_cmt_oh) == 8'hFF);
+            assert (w4_cf_free_cnt == popcnt8(w4_cf_free_mask));
+            assert (((w4_cf_inf_mask | w4_cf_cmt_oh) & (8'd1 << w4_spec_cf_tag)) != 8'd0);
+
+            assert ((w4_sp_free_mask & w4_sp_inf_mask) == 8'd0);
+            assert ((w4_sp_free_mask & w4_sp_cmt_oh) == 8'd0);
+            assert ((w4_sp_inf_mask & w4_sp_cmt_oh) == 8'd0);
+            assert ((w4_sp_free_mask | w4_sp_inf_mask | w4_sp_cmt_oh) == 8'hFF);
+            assert (w4_sp_free_cnt == popcnt8(w4_sp_free_mask));
+            assert (((w4_sp_inf_mask | w4_sp_cmt_oh) & (8'd1 << w4_spec_sp_tag)) != 8'd0);
+
+            // P1-1: Stalled alloc bundle MUST NOT allocate a checkpoint slot
+            if (w4_prev_stalled_save) begin
+                assert (!w4_ckpt_valid[w4_prev_save_id]);
+            end
+
+            // P2-2: Stray/late WB targeting committed tag can NEVER desync rd_*_val_o from csr_*_rdata_o
+            assert (w4_rd_cf_rdy[1] == 1'b1);
+            assert (w4_rd_cf_val[1] == w4_csr_cf_rdata);
+            assert (w4_rd_sp_rdy[1] == 1'b1);
+            assert (w4_rd_sp_val[9:5] == w4_csr_sp_rdata);
+            assert (w4_f_cf_val[w4_cmt_cf_tag] == w4_csr_cf_rdata);
+            assert (w4_f_sp_val[w4_cmt_sp_tag*5 +: 5] == w4_csr_sp_rdata);
+
+            // All 4-wide newly allocated tags must be pairwise disjoint & drawn from free mask
+            if (w4_f_alloc_fire) begin
+                if (w4_alloc_cf_wr_valid[0]) assert (w4_cf_free_mask[w4_alloc_cf_wr_tag[2:0]]);
+                if (w4_alloc_cf_wr_valid[1]) assert (w4_cf_free_mask[w4_alloc_cf_wr_tag[5:3]]);
+                if (w4_alloc_cf_wr_valid[2]) assert (w4_cf_free_mask[w4_alloc_cf_wr_tag[8:6]]);
+                if (w4_alloc_cf_wr_valid[3]) assert (w4_cf_free_mask[w4_alloc_cf_wr_tag[11:9]]);
+                if (w4_alloc_cf_wr_valid == 4'hF) begin
+                    assert (w4_alloc_cf_wr_tag[2:0]  != w4_alloc_cf_wr_tag[5:3]);
+                    assert (w4_alloc_cf_wr_tag[2:0]  != w4_alloc_cf_wr_tag[8:6]);
+                    assert (w4_alloc_cf_wr_tag[2:0]  != w4_alloc_cf_wr_tag[11:9]);
+                    assert (w4_alloc_cf_wr_tag[5:3]  != w4_alloc_cf_wr_tag[8:6]);
+                    assert (w4_alloc_cf_wr_tag[5:3]  != w4_alloc_cf_wr_tag[11:9]);
+                    assert (w4_alloc_cf_wr_tag[8:6]  != w4_alloc_cf_wr_tag[11:9]);
+                end
+            end
+        end
+    end
+`endif  // FORMAL_DFLAGS_W4
 
     // =========================================================================
     // PART A: Enhanced mosaic_alu (Unbounded Depth-1 SMT Proof)
@@ -628,10 +873,18 @@ module w4_v31_p4a_be_blocks (
     );
 
     // Independent mathematical specification for split flags & extensions
-    wire [63:0] exp_post_ext = alu_zext32_i ? {32'd0, alu_res_default[31:0]} : alu_res_default;
-    wire [63:0] exp_alu_res  = (alu_cmov_en_i && !alu_cmov_cond_i) ? alu_cmov_alt_i : exp_post_ext;
+    // P1-2: `zext32_i` applies POST-`cmov` (zeroing upper 32b even on cmov_alt_i).
+    wire [63:0] exp_pre_zext = (alu_cmov_en_i && !alu_cmov_cond_i) ? alu_cmov_alt_i : alu_res_default;
+    wire [63:0] exp_alu_res  = alu_zext32_i ? {32'd0, exp_pre_zext[31:0]} : exp_pre_zext;
     wire        exp_tg_fail  = alu_tag_guard_en_i &&
                                ((alu_a_i & alu_tag_guard_mask_i) != (alu_tag_guard_exp_i & alu_tag_guard_mask_i));
+
+    // P1-3: Effective flag width clamps 64b default (2'd3) to 32b (2'd2) on *W ops.
+    wire is_spec_word_op = !alu_ext_valid_i &&
+                           ((alu_op_i == mosaic_pkg::ALU_ADDW) || (alu_op_i == mosaic_pkg::ALU_SUBW) ||
+                            (alu_op_i == mosaic_pkg::ALU_SLLW) || (alu_op_i == mosaic_pkg::ALU_SRLW) ||
+                            (alu_op_i == mosaic_pkg::ALU_SRAW));
+    wire [1:0] eff_fsize = (is_spec_word_op && (alu_flag_size_i == 2'd3)) ? 2'd2 : alu_flag_size_i;
 
     // Exact arithmetic spec at 8/16/32/64b
     wire is_spec_add = (!alu_ext_valid_i && (alu_op_i == mosaic_pkg::ALU_ADD || alu_op_i == mosaic_pkg::ALU_ADDW)) ||
@@ -652,8 +905,130 @@ module w4_v31_p4a_be_blocks (
     wire [64:0] sub65 = {1'b0, alu_a_i}        - {1'b0, alu_b_i}        - {64'd0, spec_cin};
     wire [4:0]  sub5  = {1'b0, alu_a_i[3:0]}   - {1'b0, alu_b_i[3:0]}   - {4'd0, spec_cin};
 
+    // Exact bitwise logic spec across ALL AND/OR/XOR/ANDN/ORN/XNOR + EXT_ALU_FLAGS_AND/OR/XOR
+    logic        is_spec_logic;
+    logic [63:0] spec_logic_res;
+    always_comb begin
+        is_spec_logic  = 1'b0;
+        spec_logic_res = 64'd0;
+        if (alu_ext_valid_i) begin
+            case (alu_ext_op_i)
+                5'd20: begin is_spec_logic = 1'b1; spec_logic_res = alu_a_i & alu_b_i; end
+                5'd21: begin is_spec_logic = 1'b1; spec_logic_res = alu_a_i | alu_b_i; end
+                5'd22: begin is_spec_logic = 1'b1; spec_logic_res = alu_a_i ^ alu_b_i; end
+                default: ;
+            endcase
+        end else begin
+            case (alu_op_i)
+                mosaic_pkg::ALU_AND:  begin is_spec_logic = 1'b1; spec_logic_res = alu_a_i & alu_b_i;  end
+                mosaic_pkg::ALU_OR:   begin is_spec_logic = 1'b1; spec_logic_res = alu_a_i | alu_b_i;  end
+                mosaic_pkg::ALU_XOR:  begin is_spec_logic = 1'b1; spec_logic_res = alu_a_i ^ alu_b_i;  end
+                mosaic_pkg::ALU_ANDN: begin is_spec_logic = 1'b1; spec_logic_res = alu_a_i & ~alu_b_i; end
+                mosaic_pkg::ALU_ORN:  begin is_spec_logic = 1'b1; spec_logic_res = alu_a_i | ~alu_b_i; end
+                mosaic_pkg::ALU_XNOR: begin is_spec_logic = 1'b1; spec_logic_res = alu_a_i ^ ~alu_b_i; end
+                default: ;
+            endcase
+        end
+    end
+
+    // Exact shift spec across ALL SLL/SLLW/SRL/SRLW/SRA/SRAW at 8/16/32/64b (incl. *W @ flag_size_i==3!)
+    wire is_spec_shl = !alu_ext_valid_i && ((alu_op_i == mosaic_pkg::ALU_SLL) || (alu_op_i == mosaic_pkg::ALU_SLLW));
+    wire is_spec_srl = !alu_ext_valid_i && ((alu_op_i == mosaic_pkg::ALU_SRL) || (alu_op_i == mosaic_pkg::ALU_SRLW));
+    wire is_spec_sra = !alu_ext_valid_i && ((alu_op_i == mosaic_pkg::ALU_SRA) || (alu_op_i == mosaic_pkg::ALU_SRAW));
+    wire [5:0] spec_sh_cnt = (eff_fsize == 2'd3) ? alu_b_i[5:0] : {1'b0, alu_b_i[4:0]};
+
+    logic spec_sh_cf, spec_sh_sf, spec_sh_pf, spec_sh_zf, spec_sh_of;
+    always_comb begin
+        spec_sh_cf = 1'b0;
+        spec_sh_sf = 1'b0;
+        spec_sh_pf = 1'b0;
+        spec_sh_zf = 1'b0;
+        spec_sh_of = 1'b0;
+        case (eff_fsize)
+            2'd0: begin
+                logic [7:0] a8, r8;
+                a8 = alu_a_i[7:0];
+                if (is_spec_shl) begin
+                    r8         = (spec_sh_cnt >= 6'd8) ? 8'd0 : (a8 << spec_sh_cnt[2:0]);
+                    spec_sh_cf = (spec_sh_cnt >= 6'd1 && spec_sh_cnt <= 6'd8) ? a8[8 - spec_sh_cnt] : 1'b0;
+                    spec_sh_of = (spec_sh_cnt == 6'd1) ? (r8[7] ^ spec_sh_cf) : 1'b0;
+                end else if (is_spec_srl) begin
+                    r8         = (spec_sh_cnt >= 6'd8) ? 8'd0 : (a8 >> spec_sh_cnt[2:0]);
+                    spec_sh_cf = (spec_sh_cnt >= 6'd1 && spec_sh_cnt <= 6'd8) ? a8[spec_sh_cnt - 6'd1] : 1'b0;
+                    spec_sh_of = (spec_sh_cnt == 6'd1) ? a8[7] : 1'b0;
+                end else begin
+                    r8         = (spec_sh_cnt >= 6'd8) ? {8{a8[7]}} : $unsigned($signed(a8) >>> spec_sh_cnt[2:0]);
+                    spec_sh_cf = (spec_sh_cnt == 6'd0) ? 1'b0 : ((spec_sh_cnt <= 6'd8) ? a8[spec_sh_cnt - 6'd1] : a8[7]);
+                    spec_sh_of = 1'b0;
+                end
+                spec_sh_sf = r8[7];
+                spec_sh_zf = (r8 == 8'd0);
+                spec_sh_pf = ~(^r8);
+            end
+            2'd1: begin
+                logic [15:0] a16, r16;
+                a16 = alu_a_i[15:0];
+                if (is_spec_shl) begin
+                    r16        = (spec_sh_cnt >= 6'd16) ? 16'd0 : (a16 << spec_sh_cnt[3:0]);
+                    spec_sh_cf = (spec_sh_cnt >= 6'd1 && spec_sh_cnt <= 6'd16) ? a16[16 - spec_sh_cnt] : 1'b0;
+                    spec_sh_of = (spec_sh_cnt == 6'd1) ? (r16[15] ^ spec_sh_cf) : 1'b0;
+                end else if (is_spec_srl) begin
+                    r16        = (spec_sh_cnt >= 6'd16) ? 16'd0 : (a16 >> spec_sh_cnt[3:0]);
+                    spec_sh_cf = (spec_sh_cnt >= 6'd1 && spec_sh_cnt <= 6'd16) ? a16[spec_sh_cnt - 6'd1] : 1'b0;
+                    spec_sh_of = (spec_sh_cnt == 6'd1) ? a16[15] : 1'b0;
+                end else begin
+                    r16        = (spec_sh_cnt >= 6'd16) ? {16{a16[15]}} : $unsigned($signed(a16) >>> spec_sh_cnt[3:0]);
+                    spec_sh_cf = (spec_sh_cnt == 6'd0) ? 1'b0 : ((spec_sh_cnt <= 6'd16) ? a16[spec_sh_cnt - 6'd1] : a16[15]);
+                    spec_sh_of = 1'b0;
+                end
+                spec_sh_sf = r16[15];
+                spec_sh_zf = (r16 == 16'd0);
+                spec_sh_pf = ~(^r16[7:0]);
+            end
+            2'd2: begin
+                logic [31:0] a32, r32;
+                a32 = alu_a_i[31:0];
+                if (is_spec_shl) begin
+                    r32        = a32 << spec_sh_cnt[4:0];
+                    spec_sh_cf = (spec_sh_cnt >= 6'd1) ? a32[32 - spec_sh_cnt] : 1'b0;
+                    spec_sh_of = (spec_sh_cnt == 6'd1) ? (r32[31] ^ spec_sh_cf) : 1'b0;
+                end else if (is_spec_srl) begin
+                    r32        = a32 >> spec_sh_cnt[4:0];
+                    spec_sh_cf = (spec_sh_cnt >= 6'd1) ? a32[spec_sh_cnt - 6'd1] : 1'b0;
+                    spec_sh_of = (spec_sh_cnt == 6'd1) ? a32[31] : 1'b0;
+                end else begin
+                    r32        = $unsigned($signed(a32) >>> spec_sh_cnt[4:0]);
+                    spec_sh_cf = (spec_sh_cnt >= 6'd1) ? a32[spec_sh_cnt - 6'd1] : 1'b0;
+                    spec_sh_of = 1'b0;
+                end
+                spec_sh_sf = r32[31];
+                spec_sh_zf = (r32 == 32'd0);
+                spec_sh_pf = ~(^r32[7:0]);
+            end
+            default: begin
+                logic [63:0] r64;
+                if (is_spec_shl) begin
+                    r64        = alu_a_i << spec_sh_cnt;
+                    spec_sh_cf = (spec_sh_cnt >= 6'd1) ? alu_a_i[64 - spec_sh_cnt] : 1'b0;
+                    spec_sh_of = (spec_sh_cnt == 6'd1) ? (r64[63] ^ spec_sh_cf) : 1'b0;
+                end else if (is_spec_srl) begin
+                    r64        = alu_a_i >> spec_sh_cnt;
+                    spec_sh_cf = (spec_sh_cnt >= 6'd1) ? alu_a_i[spec_sh_cnt - 6'd1] : 1'b0;
+                    spec_sh_of = (spec_sh_cnt == 6'd1) ? alu_a_i[63] : 1'b0;
+                end else begin
+                    r64        = $unsigned($signed(alu_a_i) >>> spec_sh_cnt);
+                    spec_sh_cf = (spec_sh_cnt >= 6'd1) ? alu_a_i[spec_sh_cnt - 6'd1] : 1'b0;
+                    spec_sh_of = 1'b0;
+                end
+                spec_sh_sf = r64[63];
+                spec_sh_zf = (r64 == 64'd0);
+                spec_sh_pf = ~(^r64[7:0]);
+            end
+        endcase
+    end
+
     always @(*) begin
-        // A1 & A2: zext32 + cmov + zero
+        // A1 & A2: post-CMOV zext32 + cmov + zero
         assert (alu_res == exp_alu_res);
         assert (alu_zero == (alu_res == 64'd0));
 
@@ -662,7 +1037,7 @@ module w4_v31_p4a_be_blocks (
 
         // A4: exact 8b/16b/32b/64b split flags {CF, SF, PF, AF, ZF, OF}
         if (is_spec_add) begin
-            case (alu_flag_size_i)
+            case (eff_fsize)
                 2'd0: begin
                     assert (alu_cf       == add9[8]);
                     assert (alu_spazo[4] == add9[7]);
@@ -697,7 +1072,7 @@ module w4_v31_p4a_be_blocks (
                 end
             endcase
         end else if (is_spec_sub) begin
-            case (alu_flag_size_i)
+            case (eff_fsize)
                 2'd0: begin
                     assert (alu_cf       == sub9[8]);
                     assert (alu_spazo[4] == sub9[7]);
@@ -731,20 +1106,35 @@ module w4_v31_p4a_be_blocks (
                     assert (alu_spazo[0] == ((alu_a_i[63] != alu_b_i[63]) && (sub65[63] != alu_a_i[63])));
                 end
             endcase
-        end else if (!alu_ext_valid_i && (alu_op_i == mosaic_pkg::ALU_AND)) begin
-            assert (alu_cf == 1'b0);
+        end else if (is_spec_logic) begin
+            assert (alu_cf       == 1'b0);
             assert (alu_spazo[2] == 1'b0);
             assert (alu_spazo[0] == 1'b0);
-            assert (alu_spazo[3] == ~(^((alu_a_i & alu_b_i) & 64'hFF)));
+            assert (alu_spazo[3] == ~(^spec_logic_res[7:0]));
+            case (eff_fsize)
+                2'd0:    begin assert (alu_spazo[4] == spec_logic_res[7]);  assert (alu_spazo[1] == (spec_logic_res[7:0]  == 8'd0));  end
+                2'd1:    begin assert (alu_spazo[4] == spec_logic_res[15]); assert (alu_spazo[1] == (spec_logic_res[15:0] == 16'd0)); end
+                2'd2:    begin assert (alu_spazo[4] == spec_logic_res[31]); assert (alu_spazo[1] == (spec_logic_res[31:0] == 32'd0)); end
+                default: begin assert (alu_spazo[4] == spec_logic_res[63]); assert (alu_spazo[1] == (spec_logic_res       == 64'd0)); end
+            endcase
+        end else if (is_spec_shl || is_spec_srl || is_spec_sra) begin
+            assert (alu_cf       == spec_sh_cf);
+            assert (alu_spazo[4] == spec_sh_sf);
+            assert (alu_spazo[3] == spec_sh_pf);
+            assert (alu_spazo[2] == 1'b0);
+            assert (alu_spazo[1] == spec_sh_zf);
+            assert (alu_spazo[0] == spec_sh_of);
         end
     end
 
 `ifdef FORMAL_COVER
     always @(posedge clk_i) begin
         cover (alu_zext32_i && !alu_cmov_en_i && (alu_res_default[31] == 1'b1) && (alu_res[63:32] == 32'd0));
+        cover (alu_zext32_i && alu_cmov_en_i && !alu_cmov_cond_i && (alu_cmov_alt_i[63:32] != 32'd0) && (alu_res[63:32] == 32'd0));
         cover (alu_tag_guard_en_i && alu_tg_fail);
-        cover (alu_cmov_en_i && !alu_cmov_cond_i && (alu_res == alu_cmov_alt_i) && (alu_cmov_alt_i != 64'd0));
+        cover (alu_cmov_en_i && !alu_cmov_cond_i && !alu_zext32_i && (alu_res == alu_cmov_alt_i) && (alu_cmov_alt_i != 64'd0));
         cover (is_spec_sub && (alu_flag_size_i == 2'd0) && alu_cf && alu_spazo[0]);
+        cover (!alu_ext_valid_i && (alu_op_i == mosaic_pkg::ALU_SRAW) && (alu_flag_size_i == 2'd3) && alu_spazo[4]);
     end
 `endif
 `endif  // FORMAL_ALU
@@ -790,11 +1180,11 @@ module w4_v31_p4a_be_blocks (
         spec_va_masked = spec_va_raw;
         if (agu_pmask_en_i) begin
             case (agu_pmlen_i)
-                2'b01:   spec_va_masked = agu_pmask_paged_i ? {{8{spec_va_raw[55]}},  spec_va_raw[55:0]}
-                                                            : {8'd0,                  spec_va_raw[55:0]};
-                2'b10:   spec_va_masked = agu_pmask_paged_i ? {{7{spec_va_raw[56]}},  spec_va_raw[56:0]}
+                5'd7:    spec_va_masked = agu_pmask_paged_i ? {{7{spec_va_raw[56]}},  spec_va_raw[56:0]}
                                                             : {7'd0,                  spec_va_raw[56:0]};
-                2'b11:   spec_va_masked = agu_pmask_paged_i ? {{16{spec_va_raw[47]}}, spec_va_raw[47:0]}
+                5'd8:    spec_va_masked = agu_pmask_paged_i ? {{8{spec_va_raw[55]}},  spec_va_raw[55:0]}
+                                                            : {8'd0,                  spec_va_raw[55:0]};
+                5'd16:   spec_va_masked = agu_pmask_paged_i ? {{16{spec_va_raw[47]}}, spec_va_raw[47:0]}
                                                             : {16'd0,                 spec_va_raw[47:0]};
                 default: spec_va_masked = spec_va_raw;
             endcase
@@ -819,7 +1209,9 @@ module w4_v31_p4a_be_blocks (
                (agu_access_bytes_i == 5'd8) && (agu_linmem_limit_i == 64'hFFFF_FFFF_FFFF_FFFF) &&
                agu_oob_fault);
         cover (agu_linmem_en_i && agu_addr32_mask_i && !agu_oob_fault && (agu_scale_i == 2'd3));
-        cover (agu_pmask_en_i && (agu_pmlen_i == 2'b01) && agu_pmask_paged_i && (agu_va_masked != agu_va_raw));
+        cover (agu_pmask_en_i && (agu_pmlen_i == 5'd8) && agu_pmask_paged_i && (agu_va_masked != agu_va_raw));
+        cover (agu_pmask_en_i && (agu_pmlen_i == 5'd7) && agu_pmask_paged_i && (agu_va_masked != agu_va_raw));
+        cover (agu_pmask_en_i && (agu_pmlen_i == 5'd16) && agu_pmask_paged_i && (agu_va_masked != agu_va_raw));
     end
 `endif
 `endif  // FORMAL_AGU

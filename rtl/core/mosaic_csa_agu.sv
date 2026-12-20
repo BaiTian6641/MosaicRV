@@ -22,11 +22,12 @@
 //      folded in parallel (3:2 CSA + CPA for 64-bit mode; carry-select low32 +
 //      pre-incremented hi32 for 32-bit wrap mode).
 //   3. Integrated optional Pointer Masking (`pmask_en_i`, `pmask_paged_i`,
-//      `pmlen_i[1:0]`):
-//        - `2'b00`: PMLEN = 0  (pass-through)
-//        - `2'b01`: PMLEN = 8  (top-byte ignore, bits [63:56] from bit 55 or 0)
-//        - `2'b10`: PMLEN = 7  (Supm/Ssnpm/Smnpm, bits [63:57] from bit 56 or 0)
-//        - `2'b11`: PMLEN = 16 (PMLEN16, bits [63:48] from bit 47 or 0)
+//      `pmlen_i[4:0]`, bit-identical to `mosaic_pmask.sv`):
+//        - `5'd0`  : PMLEN = 0  (pass-through)
+//        - `5'd7`  : PMLEN = 7  (Supm/Ssnpm/Smnpm, bits [63:57] from bit 56 or 0)
+//        - `5'd8`  : PMLEN = 8  (top-byte ignore, bits [63:56] from bit 55 or 0)
+//        - `5'd16` : PMLEN = 16 (PMLEN16, bits [63:48] from bit 47 or 0)
+//        - other   : fail-safe pass-through
 //      Exports BOTH `va_raw_o` (for Zjpm `tval`) and `va_masked_o` (for TLB/L1D).
 //
 // Zero latches, zero `$div`/`$mod`, lint-clean under Verilator `-Wall`,
@@ -58,10 +59,10 @@ module mosaic_csa_agu (
     input  logic [63:0] linmem_limit_i = 64'd0,
     input  logic [4:0]  access_bytes_i = 5'd1,  // 1..16 (0 => OOB fault when linmem_en_i=1)
 
-    // Integrated Pointer Masking (Supm/Ssnpm/Smnpm + 8-bit top-byte ignore)
+    // Integrated Pointer Masking (bit-identical literal PMLEN to mosaic_pmask.sv)
     input  logic        pmask_en_i     = 1'b0,
     input  logic        pmask_paged_i  = 1'b1,  // 1=sign-extend (virtual), 0=zero-extend (bare)
-    input  logic [1:0]  pmlen_i        = 2'b00, // 00=0, 01=8, 10=7, 11=16
+    input  logic [4:0]  pmlen_i        = 5'd0,  // 0=off, 7=PMLEN7, 8=TBI8, 16=PMLEN16; other=pass-through
 
     // Outputs
     output logic [63:0] guest_off_o,            // Pre-linmem_base effective offset (after addr32 wrap)
@@ -208,29 +209,38 @@ module mosaic_csa_agu (
     // -------------------------------------------------------------------------
     // Stage 5: Integrated Optional Pointer Masking (PMLEN = 0 / 7 / 8 / 16)
     // -------------------------------------------------------------------------
+    localparam logic [4:0] PMLEN_OFF = 5'd0;
+    localparam logic [4:0] PMLEN_7   = 5'd7;
+    localparam logic [4:0] PMLEN_8   = 5'd8;
+    localparam logic [4:0] PMLEN_16  = 5'd16;
+
     logic [63:0] va_masked_c;
 
     always_comb begin : comb_pmask
         va_masked_c = va_raw_c;
         if (pmask_en_i) begin
             case (pmlen_i)
-                2'b01: begin
+                PMLEN_7: begin
+                    // PMLEN = 7 (Supm / Ssnpm / Smnpm)
+                    va_masked_c = pmask_paged_i ? {{7{va_raw_c[56]}},  va_raw_c[56:0]}
+                                                : {7'd0,               va_raw_c[56:0]};
+                end
+                PMLEN_8: begin
                     // PMLEN = 8 (top-byte ignore)
                     va_masked_c = pmask_paged_i ? {{8{va_raw_c[55]}},  va_raw_c[55:0]}
                                                 : {8'd0,               va_raw_c[55:0]};
                 end
-                2'b10: begin
-                    // PMLEN = 7 (RVA23 Supm / Ssnpm / Smnpm PMM=2'b10)
-                    va_masked_c = pmask_paged_i ? {{7{va_raw_c[56]}},  va_raw_c[56:0]}
-                                                : {7'd0,               va_raw_c[56:0]};
-                end
-                2'b11: begin
-                    // PMLEN = 16 (RVA23 PMM=2'b11)
+                PMLEN_16: begin
+                    // PMLEN = 16
                     va_masked_c = pmask_paged_i ? {{16{va_raw_c[47]}}, va_raw_c[47:0]}
                                                 : {16'd0,              va_raw_c[47:0]};
                 end
-                default: begin
+                PMLEN_OFF: begin
                     // PMLEN = 0 (pass-through)
+                    va_masked_c = va_raw_c;
+                end
+                default: begin
+                    // Unsupported PMLEN fails safely to pass-through
                     va_masked_c = va_raw_c;
                 end
             endcase

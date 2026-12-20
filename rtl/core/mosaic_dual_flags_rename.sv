@@ -348,32 +348,38 @@ module mosaic_dual_flags_rename #(
     // -------------------------------------------------------------------------
     // Combinational: Writeback Masks & 0-Bubble IQ Ready Masks
     // -------------------------------------------------------------------------
+    logic [WB_W-1:0]          wb_cf_valid_eff_c;
+    logic [WB_W-1:0]          wb_spazo_valid_eff_c;
     logic [CF_ENTRIES-1:0]    wb_cf_mask_c;
     logic [SPAZO_ENTRIES-1:0] wb_spazo_mask_c;
     logic [CF_ENTRIES-1:0]    cf_ready_eff_c;
     logic [SPAZO_ENTRIES-1:0] spazo_ready_eff_c;
 
     always_comb begin : comb_wb_ready
-        wb_cf_mask_c    = '0;
-        wb_spazo_mask_c = '0;
+        wb_cf_valid_eff_c    = '0;
+        wb_spazo_valid_eff_c = '0;
+        wb_cf_mask_c         = '0;
+        wb_spazo_mask_c      = '0;
         for (int unsigned w = 0; w < WB_W; w = w + 1) begin
             if (wb_cf_valid_i[w]) begin
                 for (int unsigned p = 0; p < CF_ENTRIES; p = p + 1) begin
-                    if (wb_cf_tag_i[w*CF_TAG_W +: CF_TAG_W] == CF_TAG_W'(p)) begin
-                        wb_cf_mask_c[p] = 1'b1;
+                    if ((wb_cf_tag_i[w*CF_TAG_W +: CF_TAG_W] == CF_TAG_W'(p)) && cf_in_flight_mask_q[p]) begin
+                        wb_cf_valid_eff_c[w] = 1'b1;
+                        wb_cf_mask_c[p]      = 1'b1;
                     end
                 end
             end
             if (wb_spazo_valid_i[w]) begin
                 for (int unsigned p = 0; p < SPAZO_ENTRIES; p = p + 1) begin
-                    if (wb_spazo_tag_i[w*SPAZO_TAG_W +: SPAZO_TAG_W] == SPAZO_TAG_W'(p)) begin
-                        wb_spazo_mask_c[p] = 1'b1;
+                    if ((wb_spazo_tag_i[w*SPAZO_TAG_W +: SPAZO_TAG_W] == SPAZO_TAG_W'(p)) && spazo_in_flight_mask_q[p]) begin
+                        wb_spazo_valid_eff_c[w] = 1'b1;
+                        wb_spazo_mask_c[p]      = 1'b1;
                     end
                 end
             end
         end
-        cf_ready_eff_c    = (cf_prf_ready_q | wb_cf_mask_c) & ~cf_free_mask_q;
-        spazo_ready_eff_c = (spazo_prf_ready_q | wb_spazo_mask_c) & ~spazo_free_mask_q;
+        cf_ready_eff_c    = (cf_prf_ready_q | (wb_cf_mask_c & cf_in_flight_mask_q)) & ~cf_free_mask_q;
+        spazo_ready_eff_c = (spazo_prf_ready_q | (wb_spazo_mask_c & spazo_in_flight_mask_q)) & ~spazo_free_mask_q;
     end
 
     // -------------------------------------------------------------------------
@@ -589,9 +595,9 @@ module mosaic_dual_flags_rename #(
 
         // Precompute PRF+WB read ONCE from registered speculative tags
         base_cf_rd_v = read_cf_with_wb(spec_cf_tag_q, cf_prf_val_q, cf_prf_ready_q,
-                                       wb_cf_valid_i, wb_cf_tag_i, wb_cf_val_i);
+                                       wb_cf_valid_eff_c, wb_cf_tag_i, wb_cf_val_i);
         base_sp_rd_v = read_spazo_with_wb(spec_spazo_tag_q, spazo_prf_val_q, spazo_prf_ready_q,
-                                          wb_spazo_valid_i, wb_spazo_tag_i, wb_spazo_val_i);
+                                          wb_spazo_valid_eff_c, wb_spazo_tag_i, wb_spazo_val_i);
 
         cur_cf_spec_v       = spec_cf_tag_q;
         seen_cf_wr_v        = 1'b0;
@@ -767,7 +773,7 @@ module mosaic_dual_flags_rename #(
                 rtag_v    = commit_cf_tag_i[r*CF_TAG_W +: CF_TAG_W];
                 rtag_oh_v = (CF_ENTRIES'(1) << rtag_v);
                 rval_v    = read_cf_with_wb(rtag_v, cf_prf_val_q, cf_prf_ready_q,
-                                            wb_cf_valid_i, wb_cf_tag_i, wb_cf_val_i);
+                                            wb_cf_valid_eff_c, wb_cf_tag_i, wb_cf_val_i);
                 if (cf_sm_v[rtag_v] && rval_v[1]) begin
                     cf_fmask_v[cf_atag_v] = 1'b1;
                     cf_sm_v               = cf_sm_v & ~rtag_oh_v;
@@ -784,7 +790,7 @@ module mosaic_dual_flags_rename #(
                 stag_v    = commit_spazo_tag_i[r*SPAZO_TAG_W +: SPAZO_TAG_W];
                 stag_oh_v = (SPAZO_ENTRIES'(1) << stag_v);
                 sval_v    = read_spazo_with_wb(stag_v, spazo_prf_val_q, spazo_prf_ready_q,
-                                               wb_spazo_valid_i, wb_spazo_tag_i, wb_spazo_val_i);
+                                               wb_spazo_valid_eff_c, wb_spazo_tag_i, wb_spazo_val_i);
                 if (sp_sm_v[stag_v] && sval_v[5]) begin
                     sp_fmask_v[sp_atag_v] = 1'b1;
                     sp_sm_v               = sp_sm_v & ~stag_oh_v;
@@ -817,10 +823,10 @@ module mosaic_dual_flags_rename #(
             logic [5:0] sp_r_v;
             cf_r_v = read_cf_with_wb(rd_cf_tag_i[rp*CF_TAG_W +: CF_TAG_W],
                                      cf_prf_val_q, cf_prf_ready_q,
-                                     wb_cf_valid_i, wb_cf_tag_i, wb_cf_val_i);
+                                     wb_cf_valid_eff_c, wb_cf_tag_i, wb_cf_val_i);
             sp_r_v = read_spazo_with_wb(rd_spazo_tag_i[rp*SPAZO_TAG_W +: SPAZO_TAG_W],
                                         spazo_prf_val_q, spazo_prf_ready_q,
-                                        wb_spazo_valid_i, wb_spazo_tag_i, wb_spazo_val_i);
+                                        wb_spazo_valid_eff_c, wb_spazo_tag_i, wb_spazo_val_i);
             rd_cf_ready_o[rp]             = cf_r_v[1];
             rd_cf_val_o[rp]               = cf_r_v[0];
             rd_spazo_ready_o[rp]          = sp_r_v[5];
@@ -872,18 +878,18 @@ module mosaic_dual_flags_rename #(
                 logic [SPAZO_TAG_W-1:0]   save_sp_tag_v;
                 logic [SPAZO_ENTRIES-1:0] save_sp_ytags_v;
 
-                // 1. Writeback data into physical files
+                // 1. Writeback data into physical files (strictly gated on in-flight tags!)
                 for (int unsigned w = 0; w < WB_W; w = w + 1) begin
                     if (wb_cf_valid_i[w]) begin
                         for (int unsigned p = 0; p < CF_ENTRIES; p = p + 1) begin
-                            if (wb_cf_tag_i[w*CF_TAG_W +: CF_TAG_W] == CF_TAG_W'(p)) begin
+                            if ((wb_cf_tag_i[w*CF_TAG_W +: CF_TAG_W] == CF_TAG_W'(p)) && cf_in_flight_mask_q[p]) begin
                                 cf_prf_val_q[p] <= wb_cf_val_i[w];
                             end
                         end
                     end
                     if (wb_spazo_valid_i[w]) begin
                         for (int unsigned p = 0; p < SPAZO_ENTRIES; p = p + 1) begin
-                            if (wb_spazo_tag_i[w*SPAZO_TAG_W +: SPAZO_TAG_W] == SPAZO_TAG_W'(p)) begin
+                            if ((wb_spazo_tag_i[w*SPAZO_TAG_W +: SPAZO_TAG_W] == SPAZO_TAG_W'(p)) && spazo_in_flight_mask_q[p]) begin
                                 spazo_prf_val_q[p] <= wb_spazo_val_i[w*5 +: 5];
                             end
                         end
@@ -934,9 +940,9 @@ module mosaic_dual_flags_rename #(
                 cf_free_mask_q    <= (cf_free_mask_q & ~cf_alloc_take_mask_c) | cf_reclaim_v;
                 spazo_free_mask_q <= (spazo_free_mask_q & ~spazo_alloc_take_mask_c) | sp_reclaim_v;
 
-                cf_next_rdy_v = (cf_prf_ready_q | (wb_cf_mask_c & ~cf_free_mask_q)) &
+                cf_next_rdy_v = (cf_prf_ready_q | (wb_cf_mask_c & cf_in_flight_mask_q)) &
                                 ~cf_alloc_take_mask_c & ~cf_reclaim_v;
-                sp_next_rdy_v = (spazo_prf_ready_q | (wb_spazo_mask_c & ~spazo_free_mask_q)) &
+                sp_next_rdy_v = (spazo_prf_ready_q | (wb_spazo_mask_c & spazo_in_flight_mask_q)) &
                                 ~spazo_alloc_take_mask_c & ~sp_reclaim_v;
 
                 if (csr_flags_we_i) begin
@@ -952,7 +958,9 @@ module mosaic_dual_flags_rename #(
                 spazo_prf_ready_q <= sp_next_rdy_v;
 
                 // 5. 4-slot O(1) branch checkpoint table maintenance
-                do_save_v       = ckpt_save_i && !flush_i && !do_restore_c;
+                // Never allocate a checkpoint slot when an alloc bundle is stalled (`alloc_ready_o == 0`).
+                do_save_v       = ckpt_save_i && !flush_i && !do_restore_c &&
+                                  (!(|alloc_valid_i) || alloc_fire_c);
                 save_cf_tag_v   = spec_cf_tag_q;
                 save_cf_ytags_v = '0;
                 save_sp_tag_v   = spec_spazo_tag_q;
@@ -1040,9 +1048,9 @@ module mosaic_dual_flags_rename #(
 
     assign cf_ready_mask_o          = cf_ready_eff_c;
     assign spazo_ready_mask_o       = spazo_ready_eff_c;
-    assign wb_cf_wake_valid_o       = flush_i ? '0 : wb_cf_valid_i;
+    assign wb_cf_wake_valid_o       = flush_i ? '0 : wb_cf_valid_eff_c;
     assign wb_cf_wake_tag_o         = wb_cf_tag_i;
-    assign wb_spazo_wake_valid_o    = flush_i ? '0 : wb_spazo_valid_i;
+    assign wb_spazo_wake_valid_o    = flush_i ? '0 : wb_spazo_valid_eff_c;
     assign wb_spazo_wake_tag_o      = wb_spazo_tag_i;
 
     assign csr_cf_rdata_o           = cmt_cf_val_q;
