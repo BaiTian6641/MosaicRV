@@ -2281,6 +2281,91 @@ void Test6_RedTeamR1Regressions() {
     CheckEq(ram.Read64(kResultPa + 16), 0x1111111111111111ULL, "T6.8(P2-1): kGpaB stayed hot in L2-STLB (sfence_has_va=1)");
     CheckEq(ram.Read64(kResultPa + 24), 0x2222222222222222ULL, "T6.8(P2-1): kGpaA invalidated & re-walked cleanly");
   }
+
+  // --- T6.9a/b (R2-P1-1): Non-MMU PMP Fetch Access Fault (mcause=1) behind slow DIVU NOT poisoned by younger FX_FAULT ---
+  for (int v_mode = 0; v_mode < 2; ++v_mode) {
+    SparseRam ram;
+    EmitTrapLogAndExit(&ram);
+    if (v_mode == 0) {
+      MapSv48Page(&ram, kCodeVa, kCodePa, RV_V | RV_R | RV_X | RV_A, kL3, kL2, kL1, kL0);
+    } else {
+      ram.Write64(kL3 + ((kCodeVa >> 39) & 0x7FFULL) * 8, MakeRvPte(kL2, RV_V));
+      ram.Write64(kL2 + ((kCodeVa >> 30) & 0x1FFULL) * 8, MakeRvPte(kL1, RV_V));
+      ram.Write64(kL1 + ((kCodeVa >> 21) & 0x1FFULL) * 8, MakeRvPte(kL0, RV_V));
+      ram.Write64(kL0 + ((kCodeVa >> 12) & 0x1FFULL) * 8, MakeRvPte(kCodePa, RV_V | RV_R | RV_X | RV_U | RV_A));
+    }
+
+    RvAsm m(&ram, kResetPa);
+    m.Li32(1, static_cast<uint32_t>(kTrapMPa)); m.Csrrw(0, CSR_MTVEC, 1);
+    // PMP: [0 .. kCodePa+0x800) RWX, [kCodePa+0x800 .. kCodePa+0x1000) DENIED, [..max) RWX
+    m.Li64(1, (kCodePa + 0x800ULL) >> 2);  m.Csrrw(0, CSR_PMPADDR0, 1);
+    m.Li64(1, (kCodePa + 0x1000ULL) >> 2); m.Csrrw(0, CSR_PMPADDR1, 1);
+    m.Li64(1, 0x003FFFFFFFFFFFFFULL);      m.Csrrw(0, CSR_PMPADDR2, 1);
+    m.Li64(1, 0x00000000000F080FULL);      m.Csrrw(0, CSR_PMPCFG0, 1);
+    if (v_mode == 0) {
+      m.Li64(1, (9ULL << 60) | (kL3 >> 12)); m.Csrrw(0, CSR_SATP, 1);
+      m.SfenceVma();
+      m.Li64(1, 1ULL << 11); m.Csrrw(0, CSR_MSTATUS, 1); // MPP=S
+    } else {
+      m.Csrrw(0, CSR_VSATP, 0);
+      m.Li64(1, (9ULL << 60) | (kL3 >> 12)); m.Csrrw(0, CSR_HGATP, 1); // Sv48x4
+      m.HfenceGvma();
+      m.Li64(1, (1ULL << 39) | (1ULL << 11)); m.Csrrw(0, CSR_MSTATUS, 1); // MPV=1, MPP=S
+    }
+    m.Li64(1, kCodeVa); m.Csrrw(0, CSR_MEPC, 1);
+    m.Mret();
+
+    // 4 slow DIVUs hold ROB head while frontend jumps to 0x40FFC (PMP denied -> cause=1)
+    // and speculatively fetches unmapped 0x41000 (FX_FAULT -> must NOT poison mtval or mtval2!).
+    RvAsm s(&ram, kCodePa);
+    s.Li64(5, 0x123456789ABCDEF0ULL);
+    s.Li64(6, 0x17ULL);
+    s.Divu(7, 5, 6);
+    s.Divu(7, 7, 6);
+    s.Divu(7, 7, 6);
+    s.Divu(7, 7, 6);
+    const int32_t off = static_cast<int32_t>(0xFFCULL - (s.pc() - kCodePa));
+    s.Jal(0, off);
+
+    auto res = RunCoreSim(&ram, SimOpts{});
+    const std::string pfx = v_mode ? "T6.9b(R2-P1-1 V=1)" : "T6.9a(R2-P1-1 V=0)";
+    Check(res.halted && res.tohost == 1, pfx + ": PMP fetch access fault halted");
+    CheckEq(ram.Read64(kResultPa + 0),  1ULL,             pfx + ": mcause == 1 (Insn Access Fault)");
+    CheckEq(ram.Read64(kResultPa + 8),  kCodeVa + 0xFFCULL, pfx + ": mepc == 0x40FFC");
+    CheckEq(ram.Read64(kResultPa + 16), kCodeVa + 0xFFCULL, pfx + ": mtval NOT poisoned by younger 0x41000 FX_FAULT");
+    CheckEq(ram.Read64(kResultPa + 24), 0ULL,             pfx + ": mtval2 == 0 on mcause=1");
+  }
+
+  // --- T6.10 (R2-P1-2): V=1 vsatp=Bare + hgatp=Sv48x4 + 0x6C2[9:8]=01 + 0x6C2[10]=1 preserves tag in mtval ---
+  {
+    SparseRam ram;
+    EmitTrapLogAndExit(&ram);
+    ram.Write64(kL3 + ((kCodeVa >> 39) & 0x7FFULL) * 8, MakeRvPte(kL2, RV_V));
+    ram.Write64(kL2 + ((kCodeVa >> 30) & 0x1FFULL) * 8, MakeRvPte(kL1, RV_V));
+    ram.Write64(kL1 + ((kCodeVa >> 21) & 0x1FFULL) * 8, MakeRvPte(kL0, RV_V));
+    ram.Write64(kL0 + ((kCodeVa >> 12) & 0x1FFULL) * 8, MakeRvPte(kCodePa, RV_V | RV_R | RV_X | RV_U | RV_A));
+
+    RvAsm m(&ram, kResetPa);
+    m.EmitPmpAllowAll();
+    m.Li32(1, static_cast<uint32_t>(kTrapMPa)); m.Csrrw(0, CSR_MTVEC, 1);
+    m.Li64(1, (1ULL << 10) | (1ULL << 8)); m.Csrrw(0, CSR_HPTW_CFG, 1); // 8b TBI + tval_preserve_tag=1
+    m.Csrrw(0, CSR_VSATP, 0);                                            // vsatp=Bare!
+    m.Li64(1, (9ULL << 60) | (kL3 >> 12)); m.Csrrw(0, CSR_HGATP, 1);     // hgatp=Sv48x4!
+    m.HfenceGvma();
+    m.Li64(1, (1ULL << 39) | (1ULL << 11)); m.Csrrw(0, CSR_MSTATUS, 1);  // MPV=1, MPP=S
+    m.Li64(1, kCodeVa); m.Csrrw(0, CSR_MEPC, 1);
+    m.Mret();
+
+    RvAsm vs(&ram, kCodePa);
+    vs.Li64(10, 0xAA00000000059000ULL); // Unmapped GPA with top tag byte 0xAA
+    vs.Ld(11, 10, 0);                   // Guest Load Page Fault (cause=21)
+    vs.Ecall();
+
+    auto res = RunCoreSim(&ram, SimOpts{});
+    Check(res.halted && res.tohost == 1, "T6.10(R2-P1-2): V=1 vsatp=Bare+hgatp=Sv48x4 TBI pres=1 completed");
+    CheckEq(ram.Read64(kResultPa + 0),  21ULL,                 "T6.10(R2-P1-2): Guest Load Page Fault (cause=21)");
+    CheckEq(ram.Read64(kResultPa + 16), 0xAA00000000059000ULL, "T6.10(R2-P1-2): mtval preserves 0xAA top tag byte");
+  }
 }
 
 } // namespace

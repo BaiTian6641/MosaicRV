@@ -1287,6 +1287,7 @@ module mosaic_core #(
   logic [63:0] fetch_xl_htval_q;
   logic [63:0] fetch_xl_htinst_q;
   logic [63:0] fetch_xl_tval_q;
+  logic [63:0] fetch_xl_tval_pc_q;
   logic        fetch_xl_tval_valid_q;
   logic [63:0] fetch_xl_va_c, fetch_xl_pa_c;
   logic        fetch_xl_ready_c, fetch_xl_go_c;
@@ -6012,6 +6013,7 @@ module mosaic_core #(
       fetch_xl_htval_q <= 64'd0;
       fetch_xl_htinst_q <= 64'd0;
       fetch_xl_tval_q  <= 64'd0;
+      fetch_xl_tval_pc_q <= 64'd0;
       fetch_xl_tval_valid_q <= 1'b0;
     end else if (fe_any_redir_c || !fetch_xlate_active_c || csr_pmp_or_sec_we_c || cvm_active_c) begin
       fetch_xl_state_q <= FX_IDLE;
@@ -6032,6 +6034,7 @@ module mosaic_core #(
               fetch_xl_htinst_q <= itlb_xl_guest ? itlb_xl_htinst : 64'd0;
               if (!fetch_xl_tval_valid_q) begin
                 fetch_xl_tval_q       <= HIER_MMU_V31_EN ? itlb_unused_tval : fetch_xl_va_q;
+                fetch_xl_tval_pc_q    <= fetch_xl_va_q;
                 fetch_xl_tval_valid_q <= HIER_MMU_V31_EN;
               end
               fetch_xl_state_q <= FX_FAULT;
@@ -22912,14 +22915,17 @@ module mosaic_core #(
         // address the trap value must carry (or the MMU-resolved fetch tval
         // under HIER_MMU_V31_EN so TBI tval_preserve_tag=0 reports masked VA).
         sys_trap_tval_q  <= sys_fetch_fault_q
-                          ? ((HIER_MMU_V31_EN && fetch_xl_tval_valid_q) ? fetch_xl_tval_q : rob_head_pc[0])
+                          ? ((HIER_MMU_V31_EN && fetch_xl_tval_valid_q &&
+                              ((fetch_xl_tval_pc_q == rob_head_pc[0]) ||
+                               (fetch_xl_tval_pc_q == (rob_head_pc[0] + 64'd2))))
+                             ? fetch_xl_tval_q : rob_head_pc[0])
                           : ((sys_cfi_bus_op_c && cfi_ss_exc_q) ? cfi_ss_exc_tval_q
                                                                 : {CORE_XLEN{1'b0}});
         // M53: a fetch guest-page fault's GPA rides with the cause; every other
-        // system trap (ECALL, EBREAK, an illegal CSR access, an illegal return)
-        // writes zero, which is what the ISA requires of htval.
-        sys_trap_htval_q <= sys_fetch_fault_q ? fetch_xl_htval_q : 64'd0;
-        sys_trap_htinst_q <= sys_fetch_fault_q ? fetch_xl_htinst_q : 64'd0;
+        // system trap (ECALL, EBREAK, PMP fetch access fault, illegal CSR/ret)
+        // writes zero, which is what the ISA requires of htval/mtval2.
+        sys_trap_htval_q <= (sys_fetch_fault_q && (sys_exc_cause == 64'd20)) ? fetch_xl_htval_q : 64'd0;
+        sys_trap_htinst_q <= (sys_fetch_fault_q && (sys_exc_cause == 64'd20)) ? fetch_xl_htinst_q : 64'd0;
       end else if (cfi_lpad_trap_now_c) begin
         // Wave 22: Zicfilp missing or mismatched LPAD at ROB head (cause=18, tval=2)
         sys_trap_q       <= 1'b1;
@@ -30595,7 +30601,7 @@ module mosaic_core #(
   //     paged AND tval_preserve_tag==1 so u_mmu_v31 retains the raw upper tag for tval).
   assign eff_pmm_sel_c = (HIER_MMU_V31_EN && (csr_hptw_cfg[9:8] != 2'b00) &&
                           (eff_priv_c != mosaic_csr_pkg::MOSAIC_PRIV_M))
-                         ? ((csr_hptw_cfg[10] && pmm_virt_c) ? 2'b00 : csr_hptw_cfg[9:8])
+                         ? ((csr_hptw_cfg[10] && xlate_active_c) ? 2'b00 : csr_hptw_cfg[9:8])
                          : ((eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_M)
                             ? (ENABLE_W22_CSRS ? csr_mseccfg[PMM_LSB +: 2] : 2'b00)
                             : ((eff_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_S)
