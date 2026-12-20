@@ -93,7 +93,8 @@ module mosaic_chimera_d1_d2_pipe #(
     input  logic [TPL_ADDR_W-1:0]       tpl_cfg_addr_i,
     input  logic [63:0]                 tpl_cfg_wdata_i,
 
-    // Software-loaded D2 bit-field format descriptor table (indices 0..3; bit3 = e-reg namespace)
+    // Software-loaded D2 bit-field format descriptor table (indices 0..3; bit3 = e-reg namespace).
+    // SW contract: mutating an actively used format entry requires `busy_o == 0` (or `flush_i`).
     input  logic                        fmt_cfg_we_i,
     input  logic [3:0]                  fmt_cfg_idx_i,
     input  logic [40:0]                 fmt_cfg_data_i,
@@ -1204,7 +1205,8 @@ module mosaic_chimera_d1_d2_pipe #(
           d1k_valid_q <= 4'b0000;
         end
 
-        // D1b control transitions (P0-3: re-lookup in-flight D1b entries after pack/tpl reconfig!)
+        // D1b control transitions (P0-3 / P1-R2-1: independent L1/L0/CAM re-lookup
+        // across ALL simultaneous config-write combinations; l1_cfg_clear_i has priority in ff_cfg_ctrl!)
         if (d1k_advancing_c) begin
           d1b_v_q        <= 1'b1;
           d1b_valid_q    <= d1k_valid_q;
@@ -1215,28 +1217,24 @@ module mosaic_chimera_d1_d2_pipe #(
           d1b_l1_any_q   <= |d1l_l1_conf_c;
           d1b_l0_hit_q   <= d1l_l0_hit_c;
         end else begin
-          if (d1b_v_q && (l1_cfg_clear_i || l1_cfg_we_i)) begin
-            d1b_l0_hit_q  <= 4'b0000;
-            d1b_l1_pend_q <= d1b_rem_c;
-            d1b_l1_any_q  <= |d1b_rem_c;
+          if (d1b_v_q && cfg_block_c) begin
+            d1b_l0_hit_q <= 4'b0000;
+            if (l1_cfg_clear_i || l1_cfg_we_i) begin
+              d1b_l1_pend_q <= d1b_rem_c;
+              d1b_l1_any_q  <= |d1b_rem_c;
+            end else begin
+              logic [LANES-1:0] next_l1_pend_c;
+              next_l1_pend_c = d1b_l1_pend_q | (d1b_rem_c & d1b_l0_hit_q);
+              d1b_l1_pend_q <= next_l1_pend_c;
+              d1b_l1_any_q  <= |next_l1_pend_c;
+            end
             if (l1_cfg_clear_i) begin
               d1b_cam_pend_q <= 4'b0000;
               d1b_cam_any_q  <= 1'b0;
+            end else if (cam_cfg_we_i) begin
+              d1b_cam_pend_q <= d1b_rem_c;
+              d1b_cam_any_q  <= |d1b_rem_c;
             end
-          end else if (d1b_v_q && cam_cfg_we_i) begin
-            logic [LANES-1:0] next_l1_pend_c;
-            next_l1_pend_c = d1b_l1_pend_q | (d1b_rem_c & d1b_l0_hit_q);
-            d1b_l0_hit_q   <= 4'b0000;
-            d1b_l1_pend_q  <= next_l1_pend_c;
-            d1b_l1_any_q   <= |next_l1_pend_c;
-            d1b_cam_pend_q <= d1b_rem_c;
-            d1b_cam_any_q  <= |d1b_rem_c;
-          end else if (d1b_v_q && (tpl_cfg_we_i || slot_cfg_we_i || fmt_cfg_we_i)) begin
-            logic [LANES-1:0] next_l1_pend_c;
-            next_l1_pend_c = d1b_l1_pend_q | (d1b_rem_c & d1b_l0_hit_q);
-            d1b_l0_hit_q   <= 4'b0000;
-            d1b_l1_pend_q  <= next_l1_pend_c;
-            d1b_l1_any_q   <= |next_l1_pend_c;
           end else begin
             if (d1b_l1_bg_en_c) begin
               logic [LANES-1:0] next_l1_pend_c;

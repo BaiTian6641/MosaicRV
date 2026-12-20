@@ -1880,6 +1880,74 @@ struct Bench {
       bool ok_p12 = false;
       for (const auto& e : evs) if (e.pc == 0x42000ULL && !e.trap && e.uop.op == 7 && e.uop.imm == 0x77U) ok_p12 = true;
       check(ok_p12, "P1-2: Per-entry L1 tpl_page survives disabling neighbor opcode 0x01");
+
+      // P1-R2-1A: Simultaneous l1_cfg_we_i && cam_cfg_we_i while in-flight D1k/D1b/S2 has active CAM hit
+      for (int delay = 1; delay <= 3; ++delay) {
+        reset_dut();
+        bp_switch_slot(1);
+        cfg_slot_key(1, 0, 0, 0xFF);
+        cfg_l1(0x00, true, 1, 0);
+        cfg_tpl(0x000, pack_tpl(UOP_ALU, 1, 0, 0, 0, 3, 0, 0, false, false, false, false, false, false, true, true, false, 0, 0, 0, 0, 0x11, 0));
+        cfg_tpl(0x600, pack_tpl(UOP_ALU, 40, 0, 0, 0, 3, 0, 0, false, false, false, false, false, false, true, true, false, 0, 0, 0, 0, 0xA0, 0));
+        cfg_cam(0, true, 0x0000FFFFU, 0x0000AA00U, 0x600, 1);
+        dut.bp_mode_i = MODE_FIXED32; dut.d3_fuse_en_i = 0;
+        dut.tb_use_ext_bndry_i = 1; dut.tb_ext_bndry_valid_i = 1; dut.tb_ext_bndry_bits_i = 0x1ULL; dut.tb_slot_id_i = 1;
+        std::array<uint8_t, 64> lcam{};
+        lcam[0] = 0x00; lcam[1] = 0xAA;
+        set_tb_line(lcam.data());
+        dut.tb_req_valid_i = 1; dut.tb_line_pc_i = 0x43000ULL + uint64_t(delay) * 0x40ULL;
+        tick();
+        dut.tb_req_valid_i = 0;
+        for (int t = 0; t < delay; ++t) tick();
+        // Pulse BOTH l1_cfg_we_i (unrelated 0x02) AND cam_cfg_we_i (unrelated CAM1) simultaneously!
+        dut.d1_l1_cfg_we_i = 1; dut.d1_l1_cfg_addr_i = 0x02; dut.d1_l1_cfg_valid_i = 1;
+        dut.d1_l1_cfg_uop_cnt_i = 1; dut.d1_l1_cfg_tpl_page_i = 0;
+        dut.d1_cam_cfg_we_i = 1; dut.d1_cam_cfg_idx_i = 1; dut.d1_cam_cfg_valid_i = 1;
+        dut.d1_cam_cfg_mask_i = 0x0000FFFFU; dut.d1_cam_cfg_match_i = 0x0000BB00U;
+        dut.d1_cam_cfg_desc_idx_i = 0x601; dut.d1_cam_cfg_uop_cnt_i = 1;
+        tick();
+        dut.d1_l1_cfg_we_i = 0; dut.d1_cam_cfg_we_i = 0;
+        evs.clear();
+        for (int i = 0; i < 12; ++i) { tick(); capture_out(evs); }
+        bool ok_r2a = false;
+        for (const auto& e : evs) {
+          if (e.pc == (0x43000ULL + uint64_t(delay) * 0x40ULL) && !e.trap && e.uop.op == 40 && e.uop.imm == 0xA0U)
+            ok_r2a = true;
+        }
+        check(ok_r2a, "P1-R2-1A: Simultaneous l1_cfg_we_i && cam_cfg_we_i preserves active D1b CAM hit");
+      }
+
+      // P1-R2-1B: Simultaneous l1_cfg_clear_i && cam_cfg_we_i while D1b has active CAM hit -> clear takes priority & traps cleanly!
+      {
+        reset_dut();
+        bp_switch_slot(1);
+        cfg_slot_key(1, 0, 0, 0xFF);
+        cfg_l1(0x00, true, 1, 0);
+        cfg_tpl(0x000, pack_tpl(UOP_ALU, 1, 0, 0, 0, 3, 0, 0, false, false, false, false, false, false, true, true, false, 0, 0, 0, 0, 0x11, 0));
+        cfg_tpl(0x600, pack_tpl(UOP_ALU, 40, 0, 0, 0, 3, 0, 0, false, false, false, false, false, false, true, true, false, 0, 0, 0, 0, 0xA0, 0));
+        cfg_cam(0, true, 0x0000FFFFU, 0x0000AA00U, 0x600, 1);
+        dut.bp_mode_i = MODE_FIXED32; dut.d3_fuse_en_i = 0;
+        dut.tb_use_ext_bndry_i = 1; dut.tb_ext_bndry_valid_i = 1; dut.tb_ext_bndry_bits_i = 0x1ULL; dut.tb_slot_id_i = 1;
+        std::array<uint8_t, 64> lcam{};
+        lcam[0] = 0x00; lcam[1] = 0xAA;
+        set_tb_line(lcam.data());
+        dut.tb_req_valid_i = 1; dut.tb_line_pc_i = 0x44000ULL;
+        tick(); dut.tb_req_valid_i = 0;
+        tick(); tick(); // now in D1b with d1b_cam_hit_q = 4'b0001
+        dut.d1_l1_cfg_clear_i = 1;
+        dut.d1_cam_cfg_we_i = 1; dut.d1_cam_cfg_idx_i = 1; dut.d1_cam_cfg_valid_i = 1;
+        dut.d1_cam_cfg_mask_i = 0x0000FFFFU; dut.d1_cam_cfg_match_i = 0x0000AA00U;
+        dut.d1_cam_cfg_desc_idx_i = 0x600; dut.d1_cam_cfg_uop_cnt_i = 1;
+        tick();
+        dut.d1_l1_cfg_clear_i = 0; dut.d1_cam_cfg_we_i = 0;
+        evs.clear();
+        for (int i = 0; i < 12; ++i) { tick(); capture_out(evs); }
+        bool ok_r2b = false;
+        for (const auto& e : evs) {
+          if (e.pc == 0x44000ULL && e.trap) ok_r2b = true;
+        }
+        check(ok_r2b, "P1-R2-1B: Simultaneous l1_cfg_clear_i && cam_cfg_we_i traps cleanly (clear priority)");
+      }
     }
 
     // P0-5: Delay-Slot 4 KiB Page-Boundary PC Exactness (0x1000_0FFC + 0x1000_1000)
