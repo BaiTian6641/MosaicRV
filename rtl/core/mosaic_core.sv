@@ -3067,7 +3067,7 @@ module mosaic_core #(
   logic                       l8_dc_rsp_valid_c, l8_dc_rsp_line_valid_c;
   logic                       l8_inflight_busy_w, l8_inflight_fill_ok_w, l8_inflight_spec_w;
   logic [CORE_ALLOC_N-1:0]    cvm_dbuf_is_linmem_w;
-  logic [CORE_ALLOC_N-1:0]    cvm_dbuf_is_guest_w;
+  logic [CORE_ALLOC_N-1:0]    cvm_dbuf_from_bridge_w;
   logic                       cvm_active_lm_guard_w;
   localparam bit CORE_LINMEM_IMM_PREFOLDED = ENABLE_CHIMERA_VM_FETCH && LEGACY_PVM_FE_EN && !CHIMERA_V31_FE_EN;
   /* verilator lint_on UNUSEDSIGNAL */
@@ -12890,7 +12890,8 @@ module mosaic_core #(
         bot_enq_rob_idx_c[bi_v]  = desc_wr_index[a];
         bot_enq_br_pc_c[bi_v]    = dbuf_pc[a] +
                                    (CORE_FUSION_2TO1
-                                    ? CORE_XLEN'(dbuf_ctl[a].is_fused ? dbuf_ctl[a].fus_len0 : 3'd0)
+                                    ? CORE_XLEN'((dbuf_ctl[a].is_fused && !cvm_dbuf_from_bridge_w[a] && !chimera_inj_en_i)
+                                                 ? dbuf_ctl[a].fus_len0 : 3'd0)
                                     : {CORE_XLEN{1'b0}});
         bk_v = bk_v + BOT_ENQ_CNT_W'(1);
       end
@@ -23153,7 +23154,7 @@ module mosaic_core #(
         for (int unsigned a = 0; a < CORE_ALLOC_N; a++) begin
           if (desc_wr_valid[a]) begin
             logic is_native_fus_a_v;
-            is_native_fus_a_v = dbuf_ctl[a].is_fused && !cvm_dbuf_is_guest_w[a] && !chimera_inj_en_i;
+            is_native_fus_a_v = dbuf_ctl[a].is_fused && !cvm_dbuf_from_bridge_w[a] && !chimera_inj_en_i;
             rob_fus_flag_q[desc_wr_index[a]]     <= is_native_fus_a_v;
             rob_fus_can_trap_q[desc_wr_index[a]] <= is_native_fus_a_v &&
                 ((dbuf_ctl[a].fus_kind == 5'd3)  || (dbuf_ctl[a].fus_kind == 5'd4)  ||
@@ -23161,7 +23162,7 @@ module mosaic_core #(
                  (dbuf_ctl[a].fus_kind == 5'd12) || (dbuf_ctl[a].fus_kind == 5'd13) ||
                  (dbuf_ctl[a].fus_kind == 5'd14) || (dbuf_ctl[a].fus_kind == 5'd15) ||
                  (dbuf_ctl[a].fus_kind == 5'd16) || (dbuf_ctl[a].fus_kind == 5'd17));
-            rob_dst2_v_q[desc_wr_index[a]]       <= CORE_DUAL_DST && is_native_fus_a_v &&
+            rob_dst2_v_q[desc_wr_index[a]]       <= CORE_DUAL_DST && dbuf_ctl[a].is_fused &&
                                                     dbuf_ctl[a].fus_dst2_v && (dbuf_ctl[a].fus_rd2 != 5'd0);
           end
         end
@@ -38470,7 +38471,7 @@ module mosaic_core #(
                                      !dbuf_ctl[a].amo_aq && !dbuf_ctl[a].amo_rl &&
                                      !dbuf_ctl[a].h_guest && !dbuf_ctl[a].mem_size[2] &&
                                      !dbuf_ctl[a].is_fused;
-              l8_alloc_linmem_c[a] = cvm_dbuf_is_guest_w[a] && csr_scfg_chimera[0] && cvm_dbuf_is_linmem_w[a];
+              l8_alloc_linmem_c[a] = cvm_dbuf_from_bridge_w[a] && csr_scfg_chimera[0] && cvm_dbuf_is_linmem_w[a];
               l8_alloc_addi_c[a]   = l8_alloc_v_c[a] && dbuf_ctl[a].uses_alu &&
                                      (dbuf_ctl[a].alu_op == mosaic_pkg::ALU_ADD) &&
                                      dbuf_ctl[a].uses_imm && !dbuf_ctl[a].uses_rs2 &&
@@ -43515,7 +43516,7 @@ module mosaic_core #(
           cvm_dbuf_pc_adj_c[a]         = CORE_PIPE_RENAME ? cvm_r1_pc_adj_q[a] : cvm_iq_out_pc_adj_c[a];
           cvm_iq_out_linmem_c[a]       = cvm_iq_linmem_mem_q[ridx_v];
           cvm_dbuf_is_linmem_w[a]      = CORE_PIPE_RENAME ? cvm_r1_linmem_q[a] : cvm_iq_out_linmem_c[a];
-          cvm_dbuf_is_guest_w[a]       = cvm_active_c;
+          cvm_dbuf_from_bridge_w[a]    = cvm_active_c || chimera_inj_en_i;
           cvm_iq_out_ztso_c[a]         = cvm_iq_ztso_mem_q[ridx_v];
           cvm_dbuf_ztso_w[a]           = CORE_PIPE_RENAME ? cvm_r1_ztso_q[a] : cvm_iq_out_ztso_c[a];
           cvm_iq_out_is_call_native_w[a] = cvm_iq_is_call_native_mem_q[ridx_v];
@@ -45811,6 +45812,8 @@ module mosaic_core #(
       logic [CORE_ALLOC_N-1:0]    v31_iq_out_is_hook_c, v31_r1_is_hook_q, v31_dbuf_is_hook_c;
       logic [CORE_DBUF_DEPTH-1:0] v31_iq_tid_mem_q;
       logic [CORE_ALLOC_N-1:0]    v31_iq_out_tid_c, v31_r1_tid_q, v31_dbuf_tid_c;
+      logic [CORE_DBUF_DEPTH-1:0] v31_iq_from_bridge_mem_q;
+      logic [CORE_ALLOC_N-1:0]    v31_iq_out_from_bridge_c, v31_r1_from_bridge_q;
 
       logic [CORE_ROB_N-1:0]      v31_rob_no_irq_q;
       logic [CORE_ROB_N-1:0]      v31_rob_gfirst_q;
@@ -45881,7 +45884,8 @@ module mosaic_core #(
           v31_dbuf_is_hook_c[a]          = CORE_PIPE_RENAME ? v31_r1_is_hook_q[a] : v31_iq_out_is_hook_c[a];
           v31_iq_out_tid_c[a]            = v31_iq_tid_mem_q[ridx_v];
           v31_dbuf_tid_c[a]              = CORE_PIPE_RENAME ? v31_r1_tid_q[a] : v31_iq_out_tid_c[a];
-          cvm_dbuf_is_guest_w[a]         = cvm_active_c || v31_dbuf_tid_c[a];
+          v31_iq_out_from_bridge_c[a]    = v31_iq_from_bridge_mem_q[ridx_v];
+          cvm_dbuf_from_bridge_w[a]      = CORE_PIPE_RENAME ? v31_r1_from_bridge_q[a] : v31_iq_out_from_bridge_c[a];
         end
       end
 
@@ -46554,7 +46558,8 @@ module mosaic_core #(
                 logic [63:0]          seq_nxt_v;
                 bi_v      = (CORE_ALLOC_N > 1) ? d_pf_k_v[BOT_ENQ_W-1:0] : {BOT_ENQ_W{1'b0}};
                 seq_nxt_v = dbuf_pc[a] +
-                            ((CORE_FUSION_2TO1 && dbuf_ctl[a].is_fused) ? CORE_XLEN'(dbuf_ctl[a].fus_len0) : 64'd0) +
+                            ((CORE_FUSION_2TO1 && dbuf_ctl[a].is_fused && !cvm_dbuf_from_bridge_w[a])
+                             ? CORE_XLEN'(dbuf_ctl[a].fus_len0) : 64'd0) +
                             CORE_XLEN'(dbuf_len[a]);
                 if (v31_dbuf_tid_c[a]) begin
                   d_tb_pc_v = dbuf_pc[a] + CORE_XLEN'(dbuf_len[a]);
@@ -46836,8 +46841,10 @@ module mosaic_core #(
           v31_r1_is_uexit_q     <= {CORE_ALLOC_N{1'b0}};
           v31_iq_is_hook_mem_q  <= {CORE_DBUF_DEPTH{1'b0}};
           v31_r1_is_hook_q      <= {CORE_ALLOC_N{1'b0}};
-          v31_iq_tid_mem_q      <= {CORE_DBUF_DEPTH{1'b0}};
-          v31_r1_tid_q          <= {CORE_ALLOC_N{1'b0}};
+          v31_iq_tid_mem_q         <= {CORE_DBUF_DEPTH{1'b0}};
+          v31_r1_tid_q             <= {CORE_ALLOC_N{1'b0}};
+          v31_iq_from_bridge_mem_q <= {CORE_DBUF_DEPTH{1'b0}};
+          v31_r1_from_bridge_q     <= {CORE_ALLOC_N{1'b0}};
           v31_rob_no_irq_q      <= {CORE_ROB_N{1'b0}};
           v31_rob_gfirst_q      <= {CORE_ROB_N{1'b1}};
           v31_rob_glast_q       <= {CORE_ROB_N{1'b1}};
@@ -46892,6 +46899,8 @@ module mosaic_core #(
                                                        (v31_hk_milli_c || v31_hk_trap_c || v31_br_mfirst_pack_c[0]);
                   v31_iq_tid_mem_q[widx_v]          <= v31_smt_solo_inj_c || v31_smt_trap_inj_c ||
                                                        (v31_smt_coissue_valid_c && (CORE_GRP_CNT_W'(k) >= fus_iq_push_count));
+                  v31_iq_from_bridge_mem_q[widx_v]  <= chimera_inj_en_i || v31_inj_sel_c ||
+                                                       (v31_smt_coissue_valid_c && (CORE_GRP_CNT_W'(k) >= fus_iq_push_count));
                 end
               end
             end
@@ -46913,6 +46922,7 @@ module mosaic_core #(
               v31_r1_uexit_raw_q[a]    <= v31_iq_out_uexit_raw_c[a];
               v31_r1_is_hook_q[a]      <= v31_iq_out_is_hook_c[a];
               v31_r1_tid_q[a]          <= v31_iq_out_tid_c[a];
+              v31_r1_from_bridge_q[a]  <= v31_iq_out_from_bridge_c[a];
             end
           end
 
@@ -47093,7 +47103,7 @@ module mosaic_core #(
       assign rob_cvm_gfirst_w          = {CORE_ROB_N{1'b1}};
       assign rob_cvm_glast_w           = {CORE_ROB_N{1'b1}};
       assign cvm_dbuf_is_linmem_w      = {CORE_ALLOC_N{1'b0}};
-      assign cvm_dbuf_is_guest_w       = {CORE_ALLOC_N{1'b0}};
+      assign cvm_dbuf_from_bridge_w    = {CORE_ALLOC_N{chimera_inj_en_i}};
       assign cvm_active_lm_guard_w     = 1'b0;
       assign cvm_dbuf_ztso_w           = {CORE_ALLOC_N{1'b0}};
       assign cvm_iq_out_is_call_native_w = {CORE_ALLOC_N{1'b0}};

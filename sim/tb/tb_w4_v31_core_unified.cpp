@@ -5033,7 +5033,286 @@ void Test11_P5B1AguImmAndLinmemRegressions() {
     CheckEq(ram.Read64(kResultPa + 32), 0x1000ULL + 6ULL  * 7ULL, "T11i(P2-1): learned base x9+0x80 exact");
   }
 
-  std::printf("  [T11] ALL RTL-FINDING-P5B-1 + AUDIT-P0-1/P0-2/P2-1 hostile regressions (T11a..T11i) PASS\n");
+  // --- T11j (R2-AUDIT-P0-1): Slot-0 Escapement Hook Pack v3 SIB Load (fus_kind=4) &
+  //     SIB Store (fus_kind=7) across 1-uop (k=0) AND 2-uop (k=1) hooked macros:
+  //     (1) Non-faulting 1-uop Slot-0 Hook SIB LD -> exact load + exact minstret (0 +1 inflation!)
+  //     (2) Faulting 1-uop Slot-0 Hook SIB LD (PMP mcause=5) -> exact trap, 0 livelock!
+  //     (3) Faulting 1-uop Slot-0 Hook SIB ST (PMP mcause=7) -> exact trap, 0 livelock, canary safe!
+  //     (4) 2-uop Slot-0 Hook macro where k=1 is SIB LD/ST (both in-bounds minstret + hook_hit_ctr==1
+  //         AND faulting k=1 PMP mcause=5 / mcause=7 -> 0 livelock!)
+  //     (5) SMT 4+4 co-execution: Track-A native RV64 sh3add+ld fusion alongside Track-B Pack v3 SIB LD!
+  {
+    // Custom-3 32b instruction words: [imm8, rs2, (rs1<<4)|rd, op]
+    //   0x7B: Hook SIB LD  (x10 = [x6 + (x5<<3) + 0x10])
+    //   0x7F: Hook SIB ST  ([x6 + (x5<<3) + 0x10] = x0)
+    constexpr uint32_t kHookSibLd  = 0x10065A7Bu;
+    constexpr uint32_t kHookSibSt  = 0x1006507Fu;
+    constexpr uint64_t kSeedVal    = 0x11223344AABB5566ULL;
+    constexpr uint64_t kPmpDenyPa  = 0x80090000ULL;  // outside PMP0 [0x80000000..0x8007FFFF]
+    constexpr uint64_t kCanaryVal  = 0xCAFEBABEDEAD9988ULL;
+
+    // Emit PMP0 = NAPOT 512 KiB R/W/X covering [0x8000_0000 .. 0x8007_FFFF] so 0x8009_0000 faults in U-mode!
+    auto EmitPmp512K = [](RvAsm& m) {
+      m.EmitWriteCsr(CSR_PMPADDR0, (0x80000000ULL >> 2) | ((512ULL * 1024ULL / 8ULL) - 1ULL));
+      m.EmitWriteCsr(CSR_PMPCFG0, 0x1FULL);  // NAPOT + R/W/X (U-mode denied above 0x8007_FFFF)
+      m.EmitWriteCsr(CSR_MSTATUS, 3ULL << 13);
+    };
+
+    // Helper: setup Slot 1 fmt0 = [rd@8(4b), rs1@12(4b), rs2@16(4b), imm8@byte3(unsigned)]
+    auto EmitHookSibSetup = [&](RvAsm& m, bool multi_2uop, bool is_store) {
+      m.EmitV31L1Clear();
+      m.EmitV31SlotCfg(1, 0, 0, 0xFF);  // extract byte0 (0x7B or 0x7F)
+      m.EmitV31Fmt(0, PackV3Fmt(8, 1, 0, 12, 1, 0, 16, 1, 0, 3, 0, 1, false));
+      const uint8_t op_key = is_store ? 0x7Fu : 0x7Bu;
+      const uint32_t insn  = is_store ? kHookSibSt : kHookSibLd;
+      TplSpec sib{};
+      sib.cls       = is_store ? 4 : 3;
+      sib.op        = 0;
+      sib.dom       = 0;
+      sib.rd_sel    = is_store ? 0 : 1;
+      sib.rs1_sel   = 1;
+      sib.rs2_sel   = 1;
+      sib.imm_sel   = 1;
+      sib.use_imm   = true;
+      sib.has_rd    = !is_store;
+      sib.bit25     = true;    // ext_alu=1 -> SIB (fus_kind=4 for LD, 7 for ST)
+      sib.aux_lo2   = 3;       // scale = << 3
+      sib.msz_or_pc = 3;       // 8B
+      sib.ffmt      = 0;
+      if (!multi_2uop) {
+        m.EmitV31Tpl(op_key, PackV3Tpl(sib));
+        m.EmitV31L1(op_key, true, 1, 0);
+      } else {
+        // 2-uop macro on page 1: base = {1, op_key[5:0], 2'b00}
+        //   k=0: ADDI x14, x0, 0x33
+        //   k=1: SIB Load or SIB Store (fus_kind=4/7)!
+        const uint16_t base_idx = static_cast<uint16_t>((1u << 8) | ((op_key & 0x3Fu) << 2));
+        TplSpec t0{};
+        t0.cls = 0; t0.op = 0; t0.rd_sel = 3; t0.fix_a = 14;
+        t0.rs1_sel = 0; t0.imm_sel = 3; t0.fix_imm8 = 0x33;
+        t0.use_imm = true; t0.has_rd = true;
+        m.EmitV31Tpl(base_idx + 0u, PackV3Tpl(t0));
+        m.EmitV31Tpl(base_idx + 1u, PackV3Tpl(sib));
+        m.EmitV31L1(op_key, true, 2, 1);
+      }
+      m.EmitHookCfg(0, true, 0xFFFFFFFFu, insn, 1, op_key, true, false, true, true, 0ULL);
+    };
+
+    // T11j.1: Non-faulting 1-uop Slot-0 Hook SIB LD -> exact data + exact minstret (0 +1 inflation!)
+    auto RunHookMinstret = [&](int mode, uint64_t code_id) -> uint64_t {
+      // mode: 0 = plain baseline (NOP), 1 = 1-uop Hook SIB LD, 2 = 2-uop Hook (ADDI + k=1 SIB LD)
+      SparseRam ram;
+      const uint64_t target_pa = kGuestDataPa + (3ULL << 3) + 0x10ULL;
+      ram.Write64(target_pa, kSeedVal);
+
+      RvAsm ug(&ram, kGuestCodePa);
+      ug.Addi(12, 12, 1);
+      if (mode == 0) {
+        ug.Nop();
+      } else {
+        ug.W(kHookSibLd);
+      }
+      ug.Addi(13, 13, 2);
+      ug.Ecall();
+
+      RvAsm mt(&ram, kTrapMPa);
+      mt.Csrrs(28, CSR_MINSTRET, 0);
+      mt.Li32(29, static_cast<uint32_t>(kResultPa));
+      mt.Sd(28, 29, 0);
+      mt.Csrrs(28, CSR_MCAUSE, 0);   mt.Sd(28, 29, 8);
+      mt.Sd(10, 29, 16);
+      mt.Sd(12, 29, 24);
+      mt.Sd(13, 29, 32);
+      mt.Sd(14, 29, 40);
+      mt.Csrrs(28, CSR_V31_STAT, 0); mt.Sd(28, 29, 48);
+      mt.EmitFlushAndExit(kResultPa, 2, code_id);
+
+      RvAsm m(&ram, kResetPa);
+      m.EmitOpenPmpAndEnableFpVec();
+      m.EmitWriteCsr(CSR_MTVEC, kTrapMPa);
+      if (mode == 1) {
+        EmitHookSibSetup(m, false, false);
+      } else if (mode == 2) {
+        EmitHookSibSetup(m, true, false);
+      }
+      m.Li32(5, 3);
+      m.Li64(6, kGuestDataPa, 31);
+      m.Li32(10, 0); m.Li32(12, 0); m.Li32(13, 0); m.Li32(14, 0);
+      m.EmitWriteCsr(CSR_MINSTRET, 0ULL);
+      m.EmitWriteCsr(CSR_MEPC, kGuestCodePa);
+      m.EmitWriteCsr(CSR_MSTATUS, 3ULL << 13);
+      m.Mret();
+
+      const SimRes r = RunCoreSim(&ram, SimOpts{});
+      Check(r.halted && r.tohost == code_id, "T11j.1/4a(R2-P0-1): Slot-0 Hook SIB LD completed");
+      CheckEq(ram.Read64(kResultPa + 8),  8ULL, "T11j.1/4a(R2-P0-1): clean ECALL");
+      CheckEq(ram.Read64(kResultPa + 24), 1ULL, "T11j.1/4a(R2-P0-1): prior N0 x12==1");
+      CheckEq(ram.Read64(kResultPa + 32), 2ULL, "T11j.1/4a(R2-P0-1): younger N2 x13==2");
+      if (mode != 0) {
+        CheckEq(ram.Read64(kResultPa + 16), kSeedVal, "T11j.1/4a(R2-P0-1): hooked SIB LD x10 exact");
+        const uint64_t hk_hits = (ram.Read64(kResultPa + 48) >> 32) & 0xFFFFULL;
+        CheckEq(hk_hits, 1ULL, "T11j.1/4a(R2-P0-1): exact v31_hook_hit_ctr == 1 (k==0 only)");
+      }
+      if (mode == 2) {
+        CheckEq(ram.Read64(kResultPa + 40), 0x33ULL, "T11j.4a(R2-P0-1): 2-uop macro k=0 ADDI x14==0x33");
+      }
+      return ram.Read64(kResultPa + 0);
+    };
+    const uint64_t inst_plain = RunHookMinstret(0, 92);
+    const uint64_t inst_1uop  = RunHookMinstret(1, 93);
+    const uint64_t inst_2uop  = RunHookMinstret(2, 94);
+    CheckEq(inst_1uop, inst_plain,
+            "T11j.1(R2-P0-1): 1-uop Slot-0 Hook SIB LD minstret == plain baseline (ZERO +1 inflation!)");
+    CheckEq(inst_2uop, inst_plain + 1ULL,
+            "T11j.4a(R2-P0-1): 2-uop Slot-0 Hook (k=1 SIB LD) minstret == plain+1 (ZERO +1 SIB inflation!)");
+
+    // T11j.2 / T11j.3 / T11j.4b / T11j.4c: Faulting 1-uop AND 2-uop (k=1) Slot-0 Hook SIB LD & SIB ST!
+    auto RunHookSibFault = [&](bool multi_2uop, bool is_store, uint64_t code_id, const char* tag) {
+      SparseRam ram;
+      const uint64_t fault_va = kPmpDenyPa + (3ULL << 3) + 0x10ULL;
+      ram.Write64(fault_va, kCanaryVal);
+
+      RvAsm ug(&ram, kGuestCodePa);
+      ug.Addi(12, 12, 7);
+      const uint64_t hook_pc = ug.pc();
+      ug.W(is_store ? kHookSibSt : kHookSibLd);
+      ug.Addi(13, 13, 9);
+      ug.Ecall();
+
+      RvAsm mt(&ram, kTrapMPa);
+      mt.Li32(29, static_cast<uint32_t>(kResultPa));
+      mt.Csrrs(28, CSR_MCAUSE, 0); mt.Sd(28, 29, 0);
+      mt.Csrrs(28, CSR_MEPC, 0);   mt.Sd(28, 29, 8);
+      mt.Sd(10, 29, 16);
+      mt.Sd(12, 29, 24);
+      mt.Sd(13, 29, 32);
+      mt.Li64(27, fault_va, 31); mt.Ld(26, 27, 0); mt.Sd(26, 29, 40);
+      mt.EmitFlushAndExit(kResultPa, 2, code_id);
+
+      RvAsm m(&ram, kResetPa);
+      EmitPmp512K(m);
+      m.EmitWriteCsr(CSR_MTVEC, kTrapMPa);
+      EmitHookSibSetup(m, multi_2uop, is_store);
+      m.Li32(5, 3);
+      m.Li64(6, kPmpDenyPa, 31);
+      m.Li32(10, 0x555u); m.Li32(12, 0); m.Li32(13, 0); m.Li32(14, 0);
+      m.EmitWriteCsr(CSR_MEPC, kGuestCodePa);
+      m.EmitWriteCsr(CSR_MSTATUS, 3ULL << 13);
+      m.Mret();
+
+      SimOpts opts{};
+      opts.max_cycles = 20000ULL;
+      const SimRes r = RunCoreSim(&ram, opts);
+      Check(r.halted && r.tohost == code_id, std::string(tag) + ": ZERO livelock on faulting Slot-0 Hook SIB op");
+      CheckEq(ram.Read64(kResultPa + 0),  is_store ? 7ULL : 5ULL, std::string(tag) + ": exact mcause (5 LD / 7 ST)");
+      CheckEq(ram.Read64(kResultPa + 8),  hook_pc,    std::string(tag) + ": exact mepc == PC(hooked insn)");
+      CheckEq(ram.Read64(kResultPa + 16), 0x555ULL,   std::string(tag) + ": zero secret leak into x10");
+      CheckEq(ram.Read64(kResultPa + 24), 7ULL,       std::string(tag) + ": prior N0 committed (x12==7)");
+      CheckEq(ram.Read64(kResultPa + 32), 0ULL,       std::string(tag) + ": younger N2 squashed (x13==0)");
+      CheckEq(ram.Read64(kResultPa + 40), kCanaryVal, std::string(tag) + ": PMP-denied host canary untouched");
+    };
+    RunHookSibFault(false, false, 95, "T11j.2(R2-P0-1 1-uop Hook SIB LD)");
+    RunHookSibFault(false, true,  96, "T11j.3(R2-P0-1 1-uop Hook SIB ST)");
+    RunHookSibFault(true,  false, 97, "T11j.4b(R2-P0-1 2-uop k=1 Hook SIB LD)");
+    RunHookSibFault(true,  true,  98, "T11j.4c(R2-P0-1 2-uop k=1 Hook SIB ST)");
+
+    // T11j.5: Pure-RV64 SMT 4+4 co-execution: Track A runs native sh3add+ld 2-to-1 fusion alongside
+    //         Track B executing Pack v3 SIB LD (in-bounds + PMP-denied faulting SIB LD -> 0 livelock!)
+    {
+      SparseRam ram;
+      const uint64_t ta_data_pa = kGuestDataPa + 0x200ULL;
+      const uint64_t tb_data_pa = kGuestDataPa + 0x300ULL;
+      for (int i = 0; i < 8; ++i) {
+        ram.Write64(ta_data_pa + static_cast<uint64_t>(i) * 8ULL, 0x1000ULL + static_cast<uint64_t>(i));
+      }
+      ram.Write64(tb_data_pa + (2ULL << 3) + 0x10ULL, 0x5566778899AABBCCULL);
+
+      // Track B code at kSmtT1CodePa: 4x in-bounds SIB LD + 1x PMP-denied faulting SIB LD!
+      // Format 0: rd@8(4b), rs1@12(4b), rs2@16(4b), imm8@byte3(unsigned)
+      // Op 0x72: SIB LD rd = [rs2 + (rs1<<3) + imm8]
+      auto MakeSmtWord = [](uint8_t op, uint8_t rd, uint8_t rs1, uint8_t rs2, uint8_t imm8) -> uint32_t {
+        return static_cast<uint32_t>(op) |
+               (static_cast<uint32_t>((rd & 0xFu) | ((rs1 & 0xFu) << 4)) << 8) |
+               (static_cast<uint32_t>(rs2 & 0xFu) << 16) |
+               (static_cast<uint32_t>(imm8) << 24);
+      };
+      uint64_t t1pc = kSmtT1CodePa;
+      // x14 = 2, x15 = tb_data_pa -> [x15 + (x14<<3) + 0x10] = 0x5566778899AABBCC
+      for (int i = 0; i < 4; ++i) {
+        ram.Write32(t1pc, MakeSmtWord(0x72, 13, 14, 15, 0x10)); t1pc += 4;
+      }
+      // 5th Track-B op: x12 = kPmpDenyPa -> faulting SIB LD (contained in Track B, ZERO livelock!)
+      ram.Write32(t1pc, MakeSmtWord(0x72, 13, 14, 12, 0x10)); t1pc += 4;
+      // 6th Track-B op: ADDI x20, x0, 0x77 -> MUST NOT commit after op 4 faults!
+      ram.Write32(t1pc, MakeSmtWord(0x73, 11, 0, 0, 0x77)); t1pc += 4;
+
+      RvAsm ug(&ram, kGuestCodePa);
+      // S-mode Track A launches Track B AFTER all registers are live, then runs native SH3ADD+LD 2-to-1 fusion!
+      ug.EmitV31Cfg(1ULL | (0ULL << 3) | (1ULL << 6));  // smt_coexec_en=1, FIXED32
+      ug.EmitV31SmtCtrl(kSmtT1CodePa, true, false, false, 6);
+      // Track A native RV64 loop with Zba SH3ADD + LD 2-to-1 fusion pairs!
+      // SH3ADD rd, rs1, rs2 = (rs1<<3) + rs2: funct7=0010000, funct3=110, op=0110011
+      auto EmitSh3Add = [](RvAsm& a, uint32_t rd, uint32_t rs1, uint32_t rs2) {
+        a.W((0x10u << 25) | (rs2 << 20) | (rs1 << 15) | (6u << 12) | (rd << 7) | 0x33u);
+      };
+      for (int i = 0; i < 8; ++i) {
+        ug.Li32(7, static_cast<uint32_t>(i));
+        EmitSh3Add(ug, 8, 7, 6);  // x8 = x6 + (i << 3)
+        ug.Ld(9, 8, 0);           // fused with sh3add -> native 2-to-1 fusion!
+        ug.Add(10, 10, 9);
+      }
+      for (int i = 0; i < 40; ++i) ug.Nop();
+      ug.EmitV31Cfg(1ULL);  // smt_coexec_en=0
+      ug.Ecall();           // S-mode ECALL (mcause == 9)
+
+      RvAsm mt(&ram, kTrapMPa);
+      mt.Li32(29, static_cast<uint32_t>(kResultPa));
+      mt.Csrrs(28, CSR_MCAUSE, 0);         mt.Sd(28, 29, 0);
+      mt.Sd(10, 29, 8);
+      mt.Sd(13, 29, 16);
+      mt.Sd(11, 29, 24);
+      mt.Csrrs(28, CSR_V31_SMT_T1_RES, 0); mt.Sd(28, 29, 32);
+      mt.EmitFlushAndExit(kResultPa, 2, 99);
+
+      RvAsm m(&ram, kResetPa);
+      EmitPmp512K(m);
+      m.EmitWriteCsr(CSR_MTVEC, kTrapMPa);
+      m.EmitV31L1Clear();
+      m.EmitV31SlotCfg(1, 0, 0, 0xFF);
+      m.EmitV31Fmt(0, PackV3Fmt(8, 1, 0, 12, 1, 0, 16, 1, 0, 3, 0, 1, false));
+      { TplSpec sib{}; sib.cls = 3; sib.op = 0; sib.dom = 0;
+        sib.rd_sel = 1; sib.rs1_sel = 1; sib.rs2_sel = 1; sib.imm_sel = 1;
+        sib.use_imm = true; sib.has_rd = true; sib.bit25 = true; sib.aux_lo2 = 3;
+        sib.msz_or_pc = 3; sib.ffmt = 0;
+        m.EmitV31Tpl(0x72, PackV3Tpl(sib)); m.EmitV31L1(0x72, true, 1, 0); }
+      { TplSpec add{}; add.cls = 0; add.op = 0; add.dom = 0;
+        add.rd_sel = 1; add.rs1_sel = 0; add.imm_sel = 1; add.use_imm = true; add.has_rd = true; add.ffmt = 0;
+        m.EmitV31Tpl(0x73, PackV3Tpl(add)); m.EmitV31L1(0x73, true, 1, 0); }
+      m.Li64(6, ta_data_pa, 31);
+      m.Li32(10, 0);
+      m.Li32(11, 0);
+      m.Li64(12, kPmpDenyPa, 31);
+      m.Li32(13, 0);
+      m.Li32(14, 2);
+      m.Li64(15, tb_data_pa, 31);
+      m.EmitWriteCsr(CSR_MEPC, kGuestCodePa);
+      m.EmitWriteCsr(CSR_MSTATUS, (1ULL << 11) | (3ULL << 13));  // MPP=S (1), PMP enforced!
+      m.Mret();
+
+      SimOpts opts{};
+      opts.max_cycles = 20000ULL;
+      const SimRes r = RunCoreSim(&ram, opts);
+      Check(r.halted && r.tohost == 99, "T11j.5(R2-P0-1): SMT Track-A native fusion + Track-B SIB LD completed (0 livelock)");
+      CheckEq(ram.Read64(kResultPa + 0),  9ULL, "T11j.5(R2-P0-1): Track A exited cleanly via S-mode ECALL (Track-B SIB fault contained)");
+      CheckEq(ram.Read64(kResultPa + 8),  8ULL * 0x1000ULL + 28ULL, "T11j.5(R2-P0-1): Track A native SH3ADD+LD sum exact");
+      CheckEq(ram.Read64(kResultPa + 16), 0x5566778899AABBCCULL, "T11j.5(R2-P0-1): Track B in-bounds SIB LD x13 exact");
+      CheckEq(ram.Read64(kResultPa + 24), 0ULL, "T11j.5(R2-P0-1): Track B post-fault op6 squashed (x11==0, SIB fault contained)");
+      const uint64_t t1_iss = (ram.Read64(kResultPa + 32) >> 48) & 0xFFFFULL;
+      Check(t1_iss >= 5ULL, "T11j.5(R2-P0-1): Track B issued >= 5 uops including faulting SIB LD");
+    }
+  }
+
+  std::printf("  [T11] ALL RTL-FINDING-P5B-1 + AUDIT-P0-1/P0-2/P2-1 + R2-AUDIT-P0-1 hostile regressions (T11a..T11j) PASS\n");
 }
 
 // ============================================================================
