@@ -152,8 +152,11 @@ def build_ptw2_armv8(granule_kb: int = 4, ttbr1_en: bool = True, ttbr1_pa: int =
         raise ValueError(f"Unsupported ARMv8 granule={granule_kb} KiB")
     if not (0 <= t0sz <= 39 and 0 <= t1sz <= 39):
         raise ValueError("ARMv8 t0sz/t1sz out of range [0..39]")
-    if (ttbr1_pa & 0xFFF) != 0:
-        raise ValueError("ARMv8 ttbr1_pa must be 4 KiB aligned")
+    if ttbr1_en:
+        if (ttbr1_pa & 0xFFF) != 0:
+            raise ValueError("ARMv8 ttbr1_pa must be 4 KiB aligned")
+        if ttbr1_pa < 0 or ttbr1_pa >= (1 << 56):
+            raise ValueError(f"ARMv8 ttbr1_pa 0x{ttbr1_pa:X} exceeds 56-bit physical address space")
     g_enc = g_map[granule_kb]
     lut = mair_to_pbmt_lut(mair_el1)
     cfg = (
@@ -234,11 +237,11 @@ def validate_mcfg_mmu(mcfg_mmu: int, desc: Ptw2Descriptor | None = None) -> tupl
     if desc is not None:
         fmt_ext = desc.hptw_cfg & 0x7
         eff_g_16k = g_16k if split_en else hs_16k
-        if fmt_ext in (PTW_FMT_X86_PML4, PTW_FMT_X86_PML5, PTW_FMT_X86_PAE32):
-            if hs_16k and (not split_en or eff_g_16k):
-                return False, "x86 4 KiB guest on 16 KiB host requires split_en=1 and g_pg16k_en=0"
-        if fmt_ext == PTW_FMT_ARMV8 and hs_16k and not split_en and desc.page_bytes != 16384:
-            return False, "ARMv8 non-16K guest on 16 KiB host requires split_en=1"
+        if fmt_ext in (PTW_FMT_X86_PML4, PTW_FMT_X86_PML5, PTW_FMT_X86_PAE32) or (
+            fmt_ext in (PTW_FMT_ARMV8, PTW_FMT_LA64) and desc.page_bytes != 16384
+        ):
+            if (hs_16k and not split_en) or eff_g_16k:
+                return False, "Non-16K guest (x86/ARMv8/LA64) requires split_en=1 on 16K host and g_pg16k_en=0"
     return True, "OK"
 
 
@@ -323,14 +326,25 @@ def run_self_test(repo_root: Path) -> int:
         ok, msg = validate_mcfg_mmu(d.mcfg_mmu, d)
         assert ok, f"{d.guest_isa} failed validation: {msg}"
 
-    # Negative policy tests: reserved bit & unsafe uniform 16K for x86 guest
+    # Negative policy tests: reserved bit, uniform 16K for x86/LA64-4K, and g_pg16k=1 for ARMv8-4K
     bad1, _ = validate_mcfg_mmu(0x20, descs[0])
     bad2, _ = validate_mcfg_mmu(0x01, descs[3])
     bad3, _ = validate_mcfg_mmu(0x02, descs[0])
-    assert not bad1 and not bad2 and not bad3
+    bad4, _ = validate_mcfg_mmu(0x01, descs[10])  # LA64 4K + uniform 16K
+    bad5, _ = validate_mcfg_mmu(0x0D, descs[6])   # ARMv8 4K + g_16k=1
+    assert not bad1 and not bad2 and not bad3 and not bad4 and not bad5
+
+    # Verify ARMv8 ttbr1_pa >= 2^56 rejected when ttbr1_en=True, ignored when ttbr1_en=False
+    try:
+        build_ptw2_armv8(4, True, 0xFF00000000000000, 16, 16, 0x00000000FF440C00, 1, True)
+        raise AssertionError("Expected ValueError for ttbr1_pa >= 2^56")
+    except ValueError:
+        pass
+    arm_no_ttbr1 = build_ptw2_armv8(4, False, 0xDEAD, 16, 16, 0x00000000FF440C00, 0, True)
+    assert arm_no_ttbr1.hptw_ttbr1 == 0
 
     rom_path = repo_root / "sw" / "millicode" / "millicode_v31.bin"
-    rom_info = verify_millicode_rom(rom_path)
+    rom_info = verify_millicode_rom(rom_path, rom_base_pa=0x801FC000)
     assert rom_info["matches_certified_v31"], f"Unexpected CRC: {rom_info}"
 
     dts_path = Path(__file__).resolve().parent / "w4_v31_u200_ddr4_8g.dts"
@@ -343,7 +357,7 @@ def run_self_test(repo_root: Path) -> int:
     summary = {
         "status": "PASS",
         "ptw2_profiles_verified": len(descs),
-        "negative_mcfg_policies_rejected": 3,
+        "negative_mcfg_policies_rejected": 5,
         "millicode_rom": rom_info,
         "dts_check": dts_res,
     }

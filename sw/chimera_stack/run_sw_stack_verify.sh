@@ -75,6 +75,7 @@ for tf in [
     "sw/chimera_stack/u200_ddr4_bringup/u200_pcie_gen3x4_ddr4_sysmon.xdc",
 ]:
     txt = Path(tf).read_text(encoding="utf-8")
+    # Note: build_u200_w4_v31_ddr4.tcl embeds a Python block inside `<< { ... }`
     brace = bracket = 0
     for line in txt.splitlines():
         s = line.strip()

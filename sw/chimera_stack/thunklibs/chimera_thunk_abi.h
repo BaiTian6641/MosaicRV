@@ -26,6 +26,7 @@
 #define THUNKLIB_VERSION            0x00030100
 #define THUNKLIB_HEADER_BYTES       64
 #define THUNKLIB_JUMP_TABLE_OFF     0x40
+#define THUNKLIB_DISPATCH_OFF       0x60
 #define THUNKLIB_ENTRY_COUNT        8
 #define THUNKLIB_DEFAULT_MILLI_BASE 0x80008000
 #else
@@ -34,6 +35,7 @@
 #define THUNKLIB_VERSION            0x00030100U /* v3.1.0 */
 #define THUNKLIB_HEADER_BYTES       64U
 #define THUNKLIB_JUMP_TABLE_OFF     0x40U
+#define THUNKLIB_DISPATCH_OFF       0x60U
 #define THUNKLIB_ENTRY_COUNT        8U
 #define THUNKLIB_DEFAULT_MILLI_BASE 0x80008000ULL
 #endif
@@ -68,6 +70,11 @@
 #define CHIMERA_THUNK_ENOSPC        (-28)
 #define CHIMERA_VK_SUCCESS          0
 #define CHIMERA_VK_ERR_DEV_LOST     (-4)
+
+/* Descriptor completion status values */
+#define THUNK_STATUS_DONE           1U
+#define THUNK_STATUS_ENOSPC         2U
+#define THUNK_STATUS_EINVAL         3U
 
 #ifndef __ASSEMBLER__
 
@@ -107,7 +114,7 @@ typedef struct {
     uint64_t shm_ring_va;      /* Pointer to chimera_shm_ring_t */
     int64_t  result_written;   /* Output: bytes written or negative errno */
     uint32_t payload_crc32c;   /* Output: CRC-32C if flags[0]=1 */
-    uint32_t status;           /* Output: 0=DONE */
+    uint32_t status;           /* Output: 1=DONE, 2=ENOSPC, 3=EINVAL */
 } chimera_posix_write_desc_t;
 
 /* Zero-copy Vulkan vkQueueSubmit pass-through descriptor */

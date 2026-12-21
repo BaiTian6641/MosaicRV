@@ -1,19 +1,21 @@
 # SPDX-License-Identifier: Apache-2.0
 # ==============================================================================
 # sw/chimera_stack/u200_ddr4_bringup/u200_pcie_gen3x4_ddr4_sysmon.xdc
-# Verified Pinout, Clocking, DDR4 Slot Binding, & Mandatory Over-Temperature
-# Safety Constraints for Xilinx Alveo U200 / VCU1525 (`xcu200-fsgd2104-2-e`).
+# Verified Pinout, Clocking, & Mandatory Over-Temperature Safety Constraints
+# for Xilinx Alveo U200 / VCU1525 (`xcu200-fsgd2104-2-e`).
 #
-# Physical Hardware Verified on `baitian6641@192.168.8.235`:
-#   - FPGA Part      : xcu200-fsgd2104-2-e (VU9P, IDCODE 0x14B31093)
-#   - PCIe Edge Link : Gen3 x4 (PCIE40E4_X1Y2 + GTY_Quad_227, Lanes [3:0])
-#   - DDR4 DIMM      : 1x 8 GiB Lexar DDR4-3200 Non-ECC 1Rx8 UDIMM (X005BA0VF9)
-#                      Installed in 1st slot bottom-to-top (nearest PCIe edge,
-#                      UG1268 channel C0 or C1; MIG pinout bound by board/channel)
-#   - Thermal Safety : 3-Layer SYSMONE4 protection:
-#                        L1 Hard OT shutdown <= 95.0 C (OVERTEMPSHUTDOWN Enable)
-#                        L2 Soft hardware guard >= 85.0 C (BUFGCE + DUT reset)
-#                        L3 Host CLI / JTAG watchdog <= 75.0 C
+# 100% 1-to-1 Top-Level Port Parity with `u200_w4_v31_ddr4_top.sv`:
+#   - PCIe Gen3 x4  : pcie_mgt_clkp/n, pcie_perstn_rst, pci_exp_rxp/n[3:0],
+#                     pci_exp_txp/n[3:0] (PCIE40E4_X1Y2, GTY_Quad_227)
+#   - USB-UART      : usb_uart_txd (BB20), usb_uart_rxd (BF18)
+#   - Status LEDs   : gpio_led[2:0] (BC21, BB21, BA20)
+#   - System 300MHz : sysclk1_300_p/n (AW20/AW19 on C0; swapped cleanly to
+#                     default_300mhz_clk0 by build_u200_w4_v31_ddr4.tcl on C1
+#                     so AW20/AW19 is NEVER double-bound!)
+#   - DDR4 64-bit   : c0_sys_clk_p/n + c0_ddr4_* constrained by auto-generated
+#                     `u200_ddr4_<C0|C1>_64b_auto.xdc` (extracted directly from
+#                     Vivado's installed au200/vcu1525 `part0_pins.xml` with
+#                     ECC bits [71:64] stripped, zero fabricated pins!)
 # ==============================================================================
 
 # ------------------------------------------------------------------------------
@@ -25,15 +27,7 @@ set_property CONFIG_VOLTAGE 1.8 [current_design]
 set_property CFGBVS GND [current_design]
 
 # ------------------------------------------------------------------------------
-# 2. Free-Running 300 MHz System Oscillator (`default_300mhz_clk1`, Bank 64)
-# ------------------------------------------------------------------------------
-set_property PACKAGE_PIN AW20 [get_ports sysclk1_300_p]
-set_property PACKAGE_PIN AW19 [get_ports sysclk1_300_n]
-set_property IOSTANDARD  LVDS [get_ports {sysclk1_300_p sysclk1_300_n}]
-set_property DQS_BIAS    TRUE [get_ports {sysclk1_300_p sysclk1_300_n}]
-
-# ------------------------------------------------------------------------------
-# 3. PCIe Gen3 x4 Edge Connector (`PCIE40E4_X1Y2` + `GTY_Quad_227`, Lanes 0..3)
+# 2. PCIe Gen3 x4 Edge Connector (`PCIE40E4_X1Y2` + `GTY_Quad_227`, Lanes 0..3)
 #    STRICTLY x4 (NOT x16)!
 # ------------------------------------------------------------------------------
 set_property PACKAGE_PIN AM11 [get_ports pcie_mgt_clkp]
@@ -70,7 +64,7 @@ set_property PACKAGE_PIN AJ9 [get_ports {pci_exp_txp[3]}]
 set_property PACKAGE_PIN AJ8 [get_ports {pci_exp_txn[3]}]
 
 # ------------------------------------------------------------------------------
-# 4. FTDI FT4232HQ USB-UART Bridge (Channel BD, Bank 64 `LVCMOS12`, 115200 8N1)
+# 3. FTDI FT4232HQ USB-UART Bridge (Channel BD, Bank 64 `LVCMOS12`, 115200 8N1)
 # ------------------------------------------------------------------------------
 set_property PACKAGE_PIN BB20     [get_ports usb_uart_txd]
 set_property IOSTANDARD  LVCMOS12 [get_ports usb_uart_txd]
@@ -81,7 +75,7 @@ set_false_path -from [get_ports usb_uart_rxd]
 set_false_path -to   [get_ports usb_uart_txd]
 
 # ------------------------------------------------------------------------------
-# 5. Bracket Status LEDs (`GPIO_LED_0..2_LS`, Bank 64 `LVCMOS12`)
+# 4. Bracket Status LEDs (`GPIO_LED_0..2_LS`, Bank 64 `LVCMOS12`)
 #    [0]: PCIe link / heartbeat, [1]: DDR4 init_calib_complete, [2]: Thermal alarm
 # ------------------------------------------------------------------------------
 set_property PACKAGE_PIN BC21     [get_ports {gpio_led[0]}]
@@ -92,19 +86,16 @@ set_property DRIVE       8        [get_ports {gpio_led[*]}]
 set_false_path -to [get_ports {gpio_led[*]}]
 
 # ------------------------------------------------------------------------------
-# 6. DDR4 64-bit Non-ECC UDIMM Reference Clock & Channel Notes (UG1268 / Alveo U200)
-#    Physical DIMM: Lexar 8 GiB DDR4-3200 Non-ECC 1Rx8 UDIMM (X005BA0VF9)
-#    Installed in 1st slot from bottom to top (nearest PCIe edge connector).
-#    UltraScale+ DDR4 MIG IP (`ddr4_0`) consumes the Alveo U200 / VCU1525 board
-#    interface `ddr4_sdram_c0` (300 MHz refclk `default_300mhz_clk0`: AY37/AY38)
-#    or `ddr4_sdram_c1` (300 MHz refclk `default_300mhz_clk1`: AW20/AW19) selected
-#    by `DDR4_CHANNEL=C0|C1` in `build_u200_w4_v31_ddr4.tcl`, with ECC disabled
-#    (64-bit DQ[63:0], DQS[7:0], DM_DBI_N[7:0]; unused DQ[71:64] left floating).
+# 5. System 300 MHz LVDS Standard (PACKAGE_PIN assigned per DDR4_CHANNEL in
+#    auto-generated channel XDC: AW20/AW19 on C0, alt 300 MHz osc on C1!)
 # ------------------------------------------------------------------------------
+set_property IOSTANDARD LVDS [get_ports {sysclk1_300_p sysclk1_300_n}]
+set_property DQS_BIAS   TRUE [get_ports {sysclk1_300_p sysclk1_300_n}]
 
 # ------------------------------------------------------------------------------
-# 7. Asynchronous Clock Groups (PCIe 250 MHz <-> System MMCM <-> DDR4 UI Clock)
+# 6. Asynchronous Clock Groups (PCIe 250 MHz <-> System MMCM <-> DDR4 UI Clock)
 # ------------------------------------------------------------------------------
 set_clock_groups -asynchronous \
     -group [get_clocks -include_generated_clocks pcie_refclk_100] \
-    -group [get_clocks -include_generated_clocks -of_objects [get_ports sysclk1_300_p]]
+    -group [get_clocks -include_generated_clocks -of_objects [get_ports sysclk1_300_p]] \
+    -group [get_clocks -include_generated_clocks -of_objects [get_ports c0_sys_clk_p]]

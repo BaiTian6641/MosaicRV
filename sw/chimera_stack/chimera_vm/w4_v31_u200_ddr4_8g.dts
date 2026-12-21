@@ -14,8 +14,10 @@
  *   - 0x1002_0000 (4 KiB)    : MosaicRV W4 Cluster RAS/Debug/Telemetry CSR (PLIC IRQ 3)
  *   - 0x8000_0000 (8 GiB)    : Alveo U200 Lexar DDR4 MIG main memory window
  *                              (0x8000_0000 .. 0x2_7FFF_FFFF, cacheable)
- *   - 0x8000_8000 (16 KiB)   : Reserved Write-Locked W4 v3.1 Millicode ROM
- *                              (CRC-32C = 0xDFC73E92, PMP NAPOT R+X, W=0)
+ *   - 0x801F_C000 (16 KiB)   : Reserved Write-Locked W4 v3.1 Millicode ROM
+ *                              (relocated above OpenSBI [0x8000_0000..0x801F_BFFF]
+ *                               and below Linux kernel 0x8020_0000; CRC-32C = 0xDFC73E92,
+ *                               PMP NAPOT R+X, W=0)
  *
  * Safety Note:
  *   Smaia/Ssaia and /soc/aplic + /soc/imsics are intentionally OMITTED because
@@ -53,9 +55,9 @@
 		#size-cells = <2>;
 		ranges;
 
-		millicode_rom: millicode-rom@80008000 {
+		millicode_rom: millicode-rom@801fc000 {
 			compatible = "mosaic,w4-v31-millicode-rom";
-			reg = <0x0 0x80008000 0x0 0x00004000>;
+			reg = <0x0 0x801FC000 0x0 0x00004000>;
 			no-map;
 		};
 	};
@@ -182,7 +184,8 @@
 			interrupt-parent = <&plic0>;
 			interrupts = <2>;
 			dma-coherent;
-			status = "okay";
+			/* Disabled for day-1 initramfs boot until PCIe VirtIO backend is attached */
+			status = "disabled";
 		};
 
 		virtio_net: virtio-mmio@10002000 {

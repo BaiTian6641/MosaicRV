@@ -96,6 +96,10 @@ def main() -> int:
             if bad in secs:
                 raise SystemExit(f"FATAL: Forbidden writable section {bad.strip()} in ThunkLibs!\n{secs}")
 
+        relocs = run_cmd([readelf, "-r", "-W", str(elf)], here)
+        if "There are no relocations in this file." not in relocs:
+            raise SystemExit(f"FATAL: Unexpected relocations in freestanding ThunkLibs ELF:\n{relocs}")
+
         run_cmd([objcopy, "-O", "binary", str(elf), str(raw_bin)], here)
         raw = bytearray(raw_bin.read_bytes())
         while (len(raw) & 7) != 0:

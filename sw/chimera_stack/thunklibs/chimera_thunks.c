@@ -39,72 +39,136 @@ uint32_t thunk_crc32c_impl(const uint8_t *buf, uint64_t len, uint32_t init_crc) 
     return ~crc;
 }
 
-static uint32_t shm_ring_append(chimera_shm_ring_t *ring, const uint8_t *src, uint64_t len) {
-    if (!ring || !src || ring->ring_base_va == 0ULL) {
-        return 0U;
+static int32_t shm_ring_validate(const chimera_shm_ring_t *ring, uint64_t req_len,
+                                 int require_base, uint32_t *avail_out) {
+    if (!ring) {
+        return CHIMERA_THUNK_EINVAL;
+    }
+    if (require_base && ring->ring_base_va == 0ULL) {
+        return CHIMERA_THUNK_EINVAL;
     }
     uint32_t cap = ring->ring_capacity;
     if (cap == 0U || (cap & (cap - 1U)) != 0U) {
-        return 0U;
+        return CHIMERA_THUNK_EINVAL;
     }
-    uint32_t mask = cap - 1U;
+    /* Unsigned wrap-safe occupancy check: rejects BOTH head > tail+cap AND tail > head+cap! */
     uint32_t used = ring->head - ring->tail;
+    if (used > cap) {
+        return CHIMERA_THUNK_EINVAL;
+    }
     uint32_t avail = cap - used;
-    uint32_t to_copy = (len > (uint64_t)avail) ? avail : (uint32_t)len;
+    if (req_len > (uint64_t)avail) {
+        return CHIMERA_THUNK_ENOSPC;
+    }
+    if (avail_out) {
+        *avail_out = avail;
+    }
+    return CHIMERA_THUNK_OK;
+}
+
+static int32_t shm_ring_append_atomic(chimera_shm_ring_t *ring, const uint8_t *src,
+                                      uint64_t len, uint32_t crc, int update_crc) {
+    int32_t vrc = shm_ring_validate(ring, len, 1, (uint32_t *)0);
+    if (vrc != CHIMERA_THUNK_OK) {
+        return vrc;
+    }
+    if (len > 0ULL && !src) {
+        return CHIMERA_THUNK_EINVAL;
+    }
+    /* All bounds validated atomically BEFORE mutating any byte or ring metadata! */
+    uint32_t mask = ring->ring_capacity - 1U;
     uint8_t *dst = (uint8_t *)(uintptr_t)ring->ring_base_va;
     uint32_t pos = ring->head;
-    for (uint32_t i = 0; i < to_copy; ++i) {
+    uint32_t n32 = (uint32_t)len;
+    for (uint32_t i = 0; i < n32; ++i) {
         dst[(pos + i) & mask] = src[i];
     }
-    ring->head = pos + to_copy;
+    ring->head = pos + n32;
     ring->submit_count += 1U;
-    ring->total_bytes += (uint64_t)to_copy;
-    return to_copy;
+    ring->total_bytes += len;
+    if (update_crc) {
+        ring->last_crc32c = (uint64_t)crc;
+    }
+    return CHIMERA_THUNK_OK;
 }
 
 int64_t thunk_posix_write_impl(chimera_posix_write_desc_t *desc) {
-    if (!desc || desc->fd < 0 || (desc->count > 0ULL && desc->buf_va == 0ULL)) {
+    if (!desc) {
         return CHIMERA_THUNK_EINVAL;
     }
+    /* Reject negative fd, signed int64_t overflow (count > INT64_MAX), or NULL buf with count > 0 */
+    if (desc->fd < 0 || desc->count > 0x7FFFFFFFFFFFFFFFULL ||
+        (desc->count > 0ULL && desc->buf_va == 0ULL)) {
+        desc->result_written = CHIMERA_THUNK_EINVAL;
+        desc->status = THUNK_STATUS_EINVAL;
+        return CHIMERA_THUNK_EINVAL;
+    }
+
+    chimera_shm_ring_t *ring = (chimera_shm_ring_t *)(uintptr_t)desc->shm_ring_va;
+    if (ring) {
+        /* Validate ring & capacity BEFORE computing CRC-32C or touching any buffer! */
+        int32_t vrc = shm_ring_validate(ring, desc->count, 1, (uint32_t *)0);
+        if (vrc != CHIMERA_THUNK_OK) {
+            desc->result_written = (int64_t)vrc;
+            desc->status = (vrc == CHIMERA_THUNK_ENOSPC) ? THUNK_STATUS_ENOSPC
+                                                         : THUNK_STATUS_EINVAL;
+            return (int64_t)vrc;
+        }
+    }
+
     const uint8_t *src = (const uint8_t *)(uintptr_t)desc->buf_va;
     uint32_t crc = 0U;
-    if ((desc->flags & 1U) != 0U && desc->count > 0ULL) {
+    int has_crc = ((desc->flags & 1U) != 0U) ? 1 : 0;
+    if (has_crc && desc->count > 0ULL) {
         crc = thunk_crc32c_impl(src, desc->count, 0U);
     }
 
-    int64_t written = (int64_t)desc->count;
-    if (desc->shm_ring_va != 0ULL) {
-        chimera_shm_ring_t *ring = (chimera_shm_ring_t *)(uintptr_t)desc->shm_ring_va;
-        uint32_t copied = shm_ring_append(ring, src, desc->count);
-        if ((uint64_t)copied < desc->count) {
-            desc->result_written = CHIMERA_THUNK_ENOSPC;
-            desc->status = 2U;
-            return CHIMERA_THUNK_ENOSPC;
+    if (ring) {
+        int32_t arc = shm_ring_append_atomic(ring, src, desc->count, crc, has_crc);
+        if (arc != CHIMERA_THUNK_OK) {
+            desc->result_written = (int64_t)arc;
+            desc->status = (arc == CHIMERA_THUNK_ENOSPC) ? THUNK_STATUS_ENOSPC
+                                                         : THUNK_STATUS_EINVAL;
+            return (int64_t)arc;
         }
-        ring->last_crc32c = crc;
-        written = (int64_t)copied;
     }
 
     desc->payload_crc32c = crc;
-    desc->result_written = written;
-    desc->status = 1U;
-    return written;
+    desc->result_written = (int64_t)desc->count;
+    desc->status = THUNK_STATUS_DONE;
+    return (int64_t)desc->count;
 }
 
 int32_t thunk_vulkan_cmd_submit_impl(chimera_vk_submit_desc_t *desc) {
-    if (!desc || desc->queue_handle == 0ULL ||
-        (desc->cmd_buf_bytes > 0U && desc->cmd_buf_va == 0ULL)) {
+    if (!desc) {
         return CHIMERA_VK_ERR_DEV_LOST;
     }
-    const uint8_t *cmd = (const uint8_t *)(uintptr_t)desc->cmd_buf_va;
-    uint32_t crc = thunk_crc32c_impl(cmd, (uint64_t)desc->cmd_buf_bytes, 0U);
+    if (desc->queue_handle == 0ULL ||
+        (desc->cmd_buf_bytes > 0U && desc->cmd_buf_va == 0ULL)) {
+        desc->vk_result = CHIMERA_VK_ERR_DEV_LOST;
+        return CHIMERA_VK_ERR_DEV_LOST;
+    }
 
-    if (desc->shm_ring_va != 0ULL) {
-        chimera_shm_ring_t *ring = (chimera_shm_ring_t *)(uintptr_t)desc->shm_ring_va;
-        /* Record zero-copy submission metadata into shared ring without copying GPU payloads */
+    chimera_shm_ring_t *ring = (chimera_shm_ring_t *)(uintptr_t)desc->shm_ring_va;
+    if (ring) {
+        /* Validate ring geometry & occupancy BEFORE mutating metadata or signaling fence */
+        int32_t vrc = shm_ring_validate(ring, 0ULL, 1, (uint32_t *)0);
+        if (vrc != CHIMERA_THUNK_OK) {
+            desc->vk_result = CHIMERA_VK_ERR_DEV_LOST;
+            return CHIMERA_VK_ERR_DEV_LOST;
+        }
+    }
+
+    const uint8_t *cmd = (const uint8_t *)(uintptr_t)desc->cmd_buf_va;
+    uint32_t crc = (desc->cmd_buf_bytes > 0U)
+                   ? thunk_crc32c_impl(cmd, (uint64_t)desc->cmd_buf_bytes, 0U)
+                   : 0U;
+
+    if (ring) {
+        /* Record zero-copy submission metadata into validated shared ring */
         ring->submit_count += 1U;
         ring->total_bytes += (uint64_t)desc->cmd_buf_bytes;
-        ring->last_crc32c = crc;
+        ring->last_crc32c = (uint64_t)crc;
     }
 
     if (desc->fence_va != 0ULL) {

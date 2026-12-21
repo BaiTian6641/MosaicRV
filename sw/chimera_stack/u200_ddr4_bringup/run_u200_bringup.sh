@@ -82,16 +82,29 @@ ls -lh "${REMOTE_ALPINE_KIT}" || true
 EOF
         ;;
     --sync)
-        echo "=== Syncing W4 v3.1 Bring-Up Kit to ${REMOTE_HOST}:${REMOTE_WORKSPACE} ==="
-        ssh -o BatchMode=yes "${REMOTE_HOST}" "mkdir -p '${REMOTE_WORKSPACE}'"
+        echo "=== Syncing W4 v3.1 Bring-Up Kit & Manifest Dependencies to ${REMOTE_HOST}:${REMOTE_WORKSPACE} ==="
+        ssh -o BatchMode=yes "${REMOTE_HOST}" "mkdir -p '${REMOTE_WORKSPACE}/sw/chimera_stack' '${REMOTE_WORKSPACE}/products/w4_chimera_mpu/scripts' '${REMOTE_WORKSPACE}/products/w4_chimera_mpu/sku' '${REMOTE_WORKSPACE}/products/w4_chimera_mpu/config' '${REMOTE_WORKSPACE}/tools' '${REMOTE_WORKSPACE}/config'"
         rsync -az --delete \
             --exclude 'build/' \
             --exclude '.git/' \
+            --exclude '__pycache__/' \
             "${REPO_ROOT}/sw/chimera_stack/" \
             "${REMOTE_HOST}:${REMOTE_WORKSPACE}/sw/chimera_stack/"
         rsync -az \
             "${REPO_ROOT}/products/w4_chimera_mpu/scripts/gen_product_manifest.py" \
             "${REMOTE_HOST}:${REMOTE_WORKSPACE}/products/w4_chimera_mpu/scripts/"
+        rsync -az \
+            "${REPO_ROOT}/products/w4_chimera_mpu/sku/" \
+            "${REMOTE_HOST}:${REMOTE_WORKSPACE}/products/w4_chimera_mpu/sku/"
+        rsync -az \
+            "${REPO_ROOT}/products/w4_chimera_mpu/config/" \
+            "${REMOTE_HOST}:${REMOTE_WORKSPACE}/products/w4_chimera_mpu/config/"
+        rsync -az \
+            "${REPO_ROOT}/tools/gen_manifest.py" \
+            "${REMOTE_HOST}:${REMOTE_WORKSPACE}/tools/"
+        rsync -az --delete \
+            "${REPO_ROOT}/config/" \
+            "${REMOTE_HOST}:${REMOTE_WORKSPACE}/config/"
         echo "Sync complete."
         ;;
     --build)

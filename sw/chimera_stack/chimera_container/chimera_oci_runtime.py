@@ -53,7 +53,7 @@ class GuestIsaProfile:
     name: str
     mode_key: int
     pack_slot: int
-    bp_mode: int       # 0=FIXED32, 1=VARLEN, 2=THUMB, 3=BYTECODE
+    bp_mode: int       # RTL mosaic_chimera_bndry_predec.sv: 0=FIXED32, 1=FIXED16, 2=VAR_LUT, 3=FIXED32_BE
     aux6_en: bool
     ztso_en: bool
     srat_en: bool
@@ -63,13 +63,13 @@ class GuestIsaProfile:
 
 
 ISA_PROFILES: dict[str, GuestIsaProfile] = {
-    "x86_64": GuestIsaProfile("x86_64", 0x41, 1, 1, True, True, False, True, True, False),
-    "x86_32": GuestIsaProfile("x86_32", 0x42, 1, 1, True, True, False, True, True, False),
+    "x86_64": GuestIsaProfile("x86_64", 0x41, 1, 2, True, True, False, True, True, False),
+    "x86_32": GuestIsaProfile("x86_32", 0x42, 1, 2, True, True, False, True, True, False),
     "aarch64": GuestIsaProfile("aarch64", 0x43, 2, 0, True, False, False, True, True, False),
     "arm_thumb2": GuestIsaProfile("arm_thumb2", 0x44, 2, 2, True, False, False, True, False, False),
     "loongarch64": GuestIsaProfile("loongarch64", 0x45, 3, 0, False, False, False, True, False, False),
     "mips64el": GuestIsaProfile("mips64el", 0x46, 3, 0, False, False, False, True, False, True),
-    "wasm2": GuestIsaProfile("wasm2", 0x47, 3, 3, False, False, True, True, False, False),
+    "wasm2": GuestIsaProfile("wasm2", 0x47, 3, 2, False, False, True, True, False, False),
 }
 
 
@@ -192,9 +192,16 @@ def run_self_test() -> int:
         m = build_oci_manifest(guest_isa=isa, command=["/bin/app"])
         errs = validate_manifest_security(m)
         assert not errs, f"{isa} manifest security failure: {errs}"
+        v31_cfg_val = int(m["annotations"]["org.mosaicrv.chimera.v31_cfg"], 16)
+        bp_mode_val = (v31_cfg_val >> 3) & 0x3
+        if isa in ("x86_64", "x86_32", "arm_thumb2", "wasm2"):
+            assert bp_mode_val == 2, f"{isa} must use MODE_VAR_LUT(2), got {bp_mode_val}"
+        else:
+            assert bp_mode_val == 0, f"{isa} must use MODE_FIXED32(0), got {bp_mode_val}"
         results[isa] = {
             "scfg_chimera": m["annotations"]["org.mosaicrv.chimera.scfg_chimera"],
             "v31_cfg": m["annotations"]["org.mosaicrv.chimera.v31_cfg"],
+            "bp_mode": bp_mode_val,
             "v31_partition_en": 1,
             "blocked_csr_count": len(m["chimera_v31_csr_plan"]["blocked_u_vu_csrs"]),
         }

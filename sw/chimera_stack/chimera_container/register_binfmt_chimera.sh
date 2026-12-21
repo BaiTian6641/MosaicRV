@@ -84,6 +84,17 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+# Strict input validation (P2-1): reject binfmt_misc delimiter ':', whitespace,
+# relative paths, or control characters in DISPATCHER and unknown chars in BINFMT_FLAGS!
+if [[ ! "$DISPATCHER" =~ ^/[A-Za-z0-9._/+@-]+$ ]]; then
+    echo "ERROR: Invalid --dispatcher path '${DISPATCHER}' (must be absolute, no ':', whitespace, or control chars)." >&2
+    exit 2
+fi
+if [[ ! "$BINFMT_FLAGS" =~ ^[POCF]*$ ]]; then
+    echo "ERROR: Invalid --flags '${BINFMT_FLAGS}' (only characters from [POCF] are permitted)." >&2
+    exit 2
+fi
+
 # Format: name|isa_tag|magic|mask
 # ELF mask checks: [0..3]=7f454c46, [4]=class, [5]=endian, [6]=version, [16..17]=ET_EXEC|ET_DYN, [18..19]=e_machine
 ENTRIES=(

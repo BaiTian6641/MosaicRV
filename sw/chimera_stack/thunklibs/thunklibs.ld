@@ -17,6 +17,11 @@ SECTIONS
         KEEP(*(.thunk.jtab))
     }
 
+    . = 0x00000060;
+    .thunk.dispatch : {
+        KEEP(*(.thunk.dispatch))
+    }
+
     .text : ALIGN(8) {
         *(.text.thunk.ops)
         *(.text .text.*)

@@ -60,6 +60,25 @@ _thunk_jump_table:
     .option pop
 
 /* ============================================================================
+ * Fixed-Offset Bounds-Checked Dispatcher (+0x60)
+ *   In:  t0 = thunk_id (0..THUNKLIB_ENTRY_COUNT-1), a0..a4 = thunk args
+ *   Out: Dispatches to jump table entry; OOB ID returns CHIMERA_THUNK_EINVAL!
+ * ============================================================================ */
+    .section .thunk.dispatch, "ax", @progbits
+    .align 2
+    .globl thunk_dispatch
+thunk_dispatch:
+    li      t1, THUNKLIB_ENTRY_COUNT
+    bgeu    t0, t1, .Lthunk_bad_id
+    lla     t2, _thunk_jump_table
+    slli    t1, t0, 2
+    add     t2, t2, t1
+    jr      t2
+.Lthunk_bad_id:
+    li      a0, CHIMERA_THUNK_EINVAL
+    CHIMERA_RET
+
+/* ============================================================================
  * Thunk Entrypoints (All exit via 1-cycle CHIMERA.RET with 0 kernel traps)
  * ============================================================================ */
     .section .text.thunk.ops, "ax", @progbits
@@ -73,11 +92,14 @@ thunk_nop_ping:
     li      a0, 0x54484B33
     CHIMERA_RET
 
-/* ID 1: thunk_memcpy(a0=dst, a1=src, a2=len) -> a0=dst
+/* ID 1: thunk_memcpy(a0=dst, a1=src, a2=len) -> a0=dst (or EINVAL on NULL with len>0)
  * Dispatches directly into certified 16 KiB Millicode RVV 1.0 milli_rep_movsb! */
     .align 2
     .globl thunk_memcpy
 thunk_memcpy:
+    beqz    a2, .Lmemcpy_zero
+    beqz    a0, .Lthunk_null_err
+    beqz    a1, .Lthunk_null_err
     addi    sp, sp, -32
     sd      ra, 24(sp)
     sd      s0, 16(sp)
@@ -90,13 +112,16 @@ thunk_memcpy:
     ld      s0, 16(sp)
     ld      ra, 24(sp)
     addi    sp, sp, 32
+.Lmemcpy_zero:
     CHIMERA_RET
 
-/* ID 2: thunk_memset(a0=dst, a1=val, a2=len) -> a0=dst
+/* ID 2: thunk_memset(a0=dst, a1=val, a2=len) -> a0=dst (or EINVAL on NULL with len>0)
  * Dispatches directly into certified 16 KiB Millicode RVV 1.0 milli_rep_stosb! */
     .align 2
     .globl thunk_memset
 thunk_memset:
+    beqz    a2, .Lmemset_zero
+    beqz    a0, .Lthunk_null_err
     addi    sp, sp, -32
     sd      ra, 24(sp)
     sd      s0, 16(sp)
@@ -110,6 +135,7 @@ thunk_memset:
     ld      s0, 16(sp)
     ld      ra, 24(sp)
     addi    sp, sp, 32
+.Lmemset_zero:
     CHIMERA_RET
 
 /* ID 3: thunk_sin_fp80(a0=mant, a1=sign_exp, a2=millicode_fp80_res_t *out) -> a0=0
@@ -117,6 +143,7 @@ thunk_memset:
     .align 2
     .globl thunk_sin_fp80
 thunk_sin_fp80:
+    beqz    a2, .Lthunk_null_err
     addi    sp, sp, -32
     sd      ra, 24(sp)
     LOAD_MILLI_BASE t0
@@ -132,6 +159,7 @@ thunk_sin_fp80:
     .align 2
     .globl thunk_atan2_fp80
 thunk_atan2_fp80:
+    beqz    a4, .Lthunk_null_err
     addi    sp, sp, -32
     sd      ra, 24(sp)
     LOAD_MILLI_BASE t0
@@ -140,6 +168,10 @@ thunk_atan2_fp80:
     li      a0, CHIMERA_THUNK_OK
     ld      ra, 24(sp)
     addi    sp, sp, 32
+    CHIMERA_RET
+
+.Lthunk_null_err:
+    li      a0, CHIMERA_THUNK_EINVAL
     CHIMERA_RET
 
 /* ID 5: thunk_crc32c(a0=buf, a1=len, a2=init_crc) -> a0=crc32c */

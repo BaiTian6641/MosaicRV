@@ -3,28 +3,32 @@
 # sw/chimera_stack/u200_ddr4_bringup/build_u200_w4_v31_ddr4.tcl
 # Ready-to-Run Vivado 2026.2 Batch Build Script for:
 #   - Target Device : Xilinx Alveo U200 / VCU1525 (`xcu200-fsgd2104-2-e`)
-#                     (directly unlocked by `/home/baitian6641/.Xilinx/Xilinx.lic`
-#                      License_Tier:ALVEO)
+#   - Top Module    : `u200_w4_v31_ddr4_top` (1-to-1 pin parity with XDC!)
 #   - DDR4 Memory   : 1x 8 GiB Lexar DDR4-3200 Non-ECC 1Rx8 UDIMM (`X005BA0VF9`)
-#                     strictly configured as UDIMMs, 64-bit, ECC=Disabled, 1Rx8
-#                     (8Gbit x8 dies), <= 2400 MT/s (2400 or 2133 MT/s),
-#                     parameterizable channel C0 / C1 (1st slot bottom-to-top)
-#   - Host Transport: PCIe Gen3 x4 XDMA (PCIE40E4_X1Y2, GTY_Quad_227, lanes [3:0])
-#                     + co-resident JTAG-to-AXI (`jtag_axi_0`)
-#   - Thermal Safety: Mandatory 3-Layer SYSMONE4 Over-Temperature Protection:
-#                       L1: Hard OT <= 95.0 C (`INIT_53=16'hBC93`, `INIT_57=16'hB00A`,
-#                           `BITSTREAM.CONFIG.OVERTEMPSHUTDOWN Enable`)
-#                       L2: Soft hardware thermal guard >= 85.0 C (BUFGCE + DUT reset)
-#                       L3: Host/JTAG watchdog <= 75.0 C
+#                     CONFIG.C0_DDR4_BOARD_INTERFACE {Custom}, UDIMMs, 64-bit,
+#                     Non-ECC (ECC pins [71:64] dropped), 1Rx8 (8Gbit x8),
+#                     <= 2400 MT/s (2400: tCK=833/CL=17/CWL=12;
+#                     2133: tCK=938/CL=15/CWL=11), channel C0 or C1!
+#   - Host Transport: PCIe Gen3 x4 XDMA (PCIE40E4_X1Y2, GTY_Quad_227, PF0=9034)
+#                     + co-resident 64-bit JTAG-to-AXI (`jtag_axi_0`) accessing
+#                     BOTH Control/SYSMON4 BAR (`0x0000_0000`) AND full 8 GiB
+#                     DDR4 (`0x0002_0000_0000`, naturally 8 GiB aligned!)
+#   - Thermal Safety: Mandatory `u200_sysmon_guard` (`SYSMONE4` INIT_53=16'hBC93,
+#                     INIT_57=16'hB00A, INIT_50=16'hB794) + live post-impl Tcl
+#                     assertions verifying cell presence, INIT_53/57/50, and
+#                     `BITSTREAM.CONFIG.OVERTEMPSHUTDOWN == Enable`!
 #
 # Environment Overrides:
 #   REPO_ROOT     : Path to MosaicRV checkout
 #   BUILD_DIR     : Isolated Vivado output directory
 #   FPGA_PART     : Default `xcu200-fsgd2104-2-e`
-#   DDR4_CHANNEL  : `C0` (default) or `C1` (1st DIMM slot bottom-to-top)
+#   DDR4_CHANNEL  : `C0` (default) or `C1` (1st slot bottom-to-top)
 #   DDR4_SPEED_MT : `2400` (default) or `2133` (strictly <= 2400 MT/s!)
-#   DUT_CLK_MHZ   : W4 core clock in MHz (default `50.000`)
-#   JOBS          : Parallel Vivado threads (default `12`)
+#   DDR4_PINS_XDC : Optional explicit 64-bit DDR4 channel XDC override; if unset,
+#                   extracted deterministically from installed Vivado au200/vcu1525
+#                   `part0_pins.xml` (zero fabricated pins!).
+#   DUT_CLK_MHZ   : Default `50.000`
+#   JOBS          : Default `12`
 #   BD_ONLY       : Set `1` to validate Block Design & IP generation without PnR
 # ==============================================================================
 
@@ -68,8 +72,12 @@ if {$ddr4_speed_mt > 2400} {
 }
 if {$ddr4_speed_mt == 2400} {
     set ddr4_tck_ps 833
+    set ddr4_cl     17
+    set ddr4_cwl    12
 } elseif {$ddr4_speed_mt == 2133} {
     set ddr4_tck_ps 938
+    set ddr4_cl     15
+    set ddr4_cwl    11
 } else {
     puts "ERROR: Supported DDR4_SPEED_MT values are 2400 or 2133 (got '$ddr4_speed_mt')."
     exit 2
@@ -97,10 +105,10 @@ puts " Alveo U200 W4 Chimera-Omni v3.1 + 8 GiB Lexar DDR4 Vivado Build"
 puts "   REPO_ROOT     = $repo_root"
 puts "   BUILD_DIR     = $build_dir"
 puts "   FPGA_PART     = $fpga_part"
+puts "   TOP_MODULE    = u200_w4_v31_ddr4_top"
 puts "   DDR4_DIMM     = Lexar 8 GiB DDR4-3200 Non-ECC 1Rx8 UDIMM (X005BA0VF9)"
-puts "   DDR4_CHANNEL  = $ddr4_channel (64-bit Non-ECC, ${ddr4_speed_mt} MT/s, tCK=${ddr4_tck_ps} ps)"
+puts "   DDR4_CHANNEL  = $ddr4_channel (Custom 64-bit Non-ECC, ${ddr4_speed_mt} MT/s, tCK=${ddr4_tck_ps} ps, CL=${ddr4_cl}, CWL=${ddr4_cwl})"
 puts "   PCIE_LINK     = Gen3 x4 (PCIE40E4_X1Y2, GTY_Quad_227, Lanes 0..3)"
-puts "   SYSMONE4      = OT<=95.0C (INIT_53=16'hBC93, INIT_57=16'hB00A), Soft>=85.0C"
 puts "   DUT_CLK_MHZ   = $dut_clk_mhz MHz"
 puts "   JOBS          = $num_jobs"
 puts "======================================================================"
@@ -118,29 +126,116 @@ set proj_name "u200_w4_v31_ddr4_${ddr4_channel}_${ddr4_speed_mt}"
 create_project -force $proj_name [file join $build_dir $proj_name] -part $fpga_part
 set_property target_language Verilog [current_project]
 
-# Bind Alveo U200 / VCU1525 board part if installed in Vivado BoardStore
-set u200_boards [get_board_parts -quiet "*au200*"]
-if {[llength $u200_boards] > 0} {
-    set_property board_part [lindex $u200_boards 0] [current_project]
-    puts "INFO: Bound Alveo U200 board_part = [lindex $u200_boards 0]"
-} else {
-    set vcu_boards [get_board_parts -quiet "*vcu1525*"]
-    if {[llength $vcu_boards] > 0} {
-        set_property board_part [lindex $vcu_boards 0] [current_project]
-        puts "INFO: Bound VCU1525 board_part = [lindex $vcu_boards 0]"
-    } else {
-        puts "WARN: Neither au200 nor vcu1525 board_part installed; using explicit XDC pinouts."
+# Locate installed Xilinx BoardStore `part0_pins.xml` for exact Alveo U200 / VCU1525
+# 64-bit Non-ECC DDR4 C0/C1 & 300 MHz oscillator pin extraction (zero fabricated pins!).
+set board_pins_xml ""
+set cand_boards [concat [get_board_parts -quiet "*au200*"] [get_board_parts -quiet "*vcu1525*"]]
+if {[llength $cand_boards] > 0} {
+    set bpart [lindex $cand_boards 0]
+    set bdir [file dirname [get_property FILE_NAME $bpart]]
+    set candidate_xml [file join $bdir "part0_pins.xml"]
+    if {[file exists $candidate_xml]} {
+        set board_pins_xml $candidate_xml
+        puts "INFO: Located official Xilinx board pinout XML: $board_pins_xml"
     }
+}
+
+# Generate exact 64-bit Non-ECC DDR4 channel + non-colliding 300 MHz oscillator XDC
+set auto_ddr4_xdc [file join $build_dir "u200_ddr4_${ddr4_channel}_64b_auto.xdc"]
+if {[info exists ::env(DDR4_PINS_XDC)] && $::env(DDR4_PINS_XDC) ne "" && [file exists $::env(DDR4_PINS_XDC)]} {
+    file copy -force $::env(DDR4_PINS_XDC) $auto_ddr4_xdc
+    puts "INFO: Using user-supplied 64-bit DDR4 XDC: $::env(DDR4_PINS_XDC)"
+} elseif {$board_pins_xml ne ""} {
+    puts "INFO: Extracting exact 64-bit Non-ECC DDR4 ($ddr4_channel) + clock pins from $board_pins_xml"
+    exec python3 - $board_pins_xml $ddr4_channel $auto_ddr4_xdc << {
+import sys, xml.etree.ElementTree as ET
+xml_path, ch, out_xdc = sys.argv[1], sys.argv[2].lower(), sys.argv[3]
+root = ET.parse(xml_path).getroot()
+pins = {}
+for p in root.iter("pin"):
+    name = p.attrib.get("name", "")
+    loc = p.attrib.get("loc", "")
+    if name and loc:
+        pins[name.lower()] = loc
+
+def find_pin(patterns):
+    for pat in patterns:
+        if pat in pins:
+            return pins[pat]
+    raise SystemExit(f"ERROR: Could not find pin matching {patterns} in {xml_path}")
+
+lines = [
+    f"# Auto-extracted 64-bit Non-ECC DDR4 ({ch.upper()}) + Non-Colliding 300 MHz Clock XDC",
+    f"# Source: {xml_path} (ECC bytes DQ[71:64], DQS[8], DM[8] intentionally omitted)",
+]
+
+# Non-colliding 300 MHz oscillator assignment:
+#   C0 -> c0_sys_clk = default_300mhz_clk0, sysclk1_300 = default_300mhz_clk1 (AW20/AW19)
+#   C1 -> c0_sys_clk = default_300mhz_clk1 (AW20/AW19), sysclk1_300 = default_300mhz_clk0
+clk0_p = find_pin(["default_300mhz_clk0_p", "c0_ddr4_clk_p", "sysclk0_300_p"])
+clk0_n = find_pin(["default_300mhz_clk0_n", "c0_ddr4_clk_n", "sysclk0_300_n"])
+clk1_p = find_pin(["default_300mhz_clk1_p", "c1_ddr4_clk_p", "sysclk1_300_p"])
+clk1_n = find_pin(["default_300mhz_clk1_n", "c1_ddr4_clk_n", "sysclk1_300_n"])
+
+if ch == "c0":
+    ddr_cp, ddr_cn, sys_cp, sys_cn = clk0_p, clk0_n, clk1_p, clk1_n
+else:
+    ddr_cp, ddr_cn, sys_cp, sys_cn = clk1_p, clk1_n, clk0_p, clk0_n
+
+assert {ddr_cp, ddr_cn}.isdisjoint({sys_cp, sys_cn}), "Clock pin collision detected!"
+lines += [
+    f"set_property PACKAGE_PIN {sys_cp} [get_ports sysclk1_300_p]",
+    f"set_property PACKAGE_PIN {sys_cn} [get_ports sysclk1_300_n]",
+    f"set_property PACKAGE_PIN {ddr_cp} [get_ports c0_sys_clk_p]",
+    f"set_property PACKAGE_PIN {ddr_cn} [get_ports c0_sys_clk_n]",
+    "set_property IOSTANDARD LVDS [get_ports {c0_sys_clk_p c0_sys_clk_n}]",
+    "set_property DQS_BIAS TRUE [get_ports {c0_sys_clk_p c0_sys_clk_n}]",
+]
+
+pfx = f"{ch}_ddr4"
+scalar_map = [
+    ("c0_ddr4_act_n",   [f"{pfx}_act_n"]),
+    ("c0_ddr4_reset_n", [f"{pfx}_reset_n"]),
+    ("c0_ddr4_cke[0]",  [f"{pfx}_cke0", f"{pfx}_cke_0", f"{pfx}_cke"]),
+    ("c0_ddr4_odt[0]",  [f"{pfx}_odt0", f"{pfx}_odt_0", f"{pfx}_odt"]),
+    ("c0_ddr4_cs_n[0]", [f"{pfx}_cs0_n", f"{pfx}_cs_n0", f"{pfx}_cs_n_0"]),
+    ("c0_ddr4_ck_t[0]", [f"{pfx}_ck0_t", f"{pfx}_ck_t0", f"{pfx}_ck_t_0"]),
+    ("c0_ddr4_ck_c[0]", [f"{pfx}_ck0_c", f"{pfx}_ck_c0", f"{pfx}_ck_c_0"]),
+]
+for port, pats in scalar_map:
+    loc = find_pin(pats)
+    lines.append(f"set_property PACKAGE_PIN {loc} [get_ports {{{port}}}]")
+
+for i in range(17):
+    loc = find_pin([f"{pfx}_adr{i}", f"{pfx}_adr_{i}", f"{pfx}_a{i}"])
+    lines.append(f"set_property PACKAGE_PIN {loc} [get_ports {{c0_ddr4_adr[{i}]}}]")
+for i in range(2):
+    lines.append(f"set_property PACKAGE_PIN {find_pin([f'{pfx}_ba{i}', f'{pfx}_ba_{i}'])} [get_ports {{c0_ddr4_ba[{i}]}}]")
+    lines.append(f"set_property PACKAGE_PIN {find_pin([f'{pfx}_bg{i}', f'{pfx}_bg_{i}'])} [get_ports {{c0_ddr4_bg[{i}]}}]")
+for i in range(64):
+    lines.append(f"set_property PACKAGE_PIN {find_pin([f'{pfx}_dq{i}', f'{pfx}_dq_{i}'])} [get_ports {{c0_ddr4_dq[{i}]}}]")
+for i in range(8):
+    lines.append(f"set_property PACKAGE_PIN {find_pin([f'{pfx}_dqs{i}_t', f'{pfx}_dqs_t{i}', f'{pfx}_dqs_t_{i}'])} [get_ports {{c0_ddr4_dqs_t[{i}]}}]")
+    lines.append(f"set_property PACKAGE_PIN {find_pin([f'{pfx}_dqs{i}_c', f'{pfx}_dqs_c{i}', f'{pfx}_dqs_c_{i}'])} [get_ports {{c0_ddr4_dqs_c[{i}]}}]")
+    lines.append(f"set_property PACKAGE_PIN {find_pin([f'{pfx}_dm_n{i}', f'{pfx}_dm_dbi_n{i}', f'{pfx}_dm{i}'])} [get_ports {{c0_ddr4_dm_dbi_n[{i}]}}]")
+
+with open(out_xdc, "w", encoding="utf-8") as fp:
+    fp.write("\n".join(lines) + "\n")
+print(f"Extracted {len(lines)} constraint lines -> {out_xdc}")
+}
+} else {
+    puts "ERROR: No installed Alveo U200/VCU1525 board part0_pins.xml found and DDR4_PINS_XDC not set!"
+    puts "       Install XilinxBoardStore au200/vcu1525 or pass DDR4_PINS_XDC=/path/to/pins.xdc."
+    exit 2
 }
 
 # ------------------------------------------------------------------------------
 # 1. Create Dual-Transport + 8 GiB DDR4 MIG Block Design (`u200_w4_v31_bd`)
-#    - `xdma_0`       : PCIe Gen3 x4 (PCIE40E4_X1Y2, GTY_Quad_227, PF0=0x9034)
-#    - `jtag_axi_0`   : Co-resident 64-bit JTAG-to-AXI master (always-on clk_sys)
-#    - `ddr4_0`       : UltraScale+ DDR4 MIG configured STRICTLY for:
-#                         UDIMMs, 64-bit, ECC=Disabled, 1Rx8 (8Gbit x8), <=2400 MT/s
-#    - `smartconnect` : Unified 36-bit AXI fabric (BAR0 Ctrl + 8 GiB DDR4 @ 0x8000_0000)
-#    - `clk_wiz_0`    : 300 MHz diff -> DUT/sys unbuffered clock -> matched BUFGCE
+#    - `xdma_0`          : PCIe Gen3 x4 (PCIE40E4_X1Y2, GTY_Quad_227, PF0=9034)
+#    - `jtag_axi_0`      : Co-resident 64-bit JTAG-to-AXI master (Control + 8G DDR4)
+#    - `ddr4_0`          : Custom 64-bit Non-ECC 1Rx8 UDIMM (`MTA8ATF1G64AZ-2G3`)
+#    - `smartconnect_0`  : 3-SI (XDMA M_AXI, JTAG_AXI, W4 DUT) -> 2-MI (DDR4 + Ctrl)
+#    - `smartconnect_c`  : 2-SI (XDMA M_AXI_LITE, smartconnect_0 M01) -> M_AXIL_CTRL
 # ------------------------------------------------------------------------------
 create_bd_design "u200_w4_v31_bd"
 
@@ -161,6 +256,7 @@ set_property -dict [list \
     CONFIG.PROTOCOL   {AXI4LITE} \
     CONFIG.ADDR_WIDTH {32} \
     CONFIG.DATA_WIDTH {32} \
+    CONFIG.FREQ_HZ    [expr {int($dut_clk_mhz * 1000000)}] \
 ] $m_axil_ctrl
 
 set s_axi_w4    [create_bd_intf_port -mode Slave  -vlnv xilinx.com:interface:aximm_rtl:1.0 S_AXI_W4_DUT]
@@ -168,6 +264,7 @@ set_property -dict [list \
     CONFIG.PROTOCOL   {AXI4} \
     CONFIG.ADDR_WIDTH {36} \
     CONFIG.DATA_WIDTH {64} \
+    CONFIG.FREQ_HZ    [expr {int($dut_clk_mhz * 1000000)}] \
 ] $s_axi_w4
 
 set pcie_perstn      [create_bd_port -dir I -type rst pcie_perstn]
@@ -178,14 +275,17 @@ set usr_irq_req      [create_bd_port -dir I -from 1 -to 0 usr_irq_req]
 set clk_raw_out      [create_bd_port -dir O -type clk clk_raw_out]
 set mmcm_locked_out  [create_bd_port -dir O mmcm_locked_out]
 set clk_sys_in       [create_bd_port -dir I -type clk clk_sys_in]
-set_property CONFIG.ASSOCIATED_BUSIF {M_AXIL_CTRL:S_AXI_W4_DUT} $clk_sys_in
+set_property -dict [list \
+    CONFIG.FREQ_HZ          [expr {int($dut_clk_mhz * 1000000)}] \
+    CONFIG.ASSOCIATED_BUSIF {M_AXIL_CTRL:S_AXI_W4_DUT} \
+] $clk_sys_in
 set sys_rst_out      [create_bd_port -dir O -from 0 -to 0 -type rst sys_rst_out]
 
 # PCIe RefClk IBUFDS_GTE4
 set refclk_buf [create_bd_cell -type ip -vlnv xilinx.com:ip:util_ds_buf:2.2 refclk_buf]
 set_property CONFIG.C_BUF_TYPE {IBUFDSGTE} $refclk_buf
 
-# PCIe Gen3 x4 XDMA (STRICTLY X4 on PCIE40E4_X1Y2 + GTY_Quad_227)
+# PCIe Gen3 x4 XDMA (STRICTLY X4 on PCIE40E4_X1Y2 + GTY_Quad_227; no invalid axi_addr_width!)
 set xdma_0 [create_bd_cell -type ip -vlnv xilinx.com:ip:xdma:4.2 xdma_0]
 set_property -dict [list \
     CONFIG.mode_selection             {Advanced} \
@@ -195,7 +295,6 @@ set_property -dict [list \
     CONFIG.pl_link_cap_max_link_width {X4} \
     CONFIG.pl_link_cap_max_link_speed {8.0_GT/s} \
     CONFIG.axi_data_width             {128_bit} \
-    CONFIG.axi_addr_width             {64} \
     CONFIG.axisten_freq               {250} \
     CONFIG.axilite_master_en          {true} \
     CONFIG.axilite_master_size        {1} \
@@ -205,7 +304,7 @@ set_property -dict [list \
     CONFIG.msi_rx_pin_en              {TRUE} \
 ] $xdma_0
 
-# Clocking Wizard: 300 MHz LVDS -> DUT/sys unbuffered clock (fed into BUFGCE thermal gate!)
+# Clocking Wizard: 300 MHz LVDS -> unbuffered DUT/sys clock -> matched BUFGCE pair in top!
 set clk_wiz_0 [create_bd_cell -type ip -vlnv xilinx.com:ip:clk_wiz:6.0 clk_wiz_0]
 set_property -dict [list \
     CONFIG.PRIM_SOURCE                {Differential_clock_capable_pin} \
@@ -215,62 +314,56 @@ set_property -dict [list \
     CONFIG.USE_RESET                  {false} \
 ] $clk_wiz_0
 
-# Synchronous Reset Generator (independent of PCIe PERST#!)
+# Synchronous Reset Generators (independent of PCIe PERST#!)
 set proc_sys_reset_0 [create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 proc_sys_reset_0]
 set ddr4_rst_gen     [create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 ddr4_rst_gen]
 
-# Co-Resident JTAG-to-AXI Master (64-bit AXI4 on always-on `clk_sys_in`)
+# Co-Resident 64-bit JTAG-to-AXI Master (reaches BOTH 64K Ctrl/SYSMON BAR & full 8 GiB DDR4!)
 set jtag_axi_0 [create_bd_cell -type ip -vlnv xilinx.com:ip:jtag_axi:1.2 jtag_axi_0]
 set_property -dict [list \
     CONFIG.PROTOCOL         {0} \
     CONFIG.M_AXI_DATA_WIDTH {64} \
-    CONFIG.M_AXI_ADDR_WIDTH {32} \
+    CONFIG.M_AXI_ADDR_WIDTH {64} \
 ] $jtag_axi_0
 
 # UltraScale+ DDR4 MIG IP strictly configured for Lexar 8 GiB DDR4-3200 Non-ECC 1Rx8 UDIMM:
-#   - MemoryType  = UDIMMs (NOT RDIMMs!)
-#   - DataWidth   = 64     (NOT 72!)
-#   - Ecc         = false  (ECC=Disabled!)
-#   - MemoryPart  = MTA8ATF1G64AZ-2G3 (1Rx8, 8Gbit x8 dies = 8 GiB)
-#   - TimePeriod  = 833 ps (2400 MT/s) or 938 ps (2133 MT/s) (strictly <= 2400 MT/s!)
+#   - Board interface = Custom (NEVER au200 72-bit ECC RDIMM preset!)
+#   - MemoryType      = UDIMMs, DataWidth = 64 (Non-ECC implicit), 1Rx8 MTA8ATF1G64AZ-2G3
+#   - Speed-dependent tCK / CL / CWL (<= 2400 MT/s); no read-only AxiAddressWidth/Ecc props!
 set ddr4_0 [create_bd_cell -type ip -vlnv xilinx.com:ip:ddr4:2.2 ddr4_0]
-set ddr4_cfg_list [list \
-    CONFIG.C0.DDR4_MemoryType      {UDIMMs} \
-    CONFIG.C0.DDR4_MemoryPart      {MTA8ATF1G64AZ-2G3} \
-    CONFIG.C0.DDR4_DataWidth       {64} \
-    CONFIG.C0.DDR4_Ecc             {false} \
-    CONFIG.C0.DDR4_TimePeriod      $ddr4_tck_ps \
-    CONFIG.C0.DDR4_InputClockPeriod {3332} \
-    CONFIG.C0.DDR4_AxiSelection    {true} \
-    CONFIG.C0.DDR4_AxiDataWidth    {512} \
-    CONFIG.C0.DDR4_AxiAddressWidth {33} \
+set_property -dict [list \
+    CONFIG.C0_DDR4_BOARD_INTERFACE     {Custom} \
+    CONFIG.C0_CLOCK_BOARD_INTERFACE    {Custom} \
+    CONFIG.C0.DDR4_MemoryType          {UDIMMs} \
+    CONFIG.C0.DDR4_MemoryPart          {MTA8ATF1G64AZ-2G3} \
+    CONFIG.C0.DDR4_DataWidth           {64} \
+    CONFIG.C0.DDR4_TimePeriod          $ddr4_tck_ps \
+    CONFIG.C0.DDR4_InputClockPeriod    {3332} \
+    CONFIG.C0.DDR4_CasLatency          $ddr4_cl \
+    CONFIG.C0.DDR4_CasWriteLatency     $ddr4_cwl \
+    CONFIG.C0.DDR4_AxiSelection        {true} \
+    CONFIG.C0.DDR4_AxiDataWidth        {512} \
     CONFIG.C0.DDR4_AxiArbitrationScheme {RD_PRI_REG} \
-    CONFIG.C0.DDR4_AxiNarrowBurst  {false} \
-    CONFIG.C0.DDR4_CasLatency      {17} \
-    CONFIG.C0.DDR4_CasWriteLatency {12} \
-    CONFIG.C0.DDR4_DataMask        {DM_NO_DBI} \
-]
-if {[llength [get_board_parts -quiet "*au200*"]] > 0 || [llength [get_board_parts -quiet "*vcu1525*"]] > 0} {
-    if {$ddr4_channel eq "C0"} {
-        lappend ddr4_cfg_list CONFIG.C0_DDR4_BOARD_INTERFACE {ddr4_sdram_c0}
-        lappend ddr4_cfg_list CONFIG.C0_CLOCK_BOARD_INTERFACE {default_300mhz_clk0}
-    } else {
-        lappend ddr4_cfg_list CONFIG.C0_DDR4_BOARD_INTERFACE {ddr4_sdram_c1}
-        lappend ddr4_cfg_list CONFIG.C0_CLOCK_BOARD_INTERFACE {default_300mhz_clk1}
-    }
-}
-set_property -dict $ddr4_cfg_list $ddr4_0
+    CONFIG.C0.DDR4_AxiNarrowBurst      {false} \
+    CONFIG.C0.DDR4_DataMask            {DM_NO_DBI} \
+] $ddr4_0
 
-# Clock Domain Converters & Unified 3x2 SmartConnect
-# Slaves: S00=XDMA M_AXI, S01=JTAG_AXI, S02=W4 Chimera-Omni v3.1 DUT
-# Masters: M00=8 GiB DDR4 MIG (`0x8000_0000..0x2_7FFF_FFFF`), M01=Control/MMIO BAR
-set axi_cc_lite [create_bd_cell -type ip -vlnv xilinx.com:ip:axi_clock_converter:2.1 axi_cc_lite]
+# Dual SmartConnect Fabric:
+#   `smartconnect_0` (3x2): XDMA M_AXI + JTAG_AXI + S_AXI_W4_DUT -> M00(DDR4 8G), M01(Ctrl)
+#   `smartconnect_c` (2x1): XDMA M_AXI_LITE + smartconnect_0/M01 -> M_AXIL_CTRL (SYSMON4 BAR!)
 set smartconnect_0 [create_bd_cell -type ip -vlnv xilinx.com:ip:smartconnect:1.0 smartconnect_0]
 set_property -dict [list \
     CONFIG.NUM_SI   {3} \
-    CONFIG.NUM_MI   {1} \
+    CONFIG.NUM_MI   {2} \
     CONFIG.NUM_CLKS {3} \
 ] $smartconnect_0
+
+set smartconnect_c [create_bd_cell -type ip -vlnv xilinx.com:ip:smartconnect:1.0 smartconnect_c]
+set_property -dict [list \
+    CONFIG.NUM_SI   {2} \
+    CONFIG.NUM_MI   {1} \
+    CONFIG.NUM_CLKS {2} \
+] $smartconnect_c
 
 # Connect PCIe & System Clocks
 connect_bd_intf_net $pcie_refclk [get_bd_intf_pins refclk_buf/CLK_IN_D]
@@ -300,36 +393,40 @@ connect_bd_net [get_bd_pins ddr4_0/c0_ddr4_ui_clk]    [get_bd_pins ddr4_rst_gen/
 connect_bd_net [get_bd_pins ddr4_0/c0_ddr4_ui_clk_sync_rst] [get_bd_pins ddr4_rst_gen/ext_reset_in]
 connect_bd_net [get_bd_pins ddr4_rst_gen/peripheral_aresetn] [get_bd_pins ddr4_0/c0_ddr4_aresetn]
 
-# Connect AXI-Lite Control BAR (XDMA -> Clock Converter -> M_AXIL_CTRL)
-connect_bd_intf_net [get_bd_intf_pins xdma_0/M_AXI_LITE] [get_bd_intf_pins axi_cc_lite/S_AXI]
-connect_bd_net [get_bd_pins xdma_0/axi_aclk]             [get_bd_pins axi_cc_lite/s_axi_aclk]
-connect_bd_net [get_bd_pins xdma_0/axi_aresetn]          [get_bd_pins axi_cc_lite/s_axi_aresetn]
-connect_bd_net $clk_sys_in                               [get_bd_pins axi_cc_lite/m_axi_aclk]
-connect_bd_net $sys_aresetn                              [get_bd_pins axi_cc_lite/m_axi_aresetn]
-connect_bd_intf_net [get_bd_intf_pins axi_cc_lite/M_AXI] $m_axil_ctrl
-
-# Connect SmartConnect (3 clocks: aclk=xdma, aclk1=clk_sys_in, aclk2=ddr4_ui_clk)
+# Connect SmartConnects & JTAG-AXI
 connect_bd_net [get_bd_pins xdma_0/axi_aclk]          [get_bd_pins smartconnect_0/aclk]
 connect_bd_net $clk_sys_in                            [get_bd_pins smartconnect_0/aclk1]
 connect_bd_net [get_bd_pins ddr4_0/c0_ddr4_ui_clk]    [get_bd_pins smartconnect_0/aclk2]
 connect_bd_net $sys_aresetn                           [get_bd_pins smartconnect_0/aresetn]
 
+connect_bd_net [get_bd_pins xdma_0/axi_aclk]          [get_bd_pins smartconnect_c/aclk]
+connect_bd_net $clk_sys_in                            [get_bd_pins smartconnect_c/aclk1]
+connect_bd_net $sys_aresetn                           [get_bd_pins smartconnect_c/aresetn]
+
 connect_bd_net $clk_sys_in                            [get_bd_pins jtag_axi_0/aclk]
 connect_bd_net $sys_aresetn                           [get_bd_pins jtag_axi_0/aresetn]
 
-connect_bd_intf_net [get_bd_intf_pins xdma_0/M_AXI]       [get_bd_intf_pins smartconnect_0/S00_AXI]
-connect_bd_intf_net [get_bd_intf_pins jtag_axi_0/M_AXI]   [get_bd_intf_pins smartconnect_0/S01_AXI]
-connect_bd_intf_net $s_axi_w4                             [get_bd_intf_pins smartconnect_0/S02_AXI]
+connect_bd_intf_net [get_bd_intf_pins xdma_0/M_AXI]           [get_bd_intf_pins smartconnect_0/S00_AXI]
+connect_bd_intf_net [get_bd_intf_pins jtag_axi_0/M_AXI]       [get_bd_intf_pins smartconnect_0/S01_AXI]
+connect_bd_intf_net $s_axi_w4                                 [get_bd_intf_pins smartconnect_0/S02_AXI]
 connect_bd_intf_net [get_bd_intf_pins smartconnect_0/M00_AXI] [get_bd_intf_pins ddr4_0/C0_DDR4_S_AXI]
 
-# Address Map Assignment:
-#   - PCIe BAR0 AXI-Lite Control/SYSMON4: 0x0000_0000 [1M]
-#   - 8 GiB Lexar DDR4 Main Memory      : 0x00_8000_0000 [8G] (matches memory_u200_ddr4_8g.json!)
-#   - JTAG-AXI 32-bit low-2G alias      : 0x8000_0000 [2G] (for instant JTAG calibration & boot)
-assign_bd_address -target_address_space /xdma_0/M_AXI_LITE [get_bd_addr_segs M_AXIL_CTRL/Reg] -range 1M -offset 0x00000000
-assign_bd_address -target_address_space /xdma_0/M_AXI      [get_bd_addr_segs ddr4_0/C0_DDR4_MEMORY_MAP/C0_DDR4_ADDRESS_BLOCK] -range 8G -offset 0x0080000000
-assign_bd_address -target_address_space /S_AXI_W4_DUT      [get_bd_addr_segs ddr4_0/C0_DDR4_MEMORY_MAP/C0_DDR4_ADDRESS_BLOCK] -range 8G -offset 0x0080000000
-assign_bd_address -target_address_space /jtag_axi_0/Data   [get_bd_addr_segs ddr4_0/C0_DDR4_MEMORY_MAP/C0_DDR4_ADDRESS_BLOCK] -range 2G -offset 0x80000000
+connect_bd_intf_net [get_bd_intf_pins xdma_0/M_AXI_LITE]      [get_bd_intf_pins smartconnect_c/S00_AXI]
+connect_bd_intf_net [get_bd_intf_pins smartconnect_0/M01_AXI] [get_bd_intf_pins smartconnect_c/S01_AXI]
+connect_bd_intf_net [get_bd_intf_pins smartconnect_c/M00_AXI] $m_axil_ctrl
+
+# 100% Naturally Aligned Address Map (ZERO Vivado alignment errors!):
+#   - PCIe BAR0 (`M_AXI_LITE`)  : M_AXIL_CTRL @ 0x0000_0000 [64K]
+#   - JTAG-AXI (`Data`, 64-bit) : M_AXIL_CTRL @ 0x0000_0000 [64K] + DDR4 @ 0x0002_0000_0000 [8G]
+#   - PCIe DMA (`M_AXI`, 64-bit): DDR4 @ 0x0002_0000_0000 [8G] (M_AXIL_CTRL excluded from bulk DMA)
+#   - W4 DUT (`S_AXI_W4_DUT`)   : DDR4 @ 0x0000_0000_0000 [8G] (top RTL translates PA - 0x8000_0000)
+assign_bd_address -target_address_space /xdma_0/M_AXI_LITE [get_bd_addr_segs M_AXIL_CTRL/Reg] -range 64K -offset 0x00000000
+assign_bd_address -target_address_space /jtag_axi_0/Data   [get_bd_addr_segs M_AXIL_CTRL/Reg] -range 64K -offset 0x00000000
+assign_bd_address -target_address_space /jtag_axi_0/Data   [get_bd_addr_segs ddr4_0/C0_DDR4_MEMORY_MAP/C0_DDR4_ADDRESS_BLOCK] -range 8G -offset 0x000200000000
+assign_bd_address -target_address_space /xdma_0/M_AXI      [get_bd_addr_segs ddr4_0/C0_DDR4_MEMORY_MAP/C0_DDR4_ADDRESS_BLOCK] -range 8G -offset 0x000200000000
+exclude_bd_addr_seg [get_bd_addr_segs xdma_0/M_AXI/SEG_M_AXIL_CTRL_Reg]
+assign_bd_address -target_address_space /S_AXI_W4_DUT      [get_bd_addr_segs ddr4_0/C0_DDR4_MEMORY_MAP/C0_DDR4_ADDRESS_BLOCK] -range 8G -offset 0x0000000000
+exclude_bd_addr_seg [get_bd_addr_segs S_AXI_W4_DUT/SEG_M_AXIL_CTRL_Reg]
 
 validate_bd_design
 save_bd_design
@@ -338,11 +435,38 @@ set bd_file [get_files u200_w4_v31_bd.bd]
 set_property synth_checkpoint_mode Hierarchical $bd_file
 generate_target all $bd_file
 
-# Add verified Alveo U200 PCIe Gen3 x4 + SYSMONE4 OVERTEMPSHUTDOWN XDC
+# ------------------------------------------------------------------------------
+# 2. Stage Sanitized RTL (`u200_sysmon_guard.sv` + `u200_w4_v31_ddr4_top.sv`)
+#    + Constraints (`u200_pcie_gen3x4_ddr4_sysmon.xdc` + 64-bit DDR4 XDC)
+# ------------------------------------------------------------------------------
+set staged_dir [file join $build_dir "rtl_staged"]
+file mkdir $staged_dir
+set rtl_sources [list \
+    [file join $script_dir "u200_sysmon_guard.sv"] \
+    [file join $script_dir "u200_w4_v31_ddr4_top.sv"] \
+]
+set staged_rtl [list]
+foreach src_f $rtl_sources {
+    set dst_f [file join $staged_dir [file tail $src_f]]
+    set fp_in [open $src_f "r"]
+    set raw [read $fp_in]
+    close $fp_in
+    set clean [regsub -all {`default_nettype\s+none} $raw "`default_nettype wire"]
+    set fp_out [open $dst_f "w"]
+    puts -nonewline $fp_out $clean
+    close $fp_out
+    lappend staged_rtl $dst_f
+}
+
+add_files -norecurse $staged_rtl
+set_property file_type SystemVerilog [get_files *.sv]
+set_property top u200_w4_v31_ddr4_top [current_fileset]
+
 add_files -fileset constrs_1 -norecurse [file join $script_dir "u200_pcie_gen3x4_ddr4_sysmon.xdc"]
+add_files -fileset constrs_1 -norecurse $auto_ddr4_xdc
 
 # ------------------------------------------------------------------------------
-# 2. Generate W4_STD_PROD SKU Manifest with 8 GiB DDR4 Cacheable Map (`W4-OS-GAP-01`)
+# 3. Generate W4_STD_PROD SKU Manifest with 8 GiB DDR4 Cacheable Map (`W4-OS-GAP-01`)
 # ------------------------------------------------------------------------------
 set sku_out [file join $build_dir "sku_w4_u200_ddr4_8g"]
 set mem_json [file join $script_dir "memory_u200_ddr4_8g.json"]
@@ -351,23 +475,37 @@ exec python3 [file join $repo_root "products/w4_chimera_mpu/scripts/gen_product_
     --sku W4_STD_PROD --memory-map $mem_json --out $sku_out
 
 if {$bd_only} {
-    puts "=== BD_ONLY=1 COMPLETE: u200_w4_v31_bd + 8 GiB DDR4 MIG + PCIe Gen3 x4 validated! ==="
+    puts "=== BD_ONLY=1 COMPLETE: u200_w4_v31_bd + u200_w4_v31_ddr4_top + 64b DDR4 validated! ==="
     exit 0
 }
 
 # ------------------------------------------------------------------------------
-# 3. Synthesize, Implement, Verify Mandatory SYSMONE4 OVERTEMPSHUTDOWN, Write Bitstream
+# 4. Synthesize, Verify Live SYSMONE4 + INIT_53/57/50, Implement, Write Bitstream
 # ------------------------------------------------------------------------------
-set bd_wrapper [make_wrapper -files $bd_file -top]
-add_files -norecurse $bd_wrapper
-set_property top u200_w4_v31_bd_wrapper [current_fileset]
-
 launch_runs synth_1 -jobs $num_jobs
 wait_on_run synth_1
 if {[get_property PROGRESS [get_runs synth_1]] ne "100%"} {
     puts "ERROR: synth_1 failed! Status = [get_property STATUS [get_runs synth_1]]"
     exit 3
 }
+
+# Pre-implementation safety gate: assert real SYSMONE4 cell exists with exact OT thresholds!
+open_run synth_1
+set sm_cells [get_cells -quiet -hier -filter {REF_NAME == SYSMONE4}]
+if {[llength $sm_cells] < 1} {
+    puts "FATAL SAFETY ERROR: Zero SYSMONE4 cells found in synthesized design!"
+    exit 5
+}
+set sm_cell [lindex $sm_cells 0]
+set sm_init53 [string toupper [get_property INIT_53 $sm_cell]]
+set sm_init57 [string toupper [get_property INIT_57 $sm_cell]]
+set sm_init50 [string toupper [get_property INIT_50 $sm_cell]]
+puts "VERIFY SYSMONE4 CELL=$sm_cell INIT_53=$sm_init53 INIT_57=$sm_init57 INIT_50=$sm_init50"
+if {![string match "*BC93" $sm_init53] || ![string match "*B00A" $sm_init57] || ![string match "*B794" $sm_init50]} {
+    puts "FATAL SAFETY ERROR: SYSMONE4 thermal threshold mismatch (expected INIT_53=*BC93, INIT_57=*B00A, INIT_50=*B794)!"
+    exit 5
+}
+close_design
 
 launch_runs impl_1 -to_step write_bitstream -jobs $num_jobs
 wait_on_run impl_1
@@ -378,11 +516,24 @@ if {[get_property PROGRESS [get_runs impl_1]] ne "100%"} {
 
 open_run impl_1
 
-# MANDATORY HARDWARE SAFETY CHECK: NEVER emit a bitstream without OVERTEMPSHUTDOWN Enable!
 set ot_prop [get_property BITSTREAM.CONFIG.OVERTEMPSHUTDOWN [current_design]]
-puts "VERIFY BITSTREAM.CONFIG.OVERTEMPSHUTDOWN = $ot_prop"
+set impl_sm_cells [get_cells -quiet -hier -filter {REF_NAME == SYSMONE4}]
+if {[llength $impl_sm_cells] < 1} {
+    puts "FATAL SAFETY ERROR: SYSMONE4 cell optimized away in impl_1!"
+    exit 5
+}
+set impl_sm [lindex $impl_sm_cells 0]
+set impl_init53 [string toupper [get_property INIT_53 $impl_sm]]
+set impl_init57 [string toupper [get_property INIT_57 $impl_sm]]
+set impl_init50 [string toupper [get_property INIT_50 $impl_sm]]
+
+puts "VERIFY IMPL BITSTREAM.CONFIG.OVERTEMPSHUTDOWN = $ot_prop"
 if {[string tolower $ot_prop] ne "enable"} {
     puts "FATAL SAFETY ERROR: BITSTREAM.CONFIG.OVERTEMPSHUTDOWN is '$ot_prop' (MUST BE Enable)!"
+    exit 5
+}
+if {![string match "*BC93" $impl_init53] || ![string match "*B00A" $impl_init57] || ![string match "*B794" $impl_init50]} {
+    puts "FATAL SAFETY ERROR: Implemented SYSMONE4 threshold mismatch ($impl_init53 / $impl_init57 / $impl_init50)!"
     exit 5
 }
 
@@ -397,22 +548,25 @@ set tns [get_property STATS.TNS [get_runs impl_1]]
 set whs [get_property STATS.WHS [get_runs impl_1]]
 set ths [get_property STATS.THS [get_runs impl_1]]
 
+# Emit ONLY live-queried hardware signoff properties (zero hardcoded claims!)
 set summary_fp [open [file join $rpt_dir "build_signoff_summary.txt"] "w"]
 puts $summary_fp "FPGA_PART=$fpga_part"
+puts $summary_fp "TOP_MODULE=u200_w4_v31_ddr4_top"
 puts $summary_fp "DDR4_CHANNEL=$ddr4_channel"
 puts $summary_fp "DDR4_SPEED_MT=$ddr4_speed_mt"
 puts $summary_fp "OVERTEMPSHUTDOWN=$ot_prop"
-puts $summary_fp "SYSMON_OT_UPPER_C=95.0 (INIT_53=16'hBC93)"
-puts $summary_fp "SYSMON_OT_LOWER_C=70.0 (INIT_57=16'hB00A)"
-puts $summary_fp "SYSMON_SOFT_GUARD_C=85.0 (INIT_50=16'hB794)"
+puts $summary_fp "SYSMONE4_CELL=$impl_sm"
+puts $summary_fp "SYSMONE4_INIT_53=$impl_init53"
+puts $summary_fp "SYSMONE4_INIT_57=$impl_init57"
+puts $summary_fp "SYSMONE4_INIT_50=$impl_init50"
 puts $summary_fp "WNS_NS=$wns"
 puts $summary_fp "TNS_NS=$tns"
 puts $summary_fp "WHS_NS=$whs"
 puts $summary_fp "THS_NS=$ths"
 close $summary_fp
 
-set bit_src [file join $build_dir $proj_name "${proj_name}.runs" "impl_1" "u200_w4_v31_bd_wrapper.bit"]
-set ltx_src [file join $build_dir $proj_name "${proj_name}.runs" "impl_1" "u200_w4_v31_bd_wrapper.ltx"]
+set bit_src [file join $build_dir $proj_name "${proj_name}.runs" "impl_1" "u200_w4_v31_ddr4_top.bit"]
+set ltx_src [file join $build_dir $proj_name "${proj_name}.runs" "impl_1" "u200_w4_v31_ddr4_top.ltx"]
 set bit_dst [file join $build_dir "u200_w4_v31_ddr4_${ddr4_channel}_${ddr4_speed_mt}.bit"]
 set ltx_dst [file join $build_dir "u200_w4_v31_ddr4_${ddr4_channel}_${ddr4_speed_mt}.ltx"]
 

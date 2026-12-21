@@ -185,6 +185,7 @@ constexpr uint64_t kProbeBasePa    = 0x80070000ULL;
 
 constexpr uint64_t kMilliJumpBase  = kRomPa + MILLICODE_JUMP_TABLE_OFF;
 constexpr uint64_t kThunkJumpBase  = kThunkPa + THUNKLIB_JUMP_TABLE_OFF;
+constexpr uint64_t kThunkDispatch  = kThunkPa + THUNKLIB_DISPATCH_OFF;
 
 // ============================================================================
 // Sparse Backing RAM + Pack v3 & RV64 Assembler
@@ -713,6 +714,31 @@ void RunSuite1_ChimeraVmBoot() {
   }
   Check(w4_vm_validate_mcfg_mmu(0x01ULL, &ptw_pml4) != W4_VM_OK, "S1: reject unsafe uniform 16K for x86 PML4");
   Check(w4_vm_validate_mcfg_mmu(0x20ULL, &ptw_rv) != W4_VM_OK, "S1: reject reserved mcfg_mmu bit 5");
+  // P1-5 Hostile regressions: NULL CRC, LA64-4K uniform 16K, ARM4K g_16k=1, ARM ttbr1_pa >= 2^56
+  CheckEq(w4_vm_crc32c_rom(nullptr, 64), 0ULL, "S1-RT: w4_vm_crc32c_rom(NULL) returns 0 safely");
+  {
+    w4_la64_pwc_geom_t la4k{12, 9, 21, 9, 30, 9, 0, 39, 9, 0, 0};
+    w4_ptw2_desc_t ptw_la4k{};
+    CheckEq(w4_vm_build_ptw2_la64(&la4k, w4_vm_la64_default_mat_lut(), 1, 1, &ptw_la4k), W4_VM_OK, "S1-RT: build LA64-4K");
+    Check(w4_vm_validate_mcfg_mmu(0x01ULL, &ptw_la4k) != W4_VM_OK, "S1-RT: reject LA64-4K uniform 16K");
+    Check(w4_vm_validate_mcfg_mmu(0x0DULL, &ptw_arm4k) != W4_VM_OK, "S1-RT: reject ARM4K g_16k=1");
+    w4_ptw2_desc_t ptw_bad_hi{};
+    CheckEq(w4_vm_build_ptw2_armv8(W4_ARM_GRANULE_4K, 1, 0xFF00000000000000ULL, 16, 16,
+                                   0x00000000FF440C00ULL, W4_PMM_TBI8, 1, &ptw_bad_hi),
+            W4_VM_ERR_BAD_RANGE, "S1-RT: reject ARMv8 ttbr1_pa >= 2^56");
+    w4_ptw2_desc_t ptw_no_ttbr1{};
+    CheckEq(w4_vm_build_ptw2_armv8(W4_ARM_GRANULE_4K, 0, 0xDEADULL, 16, 16,
+                                   0x00000000FF440C00ULL, W4_PMM_RVA23, 1, &ptw_no_ttbr1),
+            W4_VM_OK, "S1-RT: ignore unaligned ttbr1_pa when ttbr1_en=0");
+    CheckEq(ptw_no_ttbr1.hptw_ttbr1, 0ULL, "S1-RT: ttbr1_en=0 outputs hptw_ttbr1 == 0");
+  }
+  // P2-2 Hostile regression: chimera_uexit_record clamps corrupted bucket_count safely
+  {
+    chimera_uexit_profile_t bad_prof{};
+    bad_prof.bucket_count = 999U;
+    chimera_uexit_record(&bad_prof, 0x80040000ULL, 0x00114101ULL);
+    CheckEq(bad_prof.total_uexits, 1ULL, "S1-RT: chimera_uexit_record clamped corrupted bucket_count");
+  }
 
   // Encode PMP NAPOT 16 KiB & Slot-0 Hook CAM via chimera_vm_ctl.c
   uint64_t pmp0_addr = 0;
@@ -909,10 +935,21 @@ void RunSuite1_ChimeraVmBoot() {
     m.Csrrs(20, CSR_MHOOK_CTRL, 0);      m.Sd(20, 18, 80);
     m.Csrrs(20, CSR_MHOOK_TARGET_PC, 0); m.Sd(20, 18, 88);
 
-    // 4) Apply PMP NAPOT 16 KiB R+X, W=0 write-lock on Millicode ROM
+    // 4) Apply PMP NAPOT 16 KiB R+X, W=0 write-lock on Millicode ROM via RMW preserving pmp2cfg!
+    m.EmitWriteCsr(CSR_PMPCFG0, (static_cast<uint64_t>(W4_PMP_CFG_ALL_RWX) << 16));
+    m.Csrrs(21, CSR_PMPCFG0, 0);
+    m.Li64(22, ~0xFFFFULL, 31);
+    m.Or(21, 21, 0);
+    // Clear low 16 bits via srli+slli and merge pmp0=0x1D, pmp1=0x1F preserving pmp2..7!
+    m.Srli(21, 21, 16);
+    m.Slli(21, 21, 16);
+    m.Li32(22, (static_cast<uint32_t>(W4_PMP_CFG_ALL_RWX) << 8) | W4_PMP_CFG_MILLI_RX);
+    m.Or(21, 21, 22);
     m.EmitWriteCsr(CSR_PMPADDR0, pmp0_addr);
     m.EmitWriteCsr(CSR_PMPADDR1, 0x3FFFFFFFFFFFFFULL);
-    m.EmitWriteCsr(CSR_PMPCFG0, (static_cast<uint64_t>(W4_PMP_CFG_ALL_RWX) << 8) | W4_PMP_CFG_MILLI_RX);
+    m.Csrrw(0, CSR_PMPCFG0, 21);
+    m.Csrrs(20, CSR_PMPCFG0, 0);
+    m.Sd(20, 18, 96);
     m.SfenceVma();
 
     // 5) Drop into S-mode (HS-mode, V=0, MPP=1) at kSCodePa
@@ -937,7 +974,9 @@ void RunSuite1_ChimeraVmBoot() {
   // Slot-0 Hook CAM lock immutability
   Check((ram.Read64(kResultPa + 80) & W4_MHOOK_CTRL_LOCK_BIT) != 0ULL, "S1: Slot-0 Hook CAM sticky lock preserved");
   CheckEq(ram.Read64(kResultPa + 88), kHookMilliPa,              "S1: Slot-0 Hook CAM target_pc immutable");
-  // PMP Write-Lock trap
+  // PMP Write-Lock trap + pmp2cfg preservation
+  CheckEq((ram.Read64(kResultPa + 96) >> 16) & 0xFFULL, static_cast<uint64_t>(W4_PMP_CFG_ALL_RWX),
+          "S1-RT: pmpcfg0 RMW preserved pmp2cfg intact");
   CheckEq(ram.Read64(kResultPa + 160), 7ULL,                     "S1: PMP write-lock traps S-mode tamper (mcause=7)");
   CheckEq(ram.Read64(kResultPa + 168), kRomPa,                   "S1: PMP write-lock exact faulting mtval=kRomPa");
   CheckEq(ram.Read64(kResultPa + 192), MILLICODE_MAGIC,          "S1: Millicode ROM magic intact after blocked write");
@@ -996,8 +1035,19 @@ void RunSuite2_ThunkLibsZeroCopy() {
   constexpr uint64_t kPosixDescPa   = kDataPa + 0x0D00ULL;
   constexpr uint64_t kVkCmdBufPa    = kDataPa + 0x0E00ULL;
   constexpr uint64_t kVkRingPa      = kDataPa + 0x0F00ULL;
+  constexpr uint64_t kVkRingBufPa   = kDataPa + 0x0F40ULL;
   constexpr uint64_t kVkFencePa     = kDataPa + 0x0F80ULL;
   constexpr uint64_t kVkDescPa      = kDataPa + 0x1000ULL;
+  constexpr uint64_t kRtBadRingPa   = kDataPa + 0x1100ULL;
+  constexpr uint64_t kRtBadRingBuf  = kDataPa + 0x1140ULL;
+  constexpr uint64_t kRtEnospcRing  = kDataPa + 0x1200ULL;
+  constexpr uint64_t kRtEnospcBuf   = kDataPa + 0x1240ULL;
+  constexpr uint64_t kRtDescUnderPa = kDataPa + 0x1300ULL;
+  constexpr uint64_t kRtDescEnospc  = kDataPa + 0x1340ULL;
+  constexpr uint64_t kRtDescHugePa  = kDataPa + 0x1380ULL;
+  constexpr uint64_t kRtDescZeroBad = kDataPa + 0x13C0ULL;
+  constexpr uint64_t kRtVkBadDescPa = kDataPa + 0x1400ULL;
+  constexpr uint64_t kRtZeroRingPa  = kDataPa + 0x1440ULL;
   constexpr uint64_t kArgTablePa    = kDataPa + 0x2000ULL; // 64-bit arg constants table for guest LD
 
   // Populate 256-byte memcpy source
@@ -1043,8 +1093,10 @@ void RunSuite2_ThunkLibsZeroCopy() {
   ram.LoadBytes(kVkCmdBufPa, vk_cmd.data(), vk_cmd.size());
   const uint32_t exp_vk_crc = thunk_crc32c_impl(vk_cmd.data(), 128, 0u);
   ram.Write64(kVkFencePa, 0ULL);
-  ram.Write64(kVkRingPa + 0,  0ULL);
-  ram.Write32(kVkRingPa + 8,  0u);
+  ram.Write64(kVkRingPa + 0,  kVkRingBufPa);
+  ram.Write32(kVkRingPa + 8,  64u); // valid power-of-two capacity
+  ram.Write32(kVkRingPa + 12, 0u);
+  ram.Write32(kVkRingPa + 16, 0u);
   ram.Write32(kVkRingPa + 20, 0u);
   ram.Write64(kVkRingPa + 24, 0ULL);
   ram.Write64(kVkRingPa + 32, 0ULL);
@@ -1058,6 +1110,55 @@ void RunSuite2_ThunkLibsZeroCopy() {
   ram.Write64(kVkDescPa + 40, kVkRingPa);             // shm_ring_va
   ram.Write32(kVkDescPa + 48, 0xFFFFFFFFu);           // vk_result (pre-poisoned)
   ram.Write32(kVkDescPa + 52, 0u);                    // cmd_crc32c
+
+  // P0-3 / P1-2 Hostile RTL regression descriptors (all executed LIVE via CALL_NATIVE on W4!)
+  // 1) Corrupted ring underflow: head=100, tail=0, cap=64, count=128
+  for (size_t i = 0; i < 64; ++i) ram.Write8(kRtBadRingBuf + i, 0x55u);
+  ram.Write64(kRtBadRingPa + 0,  kRtBadRingBuf);
+  ram.Write32(kRtBadRingPa + 8,  64u);
+  ram.Write32(kRtBadRingPa + 12, 100u); // head > tail + cap!
+  ram.Write32(kRtBadRingPa + 16, 0u);
+  ram.Write32(kRtBadRingPa + 20, 0u);
+  ram.Write32(kRtDescUnderPa + 0,  1u);
+  ram.Write32(kRtDescUnderPa + 4,  0u);
+  ram.Write64(kRtDescUnderPa + 8,  kSrc256Pa);
+  ram.Write64(kRtDescUnderPa + 16, 128ULL);
+  ram.Write64(kRtDescUnderPa + 24, kRtBadRingPa);
+  // 2) ENOSPC atomicity: head=32, tail=0, cap=64 (avail=32), count=48 -> 0 bytes written!
+  for (size_t i = 0; i < 64; ++i) ram.Write8(kRtEnospcBuf + i, 0x11u);
+  ram.Write64(kRtEnospcRing + 0,  kRtEnospcBuf);
+  ram.Write32(kRtEnospcRing + 8,  64u);
+  ram.Write32(kRtEnospcRing + 12, 32u);
+  ram.Write32(kRtEnospcRing + 16, 0u);
+  ram.Write32(kRtEnospcRing + 20, 0u);
+  ram.Write64(kRtEnospcRing + 24, 0ULL);
+  ram.Write64(kRtEnospcRing + 32, 0x12345678ULL);
+  ram.Write32(kRtDescEnospc + 0,  1u);
+  ram.Write32(kRtDescEnospc + 4,  1u);
+  ram.Write64(kRtDescEnospc + 8,  kSrc256Pa);
+  ram.Write64(kRtDescEnospc + 16, 48ULL);
+  ram.Write64(kRtDescEnospc + 24, kRtEnospcRing);
+  // 3) Huge count = UINT64_MAX with flags=1 (must reject EINVAL BEFORE CRC!)
+  ram.Write32(kRtDescHugePa + 0,  1u);
+  ram.Write32(kRtDescHugePa + 4,  1u);
+  ram.Write64(kRtDescHugePa + 8,  kSrc256Pa);
+  ram.Write64(kRtDescHugePa + 16, 0xFFFFFFFFFFFFFFFFULL);
+  ram.Write64(kRtDescHugePa + 24, kPosixRingPa);
+  // 4) count=0 with invalid ring (base=0, cap=100) -> must reject EINVAL & preserve last_crc32c!
+  ram.Write64(kRtZeroRingPa + 0,  0ULL);
+  ram.Write32(kRtZeroRingPa + 8,  100u);
+  ram.Write64(kRtZeroRingPa + 32, 0xDEADBEEFULL);
+  ram.Write32(kRtDescZeroBad + 0,  1u);
+  ram.Write32(kRtDescZeroBad + 4,  0u);
+  ram.Write64(kRtDescZeroBad + 8,  0ULL);
+  ram.Write64(kRtDescZeroBad + 16, 0ULL);
+  ram.Write64(kRtDescZeroBad + 24, kRtZeroRingPa);
+  // 5) Vulkan bad ring + stale vk_result=0 -> must return -4 & overwrite desc.vk_result=-4!
+  ram.Write64(kRtVkBadDescPa + 0,  0x00000000CAFE0001ULL);
+  ram.Write64(kRtVkBadDescPa + 8,  kVkCmdBufPa);
+  ram.Write32(kRtVkBadDescPa + 16, 8u);
+  ram.Write64(kRtVkBadDescPa + 40, kRtZeroRingPa);
+  ram.Write32(kRtVkBadDescPa + 48, 0u); // stale VK_SUCCESS!
 
   // Stack separation canaries!
   constexpr uint64_t kGuestCanary  = 0x1122334455667788ULL;
@@ -1094,6 +1195,13 @@ void RunSuite2_ThunkLibsZeroCopy() {
   PutArg(22, 9ULL);
   PutArg(23, kPosixDescPa);
   PutArg(24, kVkDescPa);
+  PutArg(25, kThunkDispatch);
+  PutArg(26, 99ULL); // OOB thunk ID for thunk_dispatch
+  PutArg(27, kRtDescUnderPa);
+  PutArg(28, kRtDescEnospc);
+  PutArg(29, kRtDescHugePa);
+  PutArg(30, kRtDescZeroBad);
+  PutArg(31, kRtVkBadDescPa);
 
   // Pack v3 Fixed-32b Guest ISA at kGuestCodePa (byte0 = opcode):
   //   0x60: LD rd, [rs1 + imm8*8]   (imm_sel=1, fmt0: rd@8, rs1@16, imm8@24, zext -> wait: use imm_sel=7? No, put exact byte off!)
@@ -1178,7 +1286,45 @@ void RunSuite2_ThunkLibsZeroCopy() {
   const uint64_t pc_vk_e = gpc;
   GStRes(10, 72);                 // result[9] = 0 (VK_SUCCESS)
 
-  // Final guest SP & RA check after all 8 thunks!
+  // --- Hostile RTL Regressions (P0-3 & P1-2): ALL must return errno cleanly via CHIMERA.RET with 0 traps! ---
+  // H1: thunk_dispatch OOB ID=99 (t0=x5=99) -> CHIMERA_THUNK_EINVAL (-22)
+  GLdArg(7, 25); GLdArg(5, 26);
+  GW(Guest4(0x62, 0, 7, 0));
+  GStRes(10, 104);                // result[13] = -22
+  // H2: thunk_dispatch valid ID=0 (t0=x5=0) -> THUNKLIB_MAGIC
+  GLdArg(7, 25); GW(Guest4(0x63, 5, 0, 0));
+  GW(Guest4(0x62, 0, 7, 0));
+  GStRes(10, 112);                // result[14] = THUNKLIB_MAGIC
+  // H3: thunk_memcpy(NULL, src, 16) -> CHIMERA_THUNK_EINVAL (-22)
+  GLdArg(7, 1); GW(Guest4(0x63, 10, 0, 0)); GLdArg(11, 9); GLdArg(12, 10);
+  GW(Guest4(0x62, 0, 7, 0));
+  GStRes(10, 120);                // result[15] = -22
+  // H4: thunk_sin_fp80(1.0, out=NULL) -> CHIMERA_THUNK_EINVAL (-22)
+  GLdArg(7, 3); GLdArg(10, 14); GLdArg(11, 15); GW(Guest4(0x63, 12, 0, 0));
+  GW(Guest4(0x62, 0, 7, 0));
+  GStRes(10, 128);                // result[16] = -22
+  // H5: thunk_posix_write corrupted ring underflow (head=100,cap=64) -> -22
+  GLdArg(7, 6); GLdArg(10, 27);
+  GW(Guest4(0x62, 0, 7, 0));
+  GStRes(10, 136);                // result[17] = -22
+  // H6: thunk_posix_write ENOSPC atomicity (avail=32,count=48) -> -28, 0 bytes mutated
+  GLdArg(7, 6); GLdArg(10, 28);
+  GW(Guest4(0x62, 0, 7, 0));
+  GStRes(10, 144);                // result[18] = -28
+  // H7: thunk_posix_write count=UINT64_MAX, flags=1 -> -22, NO OOB read!
+  GLdArg(7, 6); GLdArg(10, 29);
+  GW(Guest4(0x62, 0, 7, 0));
+  GStRes(10, 152);                // result[19] = -22
+  // H8: thunk_posix_write count=0 with bad ring -> -22, last_crc32c untouched!
+  GLdArg(7, 6); GLdArg(10, 30);
+  GW(Guest4(0x62, 0, 7, 0));
+  GStRes(10, 160);                // result[20] = -22
+  // H9: thunk_vulkan_cmd_submit bad ring -> -4, desc.vk_result overwritten to -4!
+  GLdArg(7, 7); GLdArg(10, 31);
+  GW(Guest4(0x62, 0, 7, 0));
+  GStRes(10, 168);                // result[21] = -4
+
+  // Final guest SP & RA check after all 8 thunks + 9 hostile regressions!
   GW(Guest4(0x63, 16, 2, 0));
   GStRes(16, 80);                 // result[10] = final guest SP (kGuestSpPa)
   GW(Guest4(0x63, 17, 1, 0));
@@ -1324,6 +1470,30 @@ void RunSuite2_ThunkLibsZeroCopy() {
   CheckEq(ram.Read64(kVkFencePa), 0x42ULL,  "S2: Vulkan timeline fence signaled == 0x42");
   CheckEq(ram.Read32(kVkDescPa + 52), exp_vk_crc, "S2: Vulkan cmd buffer CRC-32C exact");
   CheckEq(ram.Read32(kVkRingPa + 20), 1ULL, "S2: Vulkan SHM ring submit_count == 1");
+
+  // Verify P0-3 & P1-2 live RTL hostile regressions (ALL executed with 0 kernel traps!)
+  const uint64_t kEinvalU64 = static_cast<uint64_t>(static_cast<int64_t>(CHIMERA_THUNK_EINVAL));
+  const uint64_t kEnospcU64 = static_cast<uint64_t>(static_cast<int64_t>(CHIMERA_THUNK_ENOSPC));
+  const uint64_t kVkLostU64 = static_cast<uint64_t>(static_cast<int64_t>(CHIMERA_VK_ERR_DEV_LOST));
+  CheckEq(ram.Read64(kResultPa + 104), kEinvalU64, "S2-RT: thunk_dispatch OOB ID=99 -> EINVAL");
+  CheckEq(ram.Read64(kResultPa + 112), THUNKLIB_MAGIC, "S2-RT: thunk_dispatch valid ID=0 -> MAGIC");
+  CheckEq(ram.Read64(kResultPa + 120), kEinvalU64, "S2-RT: thunk_memcpy(NULL) -> EINVAL");
+  CheckEq(ram.Read64(kResultPa + 128), kEinvalU64, "S2-RT: thunk_sin_fp80(out=NULL) -> EINVAL");
+  CheckEq(ram.Read64(kResultPa + 136), kEinvalU64, "S2-RT: posix_write underflow ring -> EINVAL");
+  CheckEq(ram.Read32(kRtBadRingPa + 12), 100ULL,   "S2-RT: underflow ring head untouched");
+  CheckEq(ram.Read8(kRtBadRingBuf + 0), 0x55ULL,   "S2-RT: underflow ring buffer untouched");
+  CheckEq(ram.Read64(kResultPa + 144), kEnospcU64, "S2-RT: posix_write ENOSPC -> -28");
+  CheckEq(ram.Read32(kRtEnospcRing + 12), 32ULL,   "S2-RT: ENOSPC ring head atomic (untouched)");
+  CheckEq(ram.Read32(kRtEnospcRing + 20), 0ULL,    "S2-RT: ENOSPC ring submit_count == 0");
+  CheckEq(ram.Read64(kRtEnospcRing + 24), 0ULL,    "S2-RT: ENOSPC ring total_bytes == 0");
+  CheckEq(ram.Read8(kRtEnospcBuf + 32), 0x11ULL,   "S2-RT: ENOSPC ring buffer 0-byte mutation");
+  CheckEq(ram.Read64(kResultPa + 152), kEinvalU64, "S2-RT: posix_write UINT64_MAX+flags=1 -> EINVAL");
+  CheckEq(ram.Read32(kRtDescHugePa + 44), THUNK_STATUS_EINVAL, "S2-RT: UINT64_MAX desc status == EINVAL");
+  CheckEq(ram.Read64(kResultPa + 160), kEinvalU64, "S2-RT: posix_write count=0 bad ring -> EINVAL");
+  CheckEq(ram.Read64(kRtZeroRingPa + 32), 0xDEADBEEFULL, "S2-RT: count=0 bad ring last_crc32c untouched");
+  CheckEq(ram.Read64(kResultPa + 168), kVkLostU64, "S2-RT: vulkan_submit bad ring -> VK_ERR_DEV_LOST");
+  CheckEq(static_cast<int32_t>(ram.Read32(kRtVkBadDescPa + 48)), CHIMERA_VK_ERR_DEV_LOST,
+          "S2-RT: vulkan_submit bad ring overwrote stale desc.vk_result");
 
   auto Span = [&](uint64_t s, uint64_t e) -> uint64_t {
     auto it_s = r.pc_first_cyc.find(s);

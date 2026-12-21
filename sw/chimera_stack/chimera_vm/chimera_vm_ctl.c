@@ -167,8 +167,14 @@ int w4_vm_build_ptw2_armv8(w4_arm_granule_e granule, int ttbr1_en,
     if (t0sz > 39U || t1sz > 39U) {
         return W4_VM_ERR_BAD_RANGE;
     }
-    if ((ttbr1_pa & 0xFFFULL) != 0ULL) {
-        return W4_VM_ERR_BAD_ALIGN;
+    if (ttbr1_en) {
+        if ((ttbr1_pa & 0xFFFULL) != 0ULL) {
+            return W4_VM_ERR_BAD_ALIGN;
+        }
+        /* Hardware hptw_ttbr1 holds 44-bit PPN -> physical address must be < 2^56 */
+        if (ttbr1_pa >= (1ULL << 56)) {
+            return W4_VM_ERR_BAD_RANGE;
+        }
     }
 
     uint16_t lut = w4_vm_mair_to_pbmt_lut(mair_el1);
@@ -279,16 +285,17 @@ int w4_vm_validate_mcfg_mmu(uint64_t mcfg_mmu, const w4_ptw2_desc_t *ptw_desc) {
     if (ptw_desc) {
         uint32_t fmt_ext = (uint32_t)(ptw_desc->hptw_cfg & 0x7ULL);
         int eff_g_16k = split_en ? g_16k : hs_16k;
-        /* Non-RV 4 KiB guests (x86 PML4/PML5/PAE32) running on 16 KiB host MUST set split_en=1
-         * with 4 KiB G-stage so 4 KiB guest page tables are not mis-aligned in G-stage. */
-        if ((fmt_ext == W4_PTW_FMT_X86_PML4 || fmt_ext == W4_PTW_FMT_X86_PML5 ||
-             fmt_ext == W4_PTW_FMT_X86_PAE32) && hs_16k && (!split_en || eff_g_16k)) {
-            return W4_VM_ERR_BAD_POLICY;
-        }
-        /* ARMv8 4K/64K on 16K host similarly requires split_en=1 */
-        if (fmt_ext == W4_PTW_FMT_ARMV8 && hs_16k && !split_en &&
-            ptw_desc->page_bytes != 16384U) {
-            return W4_VM_ERR_BAD_POLICY;
+        /* Non-RV guests with non-16 KiB page tables (x86 4K, ARMv8 4K/64K, LA64 4K/64K):
+         *   - On 16 KiB host, MUST enable split_en=1
+         *   - G-stage MUST remain 4 KiB (eff_g_16k == 0) so 4 KiB / non-16K guest
+         *     page tables are not misaligned in G-stage translation! */
+        if (fmt_ext == W4_PTW_FMT_X86_PML4 || fmt_ext == W4_PTW_FMT_X86_PML5 ||
+            fmt_ext == W4_PTW_FMT_X86_PAE32 ||
+            ((fmt_ext == W4_PTW_FMT_ARMV8 || fmt_ext == W4_PTW_FMT_LA64) &&
+             ptw_desc->page_bytes != 16384U)) {
+            if ((hs_16k && !split_en) || eff_g_16k) {
+                return W4_VM_ERR_BAD_POLICY;
+            }
         }
     }
     return W4_VM_OK;
@@ -338,6 +345,9 @@ int w4_vm_pack_hook_entry(const w4_hook_entry_t *ent,
 }
 
 uint32_t w4_vm_crc32c_rom(const uint8_t *rom_bytes, size_t len) {
+    if (!rom_bytes) {
+        return 0U;
+    }
     uint32_t crc = 0xFFFFFFFFU;
     for (size_t i = 0; i < len; ++i) {
         uint8_t b = (i >= 16U && i < 20U) ? 0U : rom_bytes[i];
@@ -438,18 +448,35 @@ int w4_vm_hw_install_hook_and_lock(const w4_hook_entry_t *ent) {
     return W4_VM_OK;
 }
 
+static inline uint64_t csr_read_pmpcfg0(void) {
+    uint64_t v;
+    __asm__ volatile("csrr %0, 0x3A0" : "=r"(v));
+    return v;
+}
+
 int w4_vm_hw_lock_millicode_pmp(uint64_t rom_base_pa, int hard_lock_l_bit) {
     uint64_t pmp0 = 0ULL;
     int rc = w4_vm_encode_pmp_napot(rom_base_pa, VM_MILLI_MAX_BYTES, &pmp0);
     if (rc != W4_VM_OK) {
         return rc;
     }
+    uint64_t cur_cfg = csr_read_pmpcfg0();
+    /* Never silently overwrite an already-locked PMP0 entry */
+    if ((cur_cfg & (uint64_t)W4_PMP_L) != 0ULL) {
+        return W4_VM_ERR_LOCKED;
+    }
     uint64_t cfg0 = hard_lock_l_bit ? (uint64_t)W4_PMP_CFG_MILLI_RX_LOCK
                                     : (uint64_t)W4_PMP_CFG_MILLI_RX;
-    uint64_t cfg  = cfg0 | ((uint64_t)W4_PMP_CFG_ALL_RWX << 8);
+    /* Read-modify-write pmpcfg0 preserving pmp2..pmp7 (and pmp1 if already locked) */
+    uint64_t new_cfg;
+    if ((cur_cfg & ((uint64_t)W4_PMP_L << 8)) != 0ULL) {
+        new_cfg = (cur_cfg & ~0xFFULL) | cfg0;
+    } else {
+        csr_write_imm(W4_CSR_PMPADDR1, 0x3FFFFFFFFFFFFFULL);
+        new_cfg = (cur_cfg & ~0xFFFFULL) | cfg0 | ((uint64_t)W4_PMP_CFG_ALL_RWX << 8);
+    }
     csr_write_imm(W4_CSR_PMPADDR0, pmp0);
-    csr_write_imm(W4_CSR_PMPADDR1, 0x3FFFFFFFFFFFFFULL);
-    csr_write_imm(W4_CSR_PMPCFG0,  cfg);
+    csr_write_imm(W4_CSR_PMPCFG0,  new_cfg);
     __asm__ volatile("sfence.vma" ::: "memory");
     return W4_VM_OK;
 }
