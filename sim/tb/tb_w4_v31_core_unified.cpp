@@ -103,6 +103,7 @@ constexpr uint16_t CSR_VSSTATUS            = 0x200;
 constexpr uint16_t CSR_VSATP               = 0x280;
 constexpr uint16_t CSR_MSTATUS             = 0x300;
 constexpr uint16_t CSR_MEDELEG             = 0x302;
+constexpr uint16_t CSR_MIE                 = 0x304;
 constexpr uint16_t CSR_MTVEC               = 0x305;
 constexpr uint16_t CSR_MCOUNTEREN          = 0x306;
 constexpr uint16_t CSR_MENVCFG             = 0x30A;
@@ -646,8 +647,10 @@ struct SimOpts {
   uint64_t snoop_delay_cyc = 8ULL;
   uint64_t snoop_target_pa = 0ULL;
   uint64_t snoop_new_val   = 0ULL;
-  uint64_t watch_imem_pa   = 0ULL;
-  uint64_t watch_imem_mask = ~0xFFFULL;
+  uint64_t watch_imem_pa    = 0ULL;
+  uint64_t watch_imem_mask  = ~0xFFFULL;
+  uint64_t mtip_marker_pa   = 0ULL;
+  uint64_t mtip_after_cyc   = 0ULL;
 };
 
 struct SimRes {
@@ -738,6 +741,9 @@ SimRes RunCoreSim(SparseRam* ram, const SimOpts& opts) {
   bool slow_armed = false;
   int snoop_pulse = 0;
   uint64_t snoop_addr_latched = 0;
+  bool mtip_marker_seen = false;
+  uint64_t mtip_marker_cyc = 0;
+  bool mtip_cleared = false;
   int drain = 0;
 
   for (uint64_t cyc = 0; cyc < opts.max_cycles; ++cyc) {
@@ -745,6 +751,10 @@ SimRes RunCoreSim(SparseRam* ram, const SimOpts& opts) {
     dut->cache_en_i        = 1;
     dut->fe_bpu_en_i       = 1;
     dut->fe_fast_fetch_en_i = 1;
+    dut->mtime_i           = cyc;
+    const bool mtip_on = (opts.mtip_after_cyc != 0ULL) && mtip_marker_seen &&
+                         (cyc >= mtip_marker_cyc + opts.mtip_after_cyc) && !mtip_cleared;
+    dut->irq_mtip_i        = mtip_on ? 1 : 0;
     dut->imem_req_ready_i = (im_q.size() < 4u) ? 1 : 0;
     dut->dmem_req_ready_i = (dm_q.size() < 4u) ? 1 : 0;
     if (snoop_pulse > 0) {
@@ -799,7 +809,10 @@ SimRes RunCoreSim(SparseRam* ram, const SimOpts& opts) {
     AdvanceHalf(ctx.get(), dut.get());
 
     if (snoop_pulse > 0) --snoop_pulse;
-    if (trap_now) ++res.trap_cnt;
+    if (trap_now) {
+      ++res.trap_cnt;
+      if (mtip_on) mtip_cleared = true;
+    }
     if (wcb_alloc_now) ++res.wcb_alloc_ctr;
     if (wcb_hit_now) ++res.wcb_hit_ctr;
 
@@ -833,6 +846,10 @@ SimRes RunCoreSim(SparseRam* ram, const SimOpts& opts) {
       }
       if (dm_we) {
         ram->Write64(dm_a, dm_w, dm_s);
+        if (!mtip_marker_seen && opts.mtip_marker_pa != 0ULL && dm_a == opts.mtip_marker_pa) {
+          mtip_marker_seen = true;
+          mtip_marker_cyc  = cyc;
+        }
         dm_q.push_back(DmBeat{0ULL, cyc + 1});
       } else {
         dm_q.push_back(DmBeat{ram->Read64(dm_a), cyc + delay});
@@ -3481,6 +3498,186 @@ void Test9_Round2RedTeamHardeningRegressions() {
 }
 
 // ============================================================================
+// T10: Round-3 Third-Order Red-Team Permanent Regressions (R3-P0-1, R3-P0-2)
+// ============================================================================
+void Test10_Round3RedTeamHardeningRegressions() {
+  std::printf("=== T10: Round-3 Red-Team Hardening Regressions (R3-P0-1, R3-P0-2) ===\n");
+
+  auto EmitR3Pack = [](RvAsm& m) {
+    m.EmitV31L1Clear();
+    m.EmitV31SlotCfg(1, 0, 0, 0xFF);
+    m.EmitV31Fmt(0, PackV3Fmt(8, 3, 0, 16, 3, 0, 24, 3, 0, 3, 0, 1, true));
+    // 0x70: ADDI rd, rs1, imm8
+    { TplSpec t{}; t.cls = 0; t.op = 0; t.rd_sel = 1; t.rs1_sel = 1; t.imm_sel = 1; t.use_imm = true; t.has_rd = true;
+      m.EmitV31Tpl(0x70, PackV3Tpl(t)); m.EmitV31L1(0x70, true, 1, 0); }
+    // 0x72: BNE rs1, x0, rel8
+    { TplSpec t{}; t.cls = 1; t.op = 0; t.aux_lo2 = 1; t.rs1_sel = 1; t.rs2_sel = 0; t.imm_sel = 1; t.use_imm = true; t.flag0 = true;
+      m.EmitV31Tpl(0x72, PackV3Tpl(t)); m.EmitV31L1(0x72, true, 1, 0); }
+    // 0x73: JAL rd, rel8
+    { TplSpec t{}; t.cls = 1; t.op = 4; t.rd_sel = 1; t.imm_sel = 1; t.use_imm = true; t.has_rd = true; t.flag0 = true;
+      m.EmitV31Tpl(0x73, PackV3Tpl(t)); m.EmitV31L1(0x73, true, 1, 0); }
+    // 0x75: LD rd, [rs1 + imm8]
+    { TplSpec t{}; t.cls = 3; t.op = 0; t.rd_sel = 1; t.rs1_sel = 1; t.imm_sel = 1; t.use_imm = true; t.has_rd = true; t.msz_or_pc = 3;
+      m.EmitV31Tpl(0x75, PackV3Tpl(t)); m.EmitV31L1(0x75, true, 1, 0); }
+  };
+
+  // --- T10a: R3-P0-1 (Async MTIP during SMT 4+4 co-execution & near Track-B contained fault) ---
+  {
+    constexpr uint64_t kMarkerPa = 0x80019008ULL;
+    int irq_seen = 0;
+    int bad = 0;
+    for (int step = 0; step < 16; ++step) {
+      const uint64_t delay = 4ULL + static_cast<uint64_t>(step) * 3ULL;
+      SparseRam ram;
+      for (int i = 0; i < 96; ++i) ram.Write32(kSmtT1CodePa + i * 4ULL, Guest4(0x70, 20, 20, 1));
+
+      RvAsm sc(&ram, kGuestCodePa);
+      sc.EmitV31Cfg(1ULL | (1ULL << 6));
+      sc.Li32(29, static_cast<uint32_t>(kMarkerPa));
+      sc.Li32(28, 1);
+      sc.Sd(28, 29, 0);
+      sc.Fence();
+      sc.CboFlush(29);
+      sc.EmitV31SmtCtrl(kSmtT1CodePa, true, false, false, 96);
+      for (int i = 0; i < 96; ++i) sc.Addi(10, 10, 1);
+      sc.EmitV31Cfg(1ULL);
+      sc.Ecall();
+
+      RvAsm mt(&ram, kTrapMPa);
+      mt.Csrrs(28, CSR_MCAUSE, 0);
+      mt.Li32(29, 9);
+      const uint64_t beq_ec  = mt.pc(); mt.Nop();
+      const uint64_t blt_irq = mt.pc(); mt.Nop();
+      mt.Li32(29, static_cast<uint32_t>(kResultPa));
+      mt.Sd(10, 29, 0); mt.Sd(11, 29, 8); mt.Sd(25, 29, 16); mt.Sd(28, 29, 24);
+      mt.EmitFlushAndExit(kResultPa, 2, 41);
+
+      const uint64_t irq_h = mt.pc();
+      mt.Patch(blt_irq, RvAsm::B(static_cast<int32_t>(irq_h - blt_irq), 0, 28, 4));
+      mt.Addi(11, 11, 1);
+      mt.Csrrs(25, CSR_MEPC, 0);
+      mt.EmitWriteCsr(CSR_MIE, 0ULL);
+      mt.Mret();
+
+      const uint64_t ok_ex = mt.pc();
+      mt.Patch(beq_ec, RvAsm::B(static_cast<int32_t>(ok_ex - beq_ec), 29, 28, 0));
+      mt.Li32(29, static_cast<uint32_t>(kResultPa));
+      mt.Sd(10, 29, 0); mt.Sd(11, 29, 8); mt.Sd(25, 29, 16);
+      mt.Li32(28, 0); mt.Sd(28, 29, 24);
+      mt.EmitFlushAndExit(kResultPa, 2, 40);
+
+      RvAsm m(&ram, kResetPa);
+      m.EmitOpenPmpAndEnableFpVec();
+      m.EmitWriteCsr(CSR_MTVEC, kTrapMPa);
+      m.EmitWriteCsr(CSR_MENVCFG, 0x70ULL);
+      EmitR3Pack(m);
+      m.Li32(10, 0); m.Li32(11, 0); m.Li32(20, 0); m.Li32(25, 0);
+      m.EmitWriteCsr(CSR_MIE, 1ULL << 7);
+      m.EmitWriteCsr(CSR_MEPC, kGuestCodePa);
+      m.EmitWriteCsr(CSR_MSTATUS, (1ULL << 11) | (1ULL << 7) | (3ULL << 13));
+      m.Mret();
+
+      SimOpts opts{};
+      opts.max_cycles     = 30000ULL;
+      opts.mtip_marker_pa = kMarkerPa;
+      opts.mtip_after_cyc = delay;
+      const SimRes r = RunCoreSim(&ram, opts);
+      const uint64_t x10      = ram.Read64(kResultPa + 0);
+      const uint64_t irqs     = ram.Read64(kResultPa + 8);
+      const uint64_t irq_mepc = ram.Read64(kResultPa + 16);
+      const uint64_t scause   = ram.Read64(kResultPa + 24);
+      if (irqs > 0ULL) ++irq_seen;
+      const bool mepc_is_tb = (irqs > 0ULL) && (irq_mepc >= kSmtT1CodePa && irq_mepc < kSmtT1CodePa + 0x1000ULL);
+      if (!r.halted || r.tohost != 40 || x10 != 96ULL || mepc_is_tb || scause != 0ULL) ++bad;
+    }
+    Check(irq_seen > 0, "T10a(R3-P0-1): MTIP fired during SMT 4+4 co-execution");
+    CheckEq(static_cast<uint64_t>(bad), 0ULL,
+            "T10a(R3-P0-1): MTIP never latched Track-B PC into mepc across 16 phases");
+  }
+
+  // --- T10b: R3-P0-2a (Sub-page TOR PMP taken Track-B JAL survives speculative fallthrough PMP deny) ---
+  {
+    SparseRam ram;
+    constexpr uint64_t kAllow4B = 0x80078000ULL;
+    constexpr uint64_t kDenyLo  = 0x80078004ULL;
+    constexpr uint64_t kAllowHi = 0x80078040ULL;
+
+    ram.Write32(kAllow4B, Guest4(0x73, 0, 0, 64));  // JAL x0, +64 -> kAllowHi
+    for (int i = 0; i < 3; ++i) ram.Write32(kDenyLo + i * 4ULL, Guest4(0x70, 21, 21, 1));
+    for (int i = 0; i < 8; ++i) ram.Write32(kAllowHi + i * 4ULL, Guest4(0x70, 20, 20, 1));
+
+    RvAsm m(&ram, kResetPa);
+    m.EmitWriteCsr(CSR_PMPADDR0,     kAllow4B >> 2);
+    m.EmitWriteCsr(CSR_PMPADDR0 + 1, kDenyLo >> 2);
+    m.EmitWriteCsr(CSR_PMPADDR0 + 2, kAllowHi >> 2);
+    m.EmitWriteCsr(CSR_PMPADDR0 + 3, 0x3FFFFFFFFFFFFFFFULL);
+    m.EmitWriteCsr(CSR_PMPCFG0,      0x0F888D0FULL);
+    EmitR3Pack(m);
+    m.Li32(20, 0); m.Li32(21, 0);
+    m.EmitV31Cfg(1ULL | (1ULL << 6));
+    m.EmitV31SmtCtrl(kAllow4B, true, false, false, 9);
+    for (int i = 0; i < 180; ++i) m.Nop();
+    m.EmitV31Cfg(1ULL);
+    m.Li32(29, static_cast<uint32_t>(kResultPa));
+    m.Sd(20, 29, 0); m.Sd(21, 29, 8);
+    m.EmitFlushAndExit(kResultPa, 2, 42);
+
+    const SimRes r = RunCoreSim(&ram, SimOpts{});
+    Check(r.halted && r.tohost == 42, "T10b(R3-P0-2a): sub-page PMP branch-edge SMT test completed");
+    CheckEq(ram.Read64(kResultPa + 0), 8ULL, "T10b(R3-P0-2a): Track B survived speculative fallthrough PMP deny (x20==8)");
+    CheckEq(ram.Read64(kResultPa + 8), 0ULL, "T10b(R3-P0-2a): zero PMP-denied instructions executed (x21==0)");
+  }
+
+  // --- T10c: R3-P0-2b (Sv48 slow-BNE page-edge loop survives speculative fallthrough ITLB fault) ---
+  {
+    SparseRam ram;
+    const uint64_t s_rwx = RV_V | RV_R | RV_W | RV_X | RV_A | RV_D;
+    MapSv48(&ram, false, 0x40000ULL, 0x80060000ULL, s_rwx);
+    MapSv48(&ram, false, 0x60000ULL, 0x80064000ULL, s_rwx);
+    MapSv48(&ram, false, 0x70000ULL, 0x80068000ULL, s_rwx);
+    // 0x61000 is UNMAPPED!
+    ram.Write64(0x80068000ULL, 0x70040ULL);
+    ram.Write64(0x80068040ULL, 0x70080ULL);
+    ram.Write64(0x80068080ULL, 0x70000ULL);
+    ram.Write32(0x80064FF0ULL, Guest4(0x75, 23, 23, 0));
+    ram.Write32(0x80064FF4ULL, Guest4(0x75, 23, 23, 0));
+    ram.Write32(0x80064FF8ULL, Guest4(0x70, 20, 20, 1));
+    ram.Write32(0x80064FFCU,   Guest4(0x72, 0,  23, static_cast<uint8_t>(-12)));
+
+    RvAsm sc(&ram, 0x80060000ULL);
+    sc.Li32(20, 0); sc.Li32(23, 0x70000u);
+    sc.EmitV31Cfg(1ULL | (1ULL << 6));
+    sc.EmitV31SmtCtrl(0x60FF0ULL, true, false, false, 16);
+    for (int i = 0; i < 300; ++i) sc.Nop();
+    sc.EmitV31Cfg(1ULL);
+    sc.Ecall();
+
+    RvAsm mt(&ram, kTrapMPa);
+    mt.Li32(29, static_cast<uint32_t>(kResultPa));
+    mt.Sd(20, 29, 0);
+    mt.Csrrs(28, CSR_MCAUSE, 0); mt.Sd(28, 29, 8);
+    mt.EmitFlushAndExit(kResultPa, 2, 43);
+
+    RvAsm m(&ram, kResetPa);
+    m.EmitOpenPmpAndEnableFpVec();
+    m.EmitWriteCsr(CSR_MTVEC, kTrapMPa);
+    EmitR3Pack(m);
+    m.EmitWriteCsr(CSR_SATP, (9ULL << 60) | (kPtL3 >> 12));
+    m.SfenceVma();
+    m.EmitWriteCsr(CSR_MEPC, 0x40000ULL);
+    m.EmitWriteCsr(CSR_MSTATUS, (1ULL << 11) | (3ULL << 13));
+    m.Mret();
+
+    const SimRes r = RunCoreSim(&ram, SimOpts{});
+    Check(r.halted && r.tohost == 43, "T10c(R3-P0-2b): Sv48 slow-BNE page-edge SMT loop completed");
+    CheckEq(ram.Read64(kResultPa + 0), 4ULL, "T10c(R3-P0-2b): Track B survived speculative ITLB fault at 0x61000 (x20==4)");
+    CheckEq(ram.Read64(kResultPa + 8), 9ULL, "T10c(R3-P0-2b): clean S-mode ECALL exit");
+  }
+
+  std::printf("  [T10] ALL Round-3 Red-Team regressions (R3-P0-1, R3-P0-2a/b) PASS\n");
+}
+
+// ============================================================================
 // Optional Direct ELF Runner Mode (CoreMark & Dhrystone on BOTH H0 and H1!)
 // ============================================================================
 int RunElfMode(const std::string& elf_path, uint64_t max_cycles,
@@ -3558,6 +3755,7 @@ int main(int argc, char** argv) {
   Test7_PureRv64Smt4Plus4CoExec();
   Test8_RedTeamHardeningRegressions();
   Test9_Round2RedTeamHardeningRegressions();
+  Test10_Round3RedTeamHardeningRegressions();
 
   std::printf("\n============================================================\n");
   std::printf("tb_w4_v31_core_unified SUMMARY: %d passed, %d failed\n", g_pass, g_fail);
