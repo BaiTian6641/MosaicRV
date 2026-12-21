@@ -96,8 +96,10 @@ static inline void chimera_uexit_record(chimera_uexit_profile_t *prof,
     /* Hardware UCHIMERA_EXIT_INFO (0x802): [0]=valid, [15:8]=mode_key, [23:16]=reason */
     uint32_t mode_key = (uint32_t)((exit_info >> 8) & 0xFFULL);
     uint32_t reason   = (uint32_t)((exit_info >> 16) & 0xFFULL);
-    uint32_t count    = (prof->bucket_count > CF_UEXIT_MAX_BUCKETS)
-                        ? CF_UEXIT_MAX_BUCKETS : prof->bucket_count;
+    if (prof->bucket_count > CF_UEXIT_MAX_BUCKETS) {
+        prof->bucket_count = CF_UEXIT_MAX_BUCKETS;
+    }
+    uint32_t count = prof->bucket_count;
     for (uint32_t i = 0; i < count; ++i) {
         if (prof->buckets[i].exit_pc == exit_pc &&
             prof->buckets[i].mode_key == mode_key &&

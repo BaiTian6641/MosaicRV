@@ -155,42 +155,56 @@ pins = {}
 for p in root.iter("pin"):
     name = p.attrib.get("name", "")
     loc = p.attrib.get("loc", "")
+    iostd = p.attrib.get("iostandard", "")
     if name and loc:
-        pins[name.lower()] = loc
+        pins[name.lower()] = (loc, iostd)
 
-def find_pin(patterns):
+def find_pin_info(patterns, default_iostd=""):
     for pat in patterns:
         if pat in pins:
-            return pins[pat]
+            loc, iostd = pins[pat]
+            return loc, (iostd or default_iostd)
     raise SystemExit(f"ERROR: Could not find pin matching {patterns} in {xml_path}")
+
+def find_pin(patterns):
+    return find_pin_info(patterns)[0]
 
 lines = [
     f"# Auto-extracted 64-bit Non-ECC DDR4 ({ch.upper()}) + Non-Colliding 300 MHz Clock XDC",
     f"# Source: {xml_path} (ECC bytes DQ[71:64], DQS[8], DM[8] intentionally omitted)",
 ]
 
-# Non-colliding 300 MHz oscillator assignment:
-#   C0 -> c0_sys_clk = default_300mhz_clk0, sysclk1_300 = default_300mhz_clk1 (AW20/AW19)
-#   C1 -> c0_sys_clk = default_300mhz_clk1 (AW20/AW19), sysclk1_300 = default_300mhz_clk0
-clk0_p = find_pin(["default_300mhz_clk0_p", "c0_ddr4_clk_p", "sysclk0_300_p"])
-clk0_n = find_pin(["default_300mhz_clk0_n", "c0_ddr4_clk_n", "sysclk0_300_n"])
-clk1_p = find_pin(["default_300mhz_clk1_p", "c1_ddr4_clk_p", "sysclk1_300_p"])
-clk1_n = find_pin(["default_300mhz_clk1_n", "c1_ddr4_clk_n", "sysclk1_300_n"])
+# Non-colliding 300 MHz oscillator assignment with exact XML IOSTANDARD:
+#   default_300mhz_clk0 = DIFF_SSTL12 (1.2V DDR4 HP bank; no DQS_BIAS!)
+#   default_300mhz_clk1 = LVDS + DQS_BIAS TRUE (Bank 64 AW20/AW19)
+#   C0 -> c0_sys_clk = clk0, sysclk1_300 = clk1
+#   C1 -> c0_sys_clk = clk1, sysclk1_300 = clk0
+clk0_p, clk0_std = find_pin_info(["default_300mhz_clk0_p", "c0_ddr4_clk_p", "sysclk0_300_p"], "DIFF_SSTL12")
+clk0_n, _        = find_pin_info(["default_300mhz_clk0_n", "c0_ddr4_clk_n", "sysclk0_300_n"], "DIFF_SSTL12")
+clk1_p, clk1_std = find_pin_info(["default_300mhz_clk1_p", "c1_ddr4_clk_p", "sysclk1_300_p"], "LVDS")
+clk1_n, _        = find_pin_info(["default_300mhz_clk1_n", "c1_ddr4_clk_n", "sysclk1_300_n"], "LVDS")
 
 if ch == "c0":
-    ddr_cp, ddr_cn, sys_cp, sys_cn = clk0_p, clk0_n, clk1_p, clk1_n
+    ddr_cp, ddr_cn, ddr_std = clk0_p, clk0_n, clk0_std
+    sys_cp, sys_cn, sys_std = clk1_p, clk1_n, clk1_std
 else:
-    ddr_cp, ddr_cn, sys_cp, sys_cn = clk1_p, clk1_n, clk0_p, clk0_n
+    ddr_cp, ddr_cn, ddr_std = clk1_p, clk1_n, clk1_std
+    sys_cp, sys_cn, sys_std = clk0_p, clk0_n, clk0_std
 
 assert {ddr_cp, ddr_cn}.isdisjoint({sys_cp, sys_cn}), "Clock pin collision detected!"
-lines += [
-    f"set_property PACKAGE_PIN {sys_cp} [get_ports sysclk1_300_p]",
-    f"set_property PACKAGE_PIN {sys_cn} [get_ports sysclk1_300_n]",
-    f"set_property PACKAGE_PIN {ddr_cp} [get_ports c0_sys_clk_p]",
-    f"set_property PACKAGE_PIN {ddr_cn} [get_ports c0_sys_clk_n]",
-    "set_property IOSTANDARD LVDS [get_ports {c0_sys_clk_p c0_sys_clk_n}]",
-    "set_property DQS_BIAS TRUE [get_ports {c0_sys_clk_p c0_sys_clk_n}]",
-]
+
+def emit_diff_clk(port_p, port_n, loc_p, loc_n, iostd):
+    out = [
+        f"set_property PACKAGE_PIN {loc_p} [get_ports {port_p}]",
+        f"set_property PACKAGE_PIN {loc_n} [get_ports {port_n}]",
+        f"set_property IOSTANDARD {iostd} [get_ports {{{port_p} {port_n}}}]",
+    ]
+    if iostd.upper() == "LVDS":
+        out.append(f"set_property DQS_BIAS TRUE [get_ports {{{port_p} {port_n}}}]")
+    return out
+
+lines += emit_diff_clk("sysclk1_300_p", "sysclk1_300_n", sys_cp, sys_cn, sys_std)
+lines += emit_diff_clk("c0_sys_clk_p", "c0_sys_clk_n", ddr_cp, ddr_cn, ddr_std)
 
 pfx = f"{ch}_ddr4"
 scalar_map = [
@@ -198,9 +212,9 @@ scalar_map = [
     ("c0_ddr4_reset_n", [f"{pfx}_reset_n"]),
     ("c0_ddr4_cke[0]",  [f"{pfx}_cke0", f"{pfx}_cke_0", f"{pfx}_cke"]),
     ("c0_ddr4_odt[0]",  [f"{pfx}_odt0", f"{pfx}_odt_0", f"{pfx}_odt"]),
-    ("c0_ddr4_cs_n[0]", [f"{pfx}_cs0_n", f"{pfx}_cs_n0", f"{pfx}_cs_n_0"]),
-    ("c0_ddr4_ck_t[0]", [f"{pfx}_ck0_t", f"{pfx}_ck_t0", f"{pfx}_ck_t_0"]),
-    ("c0_ddr4_ck_c[0]", [f"{pfx}_ck0_c", f"{pfx}_ck_c0", f"{pfx}_ck_c_0"]),
+    ("c0_ddr4_cs_n[0]", [f"{pfx}_cs0_n", f"{pfx}_cs_n0", f"{pfx}_cs_n_0", f"{pfx}_cs_n"]),
+    ("c0_ddr4_ck_t[0]", [f"{pfx}_ck0_t", f"{pfx}_ck_t0", f"{pfx}_ck_t_0", f"{pfx}_ck_t"]),
+    ("c0_ddr4_ck_c[0]", [f"{pfx}_ck0_c", f"{pfx}_ck_c0", f"{pfx}_ck_c_0", f"{pfx}_ck_c"]),
 ]
 for port, pats in scalar_map:
     loc = find_pin(pats)
@@ -424,9 +438,9 @@ assign_bd_address -target_address_space /xdma_0/M_AXI_LITE [get_bd_addr_segs M_A
 assign_bd_address -target_address_space /jtag_axi_0/Data   [get_bd_addr_segs M_AXIL_CTRL/Reg] -range 64K -offset 0x00000000
 assign_bd_address -target_address_space /jtag_axi_0/Data   [get_bd_addr_segs ddr4_0/C0_DDR4_MEMORY_MAP/C0_DDR4_ADDRESS_BLOCK] -range 8G -offset 0x000200000000
 assign_bd_address -target_address_space /xdma_0/M_AXI      [get_bd_addr_segs ddr4_0/C0_DDR4_MEMORY_MAP/C0_DDR4_ADDRESS_BLOCK] -range 8G -offset 0x000200000000
-exclude_bd_addr_seg [get_bd_addr_segs xdma_0/M_AXI/SEG_M_AXIL_CTRL_Reg]
+exclude_bd_addr_seg -target_address_space [get_bd_addr_spaces xdma_0/M_AXI] [get_bd_addr_segs M_AXIL_CTRL/Reg]
 assign_bd_address -target_address_space /S_AXI_W4_DUT      [get_bd_addr_segs ddr4_0/C0_DDR4_MEMORY_MAP/C0_DDR4_ADDRESS_BLOCK] -range 8G -offset 0x0000000000
-exclude_bd_addr_seg [get_bd_addr_segs S_AXI_W4_DUT/SEG_M_AXIL_CTRL_Reg]
+exclude_bd_addr_seg -target_address_space [get_bd_addr_spaces S_AXI_W4_DUT] [get_bd_addr_segs M_AXIL_CTRL/Reg]
 
 validate_bd_design
 save_bd_design

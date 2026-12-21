@@ -86,11 +86,12 @@ set_property DRIVE       8        [get_ports {gpio_led[*]}]
 set_false_path -to [get_ports {gpio_led[*]}]
 
 # ------------------------------------------------------------------------------
-# 5. System 300 MHz LVDS Standard (PACKAGE_PIN assigned per DDR4_CHANNEL in
-#    auto-generated channel XDC: AW20/AW19 on C0, alt 300 MHz osc on C1!)
+# 5. System & DDR4 300 MHz Clock Pin & IOSTANDARD Binding:
+#    Emitted dynamically per DDR4_CHANNEL (C0 vs C1) in the auto-generated
+#    channel XDC directly from Vivado's installed `part0_pins.xml`:
+#      - default_300mhz_clk0 -> DIFF_SSTL12 (1.2V DDR4 HP bank, no DQS_BIAS)
+#      - default_300mhz_clk1 -> LVDS + DQS_BIAS TRUE (Bank 64 AW20/AW19)
 # ------------------------------------------------------------------------------
-set_property IOSTANDARD LVDS [get_ports {sysclk1_300_p sysclk1_300_n}]
-set_property DQS_BIAS   TRUE [get_ports {sysclk1_300_p sysclk1_300_n}]
 
 # ------------------------------------------------------------------------------
 # 6. Asynchronous Clock Groups (PCIe 250 MHz <-> System MMCM <-> DDR4 UI Clock)

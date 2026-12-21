@@ -263,7 +263,7 @@ def encode_pmp_napot(base_pa: int, size_bytes: int) -> int:
     return (base_pa >> 2) | ((size_bytes >> 3) - 1)
 
 
-def verify_millicode_rom(rom_path: Path, rom_base_pa: int = 0x80008000) -> dict[str, object]:
+def verify_millicode_rom(rom_path: Path, rom_base_pa: int = 0x801FC000) -> dict[str, object]:
     raw = rom_path.read_bytes()
     if len(raw) > MILLI_MAX_BYTES or len(raw) < 0xC8 or (len(raw) & 7) != 0:
         raise ValueError(f"Invalid millicode ROM length: {len(raw)}")
@@ -373,6 +373,8 @@ def main() -> int:
                         default="x86_pml4", help="Guest MMU profile to emit")
     parser.add_argument("--host-pg16k", action="store_true", help="Host HS-mode uses 16 KiB granule")
     parser.add_argument("--rom", type=Path, default=None, help="Path to millicode_v31.bin")
+    parser.add_argument("--rom-base-pa", type=lambda s: int(s, 0), default=0x801FC000,
+                        help="Physical base PA for 16 KiB write-locked Millicode ROM (default: 0x801FC000)")
     parser.add_argument("--compile-dtb", type=Path, default=None, help="Compile DTS into output DTB")
     args = parser.parse_args()
 
@@ -404,7 +406,7 @@ def main() -> int:
     }
     rom_path = args.rom or (repo_root / "sw" / "millicode" / "millicode_v31.bin")
     if rom_path.exists():
-        out["millicode_rom"] = verify_millicode_rom(rom_path)
+        out["millicode_rom"] = verify_millicode_rom(rom_path, rom_base_pa=args.rom_base_pa)
     if args.compile_dtb is not None:
         dts_path = Path(__file__).resolve().parent / "w4_v31_u200_ddr4_8g.dts"
         out["dtb"] = compile_dts(dts_path, args.compile_dtb)

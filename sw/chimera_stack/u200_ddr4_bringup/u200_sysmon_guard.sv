@@ -32,8 +32,9 @@
 //     0x10 RO : VCCINT_AUX    = {vccaux_adc16[15:0],   vccint_adc16[15:0]}
 //     0x14 RO : VCCBRAM_THR   = {soft_thresh[15:0],    vccbram_adc16[15:0]}
 //     0x18 RO : OT_CFG_RO     = {16'hB00A, 16'hBC93} (OT_LOWER, OT_UPPER)
-//     0x20 RW : SOFT_THRESH_W = write {16'h5448 ("TH"), new_thresh[15:0]}
-//                               (clamped strictly <= 16'hB794 [85.0 C]!)
+//     0x20 WO : SOFT_THRESH_W = write {16'h5448 ("TH"), new_thresh[15:0]}
+//                               (clamped strictly <= 16'hB794 [85.0 C]!;
+//                                read back active soft_thresh at 0x14[31:16])
 //     0x24 WO : THERMAL_ACK   = write 32'h5448_4D43 ("THMC") to clear sticky trip
 //     0x28 RW : DUT_CTRL      = [0]=sw_dut_rst (reset 1), [1]=sw_dut_halt (reset 0)
 // ============================================================================
@@ -110,8 +111,8 @@ module u200_sysmon_guard (
   logic        unused_busy_w, unused_eos_w, unused_jtagbusy_w;
   logic        unused_jtaglocked_w, unused_jtagmodified_w;
   logic [5:0]  unused_channel_w;
-  logic [15:0] unused_muxaddr_w;
-  logic [7:0]  unused_i2c_sclk_ts_w, unused_i2c_sda_ts_w;
+  logic [4:0]  unused_muxaddr_w;
+  logic        unused_i2c_sclk_ts_w, unused_i2c_sda_ts_w;
   /* verilator lint_on UNUSEDSIGNAL */
 
   SYSMONE4 #(

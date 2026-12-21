@@ -20,6 +20,7 @@
       "0x5C0..0x5CA",
       "0x6C0 (conditional on mcfg_mmu[4]=1 in HS; always trapped in VU)",
       "0x6C1..0x6C4",
+      "0x800..0x804 (uchimera_* fast-exit/CALL_NATIVE CSRs; V=1 -> cause=22)",
       "0xDC0..0xDC1"
     ],
     "vu_mode_blocked_csrs_mcause_2_illegal": [

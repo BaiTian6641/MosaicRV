@@ -16,8 +16,8 @@
 //      `u_bufgce_dut` gated by `!thermal_halt_w && !sw_dut_halt_w`).
 //   3. Naturally aligned 8 GiB DDR4 BD segment (`0x0_0000_0000..0x1_FFFF_FFFF`)
 //      with hardware AXI4 PA offset translator (`PA - 0x8000_0000`) mapping W4
-//      physical DRAM (`0x00_8000_0000..0x02_7FFF_FFFF`) into DDR4 with DECERR
-//      protection on out-of-range transactions.
+//      physical DRAM (`0x00_8000_0000..0x02_7FFF_FFFF`) into DDR4 and day-1
+//      range-gated `awvalid`/`arvalid` filtering on out-of-range addresses.
 // ============================================================================
 
 `ifndef U200_W4_V31_DDR4_TOP_SV_
