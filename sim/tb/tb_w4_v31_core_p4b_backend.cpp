@@ -130,9 +130,11 @@ constexpr uint16_t CSR_SAUX6               = 0x5C1;
 constexpr uint16_t CSR_SLINMEM_BASE        = 0x5C2;
 constexpr uint16_t CSR_SLINMEM_LIMIT       = 0x5C3;
 constexpr uint16_t CSR_SGUEST_BASE0        = 0x5C5;
+constexpr uint16_t CSR_HSTATUS             = 0x600;
 constexpr uint16_t CSR_HEDELEG             = 0x602;
 constexpr uint16_t CSR_HENVCFG             = 0x60A;
 constexpr uint16_t CSR_HGATP               = 0x680;
+constexpr uint16_t CSR_MCFG_MMU            = 0x7C2;
 constexpr uint16_t CSR_UCHIMERA_HANDLER    = 0x800;
 constexpr uint16_t CSR_UCHIMERA_EXIT_PC    = 0x801;
 constexpr uint16_t CSR_UCHIMERA_EXIT_INFO  = 0x802;
@@ -2267,6 +2269,193 @@ void RunTest7Round2Hardening() {
   }
 }
 
+// ============================================================================
+// TEST 8: Round-3 Split-Granule Hardening (mcfg_mmu = 0x9: 16K HS / 4K VS & G)
+//   - T8a (R3-P0-1): 4K VU guest cross-page SD/LD into unmapped GVA 0x51000
+//                    AND non-contiguous HPA 0x80070000 (host HPA 0x80051000 safe)
+//   - T8b (R3-P0-2): Bare U-mode pmp_uc sibling 4K page SD/LD/FETCH PMP deny
+// ============================================================================
+static void MapSv39_4K_R3(SparseRam* ram, uint64_t root_pa, uint64_t l1_pa, uint64_t l0_pa,
+                          uint64_t va, uint64_t leaf_pa, uint64_t flags,
+                          uint64_t l1_pte_pa = 0ULL, uint64_t l0_pte_pa = 0ULL) {
+  const uint64_t vpn2 = (va >> 30) & 0x1FFULL;
+  const uint64_t vpn1 = (va >> 21) & 0x1FFULL;
+  const uint64_t vpn0 = (va >> 12) & 0x1FFULL;
+  ram->Write64(root_pa + vpn2 * 8ULL, MakeRvPte(l1_pte_pa ? l1_pte_pa : l1_pa, RV_V));
+  ram->Write64(l1_pa   + vpn1 * 8ULL, MakeRvPte(l0_pte_pa ? l0_pte_pa : l0_pa, RV_V));
+  ram->Write64(l0_pa   + vpn0 * 8ULL, MakeRvPte(leaf_pa, flags));
+}
+
+void RunTest8Round3SplitGranule() {
+  std::printf("[TEST 8] Round-3 Split-Granule Hardening (mcfg_mmu=0x9: R3-P0-1 VU Cross-Page SD/LD, R3-P0-2 pmp_uc Sibling 4K SD/LD/FETCH)\n");
+
+  constexpr uint64_t kR3GRoot   = 0x80140000ULL;
+  constexpr uint64_t kR3GL1     = 0x80144000ULL;
+  constexpr uint64_t kR3GL0     = 0x80148000ULL;
+  constexpr uint64_t kR3VsRootH = 0x80150000ULL;
+  constexpr uint64_t kR3VsL1H   = 0x80151000ULL;
+  constexpr uint64_t kR3VsL0H   = 0x80152000ULL;
+  constexpr uint64_t kR3VsRootG = 0x00020000ULL;
+  constexpr uint64_t kR3VsL1G   = 0x00021000ULL;
+  constexpr uint64_t kR3VsL0G   = 0x00022000ULL;
+  constexpr uint64_t kHostSec   = 0x5EC4E700CAFEBABEULL;
+
+  // --- T8a-1/2 (R3-P0-1): VU 4K guest SD/LD @ 0x50FFE crossing into UNMAPPED 0x51000 under mcfg_mmu=0x9 ---
+  for (int is_ld = 0; is_ld < 2; ++is_ld) {
+    SparseRam ram;
+    const uint64_t G_RWX = RV_V|RV_R|RV_W|RV_X|RV_U|RV_A|RV_D;
+    const uint64_t G_RW  = RV_V|RV_R|RV_W|RV_U|RV_A|RV_D;
+    MapSv39_4K_R3(&ram, kR3GRoot, kR3GL1, kR3GL0, kR3VsRootG,   kR3VsRootH,   G_RW);
+    MapSv39_4K_R3(&ram, kR3GRoot, kR3GL1, kR3GL0, kR3VsL1G,     kR3VsL1H,     G_RW);
+    MapSv39_4K_R3(&ram, kR3GRoot, kR3GL1, kR3GL0, kR3VsL0G,     kR3VsL0H,     G_RW);
+    MapSv39_4K_R3(&ram, kR3GRoot, kR3GL1, kR3GL0, kNativeFnVa,  kNativeFnPa,  G_RWX);
+    MapSv39_4K_R3(&ram, kR3GRoot, kR3GL1, kR3GL0, kGuestDataVa, kGuestDataPa, G_RW);
+    MapSv39_4K_R3(&ram, kR3VsRootH, kR3VsL1H, kR3VsL0H, kNativeFnVa,  kNativeFnVa,  RV_V|RV_R|RV_X|RV_U|RV_A|RV_D, kR3VsL1G, kR3VsL0G);
+    MapSv39_4K_R3(&ram, kR3VsRootH, kR3VsL1H, kR3VsL0H, kGuestDataVa, kGuestDataVa, RV_V|RV_R|RV_W|RV_U|RV_A|RV_D, kR3VsL1G, kR3VsL0G);
+    EmitTrapHandlerLogAndExit(&ram, false, true);
+    ram.Write64(kGuestDataPa + 0xFF8ULL,  0x0706050403020100ULL);
+    ram.Write64(kGuestDataPa + 0x1000ULL, kHostSec);
+
+    RvAsm b(&ram, kResetPa);
+    b.Li64(5, 0x3FFFFFFFFFFFFFULL); b.Csrrw(0, CSR_PMPADDR0, 5);
+    b.Li32(5, 0x1Fu);               b.Csrrw(0, CSR_PMPCFG0, 5);
+    b.Li32(5, static_cast<uint32_t>(kTrapMPa)); b.Csrrw(0, CSR_MTVEC, 5);
+    b.Li64(5, 0x9ULL);              b.Csrrw(0, CSR_MCFG_MMU, 5);  // split=1, hs=16K, vs=4K, g=4K
+    b.Csrrw(0, CSR_SATP, 0);
+    b.Li64(5, (8ULL << 60) | (kR3GRoot >> 12));   b.Csrrw(0, CSR_HGATP, 5);
+    b.Li64(5, (8ULL << 60) | (kR3VsRootG >> 12)); b.Csrrw(0, CSR_VSATP, 5);
+    b.SfenceVma();
+    b.Li64(5, kNativeFnVa); b.Csrrw(0, CSR_MEPC, 5);
+    b.Li64(5, (1ULL << 39) | (3ULL << 13) | (3ULL << 9));  // MPV=1, MPP=0 (VU-mode)
+    b.Csrrw(0, CSR_MSTATUS, 5);
+    b.Li64(5, kGuestDataVa + 0xFC0ULL);
+    b.Li64(10, 0xDEADBEEF00000010ULL);
+    b.Mret();
+
+    RvAsm u(&ram, kNativeFnPa);
+    if (!is_ld) {
+      u.Li64(8, 0xBAD5704E11223344ULL);
+      u.Sd(8, 5, 0x3E);
+    } else {
+      u.Ld(10, 5, 0x3E);
+    }
+    u.Ecall();
+
+    const SimRes r = RunCoreSim(&ram, SimOpts{});
+    Check(r.halted, is_ld ? "T8a-2: VU split cross-page LD halted" : "T8a-1: VU split cross-page SD halted");
+    CheckEq(ram.Read64(kResultPa + 0),  is_ld ? 13ULL : 15ULL, is_ld ? "T8a-2(R3-P0-1): VU split LD mcause=13" : "T8a-1(R3-P0-1): VU split SD mcause=15");
+    CheckEq(ram.Read64(kResultPa + 16), kUnmapAfterVa, "T8a(R3-P0-1): exact mtval=0x51000");
+    CheckEq(ram.Read64(kGuestDataPa + 0xFF8ULL),  0x0706050403020100ULL, "T8a(R3-P0-1): guest Page 0 untouched");
+    CheckEq(ram.Read64(kGuestDataPa + 0x1000ULL), kHostSec,              "T8a(R3-P0-1): adjacent host HPA 0x80051000 untouched");
+    if (is_ld) CheckEq(ram.Read64(kResultPa + 32), 0xDEADBEEF00000010ULL, "T8a-2(R3-P0-1): x10 untouched on VU LD fault");
+  }
+
+  // --- T8a-3 (R3-P0-1): VU 4K guest non-contiguous cross-page SD + LD under mcfg_mmu=0x9 ---
+  {
+    SparseRam ram;
+    const uint64_t G_RWX = RV_V|RV_R|RV_W|RV_X|RV_U|RV_A|RV_D;
+    const uint64_t G_RW  = RV_V|RV_R|RV_W|RV_U|RV_A|RV_D;
+    MapSv39_4K_R3(&ram, kR3GRoot, kR3GL1, kR3GL0, kR3VsRootG,    kR3VsRootH,   G_RW);
+    MapSv39_4K_R3(&ram, kR3GRoot, kR3GL1, kR3GL0, kR3VsL1G,      kR3VsL1H,     G_RW);
+    MapSv39_4K_R3(&ram, kR3GRoot, kR3GL1, kR3GL0, kR3VsL0G,      kR3VsL0H,     G_RW);
+    MapSv39_4K_R3(&ram, kR3GRoot, kR3GL1, kR3GL0, kNativeFnVa,   kNativeFnPa,  G_RWX);
+    MapSv39_4K_R3(&ram, kR3GRoot, kR3GL1, kR3GL0, kGuestDataVa,  kGuestDataPa, G_RW);
+    MapSv39_4K_R3(&ram, kR3GRoot, kR3GL1, kR3GL0, kUnmapAfterVa, kNonContigPa, G_RW);  // Non-contiguous HPA!
+    MapSv39_4K_R3(&ram, kR3VsRootH, kR3VsL1H, kR3VsL0H, kNativeFnVa,   kNativeFnVa,   RV_V|RV_R|RV_X|RV_U|RV_A|RV_D, kR3VsL1G, kR3VsL0G);
+    MapSv39_4K_R3(&ram, kR3VsRootH, kR3VsL1H, kR3VsL0H, kGuestDataVa,  kGuestDataVa,  RV_V|RV_R|RV_W|RV_U|RV_A|RV_D, kR3VsL1G, kR3VsL0G);
+    MapSv39_4K_R3(&ram, kR3VsRootH, kR3VsL1H, kR3VsL0H, kUnmapAfterVa, kUnmapAfterVa, RV_V|RV_R|RV_W|RV_U|RV_A|RV_D, kR3VsL1G, kR3VsL0G);
+    EmitTrapHandlerLogAndExit(&ram, false, true);
+    ram.Write64(kGuestDataPa + 0xFF8ULL,  0xAAAABBBBCCCCDDDDULL);
+    ram.Write64(kGuestDataPa + 0x1000ULL, kHostSec);
+    ram.Write64(kNonContigPa + 0x000ULL,  0xEEEE000000000000ULL);
+
+    RvAsm b(&ram, kResetPa);
+    b.Li64(5, 0x3FFFFFFFFFFFFFULL); b.Csrrw(0, CSR_PMPADDR0, 5);
+    b.Li32(5, 0x1Fu);               b.Csrrw(0, CSR_PMPCFG0, 5);
+    b.Li32(5, static_cast<uint32_t>(kTrapMPa)); b.Csrrw(0, CSR_MTVEC, 5);
+    b.Li64(5, 0x9ULL);              b.Csrrw(0, CSR_MCFG_MMU, 5);
+    b.Csrrw(0, CSR_SATP, 0);
+    b.Li64(5, (8ULL << 60) | (kR3GRoot >> 12));   b.Csrrw(0, CSR_HGATP, 5);
+    b.Li64(5, (8ULL << 60) | (kR3VsRootG >> 12)); b.Csrrw(0, CSR_VSATP, 5);
+    b.SfenceVma();
+    b.Li64(5, kNativeFnVa); b.Csrrw(0, CSR_MEPC, 5);
+    b.Li64(5, (1ULL << 39) | (3ULL << 13) | (3ULL << 9));
+    b.Csrrw(0, CSR_MSTATUS, 5);
+    b.Li64(5, 0x1122334455667788ULL);
+    b.Li64(6, kGuestDataVa + 0xFFEULL);
+    b.Mret();
+
+    RvAsm u(&ram, kNativeFnPa);
+    u.Sd(5,  6, 0);
+    u.Ld(10, 6, 0);
+    u.Ecall();
+
+    const SimRes r = RunCoreSim(&ram, SimOpts{});
+    Check(r.halted, "T8a-3: VU split non-contiguous SD+LD halted");
+    CheckEq(ram.Read64(kResultPa + 0),  8ULL, "T8a-3(R3-P0-1): clean VU ECALL");
+    CheckEq(ram.Read64(kResultPa + 32), 0x1122334455667788ULL, "T8a-3(R3-P0-1): VU non-contiguous stitched LD exact");
+    CheckEq(ram.Read64(kGuestDataPa + 0xFF8ULL),  0x7788BBBBCCCCDDDDULL, "T8a-3(R3-P0-1): HPA0 low 2B written exact");
+    CheckEq(ram.Read64(kNonContigPa + 0x000ULL),  0xEEEE112233445566ULL, "T8a-3(R3-P0-1): HPA1 (0x80070000) high 6B written exact");
+    CheckEq(ram.Read64(kGuestDataPa + 0x1000ULL), kHostSec,              "T8a-3(R3-P0-1): unmapped adjacent HPA 0x80051000 untouched");
+  }
+
+  // --- T8b-1/2/3 (R3-P0-2): Bare U-mode pmp_uc sibling 4K page SD / LD / FETCH under mcfg_mmu=0x9 ---
+  for (int kind = 0; kind < 3; ++kind) {
+    // kind: 0=SD(cause=7), 1=LD(cause=5), 2=FETCH(cause=1)
+    SparseRam ram;
+    EmitTrapHandlerLogAndExit(&ram, false, true);
+    constexpr uint64_t kProt = 0x5EC4E7AA55BBCCDDULL;
+    ram.Write64(kGuestDataPa,             0x1111222233334444ULL);
+    ram.Write64(kGuestDataPa + 0x1000ULL, kProt);
+    if (kind == 2) {
+      // Place ADDI x0, x0, 0 (NOP) at 0x80050FFC -> falls through to PMP-denied 0x80051000!
+      ram.Write32(kGuestDataPa + 0xFFCu,  0x00000013u);
+      ram.Write32(kGuestDataPa + 0x1000u, 0x00100513u);  // ADDI x10, x0, 1 (MUST NOT execute!)
+      ram.Write32(kGuestDataPa + 0x1004u, 0x00000073u);  // ECALL
+    }
+
+    RvAsm b(&ram, kResetPa);
+    b.Li64(5, (kGuestDataPa + 0x1000ULL) >> 2); b.Csrrw(0, CSR_PMPADDR0, 5);  // [0, 0x80051000): RWX
+    b.Li64(5, (kGuestDataPa + 0x2000ULL) >> 2); b.Csrrw(0, CSR_PMPADDR1, 5);  // [0x80051000, 0x80052000): NO R/W/X
+    b.Li64(5, 0x90000000ULL >> 2);              b.Csrrw(0, CSR_PMPADDR2, 5);  // [0x80052000, 0x90000000): RWX
+    b.Li64(5, 0x000F080FULL);                   b.Csrrw(0, CSR_PMPCFG0, 5);
+    b.Li32(5, static_cast<uint32_t>(kTrapMPa)); b.Csrrw(0, CSR_MTVEC, 5);
+    b.Li64(5, 0x9ULL);                          b.Csrrw(0, CSR_MCFG_MMU, 5);  // split=1, hs=16K, pmp=4K
+    b.Csrrw(0, CSR_SATP, 0);
+    b.SfenceVma();
+    b.Li64(5, (kind == 2) ? (kGuestDataPa + 0xFFCu) : kNativeFnPa);
+    b.Csrrw(0, CSR_MEPC, 5);
+    b.Li64(5, (3ULL << 13) | (3ULL << 9));  // MPP=U
+    b.Csrrw(0, CSR_MSTATUS, 5);
+    b.Li64(5, kGuestDataPa);
+    b.Li64(6, kGuestDataPa + 0x1000ULL);
+    b.Li64(10, 0xDEADBEEF00000010ULL);
+    b.Mret();
+
+    if (kind != 2) {
+      RvAsm u(&ram, kNativeFnPa);
+      if (kind == 0) {
+        u.Li64(8, 0xAAAA111122223333ULL);
+        u.Sd(8, 5, 0);   // Warm pmp_uc with allowed 4K page 0x80050000
+        u.Li64(9, 0xBAD5704E99999999ULL);
+        u.Sd(9, 6, 0);   // Sibling 4K page 0x80051000 -> MUST trap mcause=7!
+      } else {
+        u.Ld(8,  5, 0);  // Warm pmp_uc with allowed 4K page 0x80050000
+        u.Ld(10, 6, 0);  // Sibling 4K page 0x80051000 -> MUST trap mcause=5!
+      }
+      u.Ecall();
+    }
+
+    const SimRes r = RunCoreSim(&ram, SimOpts{});
+    const uint64_t exp_c = (kind == 0) ? 7ULL : ((kind == 1) ? 5ULL : 1ULL);
+    Check(r.halted, (kind == 0) ? "T8b-1: split pmp_uc SD halted" : ((kind == 1) ? "T8b-2: split pmp_uc LD halted" : "T8b-3: split pmp_uc FETCH halted"));
+    CheckEq(ram.Read64(kResultPa + 0),  exp_c, "T8b(R3-P0-2): sibling 4K page PMP deny cause exact");
+    CheckEq(ram.Read64(kResultPa + 16), kGuestDataPa + 0x1000ULL, "T8b(R3-P0-2): exact mtval=0x80051000");
+    if (kind == 0) CheckEq(ram.Read64(kGuestDataPa + 0x1000ULL), kProt, "T8b-1(R3-P0-2): protected sibling 4K RAM untouched");
+    if (kind != 0) CheckEq(ram.Read64(kResultPa + 32), 0xDEADBEEF00000010ULL, "T8b-2/3(R3-P0-2): x10 untouched on PMP deny");
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -2279,6 +2468,7 @@ int main(int argc, char** argv) {
   RunTest5PerUopZtso();
   RunTest6RedTeamHardening();
   RunTest7Round2Hardening();
+  RunTest8Round3SplitGranule();
   std::printf("=== SUMMARY: pass=%d fail=%d parity=0x%016llx ===\n",
               g_pass, g_fail, static_cast<unsigned long long>(g_parity));
   return (g_fail == 0) ? 0 : 1;

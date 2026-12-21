@@ -23218,8 +23218,8 @@ module mosaic_core #(
   assign st_chk_xl_en_c   = (st_chk_lane_c == 2'd0) ? (h_store_c ? h_context_paged_c : xlate_active_c)
                                                     : xlate_active_c;
   assign st_chk_cross_c   = st_chk_xl_en_c && !st_chk_size_c[2] &&
-                            core_pmp_cross_base_page(st_chk_va0_c, st_chk_bytes_c, pg16k_eff_c);
-  assign st_chk_va1_c     = core_next_base_page(st_chk_va0_c, pg16k_eff_c);
+                            core_pmp_cross_base_page(st_chk_va0_c, st_chk_bytes_c, pg16k_pmp_eff_c);
+  assign st_chk_va1_c     = core_next_base_page(st_chk_va0_c, pg16k_pmp_eff_c);
   assign st_chk_lo_bytes_c = 4'd8 - {1'b0, st_chk_va0_c[2:0]};
   assign st_chk_hi_bytes_c = st_chk_bytes_c - st_chk_lo_bytes_c;
   assign st_xpg_match_c   = st_chk_en_c && st_chk_cross_c && st_xpg_p0_ok_q &&
@@ -26898,7 +26898,7 @@ module mosaic_core #(
                                      cfi_mem_access_is_store_c && cfi_exc_valid_w &&
                                      (cfi_exc_cause_w == 6'd15);
   assign lq_xl_va_c      = (lq_stg_state_q == LS_XL_HI)
-                         ? core_next_base_page(lq_hold_tval_q, pg16k_eff_c)
+                         ? core_next_base_page(lq_hold_tval_q, pg16k_pmp_eff_c)
                          : (lq_hold_q.base + lq_hold_q.imm);
   assign lq_xl_req_valid = ((lq_stg_state_q == LS_XL) || (lq_stg_state_q == LS_XL_HI)) &&
                            !lq_xl_wait_q && !st_req_valid;
@@ -27467,7 +27467,7 @@ module mosaic_core #(
             lq_hold_cross_q <= !lq_req.we && !lq_req.is_amo && !lq_req.is_lr &&
                                !lq_req.is_sc && !lq_req.size[2] &&
                                core_pmp_cross_base_page(lq_req_addr_c,
-                                 4'(mosaic_uop_pkg::size_bytes(lq_req.size)), pg16k_eff_c);
+                                 4'(mosaic_uop_pkg::size_bytes(lq_req.size)), pg16k_pmp_eff_c);
             lq_priv_q      <= h_load_c ? h_guest_priv : eff_priv_c;
             lq_exec_q      <= h_load_c && h_guest_exec_perm;
             lq_mode_q      <= csr_satp[63:60];
@@ -27556,7 +27556,7 @@ module mosaic_core #(
             if (ptw_xl_fault || cfi_ord_store_ss_fault_c) begin
               lq_hold_tval_q      <= (HIER_MMU_V31_EN && ptw_xl_fault)
                                    ? mmu_d0_rsp_tval_c
-                                   : core_next_base_page(lq_hold_tval_q, pg16k_eff_c);
+                                   : core_next_base_page(lq_hold_tval_q, pg16k_pmp_eff_c);
               lq_xl_cause_q       <= ptw_xl_fault ? (ptw_xl_cause + (ptw_xl_guest ? 5'd8 : 5'd0)) : 5'd15;
               lq_xl_htval_q       <= (ptw_xl_fault && ptw_xl_guest) ? ptw_xl_htval : 64'd0;
               lq_xl_htinst_q      <= (ptw_xl_fault && ptw_xl_guest) ? ptw_xl_htinst : 64'd0;
@@ -27581,7 +27581,7 @@ module mosaic_core #(
                 if (lq_priv_q == mosaic_csr_pkg::MOSAIC_PRIV_M) begin
                   lq_stg_state_q <= LS_PRESENT;
                 end else begin
-                  lq_hold_tval_q      <= core_next_base_page(lq_hold_tval_q, pg16k_eff_c);
+                  lq_hold_tval_q      <= core_next_base_page(lq_hold_tval_q, pg16k_pmp_eff_c);
                   lq_xl_cause_q       <= 5'd5;
                   lq_xl_htval_valid_q <= 1'b0;
                   lq_hold_pa_hi_v_q   <= 1'b0;
@@ -27591,7 +27591,7 @@ module mosaic_core #(
                 if (dtlb_eff_pmp_c[2]) begin
                   lq_stg_state_q <= LS_PRESENT;
                 end else begin
-                  lq_hold_tval_q      <= core_next_base_page(lq_hold_tval_q, pg16k_eff_c);
+                  lq_hold_tval_q      <= core_next_base_page(lq_hold_tval_q, pg16k_pmp_eff_c);
                   lq_xl_cause_q       <= 5'd5;
                   lq_xl_htval_valid_q <= 1'b0;
                   lq_hold_pa_hi_v_q   <= 1'b0;
@@ -27611,7 +27611,7 @@ module mosaic_core #(
             if (pmp_shared_allow_w) begin
               lq_stg_state_q <= LS_PRESENT;
             end else begin
-              lq_hold_tval_q      <= core_next_base_page(lq_hold_tval_q, pg16k_eff_c);
+              lq_hold_tval_q      <= core_next_base_page(lq_hold_tval_q, pg16k_pmp_eff_c);
               lq_xl_cause_q       <= 5'd5;
               lq_xl_htval_valid_q <= 1'b0;
               lq_hold_pa_hi_v_q   <= 1'b0;
@@ -28688,19 +28688,20 @@ module mosaic_core #(
       assign vec_drain_idle_c  = !vec_dc_inflight_q && (mem_owner_q != MEM_OWN_VEC);
 
       assign vec_tlc_hit_c = vec_tlc_valid_q && (vec_tlc_we_q == vec_mem_req_we) &&
+                             !data_v_xl &&
                              (csr_satp[63:60] != 4'd10) &&
                              (csr_hptw_guest_fmt == 2'd0) &&
                              (csr_hptw_cfg[2:0] == 3'd0) &&
                              (csr_hptw_cfg[9:8] == 2'd0) &&
-                             (pg16k_eff_c ? (vec_tlc_vpn_q[35:2] == vec_elem_va_c[47:14])
-                                          : (vec_tlc_vpn_q       == vec_elem_va_c[47:12])) &&
+                             (pg16k_pmp_eff_c ? (vec_tlc_vpn_q[35:2] == vec_elem_va_c[47:14])
+                                              : (vec_tlc_vpn_q       == vec_elem_va_c[47:12])) &&
                              (vec_xl_need_c && ((csr_satp[63:60] == 4'd9)
                                 ? (vec_elem_va_c[63:48] == {16{vec_elem_va_c[47]}})
                                 : (vec_elem_va_c[63:39] == {25{vec_elem_va_c[38]}})));
-      assign vec_tlc_pa_c  = pg16k_eff_c ? {8'd0, vec_tlc_ppn_q[43:2], vec_elem_va_c[13:3]}
-                                         : {8'd0, vec_tlc_ppn_q,       vec_elem_va_c[11:3]};
+      assign vec_tlc_pa_c  = pg16k_pmp_eff_c ? {8'd0, vec_tlc_ppn_q[43:2], vec_elem_va_c[13:3]}
+                                             : {8'd0, vec_tlc_ppn_q,       vec_elem_va_c[11:3]};
 
-      assign vec_bare_uc_c = core_pmp_uc_lookup(vec_elem_va_c, vec_elem_bytes_c, pg16k_eff_c,
+      assign vec_bare_uc_c = core_pmp_uc_lookup(vec_elem_va_c, vec_elem_bytes_c, pg16k_pmp_eff_c,
                                  pmp_uc_valid_q, pmp_uc_pfn_q[0], pmp_uc_pfn_q[1], pmp_uc_pfn_q[2], pmp_uc_pfn_q[3],
                                  pmp_uc_rwx_q[0], pmp_uc_rwx_q[1], pmp_uc_rwx_q[2], pmp_uc_rwx_q[3],
                                  pmp_uc_m_q, pmp_uc_l_q);
@@ -28738,7 +28739,7 @@ module mosaic_core #(
           end else if ((vxl_state_q == VXL_TLB) && vxl_tlb_wait_q &&
                        ptw_xl_rsp_valid && ptw_xl_rsp_ready && (ptw_owner_q == 2'd2)) begin
             if (ptw_xl_fault || cfi_ord_store_ss_fault_c ||
-                (dtlb_eff_pmp_c[3] && !core_pmp_cross_base_page(vec_elem_va_c, vec_elem_bytes_c, pg16k_eff_c) &&
+                (dtlb_eff_pmp_c[3] && !core_pmp_cross_base_page(vec_elem_va_c, vec_elem_bytes_c, pg16k_pmp_eff_c) &&
                  !dtlb_eff_pmp_c[2])) begin
               vxl_fault_ack_c = 1'b1;
             end
@@ -28801,7 +28802,7 @@ module mosaic_core #(
                     if (vec_tlc_hit_c) begin
                       vxl_pa_q   <= vec_tlc_pa_c;
                       vxl_pbmt_q <= vec_tlc_pbmt_q;
-                      if (vec_tlc_pmp_v_q && !core_pmp_cross_base_page(vec_elem_va_c, vec_elem_bytes_c, pg16k_eff_c)) begin
+                      if (vec_tlc_pmp_v_q && !core_pmp_cross_base_page(vec_elem_va_c, vec_elem_bytes_c, pg16k_pmp_eff_c)) begin
                         vxl_state_q <= VXL_ISSUE;
                       end else begin
                         vxl_state_q <= VXL_PMP;
@@ -28849,7 +28850,7 @@ module mosaic_core #(
                       vec_tlc_pmp_v_q     <= dtlb_eff_pmp_c[3];
                       vec_tlc_pmp_allow_q <= dtlb_eff_pmp_c[2];
                     end
-                    if (dtlb_eff_pmp_c[3] && !core_pmp_cross_base_page(vec_elem_va_c, vec_elem_bytes_c, pg16k_eff_c)) begin
+                    if (dtlb_eff_pmp_c[3] && !core_pmp_cross_base_page(vec_elem_va_c, vec_elem_bytes_c, pg16k_pmp_eff_c)) begin
                       if (dtlb_eff_pmp_c[2]) begin
                         vxl_state_q <= VXL_ISSUE;
                       end else begin
@@ -28944,7 +28945,7 @@ module mosaic_core #(
   assign pmp_store_addr_eff_c  = st_pa_cur_c;
   assign pmp_store_bytes_eff_c = st_pmp_bytes_cur_c;
 
-  assign st0_uc_c = core_pmp_uc_lookup(pmp_store_addr_eff_c, pmp_store_bytes_eff_c, pg16k_eff_c,
+  assign st0_uc_c = core_pmp_uc_lookup(pmp_store_addr_eff_c, pmp_store_bytes_eff_c, pg16k_pmp_eff_c,
                         pmp_uc_valid_q, pmp_uc_pfn_q[0], pmp_uc_pfn_q[1], pmp_uc_pfn_q[2], pmp_uc_pfn_q[3],
                         pmp_uc_rwx_q[0], pmp_uc_rwx_q[1], pmp_uc_rwx_q[2], pmp_uc_rwx_q[3],
                         pmp_uc_m_q, pmp_uc_l_q);
@@ -28957,7 +28958,7 @@ module mosaic_core #(
   assign st0_tlb_hit_c   = st_chk_en_c && st_hit_cur_c &&
                            st0_tlb_pmp_c[3] &&
                            !pmp_smepmp_active_c &&
-                           !core_pmp_cross_base_page(pmp_store_addr_eff_c, pmp_store_bytes_eff_c, pg16k_eff_c);
+                           !core_pmp_cross_base_page(pmp_store_addr_eff_c, pmp_store_bytes_eff_c, pg16k_pmp_eff_c);
   assign st0_res_match_c = st0_res_valid_q && (st0_res_addr_q == pmp_store_addr_eff_c) &&
                            (st0_res_bytes_q == pmp_store_bytes_eff_c) && (st0_res_priv_q == st0_priv_c);
 `ifdef MOSAIC_PMP_MUTANT_STORE_COMMIT_UNGATED
@@ -28999,7 +29000,7 @@ module mosaic_core #(
   logic        cas_hi_res_match_c, cas_hi_pmp_need_c;
 
   assign cas_hi_addr_c = ser_hold_q.base + ser_hold_q.imm + 64'd8;
-  assign cas_hi_uc_c   = core_pmp_uc_lookup(cas_hi_addr_c, 4'd8, pg16k_eff_c,
+  assign cas_hi_uc_c   = core_pmp_uc_lookup(cas_hi_addr_c, 4'd8, pg16k_pmp_eff_c,
                              pmp_uc_valid_q, pmp_uc_pfn_q[0], pmp_uc_pfn_q[1], pmp_uc_pfn_q[2], pmp_uc_pfn_q[3],
                              pmp_uc_rwx_q[0], pmp_uc_rwx_q[1], pmp_uc_rwx_q[2], pmp_uc_rwx_q[3],
                              pmp_uc_m_q, pmp_uc_l_q);
@@ -29011,7 +29012,7 @@ module mosaic_core #(
                               !cas_hi_uc_c[5] && !cas_hi_res_match_c;
   assign cas_hi_pmp_wait_c  = cas_hi_pmp_need_c;
 
-  assign uc_prev_uc_c = core_pmp_uc_lookup(uc_pmp_probe_pa_c, 4'd8, pg16k_eff_c,
+  assign uc_prev_uc_c = core_pmp_uc_lookup(uc_pmp_probe_pa_c, 4'd8, pg16k_pmp_eff_c,
                             pmp_uc_valid_q, pmp_uc_pfn_q[0], pmp_uc_pfn_q[1], pmp_uc_pfn_q[2], pmp_uc_pfn_q[3],
                             pmp_uc_rwx_q[0], pmp_uc_rwx_q[1], pmp_uc_rwx_q[2], pmp_uc_rwx_q[3],
                             pmp_uc_m_q, pmp_uc_l_q);
@@ -29047,8 +29048,8 @@ module mosaic_core #(
   assign ep_tlb_pmp_c = ser_hold_valid_q ? ser_hold_pmp_q
                       : (!sq_drain_sel_c ? l0_eff_tlb_pmp_c : 4'd0);
   assign ep_tlb_hit_c = ep_tlb_pmp_c[3] && !ep_req_x_c && !pmp_smepmp_active_c &&
-                        !core_pmp_cross_base_page(lsu_req_addr_c, lsu_req_bytes_c, pg16k_eff_c);
-  assign ep_uc_c      = core_pmp_uc_lookup(lsu_req_addr_c, lsu_req_bytes_c, pg16k_eff_c,
+                        !core_pmp_cross_base_page(lsu_req_addr_c, lsu_req_bytes_c, pg16k_pmp_eff_c);
+  assign ep_uc_c      = core_pmp_uc_lookup(lsu_req_addr_c, lsu_req_bytes_c, pg16k_pmp_eff_c,
                             pmp_uc_valid_q, pmp_uc_pfn_q[0], pmp_uc_pfn_q[1], pmp_uc_pfn_q[2], pmp_uc_pfn_q[3],
                             pmp_uc_rwx_q[0], pmp_uc_rwx_q[1], pmp_uc_rwx_q[2], pmp_uc_rwx_q[3],
                             pmp_uc_m_q, pmp_uc_l_q);
@@ -29081,8 +29082,8 @@ module mosaic_core #(
   assign l0_bytes_c    = 4'd1 << lq_tx_req.size[1:0];
   assign l0_tlb_hit_c  = l0_eff_tlb_pmp_c[3] && !pmp_smepmp_active_c &&
                          !h_guest_mem[lq_tx_req.id.rob_index] &&
-                         !core_pmp_cross_base_page(uc_l0_pa_c, l0_bytes_c, pg16k_eff_c);
-  assign l0_uc_c       = core_pmp_uc_lookup(uc_l0_pa_c, l0_bytes_c, pg16k_eff_c,
+                         !core_pmp_cross_base_page(uc_l0_pa_c, l0_bytes_c, pg16k_pmp_eff_c);
+  assign l0_uc_c       = core_pmp_uc_lookup(uc_l0_pa_c, l0_bytes_c, pg16k_pmp_eff_c,
                              pmp_uc_valid_q, pmp_uc_pfn_q[0], pmp_uc_pfn_q[1], pmp_uc_pfn_q[2], pmp_uc_pfn_q[3],
                              pmp_uc_rwx_q[0], pmp_uc_rwx_q[1], pmp_uc_rwx_q[2], pmp_uc_rwx_q[3],
                              pmp_uc_m_q, pmp_uc_l_q);
@@ -40020,7 +40021,7 @@ module mosaic_core #(
         return pg16k ? {2'b00, va_hi52[51:2]} : va_hi52;
       endfunction
 
-      assign cvm_pg16k_eff_c        = csr_v_xl ? vs_pg16k_eff_c : hs_pg16k_eff_c;
+      assign cvm_pg16k_eff_c        = pg16k_pmp_eff_c;
       assign cvm_pkt_len_eff_c      = (cvm_pkt_len_q != 16'd0) ? cvm_pkt_len_q : csr_slinmem_limit[15:0];
       assign cvm_vreg_base_pa_eff_c = (cvm_vreg_base_pa_q != 64'd0) ? cvm_vreg_base_pa_q : csr_slinmem_base;
       assign cvm_uoc_ustate_exit_w  = cvm_uoc_alt_meta_w[7:0];
