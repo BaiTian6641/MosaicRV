@@ -1,0 +1,83 @@
+[tasks]
+prove_v31_histate
+prove_v31_partition
+prove_v31_f89_order
+bmc_v31_128
+bmc_v31_256
+bmc_v31_multilane
+cover
+mutant_p3b_e_clobbers_x87
+mutant_p3b_drop_exp15
+mutant_p3b_mmx_no_ffff
+mutant_p3b_histate_leak
+
+[options]
+prove_v31_histate: mode prove
+prove_v31_histate: depth 1
+prove_v31_partition: mode prove
+prove_v31_partition: depth 1
+prove_v31_f89_order: mode prove
+prove_v31_f89_order: depth 1
+bmc_v31_128: mode bmc
+bmc_v31_128: depth 4
+bmc_v31_256: mode bmc
+bmc_v31_256: depth 4
+bmc_v31_multilane: mode bmc
+bmc_v31_multilane: depth 8
+cover: mode cover
+cover: depth 6
+mutant_p3b_e_clobbers_x87: mode bmc
+mutant_p3b_e_clobbers_x87: depth 3
+mutant_p3b_e_clobbers_x87: expect fail
+mutant_p3b_drop_exp15: mode bmc
+mutant_p3b_drop_exp15: depth 4
+mutant_p3b_drop_exp15: expect fail
+mutant_p3b_mmx_no_ffff: mode bmc
+mutant_p3b_mmx_no_ffff: depth 3
+mutant_p3b_mmx_no_ffff: expect fail
+mutant_p3b_histate_leak: mode bmc
+mutant_p3b_histate_leak: depth 5
+mutant_p3b_histate_leak: expect fail
+
+[engines]
+prove_v31_histate: smtbmc --nopresat bitwuzla
+prove_v31_partition: smtbmc --nopresat bitwuzla
+prove_v31_f89_order: smtbmc --nopresat bitwuzla
+bmc_v31_128: smtbmc --nopresat bitwuzla
+bmc_v31_256: smtbmc --nopresat bitwuzla
+bmc_v31_multilane: abc bmc3
+cover: smtbmc bitwuzla
+mutant_p3b_e_clobbers_x87: smtbmc --nopresat bitwuzla
+mutant_p3b_drop_exp15: smtbmc --nopresat bitwuzla
+mutant_p3b_mmx_no_ffff: smtbmc --nopresat bitwuzla
+mutant_p3b_histate_leak: smtbmc --nopresat bitwuzla
+
+[script]
+--pycode-begin--
+import os
+from pathlib import Path
+local_slang = Path.home() / "mosaic-ref/eda/yosys-slang/build/slang.so"
+output("plugin -i " + os.environ.get("YOSYS_SLANG_SO", str(local_slang) if local_slang.is_file() else "slang"))
+--pycode-end--
+
+prove_v31_histate: read_slang --single-unit --std 1800-2017 -D FORMAL -G ARCH_HALF=32 -G ENTRIES=66 -G UVRF_W=256 -G LANES=1 -G COMMIT_LANES=1 -G NUM_BR_CKPT=1 -G EN_PART=0 -G EN_F89=0 -G EN_HISTATE=1 -I. --top w4_v31_uvrf_4lane_harness mosaic_uvrf.sv w4_v31_uvrf_4lane_harness.sv
+prove_v31_partition: read_slang --single-unit --std 1800-2017 -D FORMAL -G ARCH_HALF=32 -G ENTRIES=66 -G UVRF_W=128 -G LANES=1 -G COMMIT_LANES=1 -G NUM_BR_CKPT=1 -G EN_PART=1 -G EN_F89=0 -G EN_HISTATE=0 -I. --top w4_v31_uvrf_4lane_harness mosaic_uvrf.sv w4_v31_uvrf_4lane_harness.sv
+prove_v31_f89_order: read_slang --single-unit --std 1800-2017 -D FORMAL -G ARCH_HALF=32 -G ENTRIES=66 -G UVRF_W=128 -G LANES=1 -G COMMIT_LANES=1 -G NUM_BR_CKPT=1 -G EN_PART=0 -G EN_F89=1 -G EN_HISTATE=0 -I. --top w4_v31_uvrf_4lane_harness mosaic_uvrf.sv w4_v31_uvrf_4lane_harness.sv
+bmc_v31_128: read_slang --single-unit --std 1800-2017 -D FORMAL -G ARCH_HALF=32 -G ENTRIES=66 -G UVRF_W=128 -G LANES=1 -G COMMIT_LANES=1 -G NUM_BR_CKPT=1 -G EN_PART=1 -G EN_F89=1 -G EN_HISTATE=1 -I. --top w4_v31_uvrf_4lane_harness mosaic_uvrf.sv w4_v31_uvrf_4lane_harness.sv
+bmc_v31_256: read_slang --single-unit --std 1800-2017 -D FORMAL -G ARCH_HALF=32 -G ENTRIES=66 -G UVRF_W=256 -G LANES=1 -G COMMIT_LANES=1 -G NUM_BR_CKPT=1 -G EN_PART=1 -G EN_F89=1 -G EN_HISTATE=1 -I. --top w4_v31_uvrf_4lane_harness mosaic_uvrf.sv w4_v31_uvrf_4lane_harness.sv
+bmc_v31_multilane: read_slang --single-unit --std 1800-2017 -D FORMAL -G ARCH_HALF=32 -G ENTRIES=68 -G UVRF_W=128 -G LANES=2 -G COMMIT_LANES=2 -G NUM_BR_CKPT=2 -G EN_PART=1 -G EN_F89=1 -G EN_HISTATE=0 -I. --top w4_v31_uvrf_4lane_harness mosaic_uvrf.sv w4_v31_uvrf_4lane_harness.sv
+cover: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_COVER -G ARCH_HALF=32 -G ENTRIES=66 -G UVRF_W=128 -G LANES=1 -G COMMIT_LANES=1 -G NUM_BR_CKPT=1 -G EN_PART=1 -G EN_F89=1 -G EN_HISTATE=1 -I. --top w4_v31_uvrf_4lane_harness mosaic_uvrf.sv w4_v31_uvrf_4lane_harness.sv
+mutant_p3b_e_clobbers_x87: read_slang --single-unit --std 1800-2017 -D FORMAL -D MOSAIC_UVRF_MUTANT_P3B_E_CLOBBERS_X87 -G ARCH_HALF=32 -G ENTRIES=66 -G UVRF_W=128 -G LANES=1 -G COMMIT_LANES=1 -G NUM_BR_CKPT=1 -G EN_PART=1 -G EN_F89=0 -G EN_HISTATE=0 -I. --top w4_v31_uvrf_4lane_harness mosaic_uvrf.sv w4_v31_uvrf_4lane_harness.sv
+mutant_p3b_drop_exp15: read_slang --single-unit --std 1800-2017 -D FORMAL -D MOSAIC_UVRF_MUTANT_P3B_DROP_EXP15 -G ARCH_HALF=32 -G ENTRIES=66 -G UVRF_W=128 -G LANES=1 -G COMMIT_LANES=1 -G NUM_BR_CKPT=1 -G EN_PART=0 -G EN_F89=1 -G EN_HISTATE=0 -I. --top w4_v31_uvrf_4lane_harness mosaic_uvrf.sv w4_v31_uvrf_4lane_harness.sv
+mutant_p3b_mmx_no_ffff: read_slang --single-unit --std 1800-2017 -D FORMAL -D MOSAIC_UVRF_MUTANT_P3B_MMX_NO_FFFF -G ARCH_HALF=32 -G ENTRIES=66 -G UVRF_W=128 -G LANES=1 -G COMMIT_LANES=1 -G NUM_BR_CKPT=1 -G EN_PART=1 -G EN_F89=0 -G EN_HISTATE=0 -I. --top w4_v31_uvrf_4lane_harness mosaic_uvrf.sv w4_v31_uvrf_4lane_harness.sv
+mutant_p3b_histate_leak: read_slang --single-unit --std 1800-2017 -D FORMAL -D MOSAIC_UVRF_MUTANT_P3B_HISTATE_LEAK -G ARCH_HALF=32 -G ENTRIES=66 -G UVRF_W=256 -G LANES=1 -G COMMIT_LANES=1 -G NUM_BR_CKPT=1 -G EN_PART=0 -G EN_F89=0 -G EN_HISTATE=1 -I. --top w4_v31_uvrf_4lane_harness mosaic_uvrf.sv w4_v31_uvrf_4lane_harness.sv
+prep -flatten -top w4_v31_uvrf_4lane_harness
+opt -full
+bmc_v31_multilane: memory_map
+bmc_v31_multilane: techmap
+bmc_v31_multilane: opt -fast
+bmc_v31_multilane: setundef -anyseq
+
+[files]
+rtl/core/mosaic_uvrf.sv
+formal/w4_v31_uvrf_4lane_harness.sv
