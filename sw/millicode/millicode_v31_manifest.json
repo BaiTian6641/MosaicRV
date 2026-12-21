@@ -1,0 +1,387 @@
+{
+  "magic": "0x4D435633",
+  "version": "0x00030100",
+  "size_bytes": 16328,
+  "max_bytes": 16384,
+  "headroom_bytes": 56,
+  "utilization_pct": 99.66,
+  "entry_count": 16,
+  "crc32c": "0xDFC73E92",
+  "flags": "0x0000000F",
+  "code_bytes": 12248,
+  "rodata_bytes": 3888,
+  "entries": [
+    {
+      "id": 0,
+      "name": "milli_fsin",
+      "jump_offset": 128,
+      "entry_offset": 8314,
+      "size_bytes": 12
+    },
+    {
+      "id": 1,
+      "name": "milli_fcos",
+      "jump_offset": 132,
+      "entry_offset": 8326,
+      "size_bytes": 12
+    },
+    {
+      "id": 2,
+      "name": "milli_fsincos",
+      "jump_offset": 136,
+      "entry_offset": 8338,
+      "size_bytes": 12
+    },
+    {
+      "id": 3,
+      "name": "milli_fptan",
+      "jump_offset": 140,
+      "entry_offset": 8350,
+      "size_bytes": 12
+    },
+    {
+      "id": 4,
+      "name": "milli_fpatan",
+      "jump_offset": 144,
+      "entry_offset": 8362,
+      "size_bytes": 1162
+    },
+    {
+      "id": 5,
+      "name": "milli_f2xm1",
+      "jump_offset": 148,
+      "entry_offset": 9524,
+      "size_bytes": 1788
+    },
+    {
+      "id": 6,
+      "name": "milli_fyl2x",
+      "jump_offset": 152,
+      "entry_offset": 11312,
+      "size_bytes": 380
+    },
+    {
+      "id": 7,
+      "name": "milli_fyl2xp1",
+      "jump_offset": 156,
+      "entry_offset": 11692,
+      "size_bytes": 724
+    },
+    {
+      "id": 8,
+      "name": "milli_fprem",
+      "jump_offset": 160,
+      "entry_offset": 12416,
+      "size_bytes": 12
+    },
+    {
+      "id": 9,
+      "name": "milli_fprem1",
+      "jump_offset": 164,
+      "entry_offset": 12428,
+      "size_bytes": 12
+    },
+    {
+      "id": 10,
+      "name": "milli_rep_movsb",
+      "jump_offset": 168,
+      "entry_offset": 420,
+      "size_bytes": 536
+    },
+    {
+      "id": 11,
+      "name": "milli_rep_stosb",
+      "jump_offset": 172,
+      "entry_offset": 956,
+      "size_bytes": 248
+    },
+    {
+      "id": 12,
+      "name": "milli_rep_cmpsb",
+      "jump_offset": 176,
+      "entry_offset": 1204,
+      "size_bytes": 432
+    },
+    {
+      "id": 13,
+      "name": "milli_rep_scasb",
+      "jump_offset": 180,
+      "entry_offset": 1636,
+      "size_bytes": 328
+    },
+    {
+      "id": 14,
+      "name": "milli_hs_idt_inject",
+      "jump_offset": 184,
+      "entry_offset": 1964,
+      "size_bytes": 260
+    },
+    {
+      "id": 15,
+      "name": "milli_verify_crc32c",
+      "jump_offset": 188,
+      "entry_offset": 192,
+      "size_bytes": 228
+    }
+  ],
+  "all_symbols": [
+    {
+      "name": "milli_verify_crc32c",
+      "offset": 192,
+      "size": 228,
+      "type": "T"
+    },
+    {
+      "name": "milli_rep_movsb",
+      "offset": 420,
+      "size": 536,
+      "type": "T"
+    },
+    {
+      "name": "milli_rep_stosb",
+      "offset": 956,
+      "size": 248,
+      "type": "T"
+    },
+    {
+      "name": "milli_rep_cmpsb",
+      "offset": 1204,
+      "size": 432,
+      "type": "T"
+    },
+    {
+      "name": "milli_rep_scasb",
+      "offset": 1636,
+      "size": 328,
+      "type": "T"
+    },
+    {
+      "name": "milli_hs_idt_inject",
+      "offset": 1964,
+      "size": 260,
+      "type": "T"
+    },
+    {
+      "name": "shl128",
+      "offset": 2224,
+      "size": 58,
+      "type": "t"
+    },
+    {
+      "name": "shr128",
+      "offset": 2282,
+      "size": 56,
+      "type": "t"
+    },
+    {
+      "name": "store_res1",
+      "offset": 2338,
+      "size": 22,
+      "type": "t"
+    },
+    {
+      "name": "store_res2",
+      "offset": 2360,
+      "size": 18,
+      "type": "t"
+    },
+    {
+      "name": "fp80_pack_norm128",
+      "offset": 2378,
+      "size": 294,
+      "type": "t"
+    },
+    {
+      "name": "mul128_top",
+      "offset": 2672,
+      "size": 72,
+      "type": "t"
+    },
+    {
+      "name": "mul_q126",
+      "offset": 2744,
+      "size": 36,
+      "type": "t"
+    },
+    {
+      "name": "mul_q126_small",
+      "offset": 2780,
+      "size": 80,
+      "type": "t"
+    },
+    {
+      "name": "mul_norm128",
+      "offset": 2860,
+      "size": 56,
+      "type": "t"
+    },
+    {
+      "name": "div_norm128",
+      "offset": 2916,
+      "size": 322,
+      "type": "t"
+    },
+    {
+      "name": "atan_small_poly_norm",
+      "offset": 3238,
+      "size": 262,
+      "type": "t"
+    },
+    {
+      "name": "log2_from_u_norm",
+      "offset": 3500,
+      "size": 280,
+      "type": "t"
+    },
+    {
+      "name": "div128_by_norm64",
+      "offset": 3780,
+      "size": 278,
+      "type": "t"
+    },
+    {
+      "name": "fp80_unpack",
+      "offset": 4058,
+      "size": 116,
+      "type": "t"
+    },
+    {
+      "name": "clz128",
+      "offset": 4174,
+      "size": 40,
+      "type": "t"
+    },
+    {
+      "name": "fp80_pack_q126",
+      "offset": 4214,
+      "size": 102,
+      "type": "t"
+    },
+    {
+      "name": "log2_core_128",
+      "offset": 4316,
+      "size": 566,
+      "type": "t"
+    },
+    {
+      "name": "trig_reduce.isra.0",
+      "offset": 4882,
+      "size": 712,
+      "type": "t"
+    },
+    {
+      "name": "sincos_core.isra.0",
+      "offset": 5594,
+      "size": 1396,
+      "type": "t"
+    },
+    {
+      "name": "fp80_propagate_nan.isra.0",
+      "offset": 6990,
+      "size": 64,
+      "type": "t"
+    },
+    {
+      "name": "fp80_check_nan2.constprop.0.isra.0",
+      "offset": 7054,
+      "size": 130,
+      "type": "t"
+    },
+    {
+      "name": "trig_dispatch",
+      "offset": 7184,
+      "size": 516,
+      "type": "t"
+    },
+    {
+      "name": "fprem_common",
+      "offset": 7700,
+      "size": 614,
+      "type": "t"
+    },
+    {
+      "name": "milli_fsin",
+      "offset": 8314,
+      "size": 12,
+      "type": "T"
+    },
+    {
+      "name": "milli_fcos",
+      "offset": 8326,
+      "size": 12,
+      "type": "T"
+    },
+    {
+      "name": "milli_fsincos",
+      "offset": 8338,
+      "size": 12,
+      "type": "T"
+    },
+    {
+      "name": "milli_fptan",
+      "offset": 8350,
+      "size": 12,
+      "type": "T"
+    },
+    {
+      "name": "milli_fpatan",
+      "offset": 8362,
+      "size": 1162,
+      "type": "T"
+    },
+    {
+      "name": "milli_f2xm1",
+      "offset": 9524,
+      "size": 1788,
+      "type": "T"
+    },
+    {
+      "name": "milli_fyl2x",
+      "offset": 11312,
+      "size": 380,
+      "type": "T"
+    },
+    {
+      "name": "milli_fyl2xp1",
+      "offset": 11692,
+      "size": 724,
+      "type": "T"
+    },
+    {
+      "name": "milli_fprem",
+      "offset": 12416,
+      "size": 12,
+      "type": "T"
+    },
+    {
+      "name": "milli_fprem1",
+      "offset": 12428,
+      "size": 12,
+      "type": "T"
+    },
+    {
+      "name": "kLog2Tab64",
+      "offset": 12512,
+      "size": 1024,
+      "type": "r"
+    },
+    {
+      "name": "kExp2Tab64",
+      "offset": 13536,
+      "size": 1024,
+      "type": "r"
+    },
+    {
+      "name": "kAtanTab32",
+      "offset": 14560,
+      "size": 528,
+      "type": "r"
+    },
+    {
+      "name": "kSinTab128",
+      "offset": 15088,
+      "size": 1040,
+      "type": "r"
+    }
+  ]
+}
