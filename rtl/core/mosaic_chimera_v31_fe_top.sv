@@ -38,6 +38,12 @@
 `ifndef MOSAIC_CHIMERA_V31_FE_TOP_SV_
 `define MOSAIC_CHIMERA_V31_FE_TOP_SV_
 
+`ifdef VERILATOR
+`verilator_config
+lint_off -rule PINMISSING -file "*" -match "*tb_d0_lane_byte0_o*"
+`verilog
+`endif
+
 `resetall
 `default_nettype none
 
@@ -144,6 +150,7 @@ module mosaic_chimera_v31_fe_top #(
     output logic [3:0]              tb_d0_strad_need_o,
     output logic                    tb_d0_repair_valid_o,
     output logic [63:0]             tb_d0_repair_bits_o,
+    output logic [3:0][7:0]         tb_d0_lane_byte0_o,
 
     // ------------------------------------------------ 5. Micro-State Controls
     input  logic                    ms_has_delay_slot_i      = 1'b0,
@@ -703,6 +710,9 @@ module mosaic_chimera_v31_fe_top #(
   assign tb_d0_resp_valid_o   = d0_resp_valid_w;
   assign tb_d0_repair_valid_o = d0_repair_valid_w;
   assign tb_d0_repair_bits_o  = d0_repair_bits_w;
+  for (genvar lb = 0; lb < 4; lb = lb + 1) begin : g_tb_d0_byte0
+    assign tb_d0_lane_byte0_o[lb] = d0_out_bytes_w[lb][7:0];
+  end
 
   // Capture line/slot/epoch metadata when u_d0_slicer accepts a request
   always_ff @(posedge clk_i) begin : ff_d0_meta

@@ -59,6 +59,14 @@
 
 `default_nettype none
 `resetall
+`ifdef VERILATOR
+`verilator_config
+lint_off -rule PINMISSING -file "*" -match "*wb_hi16_o*"
+lint_off -rule PINMISSING -file "*" -match "*wb_fp80_cc_o*"
+lint_off -rule PINMISSING -file "*" -match "*wb_is_fp80_o*"
+lint_off -rule PINMISSING -file "*" -match "*wb_is_int_borrow_o*"
+`verilog
+`endif
 
 /* verilator lint_off UNUSEDPARAM */
 `include "mosaic_cfg_pkg.svh"
@@ -153,7 +161,24 @@ module mosaic_fp_unit #(
     input  logic [FPU_OCC_W-1:0]            pflush_keep_i    = '0,
     input  logic                            fast_div_en_i    = 1'b1,
     input  logic                            req_fmt_ext_en_i = 1'b0,
-    input  logic [1:0]                      req_fmt_ext_i    = 2'd0
+    input  logic [1:0]                      req_fmt_ext_i    = 2'd0,
+    // W4 v3.1 Phase 3A: Native x87 FP80 narrow bypass & idle Int64 borrow ports
+    // (all inputs default to 0 / 2'b11 so legacy callers need zero edits).
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  logic                            req_fp80_en_i        = 1'b0,
+    input  logic [15:0]                     req_a_hi16_i         = 16'd0,
+    input  logic [15:0]                     req_b_hi16_i         = 16'd0,
+    input  logic [15:0]                     req_c_hi16_i         = 16'd0,
+    input  logic [1:0]                      req_fp80_pc_i        = 2'b11,
+    input  logic [1:0]                      req_fp80_aux_op_i    = 2'd0,
+    input  logic                            req_fp80_to_narrow_i = 1'b0,
+    input  logic                            req_int_borrow_en_i  = 1'b0,
+    input  logic [2:0]                      req_int_borrow_op_i  = 3'd0,
+    /* verilator lint_on UNUSEDSIGNAL */
+    output logic [15:0]                     wb_hi16_o,
+    output logic [3:0]                      wb_fp80_cc_o,
+    output logic                            wb_is_fp80_o,
+    output logic                            wb_is_int_borrow_o
 );
 
   // Format classification for NaN-boxing across D (0), S (1), H (2 / Zfh), and
@@ -338,7 +363,20 @@ module mosaic_fp_unit #(
   logic [63:0] a_eff, b_eff, c_eff;
   logic        src_single_c, src_half_c, src3_half_c, src_bf16_c;
   logic        dst_single_c, dst_half_c;
+  logic        int_borrow_eff_c, fp80_eff_c, fp80_pack_c, fp80_get_hi16_c;
+  logic        fp80_src_narrow_c, fp80_dst_eff_c;
+  logic [1:0]  fp80_aux_to_fpu_c;
   always_comb begin
+    int_borrow_eff_c  = FP80_EN && req_int_borrow_en_i;
+    fp80_eff_c        = FP80_EN && !int_borrow_eff_c && req_fp80_en_i;
+    fp80_pack_c       = fp80_eff_c && (req_op == mosaic_pkg::FP_MV_W);
+    fp80_get_hi16_c   = fp80_eff_c && (req_op == mosaic_pkg::FP_MV_X) &&
+                        (req_fp80_aux_op_i == 2'd1);
+    fp80_src_narrow_c = fp80_eff_c && (req_fp80_aux_op_i == 2'd3) && !req_fp80_to_narrow_i;
+    fp80_dst_eff_c    = fp80_eff_c && req_dst_fp &&
+                        !((req_fp80_aux_op_i == 2'd3) && req_fp80_to_narrow_i);
+    fp80_aux_to_fpu_c = fp80_get_hi16_c ? 2'd0 : req_fp80_aux_op_i;
+
     src_single_c = op_single_src(req_op, req_fmt, req_fmt_ext_en_i, req_fmt_ext_i);
     src_half_c   = op_half_src(req_op, req_fmt_ext_en_i, req_fmt_ext_i);
     src3_half_c  = op_half_src3(req_op, req_fmt_ext_en_i, req_fmt_ext_i);
@@ -346,11 +384,17 @@ module mosaic_fp_unit #(
     dst_single_c = op_single_dst(req_op, req_fmt, req_fmt_ext_en_i, req_fmt_ext_i);
     dst_half_c   = op_half_dst(req_op, req_fmt_ext_en_i, req_fmt_ext_i);
 
-    a_eff = unbox(req_a, req_src1_fp, src_single_c, src_half_c, src_bf16_c);
-    b_eff = unbox(req_b, req_src2_fp, src_single_c, src_half_c, src_bf16_c);
-    // rs3 is only read by the FMA family, and it is always an FP register
-    // there; for every other operation the port is ignored.
-    c_eff = unbox(req_c, op_is_fma(req_op), src_single_c, src3_half_c, src_bf16_c);
+    if (int_borrow_eff_c || (fp80_eff_c && !fp80_src_narrow_c)) begin
+      a_eff = req_a;
+      b_eff = req_b;
+      c_eff = req_c;
+    end else begin
+      a_eff = unbox(req_a, req_src1_fp, src_single_c, src_half_c, src_bf16_c);
+      b_eff = unbox(req_b, req_src2_fp, src_single_c, src_half_c, src_bf16_c);
+      // rs3 is only read by the FMA family, and it is always an FP register
+      // there; for every other operation the port is ignored.
+      c_eff = unbox(req_c, op_is_fma(req_op), src_single_c, src3_half_c, src_bf16_c);
+    end
   end
 
   // ------------------------------------------------------------ the datapath
@@ -386,6 +430,11 @@ module mosaic_fp_unit #(
     logic                      fmt;
     logic                      half_fmt;
     logic                      x0;
+    logic                      is_fp80_dst;
+    logic                      is_int_borrow;
+    logic                      is_fp80_pack;
+    logic                      is_fp80_get_hi16;
+    logic [15:0]               pack_hi16;
   } destination_t;
 
   function automatic logic FpuRobIsYounger(input logic [FPU_IDX_W-1:0] idx);
@@ -454,6 +503,8 @@ module mosaic_fp_unit #(
   logic [FP_ENGINES-1:0] fpu_req_ready, fpu_res_valid, fpu_res_ready;
   logic [FP_ENGINES-1:0] fpu_req_valid, fpu_busy;
   logic [63:0] fpu_res_data [FP_ENGINES];
+  logic [15:0] fpu_res_hi16 [FP_ENGINES];
+  logic [3:0]  fpu_res_fp80_cc [FP_ENGINES];
   logic [4:0] fpu_res_fflags [FP_ENGINES];
   logic [FPU_IDX_W-1:0] fpu_res_idx [FP_ENGINES];
   logic [FPU_RGEN_W-1:0] fpu_res_gen [FP_ENGINES];
@@ -554,11 +605,17 @@ module mosaic_fp_unit #(
         new_dst_c.tag       = req_dst_tag;
         new_dst_c.gen       = req_dst_gen;
         new_dst_c.rob_index = req_rob_index;
-        new_dst_c.fp        = req_dst_fp;
+        new_dst_c.fp        = int_borrow_eff_c ? 1'b0 : req_dst_fp;
         new_dst_c.fmt       = dst_single_c;
         new_dst_c.half_fmt  = dst_half_c;
         // Tag 0 names no physical destination, but still owes the ROB a WB.
         new_dst_c.x0        = (req_dst_tag == {FPU_TAG_W{1'b0}});
+        new_dst_c.is_fp80_dst      = fp80_dst_eff_c;
+        new_dst_c.is_int_borrow    = int_borrow_eff_c;
+        new_dst_c.is_fp80_pack     = fp80_pack_c;
+        new_dst_c.is_fp80_get_hi16 = fp80_get_hi16_c;
+        new_dst_c.pack_hi16        = fp80_pack_c ? req_b[15:0]
+                                   : (fp80_get_hi16_c ? req_a_hi16_i : 16'd0);
       end
 
       if (PIPE_FMA_DEEP) begin : g_ring16
@@ -738,17 +795,17 @@ module mosaic_fp_unit #(
           .pflush_valid_i        (pflush_valid_i && FPU_FLUSH_ENABLE),
           .pflush_head_i         (pflush_head_i),
           .pflush_keep_i         (pflush_keep_i),
-          .req_fp80_en_i         (1'b0),
-          .req_a_hi16_i          (16'd0),
-          .req_b_hi16_i          (16'd0),
-          .req_c_hi16_i          (16'd0),
-          .req_fp80_pc_i         (2'b11),
-          .req_fp80_aux_op_i     (2'd0),
-          .req_fp80_to_narrow_i  (1'b0),
-          .res_data_hi16_o       (),
-          .res_fp80_cc_o         (),
-          .req_int_borrow_en_i   (1'b0),
-          .req_int_borrow_op_i   (3'd0)
+          .req_fp80_en_i         (fp80_eff_c),
+          .req_a_hi16_i          (fp80_pack_c ? req_b[15:0] : req_a_hi16_i),
+          .req_b_hi16_i          (req_b_hi16_i),
+          .req_c_hi16_i          (req_c_hi16_i),
+          .req_fp80_pc_i         (req_fp80_pc_i),
+          .req_fp80_aux_op_i     (fp80_aux_to_fpu_c),
+          .req_fp80_to_narrow_i  (req_fp80_to_narrow_i),
+          .res_data_hi16_o       (fpu_res_hi16[engine]),
+          .res_fp80_cc_o         (fpu_res_fp80_cc[engine]),
+          .req_int_borrow_en_i   (int_borrow_eff_c),
+          .req_int_borrow_op_i   (req_int_borrow_op_i)
       );
 /* verilator lint_on PINCONNECTEMPTY */
     end
@@ -794,12 +851,25 @@ module mosaic_fp_unit #(
     wb_ev.dst.gen      = {{(FPU_PGEN_W - FPU_IGEN_W){1'b0}}, wb_dst.gen};
     wb_ev.dst.x0       = wb_dst.x0;
     wb_ev.value_valid  = !wb_dst.x0;
-    wb_ev.value        = box(fpu_res_data[res_sel], wb_dst.fp,
-                            wb_dst.fmt, wb_dst.half_fmt);
-    wb_fflags         = fpu_res_fflags[res_sel];
+    wb_ev.value        = wb_dst.is_int_borrow
+                         ? fpu_res_data[res_sel]
+                         : (wb_dst.is_fp80_get_hi16
+                            ? {48'd0, wb_dst.pack_hi16}
+                            : (wb_dst.is_fp80_dst
+                               ? fpu_res_data[res_sel]
+                               : box(fpu_res_data[res_sel], wb_dst.fp,
+                                     wb_dst.fmt, wb_dst.half_fmt)));
+    wb_fflags          = (wb_dst.is_int_borrow || wb_dst.is_fp80_pack || wb_dst.is_fp80_get_hi16)
+                         ? 5'd0 : fpu_res_fflags[res_sel];
+    wb_hi16_o          = wb_dst.is_fp80_pack
+                         ? wb_dst.pack_hi16
+                         : (wb_dst.is_fp80_dst ? fpu_res_hi16[res_sel] : 16'd0);
+    wb_fp80_cc_o       = wb_dst.is_int_borrow ? 4'd0 : fpu_res_fp80_cc[res_sel];
+    wb_is_fp80_o       = wb_dst.is_fp80_dst;
+    wb_is_int_borrow_o = wb_dst.is_int_borrow;
   end
 
-  assign wb_modifies_fs = 1'b1;
+  assign wb_modifies_fs = !(wb_dst.is_int_borrow || wb_dst.is_fp80_get_hi16);
 
   // ---------------------------------------------------------------- evidence
   always_ff @(posedge clk) begin

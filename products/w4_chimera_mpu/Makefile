@@ -101,6 +101,14 @@ CORE_RTL     := $(CORE_RTL_DIR)/mosaic_ztso_snoop.sv \
                 $(CORE_RTL_DIR)/mosaic_chimera_v2_fe.sv \
                 $(CORE_RTL_DIR)/mosaic_chimera_v25_fe.sv \
                 $(CORE_RTL_DIR)/mosaic_chimera_vm_fetch.sv \
+                $(CORE_RTL_DIR)/mosaic_slot0_hook_cam.sv \
+                $(CORE_RTL_DIR)/mosaic_chimera_bndry_predec.sv \
+                $(CORE_RTL_DIR)/mosaic_chimera_d0_slicer.sv \
+                $(CORE_RTL_DIR)/mosaic_chimera_microstate.sv \
+                $(CORE_RTL_DIR)/mosaic_chimera_d1_d2_pipe.sv \
+                $(CORE_RTL_DIR)/mosaic_chimera_d3_fuser.sv \
+                $(CORE_RTL_DIR)/mosaic_chimera_v31_fe_top.sv \
+                $(CORE_RTL_DIR)/mosaic_dual_fe_arb.sv \
                 $(CORE_RTL_DIR)/mosaic_cluster.sv \
                 $(CORE_RTL_DIR)/mosaic_cluster_bypass.sv \
                 $(CORE_RTL_DIR)/mosaic_csr.sv \

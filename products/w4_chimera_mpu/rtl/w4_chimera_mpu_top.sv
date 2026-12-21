@@ -81,6 +81,11 @@ module w4_chimera_mpu_top #(
 `else
     parameter bit                         W27_CORE_WCB_EN         = (SKU == w4_chimera_mpu_pkg::SKU_STD_PROD),
 `endif
+    // W4 Chimera-Omni v3.1 Unified Architecture Parameters (Zero-Dark-Silicon Defaults)
+    parameter int unsigned                UVRF_W                  = mosaic_cfg_pkg::MOSAIC_VEC_VLEN,
+    parameter bit                         CHIMERA_V31_FE_EN       = 1'b1,
+    parameter bit                         LEGACY_PVM_FE_EN        = 1'b0,
+    parameter bit                         L2_UOC_EN               = 1'b0,
     // Optional 64-bit hardware config-hash lock (0 = unlocked; non-zero = strict match)
     parameter logic [63:0]                EXPECTED_CFG_HASH       = 64'd0,
     // Derived widths from canonical mosaic_cfg_pkg / mosaic_id_pkg
@@ -488,7 +493,11 @@ module w4_chimera_mpu_top #(
       .CHIMERA_NANO_EN         (CHIMERA_NANO_EN),
       .WARM_ONLY_EN            (WARM_ONLY_EN),
       .ENABLE_TMA_PMU          (ENABLE_TMA_PMU),
-      .W27_CORE_WCB_EN         (W27_CORE_WCB_EN)
+      .W27_CORE_WCB_EN         (W27_CORE_WCB_EN),
+      .UVRF_W                  (UVRF_W),
+      .CHIMERA_V31_FE_EN       (CHIMERA_V31_FE_EN),
+      .LEGACY_PVM_FE_EN        (LEGACY_PVM_FE_EN),
+      .L2_UOC_EN               (L2_UOC_EN)
   ) u_core (
       .clk                  (clk_i),
       .rst                  (rst_sync_c),

@@ -21,6 +21,14 @@
 `verilator_config
 lint_off -rule PINMISSING -file "*" -match "*inv_ready_o*"
 lint_off -rule PINMISSING -file "*" -match "*inv_done_o*"
+lint_off -rule PINMISSING -file "*" -match "*resp_line_way_o*"
+lint_off -rule PINMISSING -file "*" -match "*mem_req_way_o*"
+lint_off -rule PINMISSING -file "*" -match "*install_valid_o*"
+lint_off -rule PINMISSING -file "*" -match "*install_set_o*"
+lint_off -rule PINMISSING -file "*" -match "*install_way_o*"
+lint_off -rule PINMISSING -file "*" -match "*inv_hit_valid_o*"
+lint_off -rule PINMISSING -file "*" -match "*inv_hit_set_o*"
+lint_off -rule PINMISSING -file "*" -match "*inv_hit_way_o*"
 `verilog
 `endif
 
@@ -117,7 +125,17 @@ module mosaic_mshr #(
   output logic                        ev_refill,
   output logic                        ev_fault,
   output logic                        ev_cancel,
-  output logic                        ev_drop
+  output logic                        ev_drop,
+
+  // ----------------------------------------- W4 v3.1 physical way co-indexing
+  output logic [WAY_BITS-1:0]         resp_line_way_o,
+  output logic [WAY_BITS-1:0]         mem_req_way_o,
+  output logic                        install_valid_o,
+  output logic [INDEX_BITS-1:0]       install_set_o,
+  output logic [WAY_BITS-1:0]         install_way_o,
+  output logic                        inv_hit_valid_o,
+  output logic [INDEX_BITS-1:0]       inv_hit_set_o,
+  output logic [WAY_BITS-1:0]         inv_hit_way_o
 );
 
   // Elaboration guards
@@ -255,6 +273,7 @@ module mosaic_mshr #(
   end
   assign mem_req_valid = issue_valid;
   assign mem_req_addr  = issue_addr;
+  assign mem_req_way_o = rr[issue_addr[OFFSET_BITS + INDEX_BITS - 1 : OFFSET_BITS]];
 
   // ------------------------------------------------------------- drain select
   logic                    drain_cand_c;
@@ -406,6 +425,9 @@ module mosaic_mshr #(
   assign resp_line_o       = resp_from_hit
                            ? hit_out_line_c
                            : (e_fault[drain_idx] ? {LINE_BITS{1'b0}} : e_data[drain_idx]);
+  assign resp_line_way_o   = resp_from_hit
+                           ? ((SYNC_TAG_EN && !L1_REG_DOUT_EN) ? hit_way_c : hit_resp_way_r)
+                           : rr[e_line[drain_idx][OFFSET_BITS + INDEX_BITS - 1 : OFFSET_BITS]];
 `ifdef MOSAIC_MSHR_MUTANT_WRONG_ID
   assign resp_id = resp_from_hit ? hit_out_id_c
                                  : (drain_id ^ {{(ID_WIDTH-1){1'b0}}, 1'b1});
@@ -546,6 +568,34 @@ module mosaic_mshr #(
   assign install_set   = nx_line[install_idx][OFFSET_BITS+INDEX_BITS-1:OFFSET_BITS];
   assign install_way   = rr[install_set];
   assign install_tag_c = nx_line[install_idx][ADDR_WIDTH-1:OFFSET_BITS+INDEX_BITS];
+  assign install_valid_o = install_now;
+  assign install_set_o   = install_set;
+  assign install_way_o   = install_way;
+
+  always_comb begin : comb_inv_hit_export
+    inv_hit_valid_o = 1'b0;
+    inv_hit_set_o   = '0;
+    inv_hit_way_o   = '0;
+    if (SYNC_TAG_EN) begin
+      if (inv_busy_q) begin
+        for (int unsigned w = 0; w < WAYS; w++) begin
+          if (!inv_hit_valid_o && valid[inv_set_q][w] && (sram_rtag_w[w] == inv_tag_q)) begin
+            inv_hit_valid_o = 1'b1;
+            inv_hit_set_o   = inv_set_q;
+            inv_hit_way_o   = WAY_BITS'(w);
+          end
+        end
+      end
+    end else if (inv_accept_c) begin
+      for (int unsigned w = 0; w < WAYS; w++) begin
+        if (!inv_hit_valid_o && valid[inv_req_set_c][w] && (sram_rtag_w[w] == inv_req_tag_c)) begin
+          inv_hit_valid_o = 1'b1;
+          inv_hit_set_o   = inv_req_set_c;
+          inv_hit_way_o   = WAY_BITS'(w);
+        end
+      end
+    end
+  end
 
   logic [LINE_BITS-1:0] install_data_c;
   assign install_data_c = (mem_resp_valid && !mem_resp_fault && resp_match[install_idx])
@@ -824,6 +874,7 @@ module mosaic_mshr #(
         if (L1_REG_DOUT_EN && s1_reg_hit_c) begin
           hit_resp_valid_r <= 1'b1;
           hit_resp_id_r    <= s1_id_q;
+          hit_resp_way_r   <= hit_way_c;
         end else begin
           hit_resp_valid_r <= 1'b0;
         end

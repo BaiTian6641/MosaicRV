@@ -129,6 +129,14 @@ CORE_SLANG    := $(CORE_RTL_DIR)/mosaic_ztso_snoop.sv \
                  $(CORE_RTL_DIR)/mosaic_vec_restart.sv \
                  $(CORE_RTL_DIR)/mosaic_uvrf.sv \
                  $(CORE_RTL_DIR)/mosaic_vrf.sv \
+                 $(CORE_RTL_DIR)/mosaic_slot0_hook_cam.sv \
+                 $(CORE_RTL_DIR)/mosaic_chimera_bndry_predec.sv \
+                 $(CORE_RTL_DIR)/mosaic_chimera_d0_slicer.sv \
+                 $(CORE_RTL_DIR)/mosaic_chimera_microstate.sv \
+                 $(CORE_RTL_DIR)/mosaic_chimera_d1_d2_pipe.sv \
+                 $(CORE_RTL_DIR)/mosaic_chimera_d3_fuser.sv \
+                 $(CORE_RTL_DIR)/mosaic_chimera_v31_fe_top.sv \
+                 $(CORE_RTL_DIR)/mosaic_dual_fe_arb.sv \
                  $(CORE_RTL_DIR)/mosaic_wb_arbiter.sv \
                  $(CORE_RTL_DIR)/mosaic_core.sv
 

@@ -64,6 +64,9 @@ lint_off -rule PINMISSING -file "*" -match "*o_st_wr_all*"
 lint_off -rule PINMISSING -file "*" -match "*mem_req_pbmt_o*"
 lint_off -rule PINMISSING -file "*" -match "*o_coh_cmo_*"
 lint_off -rule PINMISSING -file "*" -match "*o_inv_busy_o*"
+lint_off -rule PINMISSING -file "*" -match "*cpu_rsp_line_way_o*"
+lint_off -rule PINMISSING -file "*" -match "*o_ic_refill_*"
+lint_off -rule PINMISSING -file "*" -match "*o_ic_inv_hit_*"
 `verilog
 `endif
 
@@ -266,7 +269,15 @@ module mosaic_l1_cache_path #(
   output logic [ADDR_WIDTH-1:0]         o_coh_cmo_pa,
   input  logic                          coh_cmo_ready_i = 1'b1,
   // W4 v2.7.1: Single-line inv_valid_i busy handshake (covers pending + S_INV + writeback drain)
-  output logic                          o_inv_busy_o
+  output logic                          o_inv_busy_o,
+  // W4 v3.1 Phase 2: Physical L1I way co-indexing & 128-bit streaming refill/SMC tap
+  output logic [WAY_BITS-1:0]           cpu_rsp_line_way_o,
+  output logic                          o_ic_refill_beat_valid,
+  output logic [1:0]                    o_ic_refill_beat_idx,
+  output logic [WAY_BITS+INDEX_BITS-1:0] o_ic_refill_line_idx,
+  output logic [127:0]                  o_ic_refill_beat_data,
+  output logic                          o_ic_inv_hit_valid,
+  output logic [WAY_BITS+INDEX_BITS-1:0] o_ic_inv_hit_line_idx
 );
 
   localparam int LINE_BITS = LINE_BYTES * 8;
@@ -392,6 +403,7 @@ module mosaic_l1_cache_path #(
   logic                    cache_cpu_resp_line_valid;
   logic [LINE_BITS-1:0]    cache_cpu_resp_line;
   logic [ADDR_WIDTH-1:0]   cache_cpu_resp_line_pa;
+  logic [WAY_BITS-1:0]     cache_cpu_resp_line_way;
   /* verilator lint_on UNUSEDSIGNAL */
   logic [ID_W-1:0]          cache_cpu_resp_id;
   logic [EPOCH_W-1:0]       cache_cpu_resp_epoch;
@@ -474,10 +486,19 @@ module mosaic_l1_cache_path #(
       logic                      mshr_rsp_fault;
       logic                      mshr_rsp_line_valid;
       logic [LINE_BITS-1:0]      mshr_rsp_line;
+      logic [WAY_BITS-1:0]       mshr_rsp_line_way;
       logic                      mshr_mem_req_valid;
       logic [ADDR_WIDTH-1:0]     mshr_mem_req_addr;
+      logic [WAY_BITS-1:0]       mshr_mem_req_way;
       logic                      mshr_mem_req_ready;
       logic [ADDR_WIDTH-1:0]     mshr_rd_addr_q;
+      logic [WAY_BITS-1:0]       mshr_rd_way_q;
+      logic [2:0]                ic_rx_beat_q;
+      logic [63:0]               ic_rx_lo64_q;
+      logic                      ic_rx_fault_q;
+      logic                      mshr_inv_hit_valid;
+      logic [INDEX_BITS-1:0]     mshr_inv_hit_set;
+      logic [WAY_BITS-1:0]       mshr_inv_hit_way;
       logic                      mshr_flush_ready;
       logic                      mshr_flush_done;
       logic                      mshr_inv_ready;
@@ -489,6 +510,7 @@ module mosaic_l1_cache_path #(
       assign cache_cpu_resp_fault      = mshr_rsp_fault;
       assign cache_cpu_resp_line_valid = mshr_rsp_line_valid;
       assign cache_cpu_resp_line       = mshr_rsp_line;
+      assign cache_cpu_resp_line_way   = mshr_rsp_line_way;
       assign cache_cpu_resp_line_pa    = {ADDR_WIDTH{1'b0}};
       assign cache2_cpu_req_ready      = 1'b0;
       assign cache2_cpu_resp_valid     = 1'b0;
@@ -524,8 +546,38 @@ module mosaic_l1_cache_path #(
       assign mshr_mem_req_ready   = cache_mem_req_ready;
 
       always_ff @(posedge clk) begin
-        if (mshr_mem_req_valid && mshr_mem_req_ready) mshr_rd_addr_q <= mshr_mem_req_addr;
+        if (rst) begin
+          mshr_rd_addr_q <= '0;
+          mshr_rd_way_q  <= '0;
+          ic_rx_beat_q   <= 3'd0;
+          ic_rx_lo64_q   <= 64'd0;
+          ic_rx_fault_q  <= 1'b0;
+        end else begin
+          if (mshr_mem_req_valid && mshr_mem_req_ready) begin
+            mshr_rd_addr_q <= mshr_mem_req_addr;
+            mshr_rd_way_q  <= mshr_mem_req_way;
+            ic_rx_beat_q   <= 3'd0;
+            ic_rx_fault_q  <= 1'b0;
+          end else if (bridge_mem_resp_valid) begin
+            if (!ic_rx_beat_q[0]) begin
+              ic_rx_lo64_q <= mem_rsp_i.rdata;
+            end
+            ic_rx_fault_q <= ic_rx_fault_q | mem_rsp_i.fault;
+            ic_rx_beat_q  <= ic_rx_beat_q + 3'd1;
+          end
+        end
       end
+
+      // Stream 4x 128-bit L2->L1I refill beats (pairing 8x 64-bit beats) into
+      // u_bndry_predec; suppress beat 3 on any memory fault so faulting lines never commit.
+      assign o_ic_refill_beat_valid = bridge_mem_resp_valid && ic_rx_beat_q[0] &&
+                                      !((ic_rx_beat_q[2:1] == 2'd3) && (ic_rx_fault_q || mem_rsp_i.fault));
+      assign o_ic_refill_beat_idx   = ic_rx_beat_q[2:1];
+      assign o_ic_refill_line_idx   = {mshr_rd_way_q,
+                                       mshr_rd_addr_q[OFFSET_BITS + INDEX_BITS - 1 : OFFSET_BITS]};
+      assign o_ic_refill_beat_data  = {mem_rsp_i.rdata, ic_rx_lo64_q};
+      assign o_ic_inv_hit_valid     = mshr_inv_hit_valid;
+      assign o_ic_inv_hit_line_idx  = {mshr_inv_hit_way, mshr_inv_hit_set};
 
       assign cache_flush_ready    = mshr_flush_ready;
       assign cache_flush_done     = mshr_flush_done;
@@ -568,8 +620,10 @@ module mosaic_l1_cache_path #(
         .resp_fault     (mshr_rsp_fault),
         .resp_line_valid_o (mshr_rsp_line_valid),
         .resp_line_o    (mshr_rsp_line),
+        .resp_line_way_o(mshr_rsp_line_way),
         .mem_req_valid  (mshr_mem_req_valid),
         .mem_req_addr   (mshr_mem_req_addr),
+        .mem_req_way_o  (mshr_mem_req_way),
         .mem_req_ready  (mshr_mem_req_ready),
         .mem_resp_valid (cache_mem_resp_valid),
         .mem_resp_addr  (mshr_rd_addr_q),
@@ -596,9 +650,22 @@ module mosaic_l1_cache_path #(
         .ev_refill      (o_refill),
         .ev_fault       (o_fault),
         .ev_cancel      (),
-        .ev_drop        ()
+        .ev_drop        (),
+        .install_valid_o(),
+        .install_set_o  (),
+        .install_way_o  (),
+        .inv_hit_valid_o(mshr_inv_hit_valid),
+        .inv_hit_set_o  (mshr_inv_hit_set),
+        .inv_hit_way_o  (mshr_inv_hit_way)
       );
     end else begin : g_dcache
+      assign cache_cpu_resp_line_way = '0;
+      assign o_ic_refill_beat_valid  = 1'b0;
+      assign o_ic_refill_beat_idx    = 2'd0;
+      assign o_ic_refill_line_idx    = '0;
+      assign o_ic_refill_beat_data   = 128'd0;
+      assign o_ic_inv_hit_valid      = 1'b0;
+      assign o_ic_inv_hit_line_idx   = '0;
       mosaic_cache #(
         .CPU_DATA_WIDTH      (CPU_DATA_WIDTH),
         .LINE_BYTES          (LINE_BYTES),
@@ -1308,10 +1375,12 @@ module mosaic_l1_cache_path #(
     if (IS_FETCH) begin : g_ic_line_hold
       logic                 ic_held_line_valid_q;
       logic [LINE_BITS-1:0] ic_held_line_q;
+      logic [WAY_BITS-1:0]  ic_held_line_way_q;
       always_ff @(posedge clk) begin
         if (rst) begin
           ic_held_line_valid_q <= 1'b0;
           ic_held_line_q       <= {LINE_BITS{1'b0}};
+          ic_held_line_way_q   <= '0;
         end else begin
           if ((rsp_selected_q && cpu_rsp_valid_o && cpu_rsp_ready_i) ||
               (!rsp_selected_q && fast_rsp_avail_c && cpu_rsp_ready_i)) begin
@@ -1321,6 +1390,7 @@ module mosaic_l1_cache_path #(
               !(fast_cache_hit_c && cpu_rsp_ready_i)) begin
             ic_held_line_valid_q <= cache_cpu_resp_line_valid && !cache_cpu_resp_fault;
             ic_held_line_q       <= cache_cpu_resp_line;
+            ic_held_line_way_q   <= cache_cpu_resp_line_way;
           end
         end
       end
@@ -1328,12 +1398,14 @@ module mosaic_l1_cache_path #(
                                    : fast_cache_hit_c ? (cache_cpu_resp_line_valid && !cache_cpu_resp_fault)
                                    : ic_held_line_valid_q;
       assign cpu_rsp_line_o        = fast_cache_hit_c ? cache_cpu_resp_line : ic_held_line_q;
+      assign cpu_rsp_line_way_o    = fast_cache_hit_c ? cache_cpu_resp_line_way : ic_held_line_way_q;
       assign cpu_rsp_line_pa_o     = {owner_addr_q[rsp_mux_slot_c][ADDR_WIDTH-1:$clog2(LINE_BYTES)],
                                       {$clog2(LINE_BYTES){1'b0}}};
       assign cpu_rsp2_line_valid_o = 1'b0;
       assign cpu_rsp2_line_o       = '0;
       assign cpu_rsp2_line_pa_o    = '0;
     end else begin : g_dc_line_hold
+      assign cpu_rsp_line_way_o = '0;
       logic loc_inv_st_hit_p0_c;
       logic loc_inv_st_hit_p1_c;
       assign loc_inv_st_hit_p0_c = loc_inv_store_valid_i &&

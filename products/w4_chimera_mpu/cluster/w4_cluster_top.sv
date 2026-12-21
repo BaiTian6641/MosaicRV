@@ -112,6 +112,11 @@ module w4_cluster_top #(
     parameter int unsigned                POD_STEER_BIAS          = 2,
     // Physical data ways per bank. The production default retains one data way per tag way.
     parameter int unsigned                L2_DATA_WAYS            = L2_WAYS,
+    // W4 Chimera-Omni v3.1 Unified Architecture Parameters (Zero-Dark-Silicon Defaults)
+    parameter int unsigned                UVRF_W                  = mosaic_cfg_pkg::MOSAIC_VEC_VLEN,
+    parameter bit                         CHIMERA_V31_FE_EN       = 1'b1,
+    parameter bit                         LEGACY_PVM_FE_EN        = 1'b0,
+    parameter bit                         L2_UOC_EN               = 1'b0,
     // Derived widths (strictly zero $mod/$div)
     localparam int unsigned               XLEN              = mosaic_cfg_pkg::MOSAIC_XLEN,
     localparam int unsigned               CORE_W            = (NUM_CORES <= 1) ? 1 : $clog2(NUM_CORES),
@@ -841,7 +846,11 @@ module w4_cluster_top #(
           .ICG_EN                  (ICG_EN),
           .ENABLE_CHIMERA_VM_FETCH (ENABLE_CHIMERA_VM_FETCH),
           .USE_ICS55_HARD_SRAM     (USE_ICS55_HARD_SRAM),
-          .OMNI_EN                 (OMNI_EN)
+          .OMNI_EN                 (OMNI_EN),
+          .UVRF_W                  (UVRF_W),
+          .CHIMERA_V31_FE_EN       (CHIMERA_V31_FE_EN),
+          .LEGACY_PVM_FE_EN        (LEGACY_PVM_FE_EN),
+          .L2_UOC_EN               (L2_UOC_EN)
       ) i_core (
           .clk_i               (clk_i),
           .rst_ni              (core_rst_ni_w),

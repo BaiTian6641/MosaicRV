@@ -20,6 +20,9 @@ lint_off -rule PINMISSING -file "*" -match "*inj_is_uexit_o*"
 lint_off -rule PINMISSING -file "*" -match "*inj_uexit_reason_o*"
 lint_off -rule PINMISSING -file "*" -match "*inj_uexit_raw_o*"
 lint_off -rule PINMISSING -file "*" -match "*inj_is_call_native_o*"
+lint_off -rule PINMISSING -file "*" -match "*inj_fp80_meta_o*"
+lint_off -rule PINMISSING -file "*" -match "*inj_ztso_o*"
+lint_off -rule PINMISSING -file "*" -match "*inj_sec_pc_delta_o*"
 `verilog
 `endif
 `include "mosaic_pkg.sv"
@@ -88,6 +91,11 @@ module mosaic_chimera_uop_bridge #(
     input  logic                        ext_rat_en_i         = 1'b0,
     input  logic                        uexit_en_i           = 1'b0,
     input  logic [7:0]                  trap_code_i          = 8'd0,
+    // W4 v3.1 Unified: Per-uop FP80/MMX/FSH_HI16 metadata ({fp80_en, to_narrow, aux[1:0], mmx, fsh_hi16, pc[1:0]}),
+    // per-uop ztso override, and D3 fused secondary PC delta (all safely defaulted to '0).
+    input  logic [EMIT_W*8-1:0]         emit_fp80_meta_i     = '0,
+    input  logic [EMIT_W-1:0]           emit_ztso_i          = '0,
+    input  logic [EMIT_W*4-1:0]         emit_sec_pc_delta_i  = '0,
 
     // Wave 20A: Optional 1-Cycle Output Slice Register Handshake (REG_OUT_EN=1 breaks 130nm UOC->Bridge->IQ path)
     /* verilator lint_off UNUSEDSIGNAL */
@@ -116,6 +124,9 @@ module mosaic_chimera_uop_bridge #(
     output logic [7:0]                  inj_uexit_reason_o,
     output logic [31:0]                 inj_uexit_raw_o,
     output logic [EMIT_W-1:0]           inj_is_call_native_o,
+    output logic [EMIT_W*8-1:0]         inj_fp80_meta_o,
+    output logic [EMIT_W-1:0]           inj_ztso_o,
+    output logic [EMIT_W*4-1:0]         inj_sec_pc_delta_o,
     output logic                        emit_ready_o
 `ifdef MOSAIC_CHIMERA_V25_EXT_PORTS
     ,
@@ -215,6 +226,9 @@ module mosaic_chimera_uop_bridge #(
     logic [7:0]                  comb_inj_uexit_reason_c;
     logic [31:0]                 comb_inj_uexit_raw_c;
     logic [EMIT_W-1:0]           comb_inj_is_call_native_c;
+    logic [EMIT_W*8-1:0]         comb_inj_fp80_meta_c;
+    logic [EMIT_W-1:0]           comb_inj_ztso_c;
+    logic [EMIT_W*4-1:0]         comb_inj_sec_pc_delta_c;
     /* verilator lint_off UNUSEDSIGNAL */
     logic [EMIT_W*4-1:0]         comb_inj_guest_len_c;
     logic [EMIT_W-1:0]           comb_inj_macro_first_c;
@@ -259,6 +273,10 @@ module mosaic_chimera_uop_bridge #(
         logic                    lane_illegal_v;
         logic                    fp_rm_bad_v;
         logic                    is_cas_q_v;
+        logic [7:0]              fp80_meta_v;
+        logic                    fp80_en_v;
+        logic [1:0]              fp80_aux_v;
+        logic                    fsh_hi16_v;
 
         comb_inj_valid_c         = 1'b0;
         comb_inj_count_c         = '0;
@@ -278,6 +296,9 @@ module mosaic_chimera_uop_bridge #(
         comb_inj_uexit_reason_c   = 8'd0;
         comb_inj_uexit_raw_c      = 32'd0;
         comb_inj_is_call_native_c = '0;
+        comb_inj_fp80_meta_c      = '0;
+        comb_inj_ztso_c           = '0;
+        comb_inj_sec_pc_delta_c   = '0;
         comb_inj_guest_len_c     = '0;
         comb_inj_macro_first_c   = '0;
         comb_inj_macro_last_c    = '0;
@@ -332,6 +353,10 @@ module mosaic_chimera_uop_bridge #(
         lane_illegal_v           = 1'b0;
         fp_rm_bad_v              = 1'b0;
         is_cas_q_v               = 1'b0;
+        fp80_meta_v              = 8'd0;
+        fp80_en_v                = 1'b0;
+        fp80_aux_v               = 2'd0;
+        fsh_hi16_v               = 1'b0;
 
         if (chimera_active_i) begin
             if (trap_valid_i || cfi_trap_valid_i) begin
@@ -427,6 +452,10 @@ module mosaic_chimera_uop_bridge #(
                         mlast_v  = emit_macro_last_i[k];
                         waux_v   = emit_wr_aux6_i[k];
                         raux_v   = emit_rd_aux6_i[k];
+                        fp80_meta_v = emit_fp80_meta_i[k*8 +: 8];
+                        fp80_en_v   = fp80_meta_v[7];
+                        fp80_aux_v  = fp80_meta_v[5:4];
+                        fsh_hi16_v  = fp80_meta_v[2];
 
                         // ARCH-P0-09(c): Guard sys_intercept_mask_i indexing with !op_v[5] (zero 32..63 aliasing!)
                         is_sys_int_v  = !MUT_SKIP_SYS_INTERCEPT && (cls_v == UOP_SYSTEM) &&
@@ -690,9 +719,12 @@ module mosaic_chimera_uop_bridge #(
                                     ctl_v.uses_rs2  = 1'b1;
                                     ctl_v.uses_imm  = 1'b1;
                                     if (dom_v == 2'd1) begin
-                                        // W4 v4.0: Native scalar FP store (FSW/FSD/FSH <- UVRF)
+                                        // W4 v4.0 / v3.1: Native scalar FP store (FSW/FSD/FSH or FP80 FSH_HI16 <- UVRF)
                                         ctl_v.fp_src2_fp = 1'b1;
                                         ctl_v.fp_fmt     = (msz_v == 3'd2);
+                                        if (fsh_hi16_v) begin
+                                            ctl_v.mem_size = 3'd1;
+                                        end
                                         ctl_v.rs2        = emit_rs2_i[k*6 +: 5];
                                         rs2_ext_v        = 1'b0;
                                     end
@@ -745,13 +777,15 @@ module mosaic_chimera_uop_bridge #(
                                         rs3_ext_v        = 1'b0;
                                         is_call_native_v = 1'b1;
                                     end else begin
-                                        ctl_v.is_system = 1'b1;
-                                        ctl_v.is_ecall  = (op_v == 6'd0);
-                                        ctl_v.is_ebreak = (op_v == 6'd1);
-                                        rd_ext_v        = 1'b0;
-                                        rs1_ext_v       = 1'b0;
-                                        rs2_ext_v       = 1'b0;
-                                        rs3_ext_v       = 1'b0;
+                                        ctl_v.is_system  = (op_v != 6'd2) && (op_v != 6'd3);
+                                        ctl_v.is_ecall   = (op_v == 6'd0);
+                                        ctl_v.is_ebreak  = (op_v == 6'd1);
+                                        ctl_v.is_miscmem = (op_v == 6'd2) || (op_v == 6'd3);
+                                        ctl_v.is_fence_i = (op_v == 6'd2);
+                                        rd_ext_v         = 1'b0;
+                                        rs1_ext_v        = 1'b0;
+                                        rs2_ext_v        = 1'b0;
+                                        rs3_ext_v        = 1'b0;
                                     end
                                 end
                                 UOP_FP: begin
@@ -826,9 +860,13 @@ module mosaic_chimera_uop_bridge #(
                                             if (op_v == 6'd24) ctl_v.fp_fmt = 1'b1;
                                         end
                                         6'd15, 6'd25: begin
-                                            // FP_MV_W, FP_MV_H_X -> integer rs1 to FP rd
+                                            // FP_MV_W (or FP80_PACK when fp80_en_v: rs1=lo64, rs2=hi16), FP_MV_H_X
                                             ctl_v.uses_rs1          = 1'b1;
                                             ctl_v.fp_src1_fp        = 1'b0;
+                                            if ((op_v == 6'd15) && fp80_en_v) begin
+                                                ctl_v.uses_rs2      = 1'b1;
+                                                ctl_v.fp_src2_fp    = 1'b0;
+                                            end
                                             ctl_v.fp_dst_fp         = 1'b1;
                                             ctl_v.reg_write         = 1'b1;
                                             ctl_v.fp_modifies_state = 1'b1;
@@ -868,7 +906,9 @@ module mosaic_chimera_uop_bridge #(
                                                 ctl_v.fp_dst_fp         = 1'b1;
                                                 ctl_v.reg_write         = 1'b1;
                                                 ctl_v.fp_modifies_state = 1'b1;
-                                                ctl_v.fp_fmt            = (op_v == 6'd18) || (op_v == 6'd20) || (op_v == 6'd21);
+                                                if (!(fp80_en_v && (fp80_aux_v == 2'd3))) begin
+                                                    ctl_v.fp_fmt        = (op_v == 6'd18) || (op_v == 6'd20) || (op_v == 6'd21);
+                                                end
                                             end
                                         end
                                         6'd26: begin
@@ -913,7 +953,12 @@ module mosaic_chimera_uop_bridge #(
                                     if (ctl_v.fp_dst_fp)  begin ctl_v.rd  = emit_rd_i[k*6 +: 5];  rd_ext_v  = 1'b0; end
                                     if (ctl_v.fp_src1_fp) begin ctl_v.rs1 = emit_rs1_i[k*6 +: 5]; rs1_ext_v = 1'b0; end
                                     if (ctl_v.fp_src2_fp) begin ctl_v.rs2 = emit_rs2_i[k*6 +: 5]; rs2_ext_v = 1'b0; end
-                                    if (ctl_v.uses_rs3)   begin ctl_v.rs3 = emit_rs3_i[k*6 +: 5]; rs3_ext_v = 1'b0; end
+                                    if (ctl_v.uses_rs3) begin
+                                        ctl_v.rs3 = (fp80_en_v && (emit_rs3_i[k*6 +: 6] == 6'd0))
+                                                    ? emit_rd_i[k*6 +: 5]
+                                                    : emit_rs3_i[k*6 +: 5];
+                                        rs3_ext_v = 1'b0;
+                                    end
                                 end
                                 UOP_VEC: begin
                                     // ARCH-P0-09(a): Map standard RVV vector ops with direct decode_ctl_t
@@ -1150,6 +1195,9 @@ module mosaic_chimera_uop_bridge #(
                                 comb_inj_uv_upper_mode_c[int'(cnt_v)*2 +: 2] = uv_up_v;
                                 comb_inj_is_uexit_c[int'(cnt_v)]           = is_uexit_v;
                                 comb_inj_is_call_native_c[int'(cnt_v)]     = is_call_native_v;
+                                comb_inj_fp80_meta_c[int'(cnt_v)*8 +: 8]   = fp80_meta_v;
+                                comb_inj_ztso_c[int'(cnt_v)]               = emit_ztso_i[k];
+                                comb_inj_sec_pc_delta_c[int'(cnt_v)*4 +: 4]= emit_sec_pc_delta_i[k*4 +: 4];
                                 if (is_uexit_v) begin
                                     comb_inj_uexit_reason_c = uexit_reason_v;
                                     comb_inj_uexit_raw_c    = uexit_raw_v;
@@ -1194,6 +1242,9 @@ module mosaic_chimera_uop_bridge #(
         assign inj_uexit_reason_o  = comb_inj_uexit_reason_c;
         assign inj_uexit_raw_o     = comb_inj_uexit_raw_c;
         assign inj_is_call_native_o = comb_inj_is_call_native_c;
+        assign inj_fp80_meta_o      = comb_inj_fp80_meta_c;
+        assign inj_ztso_o           = comb_inj_ztso_c;
+        assign inj_sec_pc_delta_o   = comb_inj_sec_pc_delta_c;
 `ifdef MOSAIC_CHIMERA_V25_EXT_PORTS
         assign inj_guest_len_o     = comb_inj_guest_len_c;
         assign inj_macro_first_o   = comb_inj_macro_first_c;
@@ -1220,6 +1271,9 @@ module mosaic_chimera_uop_bridge #(
         logic [7:0]                  reg_uexit_reason_q;
         logic [31:0]                 reg_uexit_raw_q;
         logic [EMIT_W-1:0]           reg_is_call_native_q;
+        logic [EMIT_W*8-1:0]         reg_fp80_meta_q;
+        logic [EMIT_W-1:0]           reg_ztso_q;
+        logic [EMIT_W*4-1:0]         reg_sec_pc_delta_q;
         /* verilator lint_off UNUSEDSIGNAL */
         logic [EMIT_W*4-1:0]         reg_guest_len_q;
         logic [EMIT_W-1:0]           reg_macro_first_q;
@@ -1252,6 +1306,9 @@ module mosaic_chimera_uop_bridge #(
                 reg_uexit_reason_q  <= 8'd0;
                 reg_uexit_raw_q     <= 32'd0;
                 reg_is_call_native_q <= '0;
+                reg_fp80_meta_q      <= '0;
+                reg_ztso_q           <= '0;
+                reg_sec_pc_delta_q   <= '0;
                 reg_guest_len_q     <= '0;
                 reg_macro_first_q   <= '0;
                 reg_macro_last_q    <= '0;
@@ -1279,6 +1336,9 @@ module mosaic_chimera_uop_bridge #(
                     reg_uexit_reason_q  <= comb_inj_uexit_reason_c;
                     reg_uexit_raw_q     <= comb_inj_uexit_raw_c;
                     reg_is_call_native_q <= comb_inj_is_call_native_c;
+                    reg_fp80_meta_q      <= comb_inj_fp80_meta_c;
+                    reg_ztso_q           <= comb_inj_ztso_c;
+                    reg_sec_pc_delta_q   <= comb_inj_sec_pc_delta_c;
                     reg_guest_len_q     <= comb_inj_guest_len_c;
                     reg_macro_first_q   <= comb_inj_macro_first_c;
                     reg_macro_last_q    <= comb_inj_macro_last_c;
@@ -1307,6 +1367,9 @@ module mosaic_chimera_uop_bridge #(
         assign inj_uexit_reason_o  = reg_valid_q ? reg_uexit_reason_q  : 8'd0;
         assign inj_uexit_raw_o     = reg_valid_q ? reg_uexit_raw_q     : 32'd0;
         assign inj_is_call_native_o = reg_valid_q ? reg_is_call_native_q : '0;
+        assign inj_fp80_meta_o      = reg_valid_q ? reg_fp80_meta_q      : '0;
+        assign inj_ztso_o           = reg_valid_q ? reg_ztso_q           : '0;
+        assign inj_sec_pc_delta_o   = reg_valid_q ? reg_sec_pc_delta_q   : '0;
 `ifdef MOSAIC_CHIMERA_V25_EXT_PORTS
         assign inj_guest_len_o     = reg_valid_q ? reg_guest_len_q     : '0;
         assign inj_macro_first_o   = reg_valid_q ? reg_macro_first_q   : '0;

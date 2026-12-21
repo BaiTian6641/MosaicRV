@@ -164,6 +164,8 @@ lint_off -rule PINMISSING -file "*" -match "*o_mstatus_vs_o*"
 lint_off -rule PINMISSING -file "*" -match "*o_hptw_cfg_o*"
 lint_off -rule PINMISSING -file "*" -match "*o_hptw_ttbr1_o*"
 lint_off -rule PINMISSING -file "*" -match "*o_hptw_la_pwc_o*"
+lint_off -rule PINMISSING -file "*" -match "*o_mhook_*"
+lint_off -rule PINMISSING -file "*" -match "*o_v31_*"
 `verilog
 `endif
 
@@ -522,7 +524,19 @@ module mosaic_csr #(
     // W4 v3.1 Phase 1D Multi-Radix MMU Descriptor CSRs (0x6C2..0x6C4, HS/M RW, reset 0)
     output logic [63:0]            o_hptw_cfg_o,
     output logic [63:0]            o_hptw_ttbr1_o,
-    output logic [63:0]            o_hptw_la_pwc_o
+    output logic [63:0]            o_hptw_la_pwc_o,
+    // W4 v3.1 Unified Frontend & Slot-0 Hook CAM CSRs (0x7C8..0x7CA M-only,
+    // 0x5C8..0x5CA S/M RW, 0xDC0..0xDC1 S/M RO; all inputs defaulted -> 0 break)
+    input  logic [63:0]            v31_stat_i          = 64'd0,
+    input  logic [63:0]            v31_smt_t1_res_i    = 64'd0,
+    output logic [63:0]            o_mhook_mask_match_o,
+    output logic [21:0]            o_mhook_ctrl_o,
+    output logic                   o_mhook_we_pulse_o,
+    output logic [63:0]            o_mhook_target_pc_o,
+    output logic [63:0]            o_v31_cfg_o,
+    output logic [63:0]            o_v31_data0_o,
+    output logic                   o_v31_cmd_valid_o,
+    output logic [63:0]            o_v31_cmd_data_o
 );
 
 /* verilator lint_on UNUSEDSIGNAL */
@@ -661,6 +675,16 @@ module mosaic_csr #(
   // W4 v3.1 Phase 4B: U -> U UOP_CALL_NATIVE / CHIMERA.RET saved mode & return PC
   localparam logic [11:0] CSR_UCHIMERA_SAVED_MODE = 12'h803; // U/S/M RW [7:0] saved mode_key
   localparam logic [11:0] CSR_UCHIMERA_RET_PC     = 12'h804; // U/S/M RW 64b saved return PC (preserves bit [0])
+  // W4 v3.1 Unified Frontend: M-mode write-locked Slot-0 Hook CAM (0x7C8..0x7CA),
+  // S/M Pack v3 Loader & Config (0x5C8..0x5CA), and S/M RO Telemetry (0xDC0..0xDC1)
+  localparam logic [11:0] CSR_MHOOK_MASK_MATCH    = 12'h7C8; // M-only RW {match[31:0], mask[31:0]}
+  localparam logic [11:0] CSR_MHOOK_CTRL          = 12'h7C9; // M-only RW [21:0] (bit 19=we, 20=sticky lock, 21=en)
+  localparam logic [11:0] CSR_MHOOK_TARGET_PC     = 12'h7CA; // M-only RW 64b millicode fallback PC
+  localparam logic [11:0] CSR_SCHIMERA_V31_CFG    = 12'h5C8; // S/M RW 64b (V=1 -> cause=22)
+  localparam logic [11:0] CSR_SCHIMERA_V31_DATA0  = 12'h5C9; // S/M RW 64b (V=1 -> cause=22)
+  localparam logic [11:0] CSR_SCHIMERA_V31_CMD    = 12'h5CA; // S/M RW 64b command strobe (V=1 -> cause=22)
+  localparam logic [11:0] CSR_SCHIMERA_V31_STAT   = 12'hDC0; // S/M RO 64b telemetry (V=1 -> cause=22)
+  localparam logic [11:0] CSR_SCHIMERA_V31_SMT_T1 = 12'hDC1; // S/M RO 64b SMT T1 counters (V=1 -> cause=22)
   // Wave 22 extra writable bits when ENABLE_W22_CSRS=1:
   //   menvcfg/henvcfg: ADUE(61) | SSE(3) | LPE(2)
   //   senvcfg:         SSE(3) | LPE(2)
@@ -730,7 +754,8 @@ module mosaic_csr #(
   // Zkr `seed` (0x015) internal 16-bit Galois LFSR conditioned with entropy_seed_i
   logic [15:0] seed_lfsr_q, seed_lfsr_d;
   // S-mode Chimera context-switch CSRs (0x5C0..0x5C4) + M-mode monotonic Chimera lock (0x7C3)
-  logic [13:0] scfg_chimera_q, scfg_chimera_d;
+  // scfg_chimera[15:0]: [13:0] legacy/v4.0 + [14]=v31_partition_en + [15]=v31_d3_fuse_dis
+  logic [15:0] scfg_chimera_q, scfg_chimera_d;
   logic [1:0]  mchimera_cfg_lock_q, mchimera_cfg_lock_d;
   logic [63:0] slinmem_base_q, slinmem_base_d;
   logic [63:0] slinmem_limit_q, slinmem_limit_d;
@@ -753,6 +778,14 @@ module mosaic_csr #(
   logic [63:0] uchimera_exit_info_q, uchimera_exit_info_d;
   logic [7:0]  uchimera_saved_mode_q, uchimera_saved_mode_d;
   logic [63:0] uchimera_ret_pc_q, uchimera_ret_pc_d;
+  // W4 v3.1 Unified Frontend & Slot-0 Hook CAM CSR state
+  logic [63:0] mhook_mask_match_q, mhook_mask_match_d;
+  logic [21:0] mhook_ctrl_q, mhook_ctrl_d;
+  logic        mhook_we_pulse_q;
+  logic [63:0] mhook_target_pc_q, mhook_target_pc_d;
+  logic [63:0] v31_cfg_q, v31_cfg_d;
+  logic [63:0] v31_data0_q, v31_data0_d;
+  logic [63:0] v31_cmd_q, v31_cmd_d;
 
   // The implemented Zihpm counters (I-076). Five events already have a pulse in
   // mosaic_core.sv and a row in the PMU mapping, so hpmcounter3..7 are real
@@ -1309,6 +1342,14 @@ module mosaic_csr #(
       addr_impl = 1'b1;
       wr_legal  = 1'b0;
     end
+    // W4 v3.1: M-mode write-locked Slot-0 Hook CAM CSRs (0x7C8..0x7CA, M-only RW).
+    if (ENABLE_W22_CSRS &&
+        ((csr_addr_i == CSR_MHOOK_MASK_MATCH) ||
+         (csr_addr_i == CSR_MHOOK_CTRL) ||
+         (csr_addr_i == CSR_MHOOK_TARGET_PC))) begin
+      addr_impl = 1'b1;
+      wr_legal  = 1'b1;
+    end
     `ifdef MOSAIC_CSR_HAS_S
       // Wave 20A / Wave 22: per-hart MMU granule control CSR (`mcfg_mmu`, 0x7C2,
       // M-mode RW, present only when S-mode/MMU is configured and ENABLE_PG16K=1).
@@ -1325,9 +1366,18 @@ module mosaic_csr #(
            (csr_addr_i == CSR_SSYS_INTERCEPT) ||
            (csr_addr_i == CSR_SGUEST_BASE0) ||
            (csr_addr_i == CSR_SGUEST_BASE1) ||
-           (csr_addr_i == CSR_SGUEST_BASE1_ALT))) begin
+           (csr_addr_i == CSR_SGUEST_BASE1_ALT) ||
+           (csr_addr_i == CSR_SCHIMERA_V31_CFG) ||
+           (csr_addr_i == CSR_SCHIMERA_V31_DATA0) ||
+           (csr_addr_i == CSR_SCHIMERA_V31_CMD))) begin
         addr_impl = 1'b1;
         wr_legal  = 1'b1;
+      end
+      if (ENABLE_W22_CSRS &&
+          ((csr_addr_i == CSR_SCHIMERA_V31_STAT) ||
+           (csr_addr_i == CSR_SCHIMERA_V31_SMT_T1))) begin
+        addr_impl = 1'b1;
+        wr_legal  = 1'b0;
       end
     `endif
     `ifdef MOSAIC_CSR_HAS_H
@@ -1731,15 +1781,20 @@ module mosaic_csr #(
                             ((priv_q == mosaic_csr_pkg::MOSAIC_PRIV_S) && !mseccfg_q[9]) ||
                             ((priv_q == mosaic_csr_pkg::MOSAIC_PRIV_U) && !mseccfg_q[8]))));
     w22_ssp_illegal_c        = ENABLE_W22_CSRS && (csr_addr_i == CSR_SSP) && !w22_sse_active_c;
-    // W4 v4.0 (P1-3): Unvirtualized 0x800..0x802 host CHIMERA.UEXIT CSRs trap
-    // with EXC_VIRTUAL_INSN (cause=22) whenever V=1 (VS/VU), preventing guest
-    // disclosure or clobbering of host uchimera_* state.
+    // W4 v4.0 / v3.1: Unvirtualized host Chimera CSRs (0x800..0x804, 0x5C8..0x5CA,
+    // 0xDC0..0xDC1) trap with EXC_VIRTUAL_INSN (cause=22) whenever V=1 (VS/VU),
+    // preventing guest disclosure or clobbering of host Chimera state.
     w22_uchimera_v_illegal_c = ENABLE_W22_CSRS && v_q &&
                                ((csr_addr_i == CSR_UCHIMERA_HANDLER) ||
                                 (csr_addr_i == CSR_UCHIMERA_EXIT_PC) ||
                                 (csr_addr_i == CSR_UCHIMERA_EXIT_INFO) ||
                                 (csr_addr_i == CSR_UCHIMERA_SAVED_MODE) ||
-                                (csr_addr_i == CSR_UCHIMERA_RET_PC));
+                                (csr_addr_i == CSR_UCHIMERA_RET_PC) ||
+                                (csr_addr_i == CSR_SCHIMERA_V31_CFG) ||
+                                (csr_addr_i == CSR_SCHIMERA_V31_DATA0) ||
+                                (csr_addr_i == CSR_SCHIMERA_V31_CMD) ||
+                                (csr_addr_i == CSR_SCHIMERA_V31_STAT) ||
+                                (csr_addr_i == CSR_SCHIMERA_V31_SMT_T1));
     w22_csr_illegal_c        = w22_hcfg_illegal_c | w22_seed_illegal_c |
                                w22_ssp_illegal_c  | w22_uchimera_v_illegal_c;
   end
@@ -1970,15 +2025,18 @@ module mosaic_csr #(
     // 0x500..0x5FF: S-mode custom Chimera context-switch CSRs
 `ifdef MOSAIC_CSR_HAS_S
     case (csr_addr_i[7:0])
-      CSR_SCFG_CHIMERA[7:0]:   rdata_scfg_c = ENABLE_W22_CSRS ? {50'd0, scfg_chimera_q} : 64'd0;
-      CSR_SAUX6[7:0]:          rdata_scfg_c = ENABLE_W22_CSRS ? {58'd0, aux6_rdata_i}   : 64'd0;
-      CSR_SLINMEM_BASE[7:0]:   rdata_scfg_c = ENABLE_W22_CSRS ? slinmem_base_q          : 64'd0;
-      CSR_SLINMEM_LIMIT[7:0]:    rdata_scfg_c = ENABLE_W22_CSRS ? slinmem_limit_q    : 64'd0;
-      CSR_SSYS_INTERCEPT[7:0]:   rdata_scfg_c = ENABLE_W22_CSRS ? ssys_intercept_q   : 64'd0;
-      CSR_SGUEST_BASE0[7:0]:     rdata_scfg_c = ENABLE_W22_CSRS ? sguest_base0_q     : 64'd0;
-      CSR_SGUEST_BASE1[7:0]:     rdata_scfg_c = ENABLE_W22_CSRS ? sguest_base1_q     : 64'd0;
-      CSR_SGUEST_BASE1_ALT[7:0]: rdata_scfg_c = ENABLE_W22_CSRS ? sguest_base1_alt_q : 64'd0;
-      default:                   rdata_scfg_c = 64'd0;
+      CSR_SCFG_CHIMERA[7:0]:       rdata_scfg_c = ENABLE_W22_CSRS ? {48'd0, scfg_chimera_q} : 64'd0;
+      CSR_SAUX6[7:0]:              rdata_scfg_c = ENABLE_W22_CSRS ? {58'd0, aux6_rdata_i}   : 64'd0;
+      CSR_SLINMEM_BASE[7:0]:       rdata_scfg_c = ENABLE_W22_CSRS ? slinmem_base_q          : 64'd0;
+      CSR_SLINMEM_LIMIT[7:0]:      rdata_scfg_c = ENABLE_W22_CSRS ? slinmem_limit_q         : 64'd0;
+      CSR_SSYS_INTERCEPT[7:0]:     rdata_scfg_c = ENABLE_W22_CSRS ? ssys_intercept_q        : 64'd0;
+      CSR_SGUEST_BASE0[7:0]:       rdata_scfg_c = ENABLE_W22_CSRS ? sguest_base0_q          : 64'd0;
+      CSR_SGUEST_BASE1[7:0]:       rdata_scfg_c = ENABLE_W22_CSRS ? sguest_base1_q          : 64'd0;
+      CSR_SGUEST_BASE1_ALT[7:0]:   rdata_scfg_c = ENABLE_W22_CSRS ? sguest_base1_alt_q      : 64'd0;
+      CSR_SCHIMERA_V31_CFG[7:0]:   rdata_scfg_c = ENABLE_W22_CSRS ? v31_cfg_q               : 64'd0;
+      CSR_SCHIMERA_V31_DATA0[7:0]: rdata_scfg_c = ENABLE_W22_CSRS ? v31_data0_q             : 64'd0;
+      CSR_SCHIMERA_V31_CMD[7:0]:   rdata_scfg_c = ENABLE_W22_CSRS ? v31_cmd_q               : 64'd0;
+      default:                     rdata_scfg_c = 64'd0;
     endcase
 `endif
 
@@ -2020,8 +2078,11 @@ module mosaic_csr #(
       CSR_MCFG_ZTSO[7:0]:    rdata_mcfg_c = {63'b0, ztso_en_q};
       CSR_MCFG_CHIMERA[7:0]: rdata_mcfg_c = ENABLE_W22_CSRS ? {62'd0, mchimera_cfg_lock_q} : 64'd0;
       CSR_ML2UOC_CFG[7:0]:   rdata_mcfg_c = ENABLE_W22_CSRS ? {62'd0, ml2uoc_cfg_q}        : 64'd0;
-      CSR_ML2UOC_BASE[7:0]:  rdata_mcfg_c = ENABLE_W22_CSRS ? ml2uoc_base_q                : 64'd0;
-      CSR_ML2UOC_MASK[7:0]:  rdata_mcfg_c = ENABLE_W22_CSRS ? ml2uoc_mask_q                : 64'd0;
+      CSR_ML2UOC_BASE[7:0]:       rdata_mcfg_c = ENABLE_W22_CSRS ? ml2uoc_base_q                : 64'd0;
+      CSR_ML2UOC_MASK[7:0]:       rdata_mcfg_c = ENABLE_W22_CSRS ? ml2uoc_mask_q                : 64'd0;
+      CSR_MHOOK_MASK_MATCH[7:0]:  rdata_mcfg_c = ENABLE_W22_CSRS ? mhook_mask_match_q           : 64'd0;
+      CSR_MHOOK_CTRL[7:0]:        rdata_mcfg_c = ENABLE_W22_CSRS ? {42'd0, mhook_ctrl_q[21:20], 1'b0, mhook_ctrl_q[18:0]} : 64'd0;
+      CSR_MHOOK_TARGET_PC[7:0]:   rdata_mcfg_c = ENABLE_W22_CSRS ? mhook_target_pc_q            : 64'd0;
 `ifdef MOSAIC_CSR_HAS_S
       CSR_MCFG_MMU[7:0]:  rdata_mcfg_c = ENABLE_PG16K
                                        ? (ENABLE_W22_CSRS
@@ -2093,6 +2154,8 @@ module mosaic_csr #(
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_MIMPID:    rdata_ro_c = mosaic_csr_pkg::MOSAIC_CSR_RESET_MIMPID;
       mosaic_csr_pkg::MOSAIC_CSR_ADDR_MHARTID:   rdata_ro_c = MHARTID_VALUE;
       CSR_ML2UOC_MAC_ERR:                        rdata_ro_c = ENABLE_W22_CSRS ? {32'd0, l2uoc_mac_err_ctr_i} : 64'd0;
+      CSR_SCHIMERA_V31_STAT:                     rdata_ro_c = ENABLE_W22_CSRS ? v31_stat_i       : 64'd0;
+      CSR_SCHIMERA_V31_SMT_T1:                   rdata_ro_c = ENABLE_W22_CSRS ? v31_smt_t1_res_i : 64'd0;
       default:                                   rdata_ro_c = 64'd0;
     endcase
 
@@ -2725,6 +2788,12 @@ module mosaic_csr #(
     uchimera_exit_info_d  = uchimera_exit_info_q;
     uchimera_saved_mode_d = uchimera_saved_mode_q;
     uchimera_ret_pc_d     = uchimera_ret_pc_q;
+    mhook_mask_match_d    = mhook_mask_match_q;
+    mhook_ctrl_d          = {mhook_ctrl_q[21:20], 1'b0, mhook_ctrl_q[18:0]};
+    mhook_target_pc_d     = mhook_target_pc_q;
+    v31_cfg_d             = v31_cfg_q;
+    v31_data0_d           = v31_data0_q;
+    v31_cmd_d             = v31_cmd_q;
     medeleg_d  = medeleg_q;
     mideleg_d  = mideleg_q;
     mcounteren_d = mcounteren_q;
@@ -3497,6 +3566,16 @@ module mosaic_csr #(
         CSR_ML2UOC_MASK: if (ENABLE_W22_CSRS && !ml2uoc_cfg_q[1]) begin
           ml2uoc_mask_d = csr_op_result;
         end
+        // W4 v3.1: M-mode write-locked Slot-0 Hook CAM CSRs (bit 20 = sticky lock until reset).
+        CSR_MHOOK_MASK_MATCH: if (ENABLE_W22_CSRS && !mhook_ctrl_q[20]) begin
+          mhook_mask_match_d = csr_op_result;
+        end
+        CSR_MHOOK_CTRL: if (ENABLE_W22_CSRS && !mhook_ctrl_q[20]) begin
+          mhook_ctrl_d = {csr_op_result[21:20], 1'b0, csr_op_result[18:0]};
+        end
+        CSR_MHOOK_TARGET_PC: if (ENABLE_W22_CSRS && !mhook_ctrl_q[20]) begin
+          mhook_target_pc_d = {csr_op_result[63:1], 1'b0};
+        end
         `ifdef MOSAIC_CSR_HAS_S
         // Wave 20A / Wave 22: per-hart hybrid 4KB/16KB MMU granule control (`mcfg_mmu` 0x7C2).
         CSR_MCFG_MMU: if (ENABLE_PG16K) begin
@@ -3508,14 +3587,17 @@ module mosaic_csr #(
             hcfg_mmu_deleg_d = csr_op_result[4];
           end
         end
-        // Wave 22 + Wave 25 + W4 v3.0: S-mode Chimera context & guest segment/TLS CSRs (0x5C0..0x5C7).
-        CSR_SCFG_CHIMERA:     if (ENABLE_W22_CSRS) scfg_chimera_d     = csr_op_result[13:0];
-        CSR_SLINMEM_BASE:     if (ENABLE_W22_CSRS) slinmem_base_d     = csr_op_result;
-        CSR_SLINMEM_LIMIT:    if (ENABLE_W22_CSRS) slinmem_limit_d    = csr_op_result;
-        CSR_SSYS_INTERCEPT:   if (ENABLE_W22_CSRS) ssys_intercept_d   = csr_op_result;
-        CSR_SGUEST_BASE0:     if (ENABLE_W22_CSRS) sguest_base0_d     = csr_op_result;
-        CSR_SGUEST_BASE1:     if (ENABLE_W22_CSRS) sguest_base1_d     = csr_op_result;
-        CSR_SGUEST_BASE1_ALT: if (ENABLE_W22_CSRS) sguest_base1_alt_d = csr_op_result;
+        // Wave 22 + Wave 25 + W4 v3.0/v3.1: S-mode Chimera context, TLS/segment & Pack v3 loader CSRs (0x5C0..0x5CA).
+        CSR_SCFG_CHIMERA:       if (ENABLE_W22_CSRS) scfg_chimera_d     = csr_op_result[15:0];
+        CSR_SLINMEM_BASE:       if (ENABLE_W22_CSRS) slinmem_base_d     = csr_op_result;
+        CSR_SLINMEM_LIMIT:      if (ENABLE_W22_CSRS) slinmem_limit_d    = csr_op_result;
+        CSR_SSYS_INTERCEPT:     if (ENABLE_W22_CSRS) ssys_intercept_d   = csr_op_result;
+        CSR_SGUEST_BASE0:       if (ENABLE_W22_CSRS) sguest_base0_d     = csr_op_result;
+        CSR_SGUEST_BASE1:       if (ENABLE_W22_CSRS) sguest_base1_d     = csr_op_result;
+        CSR_SGUEST_BASE1_ALT:   if (ENABLE_W22_CSRS) sguest_base1_alt_d = csr_op_result;
+        CSR_SCHIMERA_V31_CFG:   if (ENABLE_W22_CSRS && (mchimera_cfg_lock_q != 2'b11)) v31_cfg_d   = csr_op_result;
+        CSR_SCHIMERA_V31_DATA0: if (ENABLE_W22_CSRS && (mchimera_cfg_lock_q == 2'b00)) v31_data0_d = csr_op_result;
+        CSR_SCHIMERA_V31_CMD:   if (ENABLE_W22_CSRS && (mchimera_cfg_lock_q != 2'b11)) v31_cmd_d   = csr_op_result;
         `endif
         `ifdef MOSAIC_CSR_HAS_H
         // Wave 22: HS-mode delegated `hcfg_mmu` (0x6C0) controlling {g_pg16k_en, vs_pg16k_en}.
@@ -3825,7 +3907,7 @@ module mosaic_csr #(
       hcfg_mmu_deleg_q <= 1'b0;
       mseccfg_q           <= 64'd0;
       seed_lfsr_q         <= 16'hACE1;
-      scfg_chimera_q      <= 14'd0;
+      scfg_chimera_q      <= 16'd0;
       mchimera_cfg_lock_q <= 2'b00;
       slinmem_base_q   <= 64'd0;
       slinmem_limit_q  <= 64'd0;
@@ -3845,6 +3927,13 @@ module mosaic_csr #(
       uchimera_exit_info_q  <= 64'd0;
       uchimera_saved_mode_q <= 8'd0;
       uchimera_ret_pc_q     <= 64'd0;
+      mhook_mask_match_q    <= 64'd0;
+      mhook_ctrl_q          <= 22'd0;
+      mhook_we_pulse_q      <= 1'b0;
+      mhook_target_pc_q     <= 64'd0;
+      v31_cfg_q             <= 64'd0;
+      v31_data0_q           <= 64'd0;
+      v31_cmd_q             <= 64'd0;
       `ifdef MOSAIC_CSR_HAS_HPM
         // The Zihpm counters reset to the generated zero (I-076). A counter with
         // no event source is never assigned here or below, so it holds the read
@@ -3983,6 +4072,14 @@ module mosaic_csr #(
       uchimera_exit_info_q  <= uchimera_exit_info_d;
       uchimera_saved_mode_q <= uchimera_saved_mode_d;
       uchimera_ret_pc_q     <= uchimera_ret_pc_d;
+      mhook_mask_match_q    <= mhook_mask_match_d;
+      mhook_ctrl_q          <= mhook_ctrl_d;
+      mhook_we_pulse_q      <= ENABLE_W22_CSRS && wr_accept && !mhook_ctrl_q[20] &&
+                               (csr_addr_i == CSR_MHOOK_CTRL) && csr_op_result[19];
+      mhook_target_pc_q     <= mhook_target_pc_d;
+      v31_cfg_q             <= v31_cfg_d;
+      v31_data0_q           <= v31_data0_d;
+      v31_cmd_q             <= v31_cmd_d;
       priv_q     <= priv_d;
       // V follows the same boundary as the privilege: it is the mode state the
       // trap, MRET and SRET transitions above produce.
@@ -4260,7 +4357,7 @@ module mosaic_csr #(
   assign cfi_ssp_wdata_o    = {csr_op_result[63:3], 3'b000};
   assign aux6_we_o             = ENABLE_W22_CSRS && wr_accept && (csr_addr_i == CSR_SAUX6);
   assign aux6_wdata_o          = csr_op_result[5:0];
-  assign o_scfg_chimera_o      = ENABLE_W22_CSRS ? {50'd0, scfg_chimera_q} : 64'd0;
+  assign o_scfg_chimera_o      = ENABLE_W22_CSRS ? {48'd0, scfg_chimera_q} : 64'd0;
   assign o_slinmem_base_o      = ENABLE_W22_CSRS ? slinmem_base_q          : 64'd0;
   assign o_slinmem_limit_o     = ENABLE_W22_CSRS ? slinmem_limit_q         : 64'd0;
   assign o_ssys_intercept_o    = ENABLE_W22_CSRS ? ssys_intercept_q        : 64'd0;
@@ -4282,6 +4379,20 @@ module mosaic_csr #(
   assign o_hptw_cfg_o           = ENABLE_W22_CSRS ? {24'd0, hptw_cfg_q}   : 64'd0;
   assign o_hptw_ttbr1_o         = ENABLE_W22_CSRS ? {20'd0, hptw_ttbr1_q} : 64'd0;
   assign o_hptw_la_pwc_o        = ENABLE_W22_CSRS ? hptw_la_pwc_q         : 64'd0;
+  assign o_mhook_mask_match_o   = ENABLE_W22_CSRS ? mhook_mask_match_q    : 64'd0;
+  assign o_mhook_ctrl_o         = ENABLE_W22_CSRS ? mhook_ctrl_q          : 22'd0;
+  assign o_mhook_we_pulse_o     = ENABLE_W22_CSRS ? mhook_we_pulse_q      : 1'b0;
+  assign o_mhook_target_pc_o    = ENABLE_W22_CSRS ? mhook_target_pc_q     : 64'd0;
+  assign o_v31_cfg_o            = ENABLE_W22_CSRS ? v31_cfg_q             : 64'd0;
+  assign o_v31_data0_o          = ENABLE_W22_CSRS ? v31_data0_q           : 64'd0;
+  assign o_v31_cmd_valid_o      = ENABLE_W22_CSRS && wr_accept &&
+                                  (csr_addr_i == CSR_SCHIMERA_V31_CMD) &&
+                                  (mchimera_cfg_lock_q != 2'b11) &&
+                                  ((mchimera_cfg_lock_q == 2'b00) ||
+                                   (csr_op_result[3:0] == 4'd8) ||
+                                   (csr_op_result[3:0] == 4'd10) ||
+                                   (csr_op_result[3:0] == 4'd11));
+  assign o_v31_cmd_data_o       = csr_op_result;
 
 endmodule : mosaic_csr
 
