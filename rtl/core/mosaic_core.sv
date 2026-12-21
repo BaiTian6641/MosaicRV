@@ -1652,7 +1652,11 @@ module mosaic_core #(
   logic                           v31_ft_fault_tval_v_w;
   logic [63:0]                    v31_ft_fault_pc_w;
   logic [63:0]                    v31_ft_fault_tval_w;
+  logic [63:0]                    v31_ft_fault_htval_w;
+  logic [63:0]                    v31_ft_fault_htinst_w;
   logic                           v31_smt_itlb_owner_w;
+  logic                           v31_smt_head0_is_tb_w;
+  logic                           v31_smt_tb_fault_contain_c;
   logic                           v31_br_rec_is_tb_w;
   logic [CORE_XLEN-1:0]           v31_br_rec_ta_pc_w;
   logic                           v31_unckpt_redir_tb_w;
@@ -11772,7 +11776,7 @@ module mosaic_core #(
         pair_ok_v[i]   = do_fus_v;
         pair_ext_v[i]  = is_ext_fus_v;
         pair_ctl_v[i]  = f_c;
-        pair_len_v[i]  = f_len_v;
+        pair_len_v[i]  = do_fus_v ? in_len_v[i + 1] : f_len_v;
         pair_pc_v[i]   = in_pc_v[i];
         pair_bits_v[i] = cvm_fus_en_c
                        ? {in_bits_v[i][31:10], in_bits_v[i + 1][9], in_bits_v[i][8], in_bits_v[i][7:4],
@@ -23242,7 +23246,13 @@ module mosaic_core #(
                                     (ztso_replay_in_v_c && (rh_idx_v[3] == ztso_replay_in_rob_c))))))) &&
                                !rob_head_exc[0] && !sys_head &&
                                !redirect_valid && !recovering;
-  assign rob_head_replay_c   = fus_defuse_redir_c || ztso_replay_redir_c || cvm_smc_replay_redir_w;
+  assign v31_smt_tb_fault_contain_c = v31_smt_head0_is_tb_w &&
+                                      (rob_head_exc[0] || sys_trap_q || vec_trap_take) &&
+                                      !fus_defuse_redir_c && !ztso_replay_redir_c &&
+                                      !cvm_smc_replay_redir_w && !cvm_smc_replay_pend_w &&
+                                      !redirect_valid && !recovering;
+  assign rob_head_replay_c   = fus_defuse_redir_c || ztso_replay_redir_c ||
+                               cvm_smc_replay_redir_w || v31_smt_tb_fault_contain_c;
 
   assign head_exc_trap = rob_head_valid[0] && rob_head_exc[0] &&
                          !rob_head_replay_c && !cvm_smc_replay_pend_w &&
@@ -23253,9 +23263,11 @@ module mosaic_core #(
   // taken a second time in the very cycle that redirect is in flight -- as a
   // second trap with a stale head. `irq_valid` is already gated this way by
   // `core_can_trap`.
-  assign sys_trap_take = sys_trap_q && !redirect_valid && !recovering;
-  assign trap_is_irq   = !head_exc_trap && !sys_trap_take && !vec_trap_take && irq_valid;
-  assign trap_decision = head_exc_trap || sys_trap_take || vec_trap_take || irq_valid;
+  assign sys_trap_take = sys_trap_q && !v31_smt_tb_fault_contain_c && !redirect_valid && !recovering;
+  assign trap_is_irq   = !head_exc_trap && !sys_trap_take &&
+                         !(vec_trap_take && !v31_smt_tb_fault_contain_c) && irq_valid;
+  assign trap_decision = head_exc_trap || sys_trap_take ||
+                         (vec_trap_take && !v31_smt_tb_fault_contain_c) || irq_valid;
 
   assign rob_head0_true_pc_c = cvm_active_c
                              ? (rob_head_pc[0] + CORE_XLEN'(signed'(rob_head0_cvm_pc_adj_w)))
@@ -23793,27 +23805,30 @@ module mosaic_core #(
   // NEGATIVE CONTROL: FENCE.I resumes one instruction too far, so the first
   // instruction after it is skipped. A legitimate instruction is lost -- a wrong
   // retirement stream, not a hang.
-  assign sys_redir_pc = rob_head_replay_c ? rob_head0_true_pc_c
+  assign sys_redir_pc = v31_smt_tb_fault_contain_c ? v31_ta_arch_pc_w
+                      : (rob_head_replay_c ? rob_head0_true_pc_c
                       : (trap_decision ? csr_trap_target
                       : (uexit_head0_fire_c ? csr_uchimera_handler
                       : ((call_native_head0_fire_c || chimera_ret_head0_fire_c) ? call_ret_target_pc_c
                                        : (sys_fence_i_q ? (rob_head_pc[0] + CORE_XLEN'(8))
                                                         : ((sys_sfence_vma_q || sys_sinval_vma_q || sys_hfence_vvma_q || sys_hfence_gvma_q || sys_w22_redir_csr_c) ? (rob_head_pc[0] + CORE_XLEN'(4))
                                                          : (sys_sret_q ? csr_sret_target
-                                                                       : csr_mret_target))))));
+                                                                       : csr_mret_target)))))));
 `elsif MOSAIC_CORE_MUTANT_MRET_PC_WRONG
   // NEGATIVE CONTROL: MRET returns to the instruction after mepc. The failing
   // program's interrupt round trip then resumes one instruction late.
-  assign sys_redir_pc = rob_head_replay_c ? rob_head0_true_pc_c
+  assign sys_redir_pc = v31_smt_tb_fault_contain_c ? v31_ta_arch_pc_w
+                      : (rob_head_replay_c ? rob_head0_true_pc_c
                       : (trap_decision ? csr_trap_target
                       : (uexit_head0_fire_c ? csr_uchimera_handler
                       : ((call_native_head0_fire_c || chimera_ret_head0_fire_c) ? call_ret_target_pc_c
                                        : (sys_fence_i_q ? (rob_head_pc[0] + CORE_XLEN'(4))
                                                         : ((sys_sfence_vma_q || sys_sinval_vma_q || sys_hfence_vvma_q || sys_hfence_gvma_q || sys_w22_redir_csr_c) ? (rob_head_pc[0] + CORE_XLEN'(4))
                                                          : (sys_sret_q ? (csr_sret_target + CORE_XLEN'(4))
-                                                                       : (csr_mret_target + CORE_XLEN'(4))))))));
+                                                                       : (csr_mret_target + CORE_XLEN'(4)))))))));
 `else
-  assign sys_redir_pc = rob_head_replay_c ? rob_head0_true_pc_c
+  assign sys_redir_pc = v31_smt_tb_fault_contain_c ? v31_ta_arch_pc_w
+                      : (rob_head_replay_c ? rob_head0_true_pc_c
                       : (trap_decision ? csr_trap_target
                       : (uexit_head0_fire_c ? csr_uchimera_handler
                       : ((call_native_head0_fire_c || chimera_ret_head0_fire_c) ? call_ret_target_pc_c
@@ -23822,7 +23837,7 @@ module mosaic_core #(
                                                            : (rob_head_pc[0] + CORE_XLEN'(4)))
                                                         : ((sys_sfence_vma_q || sys_sinval_vma_q || sys_hfence_vvma_q || sys_hfence_gvma_q || sys_w22_redir_csr_c) ? (rob_head_pc[0] + CORE_XLEN'(4))
                                                          : (sys_sret_q ? csr_sret_target
-                                                                       : csr_mret_target))))));
+                                                                       : csr_mret_target)))))));
 `endif
 `ifdef MOSAIC_CORE_MUTANT_FENCEI_NO_INVALIDATE
   // NEGATIVE CONTROL: FENCE.I completes like a plain fence and does *not*
@@ -24116,7 +24131,7 @@ module mosaic_core #(
       end
       // The resolved trap is held until the redirect that takes it, and cleared
       // by that redirect like everything else at the head.
-      if (redirect_valid) begin
+      if (redirect_valid || v31_smt_tb_fault_contain_c) begin
         sys_trap_q           <= 1'b0;
         sys_trap_epc_delta_q <= 3'd0;
       end else if (sys_wb_valid && sys_trap_now) begin
@@ -24136,11 +24151,19 @@ module mosaic_core #(
                                 ? fetch_xl_tval_q : rob_head_pc[0]))
                           : ((sys_cfi_bus_op_c && cfi_ss_exc_q) ? cfi_ss_exc_tval_q
                                                                 : {CORE_XLEN{1'b0}});
-        // M53: a fetch guest-page fault's GPA rides with the cause; every other
-        // system trap (ECALL, EBREAK, PMP fetch access fault, illegal CSR/ret)
-        // writes zero, which is what the ISA requires of htval/mtval2.
-        sys_trap_htval_q <= (sys_fetch_fault_q && (sys_exc_cause == 64'd20)) ? fetch_xl_htval_q : 64'd0;
-        sys_trap_htinst_q <= (sys_fetch_fault_q && (sys_exc_cause == 64'd20)) ? fetch_xl_htinst_q : 64'd0;
+        // M53 + R2-P1-1: a fetch guest-page fault's GPA rides with the cause
+        // (both native fetch and Chimera v3.1 Track-B fetch); every other
+        // system trap writes zero, as required of htval/mtval2.
+        sys_trap_htval_q <= (sys_fetch_fault_q && (sys_exc_cause == 64'd20))
+                          ? ((cvm_active_c && v31_ft_fault_tval_v_w &&
+                              (v31_ft_fault_pc_w == rob_head_pc[0]))
+                             ? v31_ft_fault_htval_w : fetch_xl_htval_q)
+                          : 64'd0;
+        sys_trap_htinst_q <= (sys_fetch_fault_q && (sys_exc_cause == 64'd20))
+                           ? ((cvm_active_c && v31_ft_fault_tval_v_w &&
+                               (v31_ft_fault_pc_w == rob_head_pc[0]))
+                              ? v31_ft_fault_htinst_w : fetch_xl_htinst_q)
+                           : 64'd0;
       end else if (cfi_lpad_trap_now_c) begin
         // Wave 22: Zicfilp missing or mismatched LPAD at ROB head (cause=18, tval=2)
         sys_trap_q           <= 1'b1;
@@ -25584,7 +25607,7 @@ module mosaic_core #(
       // Busy, PMP bypass fallback, 0-cycle ITLB fast-hit, and core counter exports
       assign dtlb_busy            = mmu_ptw_busy_w;
       assign itlb_busy            = 1'b0;
-      assign itlb_hit_c           = !cvm_active_c && mmu_i_comb_hit_w;
+      assign itlb_hit_c           = !cvm_active_c && !v31_smt_itlb_owner_w && mmu_i_comb_hit_w;
       assign itlb_hit_pa          = mmu_i_comb_pa_w;
       assign itlb_hit_pbmt        = mmu_i_comb_pbmt_w;
       assign tlb_unused_tval      = mmu_d0_rsp_tval_c;
@@ -25785,6 +25808,9 @@ module mosaic_core #(
   );
   assign ptw_xl_pte_ss = tlb_unused_tval[0];
 
+  logic itlb_leg_hit_raw_w;
+  assign itlb_hit_c = !cvm_active_c && !v31_smt_itlb_owner_w && itlb_leg_hit_raw_w;
+
   mosaic_tlb #(
       .ENABLE_PG16K       (ENABLE_PG16K),
       .PMP_IN_TLB_EN      (1'b1),
@@ -25844,7 +25870,7 @@ module mosaic_core #(
       .pte_rsp_fault_i     (iptw_cas_abort_rsp_q ? 1'b0 : (iptw_mem_fault || iptw_pmp_fault_rsp_q)),
       .pte_rsp_cas_abort_i (iptw_cas_abort_rsp_q),
       .o_busy             (itlb_busy),
-      .o_hit              (itlb_hit_c),
+      .o_hit              (itlb_leg_hit_raw_w),
       .o_hit_pa           (itlb_hit_pa),
       .o_hit_pbmt         (itlb_hit_pbmt),
       .o_hit_ctr          (o_itlb_hit_ctr),
@@ -39969,7 +39995,10 @@ module mosaic_core #(
       assign v31_ft_fault_tval_v_w   = 1'b0;
       assign v31_ft_fault_pc_w       = 64'd0;
       assign v31_ft_fault_tval_w     = 64'd0;
+      assign v31_ft_fault_htval_w    = 64'd0;
+      assign v31_ft_fault_htinst_w   = 64'd0;
       assign v31_smt_itlb_owner_w    = 1'b0;
+      assign v31_smt_head0_is_tb_w   = 1'b0;
       assign v31_br_rec_is_tb_w      = 1'b0;
       assign v31_br_rec_ta_pc_w      = {CORE_XLEN{1'b0}};
       assign v31_unckpt_redir_tb_w   = 1'b0;
@@ -44208,6 +44237,8 @@ module mosaic_core #(
       logic [4:0]   v31_ft_fault_cause_q;
       logic [63:0]  v31_ft_fault_pc_q;
       logic [63:0]  v31_ft_fault_tval_q;
+      logic [63:0]  v31_ft_fault_htval_q;
+      logic [63:0]  v31_ft_fault_htinst_q;
 
       // Single-page ITLB+PMP execute auth cache (eliminates per-line walks on 96 KiB!)
       logic         v31_auth_v_q;
@@ -44305,6 +44336,10 @@ module mosaic_core #(
       logic [63:0]  v31_smt_ft_pa_q;
       logic [1:0]   v31_smt_ft_pbmt_q;
       logic         v31_smt_pmp_uni_q;
+      logic         v31_smt_auth_one_q;
+      logic [63:0]  v31_smt_auth_pc_q;
+      logic         v31_smt_trap_pend_q;
+      logic [63:0]  v31_smt_trap_pc_q;
       logic         v31_smt_fault_q;
       logic [1:0]   v31_smt_start_priv_q;
       logic         v31_smt_start_v_q;
@@ -44343,6 +44378,8 @@ module mosaic_core #(
       assign v31_ft_fault_tval_v_w = v31_ft_fault_v_q;
       assign v31_ft_fault_pc_w     = v31_ft_fault_pc_q;
       assign v31_ft_fault_tval_w   = v31_ft_fault_tval_q;
+      assign v31_ft_fault_htval_w  = v31_ft_fault_htval_q;
+      assign v31_ft_fault_htinst_w = v31_ft_fault_htinst_q;
       assign v31_smt_itlb_owner_w  = !cvm_active_c &&
                                      ((v31_smt_ft_st_q == V31_FT_ITLB_REQ) ||
                                       (v31_smt_ft_st_q == V31_FT_ITLB_WAIT));
@@ -44351,7 +44388,8 @@ module mosaic_core #(
                                      !v31_smt_coexec_en_c ||
                                      (csr_priv != v31_smt_start_priv_q) || (csr_v != v31_smt_start_v_q);
       assign v31_smt_need_line_c   = v31_smt_coexec_en_c && v31_smt_run_q && (v31_smt_rem_q != 16'd0) &&
-                                     !v31_smt_line_v_q && !v31_smt_fault_q && !v31_smt_abort_c &&
+                                     !v31_smt_line_v_q && !v31_smt_auth_one_q &&
+                                     !v31_smt_fault_q && !v31_smt_abort_c &&
                                      !fe_any_redir_c && !icache_flush;
       assign v31_smt_pma_ok_c      = core_pma_fetch_exec_ok(v31_smt_ft_pa_q, v31_smt_ft_pbmt_q);
       assign v31_smt_pmp_need_c    = CORE_HAS_PMP && !cvm_active_c &&
@@ -44778,8 +44816,10 @@ module mosaic_core #(
       logic [3:0]           v31_smt_t1_valid_clamp_c;
       logic                 v31_smt_t1_has_ctrl_c;
       logic                 v31_smt_t1_any_trap_c;
+      logic [63:0]          v31_smt_t1_trap_pc_c;
       logic                 v31_smt_t1_drop_c;
       logic [2:0]           v31_smt_t1_emit_cnt_c;
+      logic                 v31_smt_trap_inj_c;
 
       always_comb begin : comb_v31_smt_clamp
         logic [15:0] r_v;
@@ -44789,12 +44829,15 @@ module mosaic_core #(
         v31_smt_t1_valid_clamp_c = 4'b0000;
         v31_smt_t1_has_ctrl_c    = 1'b0;
         v31_smt_t1_any_trap_c    = 1'b0;
+        v31_smt_t1_trap_pc_c     = 64'd0;
         v31_smt_t1_emit_cnt_c    = 3'd0;
         for (int unsigned k = 0; k < 4; k++) begin
-          if (v31_smt_t1_out_valid_w[k] && (r_v != 16'd0)) begin
+          if (v31_smt_t1_out_valid_w[k] && (r_v != 16'd0) &&
+              (!v31_smt_auth_one_q || (v31_smt_t1_out_pc_w[k] == v31_smt_auth_pc_q))) begin
             if (!seen_tr_v && v31_smt_t1_out_trap_w[k]) begin
               seen_tr_v             = 1'b1;
               v31_smt_t1_any_trap_c = 1'b1;
+              v31_smt_t1_trap_pc_c  = v31_smt_t1_out_pc_w[k];
             end else if (!seen_tr_v) begin
               v31_smt_t1_valid_clamp_c[k] = 1'b1;
               v31_smt_t1_emit_cnt_c       = v31_smt_t1_emit_cnt_c + 3'd1;
@@ -45220,9 +45263,9 @@ module mosaic_core #(
       end
 
       assign v31_arb_host_v_c  = v31_smt_coexec_en_c && (v31_hk_st_q == V31_HK_IDLE) &&
-                                 !v31_hk_l0_hit_c && !v31_smt_t1_has_ctrl_c &&
+                                 !v31_hk_l0_hit_c && !v31_smt_t1_has_ctrl_c && !v31_smt_trap_pend_q &&
                                  fe_fast_fetch_en_i && fe_pkt_push_valid_c && (|v31_arb_host_mask_c);
-      assign v31_arb_guest_v_c = v31_use_smt_src_c && (|v31_smt_t1_valid_clamp_c);
+      assign v31_arb_guest_v_c = v31_use_smt_src_c && !v31_smt_trap_pend_q && (|v31_smt_t1_valid_clamp_c);
 
       mosaic_dual_fe_arb #(
           .HOST_W    (4),
@@ -45310,10 +45353,13 @@ module mosaic_core #(
       assign v31_smt_guest_fire_c    = v31_arb_guest_v_c && v31_arb_guest_rdy_w && v31_iq_ready_c;
       assign v31_smt_co_inj_c        = v31_smt_guest_fire_c && v31_arb_host_v_c && v31_arb_host_rdy_w;
       assign v31_smt_solo_inj_c      = v31_smt_guest_fire_c && !(v31_arb_host_v_c && v31_arb_host_rdy_w);
+      assign v31_smt_trap_inj_c      = v31_smt_coexec_en_c && v31_smt_trap_pend_q && !cvm_active_c &&
+                                       (v31_hk_st_q == V31_HK_IDLE) && !v31_hk_l0_hit_c && !v31_smt_guest_fire_c;
       assign v31_smt_hold_native_c   = v31_smt_coexec_en_c &&
                                        ((v31_arb_host_v_c && !v31_arb_host_rdy_w) ||
-                                        (v31_arb_guest_v_c && v31_smt_t1_has_ctrl_c));
-      assign v31_smt_t1_out_ready_c  = v31_use_smt_src_c &&
+                                        (v31_arb_guest_v_c && v31_smt_t1_has_ctrl_c) ||
+                                        v31_smt_trap_inj_c);
+      assign v31_smt_t1_out_ready_c  = v31_use_smt_src_c && !v31_smt_trap_pend_q &&
                                        (v31_smt_t1_drop_c || (v31_arb_guest_rdy_w && v31_iq_ready_c));
 
       // ----------------------------------- 9. Bridge Input Mux & u_v31_bridge
@@ -45713,6 +45759,7 @@ module mosaic_core #(
       logic [CORE_ROB_N-1:0]      v31_rob_tid_q;
       logic [CORE_ROB_N-1:0]      v31_rob_rvc_q;
 
+      assign v31_smt_head0_is_tb_w = rob_head_valid[0] && v31_rob_tid_q[rob_head_index[0]];
       assign v31_br_rec_is_tb_w    = v31_smt_coexec_en_c && v31_rob_tid_q[br_rec_idx_c];
       assign v31_br_rec_ta_pc_w    = v31_ckpt_ta_pc_q[br_rec_id_c];
       assign v31_unckpt_redir_tb_w = v31_smt_coexec_en_c && v31_unckpt_redir_tb_q;
@@ -45732,12 +45779,12 @@ module mosaic_core #(
             rslot_v   = rob_head_index[rl];
             ret_len_v = v31_rob_rvc_q[rslot_v] ? 64'd2 : 64'd4;
             if (v31_rob_tid_q[rslot_v]) begin
-              tb_pc_v = fe_rob_is_ctrl_q[rslot_v]
+              tb_pc_v = (fe_rob_is_ctrl_q[rslot_v] && bot_res_taken_q[fe_rob_bot_idx_q[rslot_v]])
                       ? bot_target_q[fe_rob_bot_idx_q[rslot_v]]
                       : (rob_head_pc[rl] + ret_len_v);
               if (tb_rem_v != 16'd0) tb_rem_v = tb_rem_v - 16'd1;
             end else begin
-              ta_pc_v = fe_rob_is_ctrl_q[rslot_v]
+              ta_pc_v = (fe_rob_is_ctrl_q[rslot_v] && bot_res_taken_q[fe_rob_bot_idx_q[rslot_v]])
                       ? bot_target_q[fe_rob_bot_idx_q[rslot_v]]
                       : (rob_br_pc_c[rl] + ret_len_v);
             end
@@ -45849,26 +45896,37 @@ module mosaic_core #(
         assign v31_smt_coissue_bits_c[sj] = v31_inj_bits_pad_c[sj*32 +: 32];
       end
 
-      // Primary injection bus (chimera_inj_en_i OR cvm_active_c OR Slot-0 Hook OR SMT solo grant)
-      logic v31_inj_sel_c;
-      assign v31_inj_sel_c           = cvm_active_c || v31_hk_inj_valid_c || v31_smt_solo_inj_c;
+      // Primary injection bus (chimera_inj_en_i OR cvm_active_c OR Slot-0 Hook OR SMT solo/trap)
+      logic                    v31_inj_sel_c;
+      mosaic_pkg::decode_ctl_t v31_smt_ill_ctl_c;
+      always_comb begin : comb_v31_smt_ill_ctl
+        v31_smt_ill_ctl_c         = '0;
+        v31_smt_ill_ctl_c.valid   = 1'b0;
+        v31_smt_ill_ctl_c.illegal = 1'b1;
+      end
+      assign v31_inj_sel_c           = cvm_active_c || v31_hk_inj_valid_c ||
+                                       v31_smt_solo_inj_c || v31_smt_trap_inj_c;
       assign eff_chimera_inj_en_c    = chimera_inj_en_i || v31_inj_sel_c;
       assign eff_chimera_inj_valid_c = chimera_inj_en_i ? chimera_inj_valid_i
-                                     : (v31_send_fault_c ? 1'b1 : (v31_inj_sel_c && v31_br_inj_valid_w));
+                                     : ((v31_send_fault_c || v31_smt_trap_inj_c) ? 1'b1
+                                        : (v31_inj_sel_c && v31_br_inj_valid_w));
       assign eff_chimera_inj_count_c = chimera_inj_en_i ? chimera_inj_count_i
-                                     : (v31_send_fault_c ? CORE_GRP_CNT_W'(1) : v31_clamped_cnt_c);
+                                     : ((v31_send_fault_c || v31_smt_trap_inj_c) ? CORE_GRP_CNT_W'(1)
+                                        : v31_clamped_cnt_c);
       assign eff_chimera_inj_pc_c    = chimera_inj_en_i ? chimera_inj_pc_i
                                      : (v31_send_fault_c ? {{((CORE_DECODE_W-1)*CORE_XLEN){1'b0}}, v31_ft_fault_pc_q}
-                                                         : v31_inj_pc_pad_c);
+                                        : (v31_smt_trap_inj_c ? {{((CORE_DECODE_W-1)*CORE_XLEN){1'b0}}, v31_smt_trap_pc_q}
+                                           : v31_inj_pc_pad_c));
       assign eff_chimera_inj_ctl_c   = chimera_inj_en_i ? chimera_inj_ctl_i
                                      : (v31_send_fault_c ? {{((CORE_DECODE_W-1)*CORE_CTL_BITS){1'b0}}, v31_fault_ctl_c}
-                                                         : v31_inj_ctl_pad_c);
+                                        : (v31_smt_trap_inj_c ? {{((CORE_DECODE_W-1)*CORE_CTL_BITS){1'b0}}, v31_smt_ill_ctl_c}
+                                           : v31_inj_ctl_pad_c));
       assign eff_chimera_inj_len_c   = chimera_inj_en_i ? chimera_inj_len_i
-                                     : (v31_send_fault_c ? {{((CORE_DECODE_W-1)*3){1'b0}}, 3'd4}
-                                                         : v31_inj_len_pad_c);
+                                     : ((v31_send_fault_c || v31_smt_trap_inj_c) ? {{((CORE_DECODE_W-1)*3){1'b0}}, 3'd4}
+                                        : v31_inj_len_pad_c);
       assign eff_chimera_inj_bits_c  = chimera_inj_en_i ? chimera_inj_bits_i
-                                     : (v31_send_fault_c ? {(CORE_DECODE_W*32){1'b0}}
-                                                         : v31_inj_bits_pad_c);
+                                     : ((v31_send_fault_c || v31_smt_trap_inj_c) ? {(CORE_DECODE_W*32){1'b0}}
+                                        : v31_inj_bits_pad_c);
 
       // Hook PC update on completion (millicode jump OR Pack v3 translation)
       assign v31_s0_hk_pc_set_c  = v31_hk_out_fire_c &&
@@ -45929,6 +45987,8 @@ module mosaic_core #(
           v31_ft_fault_cause_q   <= 5'd12;
           v31_ft_fault_pc_q      <= 64'd0;
           v31_ft_fault_tval_q    <= 64'd0;
+          v31_ft_fault_htval_q   <= 64'd0;
+          v31_ft_fault_htinst_q  <= 64'd0;
           v31_auth_v_q           <= 1'b0;
           v31_auth_vpn_q         <= 52'd0;
           v31_auth_ppn_q         <= 52'd0;
@@ -45979,6 +46039,10 @@ module mosaic_core #(
           v31_smt_ft_pa_q        <= 64'd0;
           v31_smt_ft_pbmt_q      <= 2'd0;
           v31_smt_pmp_uni_q      <= 1'b0;
+          v31_smt_auth_one_q     <= 1'b0;
+          v31_smt_auth_pc_q      <= 64'd0;
+          v31_smt_trap_pend_q    <= 1'b0;
+          v31_smt_trap_pc_q      <= 64'd0;
           v31_smt_fault_q        <= 1'b0;
           v31_smt_start_priv_q   <= mosaic_csr_pkg::MOSAIC_PRIV_M;
           v31_smt_start_v_q      <= 1'b0;
@@ -46097,8 +46161,10 @@ module mosaic_core #(
             v31_uoc_stream_q     <= 1'b0;
             v31_uoc_probe_need_q <= 1'b1;
             v31_defer_trap_q     <= 1'b0;
-            v31_ft_fault_v_q     <= 1'b0;
-            v31_ft_fault_sent_q  <= 1'b0;
+            v31_ft_fault_v_q      <= 1'b0;
+            v31_ft_fault_sent_q   <= 1'b0;
+            v31_ft_fault_htval_q  <= 64'd0;
+            v31_ft_fault_htinst_q <= 64'd0;
             if (cvm_active_c && v31_tb_redir_c) begin
               v31_tb_pc_q <= v31_tb_redir_pc_c;
             end else if (!cvm_active_c && fetch_redir_valid) begin
@@ -46175,7 +46241,7 @@ module mosaic_core #(
                     v31_ft_pa_q   <= {v31_auth_ppn_q, v31_tb_pc_q[11:6], 6'd0};
                     v31_ft_pbmt_q <= v31_auth_pbmt_q;
                     v31_ft_st_q   <= V31_FT_IC_REQ;
-                  end else if (xlate_active_c) begin
+                  end else if (fetch_xlate_active_c) begin
                     v31_ft_st_q <= V31_FT_ITLB_REQ;
                   end else begin
                     v31_ft_pa_q   <= {v31_tb_pc_q[63:6], 6'd0};
@@ -46198,13 +46264,15 @@ module mosaic_core #(
               V31_FT_ITLB_WAIT: begin
                 if (itlb_xl_rsp_valid && itlb_xl_rsp_ready) begin
                   if (itlb_xl_fault) begin
-                    v31_ft_fault_v_q     <= 1'b1;
-                    v31_ft_fault_cause_q <= {1'b0, itlb_xl_cause} + (itlb_xl_guest ? 5'd8 : 5'd0);
-                    v31_ft_fault_pc_q    <= v31_strad_v_q ? v31_strad_pc_q : v31_tb_pc_q;
-                    v31_ft_fault_tval_q  <= HIER_MMU_V31_EN
-                                          ? {itlb_unused_tval[63:6], v31_tb_pc_q[5:0]}
-                                          : v31_tb_pc_q;
-                    v31_ft_st_q          <= V31_FT_IDLE;
+                    v31_ft_fault_v_q      <= 1'b1;
+                    v31_ft_fault_cause_q  <= {1'b0, itlb_xl_cause} + (itlb_xl_guest ? 5'd8 : 5'd0);
+                    v31_ft_fault_pc_q     <= v31_strad_v_q ? v31_strad_pc_q : v31_tb_pc_q;
+                    v31_ft_fault_tval_q   <= HIER_MMU_V31_EN
+                                           ? {itlb_unused_tval[63:6], v31_tb_pc_q[5:0]}
+                                           : v31_tb_pc_q;
+                    v31_ft_fault_htval_q  <= itlb_xl_guest ? itlb_xl_htval  : 64'd0;
+                    v31_ft_fault_htinst_q <= itlb_xl_guest ? itlb_xl_htinst : 64'd0;
+                    v31_ft_st_q           <= V31_FT_IDLE;
                   end else begin
                     v31_ft_pa_q   <= {itlb_xl_pa[63:6], 6'd0};
                     v31_ft_pbmt_q <= itlb_xl_pbmt;
@@ -46214,11 +46282,13 @@ module mosaic_core #(
               end
               V31_FT_PMP_CHK: begin
                 if (v31_pmp_deny_c) begin
-                  v31_ft_fault_v_q     <= 1'b1;
-                  v31_ft_fault_cause_q <= mosaic_pkg::EXC_INSN_ACCESS[4:0];
-                  v31_ft_fault_pc_q    <= v31_strad_v_q ? v31_strad_pc_q : v31_tb_pc_q;
-                  v31_ft_fault_tval_q  <= v31_tb_pc_q;
-                  v31_ft_st_q          <= V31_FT_IDLE;
+                  v31_ft_fault_v_q      <= 1'b1;
+                  v31_ft_fault_cause_q  <= mosaic_pkg::EXC_INSN_ACCESS[4:0];
+                  v31_ft_fault_pc_q     <= v31_strad_v_q ? v31_strad_pc_q : v31_tb_pc_q;
+                  v31_ft_fault_tval_q   <= v31_tb_pc_q;
+                  v31_ft_fault_htval_q  <= 64'd0;
+                  v31_ft_fault_htinst_q <= 64'd0;
+                  v31_ft_st_q           <= V31_FT_IDLE;
                 end else if (v31_pmp_pass_c) begin
                   logic v31_pmp_uni_v;
                   v31_pmp_uni_v      = !CORE_HAS_PMP || !pmp_table_active_c ||
@@ -46254,10 +46324,12 @@ module mosaic_core #(
                     v31_beat_ctr_q <= v31_beat_ctr_q + 32'd1;
                     if (ic_cpu_rsp.fault) begin
                       if (!v31_ft_for_nxt_q) begin
-                        v31_ft_fault_v_q     <= 1'b1;
-                        v31_ft_fault_cause_q <= mosaic_pkg::EXC_INSN_ACCESS[4:0];
-                        v31_ft_fault_pc_q    <= v31_strad_v_q ? v31_strad_pc_q : v31_tb_pc_q;
-                        v31_ft_fault_tval_q  <= v31_tb_pc_q;
+                        v31_ft_fault_v_q      <= 1'b1;
+                        v31_ft_fault_cause_q  <= mosaic_pkg::EXC_INSN_ACCESS[4:0];
+                        v31_ft_fault_pc_q     <= v31_strad_v_q ? v31_strad_pc_q : v31_tb_pc_q;
+                        v31_ft_fault_tval_q   <= v31_tb_pc_q;
+                        v31_ft_fault_htval_q  <= 64'd0;
+                        v31_ft_fault_htinst_q <= 64'd0;
                       end
                     end else begin
                       logic [9:0] rsp_lidx_v;
@@ -46365,6 +46437,9 @@ module mosaic_core #(
           v31_smt_arch_pc_q  <= v31_smt_arch_pc_nxt_c;
           v31_smt_arch_rem_q <= v31_smt_arch_rem_nxt_c;
           if (v31_cmd_smt_ctrl_c) begin
+            if (rob_flush_pulse && fetch_redir_valid) begin
+              v31_ta_disp_pc_q <= fe_ta_redir_pc_c;
+            end
             if (csr_v31_cmd_data[6] || csr_v31_cmd_data[5]) begin
               v31_smt_arch_rem_q <= 16'd0;
               v31_tb_disp_rem_q  <= 16'd0;
@@ -46385,16 +46460,21 @@ module mosaic_core #(
             end else begin
               v31_tb_disp_pc_q  <= v31_smt_arch_pc_nxt_c;
             end
-            v31_tb_disp_rem_q <= v31_smt_arch_rem_nxt_c;
+            if (v31_smt_tb_fault_contain_c || v31_smt_fault_q) begin
+              v31_smt_arch_rem_q <= 16'd0;
+              v31_tb_disp_rem_q  <= 16'd0;
+            end else begin
+              v31_tb_disp_rem_q  <= v31_smt_arch_rem_nxt_c;
+            end
           end else if (br_rec_fire_c) begin
             if (v31_br_rec_is_tb_w) begin
               v31_ta_disp_pc_q  <= v31_ckpt_ta_pc_q[br_rec_id_c];
               v31_tb_disp_pc_q  <= br_rec_tgt_c;
-              v31_tb_disp_rem_q <= v31_ckpt_tb_rem_q[br_rec_id_c];
+              v31_tb_disp_rem_q <= v31_smt_fault_q ? 16'd0 : v31_ckpt_tb_rem_q[br_rec_id_c];
             end else begin
               v31_ta_disp_pc_q  <= br_rec_tgt_c;
               v31_tb_disp_pc_q  <= v31_ckpt_tb_pc_q[br_rec_id_c];
-              v31_tb_disp_rem_q <= v31_ckpt_tb_rem_q[br_rec_id_c];
+              v31_tb_disp_rem_q <= v31_smt_fault_q ? 16'd0 : v31_ckpt_tb_rem_q[br_rec_id_c];
             end
           end else begin
             logic [63:0]              d_ta_pc_v, d_tb_pc_v;
@@ -46436,15 +46516,17 @@ module mosaic_core #(
             v31_tb_disp_rem_q <= d_tb_rem_v;
           end
 
-          // Pure-RV64 SMT 4+4 Track-B Fetcher & Auth FSM (P0-6 + P0-7 + P0-8)
+          // Pure-RV64 SMT 4+4 Track-B Fetcher & Auth FSM (P0-6 + P0-7 + P0-8 + R2-P0-2/4)
           if (v31_cmd_smt_ctrl_c) begin
             if (csr_v31_cmd_data[6] || csr_v31_cmd_data[5]) begin
-              v31_smt_run_q      <= 1'b0;
-              v31_smt_rem_q      <= 16'd0;
-              v31_smt_emit_rem_q <= 16'd0;
-              v31_smt_fault_q    <= 1'b0;
-              v31_smt_line_v_q   <= 1'b0;
-              v31_smt_wait_d0_q  <= 1'b0;
+              v31_smt_run_q       <= 1'b0;
+              v31_smt_rem_q       <= 16'd0;
+              v31_smt_emit_rem_q  <= 16'd0;
+              v31_smt_fault_q     <= 1'b0;
+              v31_smt_line_v_q    <= 1'b0;
+              v31_smt_wait_d0_q   <= 1'b0;
+              v31_smt_auth_one_q  <= 1'b0;
+              v31_smt_trap_pend_q <= 1'b0;
             end
             if (csr_v31_cmd_data[4]) begin
               v31_smt_run_q        <= (csr_v31_cmd_data[23:8] != 16'd0);
@@ -46456,37 +46538,65 @@ module mosaic_core #(
               v31_smt_start_v_q    <= csr_v;
               v31_smt_line_v_q     <= 1'b0;
               v31_smt_wait_d0_q    <= 1'b0;
+              v31_smt_auth_one_q   <= 1'b0;
+              v31_smt_trap_pend_q  <= 1'b0;
             end
           end else if (cvm_active_c) begin
-            v31_smt_line_v_q  <= 1'b0;
-            v31_smt_wait_d0_q <= 1'b0;
+            v31_smt_line_v_q    <= 1'b0;
+            v31_smt_wait_d0_q   <= 1'b0;
+            v31_smt_auth_one_q  <= 1'b0;
+            v31_smt_trap_pend_q <= 1'b0;
+          end else if (v31_smt_tb_fault_contain_c) begin
+            v31_smt_fault_q     <= 1'b1;
+            v31_smt_run_q       <= 1'b0;
+            v31_smt_rem_q       <= 16'd0;
+            v31_smt_emit_rem_q  <= 16'd0;
+            v31_smt_arch_rem_q  <= 16'd0;
+            v31_tb_disp_rem_q   <= 16'd0;
+            v31_smt_line_v_q    <= 1'b0;
+            v31_smt_wait_d0_q   <= 1'b0;
+            v31_smt_auth_one_q  <= 1'b0;
+            v31_smt_trap_pend_q <= 1'b0;
           end else if (rob_flush_pulse) begin
-            v31_smt_line_v_q  <= 1'b0;
-            v31_smt_wait_d0_q <= 1'b0;
+            v31_smt_line_v_q    <= 1'b0;
+            v31_smt_wait_d0_q   <= 1'b0;
+            v31_smt_auth_one_q  <= 1'b0;
+            v31_smt_trap_pend_q <= 1'b0;
             if (v31_smt_coexec_en_c) begin
               v31_smt_pc_q       <= (fetch_redir_valid && !arb_sys_redirect && v31_unckpt_redir_tb_q)
                                   ? redirect_pc : v31_smt_arch_pc_nxt_c;
-              v31_smt_rem_q      <= v31_smt_arch_rem_nxt_c;
-              v31_smt_emit_rem_q <= v31_smt_arch_rem_nxt_c;
+              v31_smt_rem_q      <= v31_smt_fault_q ? 16'd0 : v31_smt_arch_rem_nxt_c;
+              v31_smt_emit_rem_q <= v31_smt_fault_q ? 16'd0 : v31_smt_arch_rem_nxt_c;
               v31_smt_run_q      <= (v31_smt_arch_rem_nxt_c != 16'd0) && !v31_smt_fault_q;
             end
           end else if (br_rec_fire_c && v31_smt_coexec_en_c) begin
-            v31_smt_line_v_q   <= 1'b0;
-            v31_smt_wait_d0_q  <= 1'b0;
+            v31_smt_line_v_q    <= 1'b0;
+            v31_smt_wait_d0_q   <= 1'b0;
+            v31_smt_auth_one_q  <= 1'b0;
+            v31_smt_trap_pend_q <= 1'b0;
             v31_smt_pc_q       <= v31_br_rec_is_tb_w ? br_rec_tgt_c : v31_ckpt_tb_pc_q[br_rec_id_c];
-            v31_smt_rem_q      <= v31_ckpt_tb_rem_q[br_rec_id_c];
-            v31_smt_emit_rem_q <= v31_ckpt_tb_rem_q[br_rec_id_c];
+            v31_smt_rem_q      <= v31_smt_fault_q ? 16'd0 : v31_ckpt_tb_rem_q[br_rec_id_c];
+            v31_smt_emit_rem_q <= v31_smt_fault_q ? 16'd0 : v31_ckpt_tb_rem_q[br_rec_id_c];
             v31_smt_run_q      <= (v31_ckpt_tb_rem_q[br_rec_id_c] != 16'd0) && !v31_smt_fault_q;
           end else if (v31_smt_coexec_en_c) begin
             if (v31_tlb_or_all_inv_c || (csr_priv != v31_smt_start_priv_q) || (csr_v != v31_smt_start_v_q)) begin
               v31_smt_line_v_q <= 1'b0;
             end
+            if (v31_smt_trap_inj_c && v31_iq_ready_c) begin
+              v31_smt_trap_pend_q <= 1'b0;
+            end
             if (v31_use_smt_src_c && v31_smt_t1_out_ready_c && (|v31_smt_t1_out_valid_w)) begin
               if (v31_smt_t1_any_trap_c) begin
-                v31_smt_run_q      <= 1'b0;
-                v31_smt_rem_q      <= 16'd0;
-                v31_smt_emit_rem_q <= 16'd0;
-                v31_smt_line_v_q   <= 1'b0;
+                // Non-speculative ROB-ordered decode trap: pause fetch and inject a tid=1 illegal
+                // uop into ROB so wrong-path branch shadows squash cleanly, while true architectural
+                // decode traps reach ROB head and permanently latch v31_smt_fault_q via
+                // v31_smt_tb_fault_contain_c (preventing resurrection on FENCE.I / br_rec_fire_c!).
+                v31_smt_run_q       <= 1'b0;
+                v31_smt_rem_q       <= 16'd0;
+                v31_smt_emit_rem_q  <= 16'd0;
+                v31_smt_line_v_q    <= 1'b0;
+                v31_smt_trap_pend_q <= 1'b1;
+                v31_smt_trap_pc_q   <= v31_smt_t1_trap_pc_c;
               end else if (v31_smt_guest_fire_c) begin
                 if (v31_smt_emit_rem_q <= {13'd0, v31_smt_t1_emit_cnt_c}) begin
                   v31_smt_emit_rem_q <= 16'd0;
@@ -46499,8 +46609,13 @@ module mosaic_core #(
               logic [4:0] line_rem_w_v;
               logic [2:0] slice_n_v;
               line_rem_w_v      = 5'd16 - {1'b0, v31_smt_off_q[5:2]};
-              slice_n_v         = (line_rem_w_v < 5'd4) ? line_rem_w_v[2:0] : 3'd4;
+              slice_n_v         = !v31_smt_pmp_uni_q ? 3'd1
+                                : ((line_rem_w_v < 5'd4) ? line_rem_w_v[2:0] : 3'd4);
               v31_smt_wait_d0_q <= 1'b1;
+              if (!v31_smt_pmp_uni_q) begin
+                v31_smt_auth_one_q <= 1'b1;
+                v31_smt_auth_pc_q  <= v31_smt_pc_q;
+              end
               if (v31_smt_rem_q <= {13'd0, slice_n_v}) begin
                 v31_smt_rem_q <= 16'd0;
                 v31_smt_run_q <= 1'b0;
@@ -46509,15 +46624,19 @@ module mosaic_core #(
               end
             end else if (v31_smt_wait_d0_q && v31_tb_d0_done_pulse_c) begin
               v31_smt_wait_d0_q <= 1'b0;
-              if (v31_tb_d0_line_done_w || !v31_smt_pmp_uni_q) begin
+              if (!v31_smt_pmp_uni_q) begin
                 v31_smt_line_v_q <= 1'b0;
-                v31_smt_pc_q     <= v31_tb_d0_line_done_w
-                                  ? {v31_smt_line_va_q + 58'd1, 6'd0}
-                                  : {v31_smt_line_va_q, v31_tb_d0_next_off_w[5:0]};
+                v31_smt_pc_q     <= v31_smt_pc_q + 64'd4;
+              end else if (v31_tb_d0_line_done_w) begin
+                v31_smt_line_v_q <= 1'b0;
+                v31_smt_pc_q     <= {v31_smt_line_va_q + 58'd1, 6'd0};
               end else begin
                 v31_smt_off_q <= v31_tb_d0_next_off_w[5:0];
                 v31_smt_pc_q  <= {v31_smt_line_va_q, v31_tb_d0_next_off_w[5:0]};
               end
+            end else if (v31_smt_auth_one_q && !v31_smt_wait_d0_q && !v31_pipe_busy_w &&
+                         !(|v31_smt_t1_out_valid_w)) begin
+              v31_smt_auth_one_q <= 1'b0;
             end
           end
 
@@ -46538,7 +46657,7 @@ module mosaic_core #(
             unique case (v31_smt_ft_st_q)
               V31_FT_IDLE: begin
                 if (v31_smt_need_line_c) begin
-                  if (xlate_active_c) begin
+                  if (fetch_xlate_active_c) begin
                     if ((fetch_xl_state_q == FX_IDLE) && !fetch_xl_go_c) begin
                       v31_smt_ft_st_q <= V31_FT_ITLB_REQ;
                     end
@@ -46687,7 +46806,7 @@ module mosaic_core #(
                   v31_iq_uexit_raw_mem_q[widx_v]    <= (meta_live_v && v31_inj_is_uexit_pad_c[k]) ? v31_br_uexit_raw_w : 32'd0;
                   v31_iq_is_hook_mem_q[widx_v]      <= (k == 0) && v31_hk_inj_valid_c && !chimera_inj_en_i && !v31_send_fault_c &&
                                                        (v31_hk_milli_c || v31_hk_trap_c || v31_br_mfirst_pack_c[0]);
-                  v31_iq_tid_mem_q[widx_v]          <= v31_smt_solo_inj_c ||
+                  v31_iq_tid_mem_q[widx_v]          <= v31_smt_solo_inj_c || v31_smt_trap_inj_c ||
                                                        (v31_smt_coissue_valid_c && (CORE_GRP_CNT_W'(k) >= fus_iq_push_count));
                 end
               end
@@ -46972,7 +47091,10 @@ module mosaic_core #(
       assign v31_ft_fault_tval_v_w     = 1'b0;
       assign v31_ft_fault_pc_w         = 64'd0;
       assign v31_ft_fault_tval_w       = 64'd0;
+      assign v31_ft_fault_htval_w      = 64'd0;
+      assign v31_ft_fault_htinst_w     = 64'd0;
       assign v31_smt_itlb_owner_w      = 1'b0;
+      assign v31_smt_head0_is_tb_w     = 1'b0;
       assign v31_br_rec_is_tb_w        = 1'b0;
       assign v31_br_rec_ta_pc_w        = {CORE_XLEN{1'b0}};
       assign v31_unckpt_redir_tb_w     = 1'b0;

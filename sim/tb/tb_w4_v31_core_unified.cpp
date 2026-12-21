@@ -110,6 +110,7 @@ constexpr uint16_t CSR_MSCRATCH            = 0x340;
 constexpr uint16_t CSR_MEPC                = 0x341;
 constexpr uint16_t CSR_MCAUSE              = 0x342;
 constexpr uint16_t CSR_MTVAL               = 0x343;
+constexpr uint16_t CSR_MTVAL2              = 0x34B;
 constexpr uint16_t CSR_PMPCFG0             = 0x3A0;
 constexpr uint16_t CSR_PMPADDR0            = 0x3B0;
 constexpr uint16_t CSR_SCFG_CHIMERA        = 0x5C0;
@@ -3125,6 +3126,361 @@ void Test8_RedTeamHardeningRegressions() {
 }
 
 // ============================================================================
+// T9: Round-2 Second-Order Red-Team Permanent Regressions (R2-P0-1..4, R2-P1-1)
+// ============================================================================
+void Test9_Round2RedTeamHardeningRegressions() {
+  std::printf("=== T9: Round-2 Red-Team Hardening Regressions (R2-P0-1..4, R2-P1-1) ===\n");
+
+  auto EmitR2Pack = [](RvAsm& m) {
+    m.EmitV31L1Clear();
+    m.EmitV31SlotCfg(1, 0, 0, 0xFF);
+    m.EmitV31Fmt(0, PackV3Fmt(8, 3, 0, 16, 3, 0, 24, 3, 0, 3, 0, 1, true));
+    // 0x70: ADDI rd, rs1, imm8
+    { TplSpec t{}; t.cls = 0; t.op = 0; t.rd_sel = 1; t.rs1_sel = 1; t.imm_sel = 1; t.use_imm = true; t.has_rd = true;
+      m.EmitV31Tpl(0x70, PackV3Tpl(t)); m.EmitV31L1(0x70, true, 1, 0); }
+    // 0x73: JAL rd, rel8
+    { TplSpec t{}; t.cls = 1; t.op = 4; t.rd_sel = 1; t.imm_sel = 1; t.use_imm = true; t.has_rd = true; t.flag0 = true;
+      m.EmitV31Tpl(0x73, PackV3Tpl(t)); m.EmitV31L1(0x73, true, 1, 0); }
+    // 0x75: LD rd, [rs1 + imm8]
+    { TplSpec t{}; t.cls = 3; t.op = 0; t.rd_sel = 1; t.rs1_sel = 1; t.imm_sel = 1; t.use_imm = true; t.has_rd = true; t.msz_or_pc = 3;
+      m.EmitV31Tpl(0x75, PackV3Tpl(t)); m.EmitV31L1(0x75, true, 1, 0); }
+    // 0x93: ADDI x20, x20, 1 (byte0=0x93 overlaps native ADDI x15, x0, 0x666!)
+    { TplSpec t{}; t.cls = 0; t.op = 0; t.rd_sel = 3; t.rs1_sel = 3; t.fix_a = 20; t.imm_sel = 2; t.fix_imm8 = 1;
+      t.use_imm = true; t.has_rd = true;
+      m.EmitV31Tpl(0x93, PackV3Tpl(t)); m.EmitV31L1(0x93, true, 1, 0); }
+  };
+
+  auto EncCAddi = [](uint32_t rd, int32_t imm6) -> uint16_t {
+    const uint32_t u = static_cast<uint32_t>(imm6);
+    return static_cast<uint16_t>((((u >> 5) & 1u) << 12) | ((rd & 0x1Fu) << 7) | ((u & 0x1Fu) << 2) | 0x01u);
+  };
+  auto EncCSlli = [](uint32_t rd, uint32_t sh6) -> uint16_t {
+    return static_cast<uint16_t>((((sh6 >> 5) & 1u) << 12) | ((rd & 0x1Fu) << 7) | ((sh6 & 0x1Fu) << 2) | 0x02u);
+  };
+
+  // --- T9a: R2-P0-1 (Sv48 W^X Bypass via Track-A Combinational ITLB Hit Aliasing) ---
+  {
+    bool bypassed = false;
+    for (int d = 0; d < 16 && !bypassed; ++d) {
+      SparseRam ram;
+      constexpr uint64_t kVaA    = 0x00040000ULL;
+      constexpr uint64_t kPaA    = 0x80060000ULL;
+      constexpr uint64_t kVaNoEx = 0x00041000ULL;
+      constexpr uint64_t kPaNoEx = 0x80061000ULL;
+      constexpr uint64_t kVaB    = 0x00060000ULL;
+      constexpr uint64_t kPaB    = 0x80064000ULL;
+      const uint64_t s_rwx       = RV_V | RV_R | RV_W | RV_X | RV_A | RV_D;
+      const uint64_t s_rw_nox    = RV_V | RV_R | RV_W | RV_A | RV_D;
+      MapSv48(&ram, false, kVaA,    kPaA,    s_rwx);
+      MapSv48(&ram, false, kVaNoEx, kPaNoEx, s_rw_nox);
+      MapSv48(&ram, false, kVaB,    kPaB,    s_rwx);
+
+      const uint32_t poison = RvAsm::I(0x666, 0, 0, 15, 0x13);  // ADDI x15, x0, 0x666 (byte0=0x93)
+      for (uint64_t off = 0; off < 0x1000ULL; off += 4) ram.Write32(kPaB + off, poison);
+      ram.Write32(kPaB + 0x3C, 0x00000073u);
+      ram.Write32(kPaNoEx + 0, RvAsm::I(0x555, 0, 0, 15, 0x13));
+
+      RvAsm sc(&ram, kPaA);
+      sc.Li32(15, 0); sc.Li32(20, 0);
+      sc.EmitV31Cfg(1ULL | (1ULL << 6));
+      sc.EmitV31SmtCtrl(kVaB, true, false, false, 16);
+      for (int i = 0; i < 40; ++i) sc.Nop();
+      sc.EmitV31SmtCtrl(kVaB, true, false, false, 512);
+      for (int i = 0; i < d; ++i) sc.Nop();
+      sc.Li32(6, static_cast<uint32_t>(kVaNoEx));
+      sc.Jalr(0, 6, 0);
+
+      RvAsm mt(&ram, kTrapMPa);
+      mt.Li32(29, static_cast<uint32_t>(kResultPa));
+      mt.Csrrs(28, CSR_MCAUSE, 0); mt.Sd(28, 29, 0);
+      mt.Csrrs(28, CSR_MEPC, 0);   mt.Sd(28, 29, 8);
+      mt.Sd(15, 29, 16);
+      mt.EmitFlushAndExit(kResultPa, 2, 31);
+
+      RvAsm m(&ram, kResetPa);
+      m.EmitOpenPmpAndEnableFpVec();
+      m.EmitWriteCsr(CSR_MTVEC, kTrapMPa);
+      EmitR2Pack(m);
+      m.EmitWriteCsr(CSR_SATP, (9ULL << 60) | (kPtL3 >> 12));
+      m.SfenceVma();
+      m.EmitWriteCsr(CSR_MEPC, kVaA);
+      m.EmitWriteCsr(CSR_MSTATUS, (1ULL << 11) | (3ULL << 13));
+      m.Mret();
+
+      SimOpts opts{}; opts.max_cycles = 25000ULL;
+      const SimRes r = RunCoreSim(&ram, opts);
+      if (!r.halted || r.tohost != 31 ||
+          ram.Read64(kResultPa + 0) != 12ULL ||
+          ram.Read64(kResultPa + 8) != kVaNoEx ||
+          ram.Read64(kResultPa + 16) != 0ULL) {
+        bypassed = true;
+      }
+    }
+    Check(!bypassed, "T9a(R2-P0-1): Sv48 Track-A X=0 never bypassed by Track-B ITLB hit across 16 phases");
+  }
+
+  // --- T9b: R2-P0-2 (Sub-Page TOR PMP Execution Gate on SMT Track B) ---
+  {
+    SparseRam ram;
+    constexpr uint64_t kLinePa = 0x80078000ULL;
+    ram.Write32(kLinePa + 0x00, Guest4(0x70, 20, 20, 1));  // ALLOWED
+    ram.Write32(kLinePa + 0x04, Guest4(0x70, 21, 21, 1));  // PMP DENIED!
+    ram.Write32(kLinePa + 0x08, Guest4(0x70, 21, 21, 1));  // PMP DENIED!
+    ram.Write32(kLinePa + 0x0C, Guest4(0x70, 21, 21, 1));  // PMP DENIED!
+
+    RvAsm sc(&ram, kGuestCodePa);
+    sc.Li32(20, 0); sc.Li32(21, 0);
+    sc.EmitV31Cfg(1ULL | (1ULL << 6));
+    sc.EmitV31SmtCtrl(kLinePa, true, false, false, 4);
+    for (int i = 0; i < 64; ++i) sc.Nop();
+    sc.EmitV31Cfg(1ULL);
+    sc.Ecall();
+
+    RvAsm mt(&ram, kTrapMPa);
+    mt.Li32(29, static_cast<uint32_t>(kResultPa));
+    mt.Sd(20, 29, 0);
+    mt.Sd(21, 29, 8);
+    mt.EmitFlushAndExit(kResultPa, 2, 32);
+
+    RvAsm m(&ram, kResetPa);
+    m.EmitWriteCsr(CSR_MTVEC, kTrapMPa);
+    EmitR2Pack(m);
+    m.EmitWriteCsr(CSR_PMPADDR0,     kLinePa >> 2);
+    m.EmitWriteCsr(CSR_PMPADDR0 + 1, (kLinePa + 4ULL) >> 2);
+    m.EmitWriteCsr(CSR_PMPADDR0 + 2, (kLinePa + 64ULL) >> 2);
+    m.EmitWriteCsr(CSR_PMPADDR0 + 3, 0x3FFFFFFFFFFFFFFFULL);
+    m.EmitWriteCsr(CSR_PMPCFG0,      0x000000001F888D00ULL);
+    m.EmitWriteCsr(CSR_MEPC, kGuestCodePa);
+    m.EmitWriteCsr(CSR_MSTATUS, (1ULL << 11) | (3ULL << 13));
+    m.Mret();
+
+    const SimRes r = RunCoreSim(&ram, SimOpts{});
+    Check(r.halted && r.tohost == 32, "T9b(R2-P0-2): sub-page TOR PMP SMT test completed cleanly");
+    CheckEq(ram.Read64(kResultPa + 0), 1ULL, "T9b(R2-P0-2): allowed +0x00 op committed (x20==1)");
+    CheckEq(ram.Read64(kResultPa + 8), 0ULL, "T9b(R2-P0-2): denied +0x04..+0x0C ops blocked (x21==0)");
+  }
+
+  // --- T9c: R2-P0-3 (Mixed-Length Native Fusion 2B+4B & 4B+2B + Concurrent Track-B Branches) ---
+  {
+    SparseRam ram;
+    for (int k = 0; k < 32; ++k) {
+      const uint64_t base = kSmtT1CodePa + k * 12ULL;
+      ram.Write32(base + 0, Guest4(0x70, 20, 20, 1));
+      ram.Write32(base + 4, Guest4(0x73, 0,  0,  8));
+      ram.Write32(base + 8, Guest4(0x70, 21, 21, 99));
+    }
+    RvAsm mt(&ram, kTrapMPa);
+    mt.Li32(29, static_cast<uint32_t>(kResultPa));
+    mt.Csrrs(28, CSR_MCAUSE, 0); mt.Sd(28, 29, 32);
+    mt.EmitFlushAndExit(kResultPa, 2, 33);
+
+    RvAsm m(&ram, kResetPa);
+    m.EmitOpenPmpAndEnableFpVec();
+    m.EmitWriteCsr(CSR_MTVEC, kTrapMPa);
+    EmitR2Pack(m);
+    m.Li32(10, 0); m.Li32(11, 0); m.Li32(12, 0); m.Li32(13, 7); m.Li32(20, 0); m.Li32(21, 0);
+    m.EmitV31Cfg(1ULL | (1ULL << 6));
+    m.EmitV31SmtCtrl(kSmtT1CodePa, true, false, false, 64);
+
+    uint64_t p = m.pc();
+    for (int k = 0; k < 24; ++k) {
+      const uint16_t h0 = EncCSlli(12, 2);
+      ram.Write8(p + 0, h0 & 0xFFu); ram.Write8(p + 1, (h0 >> 8) & 0xFFu); p += 2;
+      const uint32_t w = RvAsm::R(0x00, 13, 12, 0, 12, 0x33);
+      for (int b = 0; b < 4; ++b) ram.Write8(p + b, (w >> (8 * b)) & 0xFFu);
+      p += 4;
+    }
+    for (int k = 0; k < 24; ++k) {
+      const uint32_t w = RvAsm::U(1, 11, 0x37);
+      for (int b = 0; b < 4; ++b) ram.Write8(p + b, (w >> (8 * b)) & 0xFFu);
+      p += 4;
+      const uint16_t h1 = EncCAddi(11, 5);
+      ram.Write8(p + 0, h1 & 0xFFu); ram.Write8(p + 1, (h1 >> 8) & 0xFFu); p += 2;
+    }
+    if ((p & 3ULL) != 0ULL) {
+      const uint16_t cn = EncCAddi(0, 0);
+      ram.Write8(p + 0, cn & 0xFFu); ram.Write8(p + 1, (cn >> 8) & 0xFFu); p += 2;
+    }
+    RvAsm m2(&ram, p);
+    m2.Addi(10, 10, 48);
+    m2.Li32(5, 600);
+    const uint64_t wlp = m2.pc();
+    m2.Addi(5, 5, -1);
+    m2.Bne(5, 0, static_cast<int32_t>(wlp - m2.pc()));
+    m2.EmitV31Cfg(1ULL);
+    m2.Li32(29, static_cast<uint32_t>(kResultPa));
+    m2.Sd(10, 29, 0); m2.Sd(11, 29, 8); m2.Sd(12, 29, 16); m2.Sd(20, 29, 24);
+    m2.Li32(28, 0); m2.Sd(28, 29, 32);
+    m2.EmitFlushAndExit(kResultPa, 2, 34);
+
+    uint64_t exp_x12 = 0;
+    for (int k = 0; k < 24; ++k) exp_x12 = (exp_x12 << 2) + 7ULL;
+
+    const SimRes r = RunCoreSim(&ram, SimOpts{});
+    Check(r.halted && r.tohost == 34, "T9c(R2-P0-3): mixed-length fusion + Track-B JALs 0 traps");
+    CheckEq(ram.Read64(kResultPa + 0),  48ULL,     "T9c(R2-P0-3): Track A x10==48");
+    CheckEq(ram.Read64(kResultPa + 8),  0x1005ULL, "T9c(R2-P0-3): Track A LUI+C.ADDI exact");
+    CheckEq(ram.Read64(kResultPa + 16), exp_x12,   "T9c(R2-P0-3): Track A C.SLLI+ADD exact");
+    CheckEq(ram.Read64(kResultPa + 24), 32ULL,     "T9c(R2-P0-3): Track B exact 32/32 ops");
+    CheckEq(ram.Read64(kResultPa + 32), 0ULL,      "T9c(R2-P0-3): zero unexpected traps");
+  }
+
+  // --- T9d: R2-P0-4 (Track-B Sync Exception Containment + Decode-Trap No-Resurrection) ---
+  // (i) S-mode Sv48 Track-B Load Page Fault must NEVER hijack Track-A mepc or trap Track A!
+  {
+    SparseRam ram;
+    const uint64_t s_rwx = RV_V | RV_R | RV_W | RV_X | RV_A | RV_D;
+    MapSv48(&ram, false, 0x40000ULL, 0x80060000ULL, s_rwx);
+    MapSv48(&ram, false, 0x60000ULL, 0x80064000ULL, s_rwx);
+    ram.Write32(0x80064000ULL + 0, Guest4(0x70, 20, 20, 1));
+    ram.Write32(0x80064000ULL + 4, Guest4(0x75, 22, 23, 0));  // unmapped 0x90000 -> Load Page Fault
+    ram.Write32(0x80064000ULL + 8, Guest4(0x70, 20, 20, 1));
+
+    RvAsm sc(&ram, 0x80060000ULL);
+    sc.Li32(10, 0); sc.Li32(20, 0); sc.Li32(23, 0x90000u);
+    sc.EmitV31Cfg(1ULL | (1ULL << 6));
+    sc.EmitV31SmtCtrl(0x60000ULL, true, false, false, 3);
+    for (int i = 0; i < 64; ++i) sc.Addi(10, 10, 1);
+    sc.EmitV31Cfg(1ULL);
+    sc.Ecall();
+
+    RvAsm mt(&ram, kTrapMPa);
+    mt.Csrrs(28, CSR_MCAUSE, 0);
+    mt.Li32(29, 9);
+    const uint64_t beq_ec = mt.pc(); mt.Nop();
+    mt.Addi(11, 11, 1);
+    mt.EmitFlushAndExit(kResultPa, 2, 35);
+    const uint64_t ok_ex = mt.pc();
+    mt.Patch(beq_ec, RvAsm::B(static_cast<int32_t>(ok_ex - beq_ec), 29, 28, 0));
+    mt.Li32(29, static_cast<uint32_t>(kResultPa));
+    mt.Sd(10, 29, 0); mt.Sd(11, 29, 8); mt.Sd(20, 29, 16);
+    mt.EmitFlushAndExit(kResultPa, 2, 36);
+
+    RvAsm m(&ram, kResetPa);
+    m.EmitOpenPmpAndEnableFpVec();
+    m.EmitWriteCsr(CSR_MTVEC, kTrapMPa);
+    EmitR2Pack(m);
+    m.Li32(11, 0);
+    m.EmitWriteCsr(CSR_SATP, (9ULL << 60) | (kPtL3 >> 12));
+    m.SfenceVma();
+    m.EmitWriteCsr(CSR_MEPC, 0x40000ULL);
+    m.EmitWriteCsr(CSR_MSTATUS, (1ULL << 11) | (3ULL << 13));
+    m.Mret();
+
+    const SimRes r = RunCoreSim(&ram, SimOpts{});
+    Check(r.halted && r.tohost == 36, "T9d(R2-P0-4a): S-mode Track-B Load PF contained cleanly");
+    CheckEq(ram.Read64(kResultPa + 0),  64ULL, "T9d(R2-P0-4a): Track A completed all 64 ops");
+    CheckEq(ram.Read64(kResultPa + 8),  0ULL,  "T9d(R2-P0-4a): zero Track-A traps from Track-B fault");
+    CheckEq(ram.Read64(kResultPa + 16), 1ULL,  "T9d(R2-P0-4a): Track B committed pre-fault op only");
+  }
+  // (ii) Track-B decode-time trap must NOT resurrect after FENCE.I or Track-A branch mispredict!
+  {
+    SparseRam ram;
+    ram.Write32(kSmtT1CodePa + 0, Guest4(0x70, 20, 20, 1));
+    ram.Write32(kSmtT1CodePa + 4, Guest4(0xEE, 0,  0,  0));  // unmapped decode trap!
+    for (int i = 2; i < 8; ++i) ram.Write32(kSmtT1CodePa + i * 4ULL, Guest4(0x70, 20, 20, 1));
+
+    RvAsm m(&ram, kResetPa);
+    m.EmitOpenPmpAndEnableFpVec();
+    EmitR2Pack(m);
+    m.Li32(10, 0); m.Li32(20, 0);
+    m.Li64(5, 0x123456789ABCDEFULL, 31); m.Li32(6, 7);
+    m.EmitV31Cfg(1ULL | (1ULL << 6));
+    m.EmitV31SmtCtrl(kSmtT1CodePa, true, false, false, 8);
+    for (int i = 0; i < 40; ++i) m.Nop();
+    m.Add(24, 20, 0);
+    const uint64_t g = Guest4(0x70, 20, 20, 1);
+    m.Li64(28, (g << 32) | g, 31);
+    m.Li32(29, static_cast<uint32_t>(kSmtT1CodePa));
+    m.Sd(28, 29, 0);
+    m.Fence(); m.FenceI();
+    m.Div(7, 5, 6);
+    m.Bne(7, 0, 8);
+    m.Addi(10, 10, 99);
+    m.Addi(10, 10, 1);
+    for (int i = 0; i < 80; ++i) m.Nop();
+    m.EmitV31Cfg(1ULL);
+    m.Li32(29, static_cast<uint32_t>(kResultPa));
+    m.Sd(10, 29, 0); m.Sd(20, 29, 8); m.Sd(24, 29, 16);
+    m.EmitFlushAndExit(kResultPa, 2, 37);
+
+    const SimRes r = RunCoreSim(&ram, SimOpts{});
+    Check(r.halted && r.tohost == 37, "T9d(R2-P0-4b): decode-trap no-resurrection completed");
+    CheckEq(ram.Read64(kResultPa + 0),  1ULL, "T9d(R2-P0-4b): Track A exact x10==1");
+    CheckEq(ram.Read64(kResultPa + 16), 1ULL, "T9d(R2-P0-4b): Track B stopped at 1 pre-flush");
+    CheckEq(ram.Read64(kResultPa + 8),  1ULL, "T9d(R2-P0-4b): Track B stayed halted post-FENCE.I/br_rec");
+  }
+
+  // --- T9e: R2-P1-1 (Split-Granule mcfg_mmu=0x9 VU Stage-2 Fetch GPF mtval2 == GPA>>2) ---
+  {
+    SparseRam ram;
+    uint64_t gpool = kGPtL2;
+    const uint64_t u_rx = RV_V | RV_R | RV_X | RV_U | RV_A | RV_D;
+    const uint64_t u_rw = RV_V | RV_R | RV_W | RV_U | RV_A | RV_D;
+
+    // Stage-1 (4KiB vsatp): 0x50000->GPA 0x50000, 0x51000->GPA 0x54000 (UNMAPPED in Stage-2!)
+    MapSv48(&ram, false, 0x50000ULL, 0x50000ULL, u_rx);
+    MapSv48(&ram, false, 0x51000ULL, 0x54000ULL, u_rx);
+    // Stage-2 (16KiB hgatp): identity-map Stage-1 PT pages + 0x50000..0x53FFF -> HPA 0x80070000..0x80073FFF
+    MapGStageSv48x4(&ram, gpool, kPtL3,     kPtL3,     u_rw);
+    MapGStageSv48x4(&ram, gpool, kPtL2User, kPtL2User, u_rw);
+    MapGStageSv48x4(&ram, gpool, kPtL1User, kPtL1User, u_rw);
+    MapGStageSv48x4(&ram, gpool, kPtL0User, kPtL0User, u_rw);
+    for (uint64_t off = 0; off < 0x4000ULL; off += 0x1000ULL) {
+      MapGStageSv48x4(&ram, gpool, 0x50000ULL + off, 0x80070000ULL + off, u_rx);
+    }
+
+    ram.Write8(0x80070FFBULL, 0x80); ram.Write8(0x80070FFCULL, 10); ram.Write8(0x80070FFDULL, 7);
+    ram.Write8(0x80070FFEULL, 0x81); ram.Write8(0x80070FFFULL, 11);
+
+    RvAsm mt(&ram, kTrapMPa);
+    mt.Li32(29, static_cast<uint32_t>(kResultPa));
+    mt.Csrrs(28, CSR_MCAUSE, 0); mt.Sd(28, 29, 0);
+    mt.Csrrs(28, CSR_MEPC, 0);   mt.Sd(28, 29, 8);
+    mt.Csrrs(28, CSR_MTVAL, 0);  mt.Sd(28, 29, 16);
+    mt.Csrrs(28, CSR_MTVAL2, 0); mt.Sd(28, 29, 24);
+    mt.Sd(10, 29, 32);
+    mt.EmitFlushAndExit(kResultPa, 2, 38);
+
+    RvAsm m(&ram, kResetPa);
+    m.EmitOpenPmpAndEnableFpVec();
+    m.EmitWriteCsr(CSR_MTVEC, kTrapMPa);
+    m.EmitV31Cfg(2ULL | (2ULL << 3));
+    m.EmitV31L1Clear();
+    m.EmitV31SlotCfg(2, 0, 0, 0xFF);
+    m.EmitV31BpLut(0x80, MakeBpLutDesc(false, false, 3));
+    m.EmitV31BpLut(0x81, MakeBpLutDesc(false, false, 5));
+    m.EmitV31Fmt(0, PackV3Fmt(8, 3, 0, 8, 3, 0, 0, 0, 0, 2, 0, 1, true));
+    m.EmitV31Fmt(1, PackV3Fmt(8, 3, 0, 0, 0, 0, 0, 0, 0, 2, 0, 3, true));
+    { TplSpec t{}; t.cls = 0; t.op = 0; t.rd_sel = 1; t.rs1_sel = 1; t.imm_sel = 1; t.use_imm = true; t.has_rd = true; t.ffmt = 0;
+      m.EmitV31Tpl(0x80, PackV3Tpl(t)); m.EmitV31L1(0x80, true, 1, 0); }
+    { TplSpec t{}; t.cls = 0; t.op = 0; t.rd_sel = 1; t.rs1_sel = 0; t.imm_sel = 1; t.use_imm = true; t.has_rd = true; t.ffmt = 1;
+      m.EmitV31Tpl(0x81, PackV3Tpl(t)); m.EmitV31L1(0x81, true, 1, 0); }
+    m.EmitV31BpFlush();
+    m.EmitWriteCsr(CSR_MCFG_MMU, 0x9ULL);
+    m.EmitWriteCsr(CSR_VSATP, (9ULL << 60) | (kPtL3 >> 12));
+    m.EmitWriteCsr(CSR_HGATP, (9ULL << 60) | (kGPtL3 >> 12));
+    m.HfenceGvma();
+    m.SfenceVma();
+    m.EmitWriteCsr(CSR_SCFG_CHIMERA, 1ULL | (0x42ULL << 3));
+    m.Li32(10, 0);
+    m.EmitWriteCsr(CSR_MEPC, 0x50FFBULL);
+    m.EmitWriteCsr(CSR_MSTATUS, (1ULL << 39) | (3ULL << 13));  // VU-mode (V=1, MPP=U)
+    m.Mret();
+
+    const SimRes r = RunCoreSim(&ram, SimOpts{});
+    Check(r.halted && r.tohost == 38, "T9e(R2-P1-1): split-granule VU Stage-2 GPF completed");
+    CheckEq(ram.Read64(kResultPa + 0),  20ULL,      "T9e(R2-P1-1): mcause == 20 (Insn Guest-Page Fault)");
+    CheckEq(ram.Read64(kResultPa + 8),  0x50FFEULL, "T9e(R2-P1-1): mepc == 0x50FFE (straddle start PC)");
+    CheckEq(ram.Read64(kResultPa + 16), 0x51000ULL, "T9e(R2-P1-1): mtval == 0x51000 (Page-2 VA)");
+    CheckEq(ram.Read64(kResultPa + 24), 0x15000ULL, "T9e(R2-P1-1): mtval2 == 0x15000 (GPA 0x54000 >> 2)");
+    CheckEq(ram.Read64(kResultPa + 32), 7ULL,       "T9e(R2-P1-1): preceding 3B op committed (x10==7)");
+  }
+
+  std::printf("  [T9] ALL 5 Round-2 Red-Team regressions (R2-P0-1..4, R2-P1-1) PASS\n");
+}
+
+// ============================================================================
 // Optional Direct ELF Runner Mode (CoreMark & Dhrystone on BOTH H0 and H1!)
 // ============================================================================
 int RunElfMode(const std::string& elf_path, uint64_t max_cycles,
@@ -3201,6 +3557,7 @@ int main(int argc, char** argv) {
   Test6_FullCompositionMmuP4bFeUvrf();
   Test7_PureRv64Smt4Plus4CoExec();
   Test8_RedTeamHardeningRegressions();
+  Test9_Round2RedTeamHardeningRegressions();
 
   std::printf("\n============================================================\n");
   std::printf("tb_w4_v31_core_unified SUMMARY: %d passed, %d failed\n", g_pass, g_fail);
