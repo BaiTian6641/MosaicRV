@@ -50,7 +50,8 @@ module mosaic_postdec_mpp #(
     parameter logic [4:0]  INIT_REG0 = 5'd2,
     parameter logic [4:0]  INIT_REG1 = 5'd8,
     parameter logic [4:0]  INIT_REG2 = 5'd12,
-    parameter logic [4:0]  INIT_REG3 = 5'd10
+    parameter logic [4:0]  INIT_REG3 = 5'd10,
+    parameter bit          LINMEM_IMM_PREFOLDED = 1'b1
 ) (
     input  logic                        clk_i,
     input  logic                        rst_i,
@@ -347,6 +348,7 @@ module mosaic_postdec_mpp #(
         logic [TAG_W-1:0] dtag_v;
         logic             rs1_hit_v, rs1_tracked_v;
         logic [1:0]       rs1_slot_v;
+        logic [64:0]      lm_off65_v;
 
         br_seen_v         = 1'b0;
         agu_hit_v         = 1'b0;
@@ -363,6 +365,7 @@ module mosaic_postdec_mpp #(
         rs1_hit_v         = 1'b0;
         rs1_tracked_v     = 1'b0;
         rs1_slot_v        = 2'd0;
+        lm_off65_v        = 65'd0;
 
         sh_valid_d = sh_valid_q;
         sh_dirty_d = sh_dirty_q;
@@ -472,10 +475,20 @@ module mosaic_postdec_mpp #(
                         end
                     end
                     if (rs1_hit_v && !pick_valid_c) begin
-                        pick_valid_c  = 1'b1;
-                        pick_va_c     = sh_val_d[rs1_slot_v] + imm_v;
-                        pick_linmem_c = alloc_is_linmem_i[a];
-                        pick_spec_c   = br_seen_v;
+                        lm_off65_v = {1'b0, sh_val_d[rs1_slot_v]} + {1'b0, imm_v};
+                        if (alloc_is_linmem_i[a] && !LINMEM_IMM_PREFOLDED) begin
+                            if (!lm_off65_v[64]) begin
+                                pick_valid_c  = 1'b1;
+                                pick_va_c     = lm_off65_v[63:0] + linmem_base_i;
+                                pick_linmem_c = 1'b1;
+                                pick_spec_c   = br_seen_v;
+                            end
+                        end else begin
+                            pick_valid_c  = 1'b1;
+                            pick_va_c     = lm_off65_v[63:0];
+                            pick_linmem_c = alloc_is_linmem_i[a];
+                            pick_spec_c   = br_seen_v;
+                        end
                     end else if (!rs1_tracked_v && !learn_valid_d) begin
                         learn_valid_d = 1'b1;
                         learn_clob_d  = 1'b0;

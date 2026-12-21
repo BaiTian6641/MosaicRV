@@ -3067,7 +3067,9 @@ module mosaic_core #(
   logic                       l8_dc_rsp_valid_c, l8_dc_rsp_line_valid_c;
   logic                       l8_inflight_busy_w, l8_inflight_fill_ok_w, l8_inflight_spec_w;
   logic [CORE_ALLOC_N-1:0]    cvm_dbuf_is_linmem_w;
+  logic [CORE_ALLOC_N-1:0]    cvm_dbuf_is_guest_w;
   logic                       cvm_active_lm_guard_w;
+  localparam bit CORE_LINMEM_IMM_PREFOLDED = ENABLE_CHIMERA_VM_FETCH && LEGACY_PVM_FE_EN && !CHIMERA_V31_FE_EN;
   /* verilator lint_on UNUSEDSIGNAL */
   /* verilator lint_off UNUSEDSIGNAL */
   logic                       nb_ld1_elig_c;
@@ -3197,14 +3199,17 @@ module mosaic_core #(
   logic [CORE_TAG_W-1:0]             cas_q_alloc_tag_c;
   logic [CORE_IGEN_W-1:0]            cas_q_alloc_gen_c;
   logic                              cas_q_hi_live_q;
+  logic                              cas_q_any_live_q;
   logic [CORE_IDX_W-1:0]             cas_q_hi_rob_idx_q;
   logic [CORE_RGEN_W-1:0]            cas_q_hi_rob_gen_q;
   logic [4:0]                        cas_q_hi_rd_q;
+  logic [4:0]                        cas_q_rs2_q;
   logic [CORE_TAG_W-1:0]             cas_q_hi_tag_q;
   logic [CORE_IGEN_W-1:0]            cas_q_hi_gen_q;
   logic                              cas_q_hi_wb_pend_q;
   logic [CORE_XLEN-1:0]              cas_q_hi_wb_data_q;
   logic                              cas_q_hi_retire_c;
+  logic                              cas_q_any_retire_c;
   mosaic_uop_pkg::wb_event_t         cas_q_hi_wb_ev;
   logic                              cas_mem_req_valid, cas_mem_req_ready;
   mosaic_uop_pkg::mem_req_t          cas_mem_req;
@@ -4534,7 +4539,8 @@ module mosaic_core #(
                                     (leg_ic_rsp_valid && ic_cpu_rsp.fault && fetch_rsp_live));
 
   assign want_imem_req      = !recovering && !wfi_halt && !cache_fence_busy &&
-                              !leg_fetch_fault_block_c && !ext_admit_hold_i && !cvm_active_c;
+                              !leg_fetch_fault_block_c && !ext_admit_hold_i &&
+                              !cvm_active_c && !chimera_inj_en_i;
   assign fetch_next_pc      = fetch_rsp_live
                               ? (fetch_pc_q + CORE_XLEN'(fetch_rsp_len))
                               : fetch_pc_q;
@@ -12053,10 +12059,11 @@ module mosaic_core #(
                            (cvm_iq_out_uv_up_w[a] == 2'd2));
         end
         r1_cas_q_has_dst2_c = r1_is_cas_q[0] && iq_out_ctl[0].reg_write && (iq_out_ctl[0].rd != 5'd0);
-        r1_cas_q_stall      = r1_cas_q_has_dst2_c &&
-                              (cas_q_hi_live_q ||
-                               (ren_free_count < $bits(ren_free_count)'(2)) ||
-                               (ren_journal_free_count < $bits(ren_journal_free_count)'(2)));
+        r1_cas_q_stall      = (r1_is_cas_q[0] && cas_q_any_live_q) ||
+                              (r1_cas_q_has_dst2_c &&
+                               (cas_q_hi_live_q ||
+                                (ren_free_count < $bits(ren_free_count)'(2)) ||
+                                (ren_journal_free_count < $bits(ren_journal_free_count)'(2))));
         cas_blk_v = 1'b0;
         elig_ok_v = 1'b1;
         for (int unsigned a = 0; a < CORE_ALLOC_N; a++) begin
@@ -13807,10 +13814,12 @@ module mosaic_core #(
     end
     dbuf0_cas_q_c          = dbuf_is_cas_q_c[0];
     dbuf0_cas_q_has_dst2_c = dbuf0_cas_q_c && dbuf_ctl[0].reg_write && (dbuf_ctl[0].rd != 5'd0);
-    cas_q_stall_c          = !CORE_PIPE_RENAME && dbuf0_cas_q_has_dst2_c &&
-                             (cas_q_hi_live_q ||
-                              (ren_free_count < $bits(ren_free_count)'(2)) ||
-                              (ren_journal_free_count < $bits(ren_journal_free_count)'(2)));
+    cas_q_stall_c          = !CORE_PIPE_RENAME &&
+                             ((dbuf0_cas_q_c && cas_q_any_live_q) ||
+                              (dbuf0_cas_q_has_dst2_c &&
+                               (cas_q_hi_live_q ||
+                                (ren_free_count < $bits(ren_free_count)'(2)) ||
+                                (ren_journal_free_count < $bits(ren_journal_free_count)'(2)))));
     cas_q_blk_v  = 1'b0;
     d_bot_need_v = {1'b0, bot_cnt_q};
     d_mbr_need_v = {1'b0, mbr_used_now_c};
@@ -13868,20 +13877,30 @@ module mosaic_core #(
   assign cas_q_hi_retire_c = rob_retire_ack[0] && cas_q_hi_live_q &&
                              (rob_head_index[0] == cas_q_hi_rob_idx_q) &&
                              (rob_head_gen[0] == cas_q_hi_rob_gen_q);
+  assign cas_q_any_retire_c = rob_retire_ack[0] && cas_q_any_live_q &&
+                              (rob_head_index[0] == cas_q_hi_rob_idx_q) &&
+                              (rob_head_gen[0] == cas_q_hi_rob_gen_q);
 
   always_ff @(posedge clk) begin : cas_q_hi_ctrl_ff
     if (rst || rob_flush_pulse) begin
       cas_q_hi_live_q    <= 1'b0;
+      cas_q_any_live_q   <= 1'b0;
       cas_q_hi_wb_pend_q <= 1'b0;
     end else begin
-      if (br_rec_fire_c && cas_q_hi_live_q && br_rec_younger_mask_c[cas_q_hi_rob_idx_q]) begin
+      if (br_rec_fire_c && cas_q_any_live_q && br_rec_younger_mask_c[cas_q_hi_rob_idx_q]) begin
         cas_q_hi_live_q    <= 1'b0;
+        cas_q_any_live_q   <= 1'b0;
         cas_q_hi_wb_pend_q <= 1'b0;
       end else begin
         if (cas_q_hi_retire_c) begin
           cas_q_hi_live_q <= 1'b0;
         end else if (desc_wr_valid[0] && dbuf0_cas_q_has_dst2_c && !br_rec_fire_c) begin
           cas_q_hi_live_q <= 1'b1;
+        end
+        if (cas_q_any_retire_c) begin
+          cas_q_any_live_q <= 1'b0;
+        end else if (desc_wr_valid[0] && dbuf0_cas_q_c && !br_rec_fire_c) begin
+          cas_q_any_live_q <= 1'b1;
         end
         if (cas_q_hi_wb_pend_q && lsu_wb_ready) begin
           cas_q_hi_wb_pend_q <= 1'b0;
@@ -13900,13 +13919,17 @@ module mosaic_core #(
       cas_q_hi_rob_idx_q <= {CORE_IDX_W{1'b0}};
       cas_q_hi_rob_gen_q <= {CORE_RGEN_W{1'b0}};
       cas_q_hi_rd_q      <= 5'd0;
+      cas_q_rs2_q        <= 5'd0;
       cas_q_hi_tag_q     <= {CORE_TAG_W{1'b0}};
       cas_q_hi_gen_q     <= {CORE_IGEN_W{1'b0}};
       cas_q_hi_wb_data_q <= {CORE_XLEN{1'b0}};
     end else begin
-      if (desc_wr_valid[0] && dbuf0_cas_q_has_dst2_c && !rob_flush_pulse && !br_rec_fire_c) begin
+      if (desc_wr_valid[0] && dbuf0_cas_q_c && !rob_flush_pulse && !br_rec_fire_c) begin
         cas_q_hi_rob_idx_q <= desc_wr_index[0];
         cas_q_hi_rob_gen_q <= rob_alloc_gen[0];
+        cas_q_rs2_q        <= dbuf_ctl[0].rs2;
+      end
+      if (desc_wr_valid[0] && dbuf0_cas_q_has_dst2_c && !rob_flush_pulse && !br_rec_fire_c) begin
         cas_q_hi_rd_q      <= dbuf_ctl[0].rd + 5'd1;
         cas_q_hi_tag_q     <= cas_q_alloc_tag_c;
         cas_q_hi_gen_q     <= cas_q_alloc_gen_c;
@@ -14597,15 +14620,19 @@ module mosaic_core #(
       end else begin
         for (int unsigned a = 0; a < CORE_ALLOC_N; a++) begin
           if (desc_wr_valid[a]) begin
-            logic rd_ext_a_v, e07_wr_v, e07_dep_v, is_mem_a_v, is_ch_meta_a_v;
+            logic rd_ext_a_v, e07_wr_v, e07_dep_v, is_mem_ls_a_v, is_mem_any_a_v, is_ch_meta_a_v;
             rd_ext_a_v     = cvm_dbuf_reg_ext_w[a][0] && dbuf_ctl[a].reg_write && !dbuf_ctl[a].fp_dst_fp;
             e07_wr_v       = rd_ext_a_v && !dbuf_ctl[a].rd[3];
             e07_dep_v      = e07_wr_v ||
                              (cvm_dbuf_reg_ext_w[a][1] && dbuf_ctl[a].uses_rs1 && !dbuf_ctl[a].fp_src1_fp && !dbuf_ctl[a].rs1[3]) ||
                              (cvm_dbuf_reg_ext_w[a][2] && dbuf_ctl[a].uses_rs2 && !dbuf_ctl[a].fp_src2_fp && !dbuf_ctl[a].rs2[3]) ||
                              (cvm_dbuf_reg_ext_w[a][3] && dbuf_ctl[a].uses_rs3 && !dbuf_ctl[a].is_fp      && !dbuf_ctl[a].rs3[3]);
-            is_mem_a_v     = (dbuf_ctl[a].mem_kind == mosaic_pkg::MEM_LOAD) ||
+            is_mem_ls_a_v  = (dbuf_ctl[a].mem_kind == mosaic_pkg::MEM_LOAD) ||
                              (dbuf_ctl[a].mem_kind == mosaic_pkg::MEM_STORE);
+            is_mem_any_a_v = is_mem_ls_a_v ||
+                             (dbuf_ctl[a].mem_kind == mosaic_pkg::MEM_AMO) ||
+                             (dbuf_ctl[a].mem_kind == mosaic_pkg::MEM_LR)  ||
+                             (dbuf_ctl[a].mem_kind == mosaic_pkg::MEM_SC);
             is_ch_meta_a_v = (cvm_active_c || chimera_inj_en_i) && (dbuf_bits[a][31:16] == 16'h4348);
             rob_rd_ext_q[desc_wr_index[a]]           <= rd_ext_a_v;
             rob_ext_persist_wr_q[desc_wr_index[a]]   <= e07_wr_v;
@@ -14617,27 +14644,28 @@ module mosaic_core #(
             rob_is_call_native_q[desc_wr_index[a]]   <= dbuf_is_call_native_c[a];
             rob_is_chimera_ret_q[desc_wr_index[a]]   <= dbuf_is_chimera_ret_c[a];
             rob_call_ret_use_rs1_q[desc_wr_index[a]] <= dbuf_ctl[a].uses_rs1;
-            rob_uop_ztso_q[desc_wr_index[a]]         <= is_mem_a_v &&
+            rob_uop_ztso_q[desc_wr_index[a]]         <= is_mem_any_a_v &&
                                                         (ztso_en_c || cvm_dbuf_ztso_w[a] ||
                                                          (chimera_inj_en_i && is_ch_meta_a_v && dbuf_bits[a][15]));
-            rob_agu_linmem_q[desc_wr_index[a]]       <= is_mem_a_v &&
+            rob_agu_linmem_q[desc_wr_index[a]]       <= is_mem_any_a_v &&
                                                         (cvm_dbuf_is_linmem_w[a] ||
                                                          (chimera_inj_en_i && is_ch_meta_a_v && dbuf_bits[a][10]));
-            rob_agu_seg_sel_q[desc_wr_index[a]]      <= (is_mem_a_v && is_ch_meta_a_v) ? dbuf_bits[a][7:6] : 2'd0;
-            rob_agu_addr32_q[desc_wr_index[a]]       <= is_mem_a_v && is_ch_meta_a_v &&
+            rob_agu_seg_sel_q[desc_wr_index[a]]      <= ((is_mem_ls_a_v || (chimera_inj_en_i && is_mem_any_a_v)) && is_ch_meta_a_v)
+                                                        ? dbuf_bits[a][7:6] : 2'd0;
+            rob_agu_addr32_q[desc_wr_index[a]]       <= (is_mem_ls_a_v || (chimera_inj_en_i && is_mem_any_a_v)) && is_ch_meta_a_v &&
                                                         (dbuf_bits[a][11] || (dbuf_bits[a][7:6] == 2'b11));
-            rob_sec_op_fault_q[desc_wr_index[a]]     <= is_mem_a_v && is_ch_meta_a_v &&
+            rob_sec_op_fault_q[desc_wr_index[a]]     <= is_mem_ls_a_v && is_ch_meta_a_v &&
                                                         (chimera_inj_en_i
                                                          ? (!dbuf_bits[a][8] && (dbuf_bits[a][2:0] != 3'd0))
                                                          : (dbuf_bits[a][15:13] != 3'd0));
-            rob_sec_pc_delta_q[desc_wr_index[a]]     <= (is_mem_a_v && is_ch_meta_a_v)
+            rob_sec_pc_delta_q[desc_wr_index[a]]     <= (is_mem_ls_a_v && is_ch_meta_a_v)
                                                         ? (chimera_inj_en_i
                                                            ? (!dbuf_bits[a][8] ? dbuf_bits[a][2:0] : 3'd0)
                                                            : dbuf_bits[a][15:13])
                                                         : 3'd0;
             rob_cvm_is_load_q[desc_wr_index[a]]      <= (dbuf_ctl[a].mem_kind == mosaic_pkg::MEM_LOAD);
             rob_cvm_pair_head_q[desc_wr_index[a]]    <= CORE_PAIR_MEM_EN && cvm_active_c && !chimera_inj_en_i &&
-                                                        is_ch_meta_a_v && is_mem_a_v &&
+                                                        is_ch_meta_a_v && is_mem_ls_a_v &&
                                                         dbuf_bits[a][4] && !dbuf_bits[a][5];
           end
         end
@@ -23124,14 +23152,16 @@ module mosaic_core #(
       end else begin
         for (int unsigned a = 0; a < CORE_ALLOC_N; a++) begin
           if (desc_wr_valid[a]) begin
-            rob_fus_flag_q[desc_wr_index[a]]     <= dbuf_ctl[a].is_fused;
-            rob_fus_can_trap_q[desc_wr_index[a]] <= dbuf_ctl[a].is_fused &&
+            logic is_native_fus_a_v;
+            is_native_fus_a_v = dbuf_ctl[a].is_fused && !cvm_dbuf_is_guest_w[a] && !chimera_inj_en_i;
+            rob_fus_flag_q[desc_wr_index[a]]     <= is_native_fus_a_v;
+            rob_fus_can_trap_q[desc_wr_index[a]] <= is_native_fus_a_v &&
                 ((dbuf_ctl[a].fus_kind == 5'd3)  || (dbuf_ctl[a].fus_kind == 5'd4)  ||
                  (dbuf_ctl[a].fus_kind == 5'd7)  || (dbuf_ctl[a].fus_kind == 5'd8)  ||
                  (dbuf_ctl[a].fus_kind == 5'd12) || (dbuf_ctl[a].fus_kind == 5'd13) ||
                  (dbuf_ctl[a].fus_kind == 5'd14) || (dbuf_ctl[a].fus_kind == 5'd15) ||
                  (dbuf_ctl[a].fus_kind == 5'd16) || (dbuf_ctl[a].fus_kind == 5'd17));
-            rob_dst2_v_q[desc_wr_index[a]]       <= CORE_DUAL_DST && dbuf_ctl[a].is_fused &&
+            rob_dst2_v_q[desc_wr_index[a]]       <= CORE_DUAL_DST && is_native_fus_a_v &&
                                                     dbuf_ctl[a].fus_dst2_v && (dbuf_ctl[a].fus_rd2 != 5'd0);
           end
         end
@@ -28699,7 +28729,10 @@ module mosaic_core #(
         ser_hold_is_cas_q   <= cas_take_c;
         ser_hold_cas_exp_q  <= cas_exp_val_c;
         ser_hold_cas_rd_q   <= desc_rd[0];
-        ser_hold_cas_rs2_q  <= desc_insn[0][24:20];
+        ser_hold_cas_rs2_q  <= (cas_q_any_live_q &&
+                                (rob_head_index[0] == cas_q_hi_rob_idx_q) &&
+                                (rob_head_gen[0] == cas_q_hi_rob_gen_q))
+                               ? cas_q_rs2_q : desc_insn[0][24:20];
         cas_q_prep_q        <= (cas_take_c && (ep_req.size == 3'b100)) ? 2'd1 : 2'd0;
         cas_q_pmp_hi_deny_q <= 1'b0;
         // I-045: the architectural tval travels with the held transaction for
@@ -30989,6 +31022,7 @@ module mosaic_core #(
                              ? rob_uop_ztso_q[disp_mem3_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]]
                              : rob_uop_ztso_q[disp_mem2_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]]),
       .alloc_oob_fault_i    (lq_alloc_from2_c ? disp_mem2_agu_oob_c : disp_mem_agu_oob_c),
+      .alloc_oob_is_store_i (!lq_alloc_from2_c && (disp_mem_is_amo || disp_mem_is_sc)),
       .alloc2_oob_fault_i   (lq_alloc2_from3_c ? disp_mem3_agu_oob_c : disp_mem2_agu_oob_c),
       .req_ztso_o           (lq_req_ztso_w),
       .req2_ztso_o          (lq_req2_ztso_w),
@@ -32308,28 +32342,30 @@ module mosaic_core #(
                             : ((rob_agu_seg_sel_q[agu2_ridx_c] != 2'b00) ? csr_sguest_base0 : 64'd0);
 
       assign agu0_lm_en_c   = rob_agu_linmem_q[agu0_ridx_c] && csr_scfg_chimera[0] &&
-                              (cvm_active_lm_guard_w || chimera_inj_en_i) && !disp_mem_size[2];
+                              (cvm_active_lm_guard_w || chimera_inj_en_i) &&
+                              !(disp_mem_is_store && disp_mem_size[2]);
       assign agu1_lm_en_c   = rob_agu_linmem_q[agu1_ridx_c] && csr_scfg_chimera[0] &&
-                              (cvm_active_lm_guard_w || chimera_inj_en_i) && !disp_mem2_size[2];
+                              (cvm_active_lm_guard_w || chimera_inj_en_i) &&
+                              !(disp_mem2_is_store && disp_mem2_size[2]);
       assign agu2_lm_en_c   = rob_agu_linmem_q[agu2_ridx_c] && csr_scfg_chimera[0] &&
-                              (cvm_active_lm_guard_w || chimera_inj_en_i) && !disp_mem3_size[2];
+                              (cvm_active_lm_guard_w || chimera_inj_en_i) &&
+                              !(disp_mem3_is_store && disp_mem3_size[2]);
 
       // In legacy PVM FE mode (`LEGACY_PVM_FE_EN && !CHIMERA_V31_FE_EN`), mosaic_chimera_emitter
       // already folded linmem_base into disp_mem_imm; subtract linmem_base there so mosaic_csa_agu
       // performs exact 66b I08 wrap-safe check on guest_off without double-adding.
       // In W4 v3.1 FE mode (`CHIMERA_V31_FE_EN`) and external injection (`chimera_inj_en_i`),
       // disp_mem*_imm already carries the raw guest offset (zero pre-fold / zero subtract).
-      localparam bit AGU_UNFOLD_LINMEM_BASE = ENABLE_CHIMERA_VM_FETCH && LEGACY_PVM_FE_EN && !CHIMERA_V31_FE_EN;
-      assign agu0_disp_c    = (AGU_UNFOLD_LINMEM_BASE && agu0_lm_en_c && cvm_active_c && !chimera_inj_en_i)
+      assign agu0_disp_c    = (CORE_LINMEM_IMM_PREFOLDED && agu0_lm_en_c && cvm_active_c && !chimera_inj_en_i)
                             ? (disp_mem_imm  - csr_slinmem_base) : disp_mem_imm;
-      assign agu1_disp_c    = (AGU_UNFOLD_LINMEM_BASE && agu1_lm_en_c && cvm_active_c && !chimera_inj_en_i)
+      assign agu1_disp_c    = (CORE_LINMEM_IMM_PREFOLDED && agu1_lm_en_c && cvm_active_c && !chimera_inj_en_i)
                             ? (disp_mem2_imm - csr_slinmem_base) : disp_mem2_imm;
-      assign agu2_disp_c    = (AGU_UNFOLD_LINMEM_BASE && agu2_lm_en_c && cvm_active_c && !chimera_inj_en_i)
+      assign agu2_disp_c    = (CORE_LINMEM_IMM_PREFOLDED && agu2_lm_en_c && cvm_active_c && !chimera_inj_en_i)
                             ? (disp_mem3_imm - csr_slinmem_base) : disp_mem3_imm;
 
-      assign agu0_bytes_c   = disp_mem_size[2]  ? 5'd1 : (5'd1 << disp_mem_size[1:0]);
-      assign agu1_bytes_c   = disp_mem2_size[2] ? 5'd1 : (5'd1 << disp_mem2_size[1:0]);
-      assign agu2_bytes_c   = disp_mem3_size[2] ? 5'd1 : (5'd1 << disp_mem3_size[1:0]);
+      assign agu0_bytes_c   = disp_mem_size[2]  ? (disp_mem_is_store  ? 5'd1 : 5'd16) : (5'd1 << disp_mem_size[1:0]);
+      assign agu1_bytes_c   = disp_mem2_size[2] ? (disp_mem2_is_store ? 5'd1 : 5'd16) : (5'd1 << disp_mem2_size[1:0]);
+      assign agu2_bytes_c   = disp_mem3_size[2] ? (disp_mem3_is_store ? 5'd1 : 5'd16) : (5'd1 << disp_mem3_size[1:0]);
 
       assign agu0_pm_en_c   = (h_guest_mem[agu0_ridx_c] || eff_pmm_priv_c)
 `ifdef MOSAIC_CORE_MUTANT_CBO_IGNORE_PMM
@@ -32578,7 +32614,7 @@ module mosaic_core #(
                                !disp_mem_is_sc && (disp_mem_amo_aq || disp_mem_amo_rl);
   assign disp_mem_is_atomic  = disp_mem_is_amo || disp_mem_is_lr || disp_mem_is_sc ||
                                disp_mem_is_lasr_ld;
-  assign amo_alloc_c = disp_mem_valid && disp_mem_is_atomic && disp_mem_ready;
+  assign amo_alloc_c = disp_mem_valid && disp_mem_is_atomic && disp_mem_ready && !disp_mem_agu_oob_c;
   assign disp_mem_ready = !fence_block_younger_c && !(CORE_VEC_VIQ && vec_q_has_mem_c) &&
       !rob_flush_pulse && !br_rec_fire_c &&
       (disp_mem_is_store
@@ -38434,7 +38470,7 @@ module mosaic_core #(
                                      !dbuf_ctl[a].amo_aq && !dbuf_ctl[a].amo_rl &&
                                      !dbuf_ctl[a].h_guest && !dbuf_ctl[a].mem_size[2] &&
                                      !dbuf_ctl[a].is_fused;
-              l8_alloc_linmem_c[a] = cvm_active_c && csr_scfg_chimera[0] && cvm_dbuf_is_linmem_w[a];
+              l8_alloc_linmem_c[a] = cvm_dbuf_is_guest_w[a] && csr_scfg_chimera[0] && cvm_dbuf_is_linmem_w[a];
               l8_alloc_addi_c[a]   = l8_alloc_v_c[a] && dbuf_ctl[a].uses_alu &&
                                      (dbuf_ctl[a].alu_op == mosaic_pkg::ALU_ADD) &&
                                      dbuf_ctl[a].uses_imm && !dbuf_ctl[a].uses_rs2 &&
@@ -38464,8 +38500,16 @@ module mosaic_core #(
           assign l8_agu_ridx_c[CORE_IDX_W +: CORE_IDX_W] = lq_alloc2_from3_c
               ? disp_mem3_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]
               : disp_mem2_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W];
-          assign l8_agu_base_c[0 +: 64]  = lq_alloc_from2_c  ? disp_mem2_base_pm : disp_mem_base_pm;
-          assign l8_agu_base_c[64 +: 64] = lq_alloc2_from3_c ? disp_mem3_base_pm : disp_mem2_base_pm;
+          assign l8_agu_base_c[0 +: 64]  = lq_alloc_from2_c
+              ? ((!CORE_LINMEM_IMM_PREFOLDED && rob_agu_linmem_q[l8_agu_ridx_c[0 +: CORE_IDX_W]])
+                 ? disp_mem2_base : disp_mem2_base_pm)
+              : ((!CORE_LINMEM_IMM_PREFOLDED && rob_agu_linmem_q[l8_agu_ridx_c[0 +: CORE_IDX_W]])
+                 ? disp_mem_base  : disp_mem_base_pm);
+          assign l8_agu_base_c[64 +: 64] = lq_alloc2_from3_c
+              ? ((!CORE_LINMEM_IMM_PREFOLDED && rob_agu_linmem_q[l8_agu_ridx_c[CORE_IDX_W +: CORE_IDX_W]])
+                 ? disp_mem3_base : disp_mem3_base_pm)
+              : ((!CORE_LINMEM_IMM_PREFOLDED && rob_agu_linmem_q[l8_agu_ridx_c[CORE_IDX_W +: CORE_IDX_W]])
+                 ? disp_mem2_base : disp_mem2_base_pm);
 
           assign l8_pma_ok_c  = mosaic_cfg_pkg::mosaic_pa_is_ram(uc_pmp_probe_pa_c) &&
                                 mosaic_cfg_pkg::mosaic_pa_is_ram({uc_pmp_probe_pa_c[63:5], 5'h1F}) &&
@@ -38543,10 +38587,11 @@ module mosaic_core #(
                                      (l0_snoop_eff_c && dc_evict_valid);
 
           mosaic_postdec_mpp #(
-              .ALLOC_N   (CORE_ALLOC_N),
-              .PRF_BANKS (CORE_BANKS),
-              .TAG_W     (CORE_TAG_W),
-              .IDX_W     (CORE_IDX_W)
+              .ALLOC_N              (CORE_ALLOC_N),
+              .PRF_BANKS            (CORE_BANKS),
+              .TAG_W                (CORE_TAG_W),
+              .IDX_W                (CORE_IDX_W),
+              .LINMEM_IMM_PREFOLDED (CORE_LINMEM_IMM_PREFOLDED)
           ) u_postdec_mpp (
               .clk_i                 (clk),
               .rst_i                 (rst),
@@ -43470,6 +43515,7 @@ module mosaic_core #(
           cvm_dbuf_pc_adj_c[a]         = CORE_PIPE_RENAME ? cvm_r1_pc_adj_q[a] : cvm_iq_out_pc_adj_c[a];
           cvm_iq_out_linmem_c[a]       = cvm_iq_linmem_mem_q[ridx_v];
           cvm_dbuf_is_linmem_w[a]      = CORE_PIPE_RENAME ? cvm_r1_linmem_q[a] : cvm_iq_out_linmem_c[a];
+          cvm_dbuf_is_guest_w[a]       = cvm_active_c;
           cvm_iq_out_ztso_c[a]         = cvm_iq_ztso_mem_q[ridx_v];
           cvm_dbuf_ztso_w[a]           = CORE_PIPE_RENAME ? cvm_r1_ztso_q[a] : cvm_iq_out_ztso_c[a];
           cvm_iq_out_is_call_native_w[a] = cvm_iq_is_call_native_mem_q[ridx_v];
@@ -45835,6 +45881,7 @@ module mosaic_core #(
           v31_dbuf_is_hook_c[a]          = CORE_PIPE_RENAME ? v31_r1_is_hook_q[a] : v31_iq_out_is_hook_c[a];
           v31_iq_out_tid_c[a]            = v31_iq_tid_mem_q[ridx_v];
           v31_dbuf_tid_c[a]              = CORE_PIPE_RENAME ? v31_r1_tid_q[a] : v31_iq_out_tid_c[a];
+          cvm_dbuf_is_guest_w[a]         = cvm_active_c || v31_dbuf_tid_c[a];
         end
       end
 
@@ -47046,6 +47093,7 @@ module mosaic_core #(
       assign rob_cvm_gfirst_w          = {CORE_ROB_N{1'b1}};
       assign rob_cvm_glast_w           = {CORE_ROB_N{1'b1}};
       assign cvm_dbuf_is_linmem_w      = {CORE_ALLOC_N{1'b0}};
+      assign cvm_dbuf_is_guest_w       = {CORE_ALLOC_N{1'b0}};
       assign cvm_active_lm_guard_w     = 1'b0;
       assign cvm_dbuf_ztso_w           = {CORE_ALLOC_N{1'b0}};
       assign cvm_iq_out_is_call_native_w = {CORE_ALLOC_N{1'b0}};

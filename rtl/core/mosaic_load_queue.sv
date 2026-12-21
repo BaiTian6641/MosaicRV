@@ -163,6 +163,7 @@ module mosaic_load_queue #(
     input  logic                   alloc_ztso_i          = 1'b0,
     input  logic                   alloc2_ztso_i         = 1'b0,
     input  logic                   alloc_oob_fault_i     = 1'b0,
+    input  logic                   alloc_oob_is_store_i  = 1'b0,
     input  logic                   alloc2_oob_fault_i    = 1'b0,
     input  logic                   ztso_ext_snoop_valid_i = 1'b0,
     input  logic                   ztso_ext_snoop_all_i   = 1'b0,
@@ -2331,7 +2332,9 @@ module mosaic_load_queue #(
       dyn_we_c[p]     = is_a1_v || is_a2_v || is_iss0_v || is_iss1_v || is_rsp0_v || is_rsp1_v;
       if (is_a1_v) begin
         dyn_wdata_c[p]            = '0;
-        dyn_wdata_c[p].fault_code = alloc_oob_fault_i ? 5'd5 : 5'd0;
+        dyn_wdata_c[p].fault_code = alloc_oob_fault_i
+                                    ? (alloc_oob_is_store_i ? 5'd7 : 5'd5)
+                                    : 5'd0;
       end else if (is_a2_v) begin
         dyn_wdata_c[p]            = '0;
         dyn_wdata_c[p].fault_code = alloc2_oob_fault_i ? 5'd5 : 5'd0;

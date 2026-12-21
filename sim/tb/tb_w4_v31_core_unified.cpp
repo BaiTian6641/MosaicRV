@@ -638,6 +638,13 @@ void MapGStageSv48x4(SparseRam* ram, uint64_t& pool_pa, uint64_t gpa, uint64_t h
 // ============================================================================
 // Full-Core Simulation Harness (timing-safe for H0 & H1 ICS55 .v SRAMs!)
 // ============================================================================
+struct InjUop {
+  uint64_t pc = 0ULL;
+  std::array<uint32_t, 13> ctl{};  // 385-bit decode_ctl_t packed into 13x32b words
+  uint32_t bits = 0x43480404u;     // 'CH' meta header + bit10(linmem=1) + len=4
+  uint8_t  len  = 4u;
+};
+
 struct SimOpts {
   uint64_t max_cycles      = 250000ULL;
   uint64_t tohost_pa       = kTohostPa;
@@ -651,8 +658,13 @@ struct SimOpts {
   uint64_t watch_imem_mask  = ~0xFFFULL;
   uint64_t watch_dmem_pa    = 0ULL;
   uint64_t watch_dmem_mask  = ~0x3FULL;
+  uint64_t watch_dmem_stop_traps = 0ULL;
   uint64_t mtip_marker_pa   = 0ULL;
   uint64_t mtip_after_cyc   = 0ULL;
+  uint64_t l8_linmem_base   = 0ULL;
+  uint64_t l8_linmem_limit  = 0ULL;
+  uint64_t inj_trigger_pc   = 0ULL;
+  std::vector<InjUop> inj_uops;
 };
 
 struct SimRes {
@@ -670,6 +682,8 @@ struct SimRes {
   uint64_t agu_pop2_cnt    = 0;
   uint64_t agu_pop3_cnt    = 0;
   uint32_t v31_uoc_hits    = 0;
+  uint64_t l8_linmem_prev_cnt     = 0;
+  uint64_t l8_linmem_oob_prev_cnt = 0;
   bool     snoop_fired     = false;
 };
 
@@ -751,6 +765,8 @@ SimRes RunCoreSim(SparseRam* ram, const SimOpts& opts) {
   bool mtip_marker_seen = false;
   uint64_t mtip_marker_cyc = 0;
   bool mtip_cleared = false;
+  bool inj_active = false;
+  size_t inj_idx = 0;
   int drain = 0;
 
   for (uint64_t cyc = 0; cyc < opts.max_cycles; ++cyc) {
@@ -764,6 +780,30 @@ SimRes RunCoreSim(SparseRam* ram, const SimOpts& opts) {
     dut->irq_mtip_i        = mtip_on ? 1 : 0;
     dut->imem_req_ready_i = (im_q.size() < 4u) ? 1 : 0;
     dut->dmem_req_ready_i = (dm_q.size() < 4u) ? 1 : 0;
+    if (inj_active) {
+      dut->chimera_inj_en_i = 1;
+      for (int w = 0; w < 49; ++w) dut->chimera_inj_ctl_i[w] = 0u;
+      for (int w = 0; w < 8; ++w)  dut->chimera_inj_pc_i[w]  = 0u;
+      for (int w = 0; w < 4; ++w)  dut->chimera_inj_bits_i[w]= 0u;
+      dut->chimera_inj_len_i = 0u;
+      if (inj_idx < opts.inj_uops.size()) {
+        const InjUop& iu = opts.inj_uops[inj_idx];
+        dut->chimera_inj_valid_i   = 1;
+        dut->chimera_inj_count_i   = 1;
+        dut->chimera_inj_pc_i[0]   = static_cast<uint32_t>(iu.pc & 0xFFFFFFFFULL);
+        dut->chimera_inj_pc_i[1]   = static_cast<uint32_t>(iu.pc >> 32);
+        for (int w = 0; w < 13; ++w) dut->chimera_inj_ctl_i[w] = iu.ctl[static_cast<size_t>(w)];
+        dut->chimera_inj_bits_i[0] = iu.bits;
+        dut->chimera_inj_len_i     = iu.len & 0x7u;
+      } else {
+        dut->chimera_inj_valid_i = 0;
+        dut->chimera_inj_count_i = 0;
+      }
+    } else {
+      dut->chimera_inj_en_i    = 0;
+      dut->chimera_inj_valid_i = 0;
+      dut->chimera_inj_count_i = 0;
+    }
     if (snoop_pulse > 0) {
       dut->snoop_inv_valid_i = 1;
       dut->snoop_inv_all_i   = 0;
@@ -812,6 +852,13 @@ SimRes RunCoreSim(SparseRam* ram, const SimOpts& opts) {
         rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_core_wcb__DOT__u_core_wcb__DOT__enq_hit_open_c != 0;
     const uint8_t agu_pop_now =
         rp->w4_chimera_mpu_top__DOT__u_core__DOT__u_disp__DOT__agu_pop_n;
+    const bool l8_prev_v_now =
+        rp->w4_chimera_mpu_top__DOT__u_core__DOT__l8_prev_req_valid_w != 0;
+    const bool l8_cand_lm_now =
+        rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_no_unconv__DOT__g_tile_l0__DOT__g_postdec_mpp__DOT__u_postdec_mpp__DOT__cand_linmem_q != 0;
+    const uint64_t l8_cand_va_now =
+        rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_no_unconv__DOT__g_tile_l0__DOT__g_postdec_mpp__DOT__u_postdec_mpp__DOT__cand_va_q;
+    const bool inj_fire_now = inj_active && (dut->chimera_inj_valid_i != 0) && (dut->chimera_inj_ready_o != 0);
 
     dut->clk_i = 1;
     dut->eval();
@@ -821,12 +868,28 @@ SimRes RunCoreSim(SparseRam* ram, const SimOpts& opts) {
     if (trap_now) {
       ++res.trap_cnt;
       if (mtip_on) mtip_cleared = true;
+      if (inj_active) inj_active = false;
+    } else if (inj_fire_now) {
+      ++inj_idx;
+    } else if (!inj_active && !opts.inj_uops.empty() && opts.inj_trigger_pc != 0ULL &&
+               inj_idx == 0 && (dut->arch_pc_o >= opts.inj_trigger_pc) &&
+               (dut->arch_pc_o < opts.inj_trigger_pc + 0xE0ULL) &&
+               im_q.empty() && (dut->imem_req_valid_o == 0)) {
+      inj_active = true;
     }
     if (wcb_alloc_now) ++res.wcb_alloc_ctr;
     if (wcb_hit_now) ++res.wcb_hit_ctr;
     if (agu_pop_now >= 1u) ++res.agu_pop1_cnt;
     if (agu_pop_now >= 2u) ++res.agu_pop2_cnt;
     if (agu_pop_now >= 3u) ++res.agu_pop3_cnt;
+    if (l8_prev_v_now && l8_cand_lm_now) {
+      ++res.l8_linmem_prev_cnt;
+      if (opts.l8_linmem_limit > 0ULL &&
+          (l8_cand_va_now < opts.l8_linmem_base ||
+           (l8_cand_va_now + 8ULL) > (opts.l8_linmem_base + opts.l8_linmem_limit))) {
+        ++res.l8_linmem_oob_prev_cnt;
+      }
+    }
     res.v31_uoc_hits =
         rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_v31_fe__DOT__v31_uoc_hit_ctr_q;
 
@@ -851,6 +914,7 @@ SimRes RunCoreSim(SparseRam* ram, const SimOpts& opts) {
     }
     if (dm_req) {
       if (opts.watch_dmem_pa != 0ULL &&
+          (opts.watch_dmem_stop_traps == 0ULL || res.trap_cnt < opts.watch_dmem_stop_traps) &&
           ((dm_a & opts.watch_dmem_mask) == (opts.watch_dmem_pa & opts.watch_dmem_mask))) {
         ++res.watch_dmem_hits;
       }
@@ -3740,6 +3804,12 @@ void Test11_P5B1AguImmAndLinmemRegressions() {
     m.EmitV31BpLut(0x32, MakeBpLutDesc(false, false, 6));  // 6B MEM_LD (dom=0, simm32)
     m.EmitV31BpLut(0x33, MakeBpLutDesc(false, false, 6));  // 6B MEM_ST (dom=0, simm32)
     m.EmitV31BpLut(0x34, MakeBpLutDesc(false, false, 3));  // 3B ADDI8
+    m.EmitV31BpLut(0x35, MakeBpLutDesc(false, false, 7));  // 7B I08 AMOADD.D (dom=2, uimm32)
+    m.EmitV31BpLut(0x36, MakeBpLutDesc(false, false, 7));  // 7B I08 AMOCAS.Q (dom=2, 16B, uimm32)
+    m.EmitV31BpLut(0x37, MakeBpLutDesc(false, false, 7));  // 7B I08 SIB LD   (dom=2, scale=3, uimm32)
+    m.EmitV31BpLut(0x38, MakeBpLutDesc(false, false, 7));  // 7B I08 SIB ST   (dom=2, scale=3, uimm32)
+    m.EmitV31BpLut(0x39, MakeBpLutDesc(false, false, 7));  // 7B MEM SIB LD   (dom=0, scale=3, simm32)
+    m.EmitV31BpLut(0x3A, MakeBpLutDesc(false, false, 7));  // 7B MEM SIB ST   (dom=0, scale=3, simm32)
     m.EmitV31BpLut(0xFE, MakeBpLutDesc(false, false, 2));  // 2B ECALL
     // fmt0: rd@8(4b), rs1@12(4b), rs2@16(4b)
     m.EmitV31Fmt(0, PackV3Fmt(8, 1, 0, 12, 1, 0, 16, 1, 0, 3, 0, 1, false));
@@ -3747,6 +3817,8 @@ void Test11_P5B1AguImmAndLinmemRegressions() {
     m.EmitV31Fmt(1, PackV3Fmt(8, 1, 0, 12, 1, 0, 8, 1, 0, 2, 0, 7, false));
     // fmt2: rd@8(4b), rs1@12(4b), imm@byte2(8b, sext)
     m.EmitV31Fmt(2, PackV3Fmt(8, 1, 0, 12, 1, 0, 0, 0, 0, 2, 0, 1, true));
+    // fmt3: rd@8(4b), rs1@12(4b), rs2@16(4b), imm@byte3(32b, wc=7)
+    m.EmitV31Fmt(3, PackV3Fmt(8, 1, 0, 12, 1, 0, 16, 1, 0, 3, 0, 7, false));
 
     // 0x20: DIVU rd, rs1, rs2 (cls=2 MULDIV, op=5 MD_DIVU, flag0=1 unsigned)
     { TplSpec t{}; t.cls = 2; t.op = 5; t.rd_sel = 1; t.rs1_sel = 1; t.rs2_sel = 1;
@@ -3772,6 +3844,30 @@ void Test11_P5B1AguImmAndLinmemRegressions() {
     { TplSpec t{}; t.cls = 0; t.op = 0; t.dom = 0; t.rd_sel = 1; t.rs1_sel = 1;
       t.imm_sel = 1; t.use_imm = true; t.has_rd = true; t.ffmt = 2;
       m.EmitV31Tpl(0x34, PackV3Tpl(t)); m.EmitV31L1(0x34, true, 1, 0); }
+    // 0x35: I08 AMOADD.D rd, [rs1 + uimm32], rs2 (dom=2, is_amo=1, op=0 AMO_ADD, msz=3)
+    { TplSpec t{}; t.cls = 3; t.op = 0; t.dom = 2; t.rd_sel = 1; t.rs1_sel = 1; t.rs2_sel = 1;
+      t.imm_sel = 1; t.use_imm = true; t.has_rd = true; t.bit28 = true; t.msz_or_pc = 3; t.ffmt = 3;
+      m.EmitV31Tpl(0x35, PackV3Tpl(t)); m.EmitV31L1(0x35, true, 1, 0); }
+    // 0x36: I08 AMOCAS.Q rd, [rs1 + uimm32], rs2 (dom=2, is_amo=1, op=9 AMO_CAS, msz=4 16B)
+    { TplSpec t{}; t.cls = 3; t.op = 9; t.dom = 2; t.rd_sel = 1; t.rs1_sel = 1; t.rs2_sel = 1;
+      t.imm_sel = 1; t.use_imm = true; t.has_rd = true; t.bit28 = true; t.msz_or_pc = 4; t.ffmt = 3;
+      m.EmitV31Tpl(0x36, PackV3Tpl(t)); m.EmitV31L1(0x36, true, 1, 0); }
+    // 0x37: I08 SIB LD rd = [rs2 + (rs1 << 3) + uimm32] (dom=2, ext_alu=1, aux=3, msz=3)
+    { TplSpec t{}; t.cls = 3; t.op = 0; t.dom = 2; t.rd_sel = 1; t.rs1_sel = 1; t.rs2_sel = 1;
+      t.imm_sel = 1; t.use_imm = true; t.has_rd = true; t.bit25 = true; t.aux_lo2 = 3; t.msz_or_pc = 3; t.ffmt = 3;
+      m.EmitV31Tpl(0x37, PackV3Tpl(t)); m.EmitV31L1(0x37, true, 1, 0); }
+    // 0x38: I08 SIB ST [rs2 + (rs1 << 3) + uimm32] = x0 (dom=2, ext_alu=1, aux=3, msz=3)
+    { TplSpec t{}; t.cls = 4; t.op = 0; t.dom = 2; t.rs1_sel = 1; t.rs2_sel = 1;
+      t.imm_sel = 1; t.use_imm = true; t.bit25 = true; t.aux_lo2 = 3; t.msz_or_pc = 3; t.ffmt = 3;
+      m.EmitV31Tpl(0x38, PackV3Tpl(t)); m.EmitV31L1(0x38, true, 1, 0); }
+    // 0x39: MEM SIB LD rd = [rs2 + (rs1 << 3) + simm32] (dom=0, ext_alu=1, aux=3, msz=3)
+    { TplSpec t{}; t.cls = 3; t.op = 0; t.dom = 0; t.rd_sel = 1; t.rs1_sel = 1; t.rs2_sel = 1;
+      t.imm_sel = 1; t.use_imm = true; t.has_rd = true; t.bit25 = true; t.aux_lo2 = 3; t.msz_or_pc = 3; t.ffmt = 3;
+      m.EmitV31Tpl(0x39, PackV3Tpl(t)); m.EmitV31L1(0x39, true, 1, 0); }
+    // 0x3A: MEM SIB ST [rs2 + (rs1 << 3) + simm32] = x0 (dom=0, ext_alu=1, aux=3, msz=3)
+    { TplSpec t{}; t.cls = 4; t.op = 0; t.dom = 0; t.rs1_sel = 1; t.rs2_sel = 1;
+      t.imm_sel = 1; t.use_imm = true; t.bit25 = true; t.aux_lo2 = 3; t.msz_or_pc = 3; t.ffmt = 3;
+      m.EmitV31Tpl(0x3A, PackV3Tpl(t)); m.EmitV31L1(0x3A, true, 1, 0); }
     // 0xFE: ECALL
     { TplSpec t{}; t.cls = 5; t.op = 0;
       m.EmitV31Tpl(0xFE, PackV3Tpl(t)); m.EmitV31L1(0xFE, true, 1, 0); }
@@ -4364,7 +4460,580 @@ void Test11_P5B1AguImmAndLinmemRegressions() {
     }
   }
 
-  std::printf("  [T11] ALL RTL-FINDING-P5B-1 hostile regressions (T11a..T11f) PASS\n");
+  // Helper for 7B fmt3 ops: [op, (rs1<<4)|rd, rs2, imm32_le]
+  auto EmitFmt3 = [](std::vector<uint8_t>& v, uint8_t op, uint8_t rd, uint8_t rs1, uint8_t rs2, uint32_t imm) {
+    v.push_back(op);
+    v.push_back(static_cast<uint8_t>(((rs1 & 0xFu) << 4) | (rd & 0xFu)));
+    v.push_back(static_cast<uint8_t>(rs2 & 0xFu));
+    v.push_back(static_cast<uint8_t>(imm & 0xFFu));
+    v.push_back(static_cast<uint8_t>((imm >> 8) & 0xFFu));
+    v.push_back(static_cast<uint8_t>((imm >> 16) & 0xFFu));
+    v.push_back(static_cast<uint8_t>((imm >> 24) & 0xFFu));
+  };
+  auto SetCtlBits = [](std::array<uint32_t, 13>& c, int lsb, int w, uint64_t val) {
+    for (int i = 0; i < w; ++i) {
+      if ((val >> i) & 1ULL) {
+        const int b = lsb + i;
+        c[static_cast<size_t>(b / 32)] |= (1u << (b % 32));
+      }
+    }
+  };
+  auto MakeInjLrSc = [&](uint64_t pc, bool is_sc, uint8_t rd, uint8_t rs1, uint8_t rs2, uint64_t imm) -> InjUop {
+    InjUop iu{};
+    iu.pc   = pc;
+    iu.bits = 0x43480404u;  // 'CH' header + bit10(linmem=1) + len=4
+    iu.len  = 4u;
+    SetCtlBits(iu.ctl, 384, 1, 1ULL);                  // valid
+    SetCtlBits(iu.ctl, 382, 1, 1ULL);                  // uses_rs1
+    SetCtlBits(iu.ctl, 381, 1, is_sc ? 1ULL : 0ULL);   // uses_rs2
+    SetCtlBits(iu.ctl, 379, 1, 1ULL);                  // uses_imm
+    SetCtlBits(iu.ctl, 374, 5, rs1);                   // rs1
+    SetCtlBits(iu.ctl, 369, 5, rs2);                   // rs2
+    SetCtlBits(iu.ctl, 359, 5, rd);                    // rd
+    SetCtlBits(iu.ctl, 295, 64, imm);                  // imm
+    SetCtlBits(iu.ctl, 287, 1, (rd != 0) ? 1ULL : 0ULL); // reg_write
+    SetCtlBits(iu.ctl, 284, 3, is_sc ? 5ULL : 4ULL);   // MEM_SC(5) / MEM_LR(4)
+    SetCtlBits(iu.ctl, 281, 3, 3ULL);                  // SZ_DBL (8B)
+    SetCtlBits(iu.ctl, 273, 1, is_sc ? 0ULL : 1ULL);   // is_lr
+    SetCtlBits(iu.ctl, 272, 1, is_sc ? 1ULL : 0ULL);   // is_sc
+    return iu;
+  };
+  auto MakeInjEcall = [&](uint64_t pc) -> InjUop {
+    InjUop iu{};
+    iu.pc   = pc;
+    iu.bits = 0x43480004u;
+    iu.len  = 4u;
+    SetCtlBits(iu.ctl, 384, 1, 1ULL);  // valid
+    SetCtlBits(iu.ctl, 255, 1, 1ULL);  // is_system
+    SetCtlBits(iu.ctl, 254, 1, 1ULL);  // is_ecall
+    return iu;
+  };
+
+  // --- T11g (AUDIT-P0-1): dom=2 MEM_AMO (AMOADD.D), 16B AMOCAS.Q, and MEM_LR / MEM_SC!
+  //   T11g.1: dom=2 AMOADD.D OOB (mcause=7, 0 RAM touch, 0 secret leak) + warm L1-UOC hit
+  //           across live csr_slinmem_base change (bit-16 carry -> 0x80080010)!
+  {
+    SparseRam ram;
+    constexpr uint64_t kBase1  = 0x80050000ULL;
+    constexpr uint64_t kBase2  = 0x8007FFF0ULL;
+    constexpr uint64_t kOff    = 0x00000020ULL;  // kBase2 + 0x20 = 0x80080010 (bit-16 carry!)
+    constexpr uint64_t kCan1   = 0xDEADBEEF11112222ULL;
+    constexpr uint64_t kInit2  = 0x0000000000001000ULL;
+    constexpr uint64_t kAddVal = 0x0000000000000055ULL;
+    constexpr uint64_t kCfgTbl = kDataPa + 0x300ULL;
+    // Pass 1 (cold fill): base1, limit=0x20 -> off=0x20 OOB -> mcause=7 (0 committed store -> UOC stays warm!)
+    // Pass 2 (UOC hit #1): base1, limit=0x20 -> off=0x20 OOB -> mcause=7
+    // Pass 3 (UOC hit #2): base2, limit=0x100 -> off=0x20 in-bounds -> AMOADD.D at 0x80080010!
+    ram.Write64(kBase1 + kOff, kCan1);
+    ram.Write64(kBase2 + kOff, kInit2);
+    ram.Write64(kCfgTbl + 0 * 16 + 0, kBase1); ram.Write64(kCfgTbl + 0 * 16 + 8, 0x20ULL);
+    ram.Write64(kCfgTbl + 1 * 16 + 0, kBase1); ram.Write64(kCfgTbl + 1 * 16 + 8, 0x20ULL);
+    ram.Write64(kCfgTbl + 2 * 16 + 0, kBase2); ram.Write64(kCfgTbl + 2 * 16 + 8, 0x100ULL);
+
+    std::vector<uint8_t> code;
+    // Fill all 4 lanes of the bundle with valid ops so trailing 0x00 bytes never trigger
+    // v31_cold_any_trap_c and L1-UOC refills cleanly on Pass 1 -> hits on Pass 2 & Pass 3!
+    EmitDivu(code, 5, 7, 8);        // lane 0: x5 = 0 / 3 = 0
+    EmitAddi8(code, 0, 0, 0);       // lane 1: NOP
+    const uint64_t amo_pc = kGuestCodePa + code.size();
+    EmitFmt3(code, 0x35, 10, 5, 6, static_cast<uint32_t>(kOff));  // lane 2: AMOADD.D x10, [x5 + 0x20], x6
+    EmitEcall(code);                // lane 3: ECALL
+    ram.WriteBytes(kGuestCodePa, code.data(), code.size());
+
+    RvAsm mt(&ram, kTrapMPa);
+    mt.Csrrs(28, CSR_MCAUSE, 0); mt.Sd(28, 21, 0);
+    mt.Csrrs(28, CSR_MEPC, 0);   mt.Sd(28, 21, 8);
+    mt.Sd(10, 21, 16);
+    mt.Addi(21, 21, 24);
+    mt.Li32(25, 3);
+    const uint64_t beq_done = mt.pc(); mt.Nop();
+    mt.Ld(28, 22, 0); mt.Csrrw(0, CSR_SLINMEM_BASE, 28);
+    mt.Ld(28, 22, 8); mt.Csrrw(0, CSR_SLINMEM_LIMIT, 28);
+    mt.Addi(22, 22, 16);
+    mt.Addi(20, 20, 1);
+    mt.Li32(10, 0x777u);
+    mt.Csrrw(0, CSR_MEPC, 23);
+    mt.EmitWriteCsr(CSR_MSTATUS, 3ULL << 13);
+    mt.Mret();
+    const uint64_t lbl_done = mt.pc();
+    mt.Patch(beq_done, RvAsm::B(static_cast<int32_t>(lbl_done - beq_done), 25, 20, 0));
+    mt.Li64(27, kBase1 + kOff, 31); mt.Ld(26, 27, 0); mt.Sd(26, 21, 0);
+    mt.Li64(27, kBase2 + kOff, 31); mt.Ld(26, 27, 0); mt.Sd(26, 21, 8);
+    mt.EmitFlushAndExit(kResultPa, 4, 80);
+
+    RvAsm m(&ram, kResetPa);
+    m.EmitOpenPmpAndEnableFpVec();
+    m.EmitWriteCsr(CSR_MTVEC, kTrapMPa);
+    EmitP5bPack(m, false /* UOC ENABLED */);
+    m.EmitWriteCsr(CSR_SCFG_CHIMERA, 1ULL | (0x5AULL << 3));
+    m.Li32(5, 0); m.Li32(7, 0); m.Li32(8, 3); m.Li64(6, kAddVal, 31); m.Li32(10, 0x777u);
+    m.Li32(20, 0);
+    m.Li32(21, static_cast<uint32_t>(kResultPa));
+    m.Li32(22, static_cast<uint32_t>(kCfgTbl));
+    m.Li32(23, static_cast<uint32_t>(kGuestCodePa));
+    m.Ecall();
+
+    SimOpts opts{};
+    opts.watch_dmem_pa         = kBase1 + kOff;
+    opts.watch_dmem_mask       = ~0x3FULL;
+    opts.watch_dmem_stop_traps = 4ULL;  // stop watching before M-mode final canary readback!
+    const SimRes r = RunCoreSim(&ram, opts);
+    Check(r.halted && r.tohost == 80, "T11g.1(P0-1): dom=2 AMOADD.D OOB + UOC-hit live base completed");
+    Check(r.v31_uoc_hits >= 2u,       "T11g.1(P0-1): L1-UOC actually hit for AMOADD.D Pass 2 & Pass 3");
+    CheckEq(r.watch_dmem_hits, 0ULL,  "T11g.1(P0-1): OOB AMOADD.D issued 0 host bus accesses");
+    CheckEq(ram.Read64(kResultPa + 1 * 24 + 0),  7ULL,   "T11g.1(P0-1): cold OOB AMOADD.D exact mcause==7");
+    CheckEq(ram.Read64(kResultPa + 1 * 24 + 8),  amo_pc, "T11g.1(P0-1): cold OOB AMOADD.D exact mepc");
+    CheckEq(ram.Read64(kResultPa + 1 * 24 + 16), 0x777ULL, "T11g.1(P0-1): cold OOB AMOADD.D leaked 0 data");
+    CheckEq(ram.Read64(kResultPa + 2 * 24 + 0),  7ULL,   "T11g.1(P0-1): UOC-hit OOB AMOADD.D exact mcause==7");
+    CheckEq(ram.Read64(kResultPa + 2 * 24 + 8),  amo_pc, "T11g.1(P0-1): UOC-hit OOB AMOADD.D exact mepc");
+    CheckEq(ram.Read64(kResultPa + 3 * 24 + 0),  8ULL,   "T11g.1(P0-1): UOC-hit in-bounds AMOADD.D ECALL (u_amo NOT jammed)");
+    CheckEq(ram.Read64(kResultPa + 3 * 24 + 16), kInit2, "T11g.1(P0-1): in-bounds AMOADD.D folded LIVE kBase2+0x20");
+    CheckEq(ram.Read64(kResultPa + 4 * 24 + 0),  kCan1,  "T11g.1(P0-1): OOB host RAM canary 100% untouched");
+    CheckEq(ram.Read64(kResultPa + 4 * 24 + 8),  kInit2 + kAddVal, "T11g.1(P0-1): LIVE kBase2+0x20 updated to 0x1055");
+  }
+
+  //   T11g.2: dom=2 16-byte AMOCAS.Q 8B-straddle OOB at (limit - 8) MUST trap mcause==7
+  //           (proving agu0_bytes_c == 16 and CBO exemption does NOT disable I08 on AMOCAS.Q!),
+  //           followed by valid in-bounds 16B AMOCAS.Q proving cas_q_hi + u_amo cleanly released!
+  {
+    SparseRam ram;
+    constexpr uint64_t kBase   = 0x80050000ULL;
+    constexpr uint64_t kCanLo  = 0x1111222233334444ULL;
+    constexpr uint64_t kCanHi  = 0x5555666677778888ULL;
+    constexpr uint64_t kSwpLo  = 0xAAAABBBBCCCCDDDDULL;
+    constexpr uint64_t kSwpHi  = 0xEEEEFFFF00001111ULL;
+    constexpr uint64_t kCfgTbl = kDataPa + 0x380ULL;
+    // Pass 1: limit = 0x1000, rs1 = 0xFF8 (straddles 16B: [0xFF8..0x1008) > 0x1000 -> OOB mcause=7!)
+    // Pass 2: limit = 0x1000, rs1 = 0x100 (16B aligned in-bounds -> succeeds!)
+    ram.Write64(kBase + 0xFF8ULL,  kCanLo);
+    ram.Write64(kBase + 0x1000ULL, kCanHi);
+    ram.Write64(kBase + 0x100ULL,  kCanLo);
+    ram.Write64(kBase + 0x108ULL,  kCanHi);
+    ram.Write64(kCfgTbl + 0 * 8, 0x0FF0ULL);  // 16B aligned, straddles limit=0x0FF8 by 8 bytes!
+    ram.Write64(kCfgTbl + 1 * 8, 0x0100ULL);  // 16B aligned, fully in-bounds
+
+    std::vector<uint8_t> code;
+    const uint64_t cas_pc = kGuestCodePa + code.size();
+    EmitFmt3(code, 0x36, 10, 5, 12, 0u);  // AMOCAS.Q x10(x10:x11), [x5 + 0], x12(x12:x13)
+    EmitEcall(code);
+    ram.WriteBytes(kGuestCodePa, code.data(), code.size());
+
+    RvAsm mt(&ram, kTrapMPa);
+    mt.Csrrs(28, CSR_MCAUSE, 0); mt.Sd(28, 21, 0);
+    mt.Csrrs(28, CSR_MEPC, 0);   mt.Sd(28, 21, 8);
+    mt.Sd(10, 21, 16);
+    mt.Sd(11, 21, 24);
+    mt.Addi(21, 21, 32);
+    mt.Li32(25, 2);
+    const uint64_t beq_done = mt.pc(); mt.Nop();
+    mt.Ld(5, 22, 0);
+    mt.Addi(22, 22, 8);
+    mt.Addi(20, 20, 1);
+    mt.Li64(10, kCanLo, 31); mt.Li64(11, kCanHi, 31);
+    mt.Li64(12, kSwpLo, 31); mt.Li64(13, kSwpHi, 31);
+    mt.Csrrw(0, CSR_MEPC, 23);
+    mt.EmitWriteCsr(CSR_MSTATUS, 3ULL << 13);
+    mt.Mret();
+    const uint64_t lbl_done = mt.pc();
+    mt.Patch(beq_done, RvAsm::B(static_cast<int32_t>(lbl_done - beq_done), 25, 20, 0));
+    mt.Li64(27, kBase + 0x0FF0ULL, 31); mt.Ld(26, 27, 0); mt.Sd(26, 21, 0);
+    mt.Li64(27, kBase + 0x0FF8ULL, 31); mt.Ld(26, 27, 0); mt.Sd(26, 21, 8);
+    mt.Li64(27, kBase + 0x0100ULL, 31); mt.Ld(26, 27, 0); mt.Sd(26, 21, 16);
+    mt.Li64(27, kBase + 0x0108ULL, 31); mt.Ld(26, 27, 0); mt.Sd(26, 21, 24);
+    mt.EmitFlushAndExit(kResultPa, 4, 81);
+
+    // Seed straddle addresses [0x0FF0, 0x0FF8] with canaries as well
+    ram.Write64(kBase + 0x0FF0ULL, kCanLo);
+    ram.Write64(kBase + 0x0FF8ULL, kCanHi);
+
+    RvAsm m(&ram, kResetPa);
+    m.EmitOpenPmpAndEnableFpVec();
+    m.EmitWriteCsr(CSR_MTVEC, kTrapMPa);
+    EmitP5bPack(m);
+    m.EmitWriteCsr(CSR_SLINMEM_BASE, kBase);
+    m.EmitWriteCsr(CSR_SLINMEM_LIMIT, 0x0FF8ULL);  // 0x0FF0 + 16 = 0x1000 > 0x0FF8 -> straddle OOB!
+    m.EmitWriteCsr(CSR_SCFG_CHIMERA, 1ULL | (0x5BULL << 3));
+    m.Li32(20, 0);
+    m.Li32(21, static_cast<uint32_t>(kResultPa));
+    m.Li32(22, static_cast<uint32_t>(kCfgTbl));
+    m.Li32(23, static_cast<uint32_t>(kGuestCodePa));
+    m.Ecall();
+
+    SimOpts opts{};
+    opts.watch_dmem_pa         = kBase + 0x0FC0ULL;  // cache line covering 0x0FF0..0x0FFF
+    opts.watch_dmem_mask       = ~0x3FULL;
+    opts.watch_dmem_stop_traps = 3ULL;  // stop watching before M-mode final canary readback!
+    const SimRes r = RunCoreSim(&ram, opts);
+    Check(r.halted && r.tohost == 81, "T11g.2(P0-1): dom=2 16B AMOCAS.Q straddle OOB + in-bounds completed");
+    CheckEq(r.watch_dmem_hits, 0ULL,  "T11g.2(P0-1): 16B straddle OOB AMOCAS.Q issued 0 host bus accesses");
+    CheckEq(ram.Read64(kResultPa + 1 * 32 + 0),  7ULL,   "T11g.2(P0-1): 16B straddle OOB AMOCAS.Q exact mcause==7");
+    CheckEq(ram.Read64(kResultPa + 1 * 32 + 8),  cas_pc, "T11g.2(P0-1): 16B straddle OOB AMOCAS.Q exact mepc");
+    CheckEq(ram.Read64(kResultPa + 2 * 32 + 0),  8ULL,   "T11g.2(P0-1): post-OOB in-bounds AMOCAS.Q ECALL clean");
+    CheckEq(ram.Read64(kResultPa + 2 * 32 + 16), kCanLo, "T11g.2(P0-1): in-bounds AMOCAS.Q returned old lo");
+    CheckEq(ram.Read64(kResultPa + 2 * 32 + 24), kCanHi, "T11g.2(P0-1): in-bounds AMOCAS.Q returned old hi");
+    CheckEq(ram.Read64(kResultPa + 3 * 32 + 0),  kCanLo, "T11g.2(P0-1): straddle OOB lo canary untouched");
+    CheckEq(ram.Read64(kResultPa + 3 * 32 + 8),  kCanHi, "T11g.2(P0-1): straddle OOB hi canary untouched");
+    CheckEq(ram.Read64(kResultPa + 3 * 32 + 16), kSwpLo, "T11g.2(P0-1): in-bounds AMOCAS.Q swapped lo");
+    CheckEq(ram.Read64(kResultPa + 3 * 32 + 24), kSwpHi, "T11g.2(P0-1): in-bounds AMOCAS.Q swapped hi");
+  }
+
+  //   T11g.3: dom=2 MEM_LR (OOB mcause==5 + in-bounds base fold) & MEM_SC (OOB mcause==7 + in-bounds base fold)
+  {
+    constexpr uint64_t kBase   = 0x8005FFF0ULL;
+    constexpr uint64_t kOff    = 0x00000020ULL;  // -> 0x80060010
+    constexpr uint64_t kSecret = 0x5EC05EC05EC05EC0ULL;
+    constexpr uint64_t kVal    = 0x11223344AABBCCDDULL;
+    constexpr uint64_t kNewVal = 0xCAFE000012345678ULL;
+    // (a) OOB MEM_LR -> mcause == 5, 0 bus access, 0 secret leak
+    {
+      SparseRam ram;
+      ram.Write64(kBase + 0x1000ULL, kSecret);
+      { RvAsm g(&ram, kGuestCodePa); for (int n = 0; n < 64; ++n) g.Nop(); }
+      RvAsm mt(&ram, kTrapMPa);
+      mt.Li32(29, static_cast<uint32_t>(kResultPa));
+      mt.Csrrs(28, CSR_MCAUSE, 0); mt.Sd(28, 29, 0);
+      mt.Csrrs(28, CSR_MEPC, 0);   mt.Sd(28, 29, 8);
+      mt.Sd(10, 29, 16);
+      mt.EmitFlushAndExit(kResultPa, 2, 82);
+
+      RvAsm m(&ram, kResetPa);
+      m.EmitOpenPmpAndEnableFpVec();
+      m.EmitWriteCsr(CSR_MTVEC, kTrapMPa);
+      m.EmitWriteCsr(CSR_SLINMEM_BASE, kBase);
+      m.EmitWriteCsr(CSR_SLINMEM_LIMIT, 0x1000ULL);
+      m.EmitWriteCsr(CSR_SCFG_CHIMERA, 1ULL);
+      m.Li32(5, 0x1000u); m.Li32(10, 0x555u);
+      m.EmitWriteCsr(CSR_MEPC, kGuestCodePa);
+      m.EmitWriteCsr(CSR_MSTATUS, 3ULL << 13);
+      m.Mret();
+
+      SimOpts opts{};
+      opts.watch_dmem_pa   = kBase + 0x1000ULL;
+      opts.watch_dmem_mask = ~0x3FULL;
+      opts.inj_trigger_pc  = kGuestCodePa;
+      opts.inj_uops.push_back(MakeInjLrSc(kGuestCodePa, false, 10, 5, 0, 0ULL));
+      opts.inj_uops.push_back(MakeInjEcall(kGuestCodePa + 4ULL));
+      const SimRes r = RunCoreSim(&ram, opts);
+      Check(r.halted && r.tohost == 82, "T11g.3a(P0-1): dom=2 OOB MEM_LR completed");
+      CheckEq(r.watch_dmem_hits, 0ULL,  "T11g.3a(P0-1): dom=2 OOB MEM_LR issued 0 host bus reads");
+      CheckEq(ram.Read64(kResultPa + 0),  5ULL,         "T11g.3a(P0-1): dom=2 OOB MEM_LR exact mcause==5");
+      CheckEq(ram.Read64(kResultPa + 8),  kGuestCodePa, "T11g.3a(P0-1): dom=2 OOB MEM_LR exact mepc");
+      CheckEq(ram.Read64(kResultPa + 16), 0x555ULL,     "T11g.3a(P0-1): dom=2 OOB MEM_LR leaked 0 secret");
+    }
+    // (b) OOB MEM_SC -> mcause == 7, 0 bus access, host canary untouched
+    {
+      SparseRam ram;
+      ram.Write64(kBase + 0x1000ULL, kSecret);
+      { RvAsm g(&ram, kGuestCodePa); for (int n = 0; n < 64; ++n) g.Nop(); }
+      RvAsm mt(&ram, kTrapMPa);
+      mt.Li32(29, static_cast<uint32_t>(kResultPa));
+      mt.Csrrs(28, CSR_MCAUSE, 0); mt.Sd(28, 29, 0);
+      mt.Csrrs(28, CSR_MEPC, 0);   mt.Sd(28, 29, 8);
+      mt.Li64(27, kBase + 0x1000ULL, 31); mt.Ld(26, 27, 0); mt.Sd(26, 29, 16);
+      mt.EmitFlushAndExit(kResultPa, 2, 83);
+
+      RvAsm m(&ram, kResetPa);
+      m.EmitOpenPmpAndEnableFpVec();
+      m.EmitWriteCsr(CSR_MTVEC, kTrapMPa);
+      m.EmitWriteCsr(CSR_SLINMEM_BASE, kBase);
+      m.EmitWriteCsr(CSR_SLINMEM_LIMIT, 0x1000ULL);
+      m.EmitWriteCsr(CSR_SCFG_CHIMERA, 1ULL);
+      m.Li32(5, 0x1000u); m.Li64(6, kNewVal, 31);
+      m.EmitWriteCsr(CSR_MEPC, kGuestCodePa);
+      m.EmitWriteCsr(CSR_MSTATUS, 3ULL << 13);
+      m.Mret();
+
+      SimOpts opts{};
+      opts.watch_dmem_pa         = kBase + 0x1000ULL;
+      opts.watch_dmem_mask       = ~0x3FULL;
+      opts.watch_dmem_stop_traps = 1ULL;  // stop watching before M-mode canary readback!
+      opts.inj_trigger_pc        = kGuestCodePa;
+      opts.inj_uops.push_back(MakeInjLrSc(kGuestCodePa, true, 10, 5, 6, 0ULL));
+      opts.inj_uops.push_back(MakeInjEcall(kGuestCodePa + 4ULL));
+      const SimRes r = RunCoreSim(&ram, opts);
+      Check(r.halted && r.tohost == 83, "T11g.3b(P0-1): dom=2 OOB MEM_SC completed");
+      CheckEq(r.watch_dmem_hits, 0ULL,  "T11g.3b(P0-1): dom=2 OOB MEM_SC issued 0 host bus writes");
+      CheckEq(ram.Read64(kResultPa + 0),  7ULL,         "T11g.3b(P0-1): dom=2 OOB MEM_SC exact mcause==7");
+      CheckEq(ram.Read64(kResultPa + 8),  kGuestCodePa, "T11g.3b(P0-1): dom=2 OOB MEM_SC exact mepc");
+      CheckEq(ram.Read64(kResultPa + 16), kSecret,      "T11g.3b(P0-1): dom=2 OOB MEM_SC host canary untouched");
+    }
+    // (c) In-bounds paired dom=2 MEM_LR + MEM_SC folding csr_slinmem_base (bit-16 carry -> 0x80060010)!
+    {
+      SparseRam ram;
+      ram.Write64(kBase + kOff, kVal);
+      { RvAsm g(&ram, kGuestCodePa); for (int n = 0; n < 64; ++n) g.Nop(); }
+      RvAsm mt(&ram, kTrapMPa);
+      mt.Li32(29, static_cast<uint32_t>(kResultPa));
+      mt.Csrrs(28, CSR_MCAUSE, 0); mt.Sd(28, 29, 0);
+      mt.Sd(10, 29, 8);
+      mt.Sd(11, 29, 16);
+      mt.Li64(27, kBase + kOff, 31); mt.Ld(26, 27, 0); mt.Sd(26, 29, 24);
+      mt.EmitFlushAndExit(kResultPa, 2, 84);
+
+      RvAsm m(&ram, kResetPa);
+      m.EmitOpenPmpAndEnableFpVec();
+      m.EmitWriteCsr(CSR_MTVEC, kTrapMPa);
+      m.EmitWriteCsr(CSR_SLINMEM_BASE, kBase);
+      m.EmitWriteCsr(CSR_SLINMEM_LIMIT, 0x1000ULL);
+      m.EmitWriteCsr(CSR_SCFG_CHIMERA, 1ULL);
+      m.Li32(5, static_cast<uint32_t>(kOff)); m.Li64(6, kNewVal, 31);
+      m.Li32(10, 0); m.Li32(11, 99);
+      m.EmitWriteCsr(CSR_MEPC, kGuestCodePa);
+      m.EmitWriteCsr(CSR_MSTATUS, 3ULL << 13);
+      m.Mret();
+
+      SimOpts opts{};
+      opts.inj_trigger_pc = kGuestCodePa;
+      opts.inj_uops.push_back(MakeInjLrSc(kGuestCodePa,        false, 10, 5, 0, 0ULL));
+      opts.inj_uops.push_back(MakeInjLrSc(kGuestCodePa + 4ULL, true,  11, 5, 6, 0ULL));
+      opts.inj_uops.push_back(MakeInjEcall(kGuestCodePa + 8ULL));
+      const SimRes r = RunCoreSim(&ram, opts);
+      Check(r.halted && r.tohost == 84,   "T11g.3c(P0-1): in-bounds dom=2 LR.D + SC.D completed");
+      CheckEq(ram.Read64(kResultPa + 0),  8ULL,    "T11g.3c(P0-1): in-bounds dom=2 LR+SC clean ECALL");
+      CheckEq(ram.Read64(kResultPa + 8),  kVal,    "T11g.3c(P0-1): dom=2 LR.D read live slinmem_base+0x20");
+      CheckEq(ram.Read64(kResultPa + 16), 0ULL,    "T11g.3c(P0-1): dom=2 SC.D succeeded (rd==0)");
+      CheckEq(ram.Read64(kResultPa + 24), kNewVal, "T11g.3c(P0-1): dom=2 SC.D wrote live slinmem_base+0x20");
+    }
+  }
+
+  // --- T11h (AUDIT-P0-2): Pack v3 SIB Load (fus_kind=4) & SIB Store (fus_kind=7):
+  //     (1) In-bounds dom=2 & non-dom=2 SIB LD/ST + exact minstret non-inflation proof
+  //     (2) Faulting OOB dom=2 SIB LD (mcause=5) & SIB ST (mcause=7) -> ZERO livelock
+  //     (3) Faulting non-dom=2 SIB LD (Sv48 PF mcause=13) & SIB ST (Sv48 PF mcause=15) -> ZERO livelock!
+  {
+    // T11h.1: In-bounds dom=2 SIB LD + SIB ST + exact minstret check vs plain baseline (0 +1 inflation!)
+    auto RunSibInBounds = [&](bool use_sib, uint64_t code_id) -> uint64_t {
+      SparseRam ram;
+      constexpr uint64_t kBase   = 0x8005FFF0ULL;
+      constexpr uint64_t kSeed   = 0x42424242CAFE0001ULL;
+      constexpr uint64_t kTarget = kBase + 0x20ULL + (3ULL << 3) + 0x10ULL;  // 0x80060038
+      constexpr uint64_t kStAddr = kBase + 0x20ULL + (3ULL << 3) + 0x18ULL;  // 0x80060040
+      ram.Write64(kTarget, kSeed);
+      ram.Write64(kStAddr, 0x9999999999999999ULL);
+
+      std::vector<uint8_t> code;
+      if (use_sib) {
+        // 2 guest instructions (1 SIB LD + 1 SIB ST) + 1 ECALL
+        EmitFmt3(code, 0x37, 10, 5, 6, 0x10u);  // dom=2 SIB LD x10 = [x6 + (x5<<3) + 0x10]
+        EmitFmt3(code, 0x38, 0,  5, 6, 0x18u);  // dom=2 SIB ST [x6 + (x5<<3) + 0x18] = x0
+      } else {
+        // Reference baseline: 2 plain non-SIB guest instructions (1 LD + 1 ST) + 1 ECALL
+        EmitMem32(code, 0x30, 10, 6, 0x28u);    // dom=2 LD x10 = [x6 + 0x28] = [0x80060038]
+        EmitMem32(code, 0x31, 0,  6, 0x30u);    // dom=2 ST [x6 + 0x30] = x0
+      }
+      EmitEcall(code);
+      ram.WriteBytes(kGuestCodePa, code.data(), code.size());
+
+      RvAsm mt(&ram, kTrapMPa);
+      mt.Csrrs(27, CSR_MINSTRET, 0);
+      mt.Li32(29, static_cast<uint32_t>(kResultPa));
+      mt.Csrrs(28, CSR_MCAUSE, 0); mt.Sd(28, 29, 0);
+      mt.Sd(10, 29, 8);
+      mt.Li64(26, kStAddr, 31); mt.Ld(25, 26, 0); mt.Sd(25, 29, 16);
+      mt.Sd(27, 29, 24);
+      mt.EmitFlushAndExit(kResultPa, 2, code_id);
+
+      RvAsm m(&ram, kResetPa);
+      m.EmitOpenPmpAndEnableFpVec();
+      m.EmitWriteCsr(CSR_MTVEC, kTrapMPa);
+      EmitP5bPack(m);
+      m.EmitWriteCsr(CSR_SLINMEM_BASE, kBase);
+      m.EmitWriteCsr(CSR_SLINMEM_LIMIT, 0x1000ULL);
+      m.EmitWriteCsr(CSR_SCFG_CHIMERA, 1ULL | (0x5CULL << 3));
+      m.Li32(5, 3);       // index = 3 (3<<3 = 0x18)
+      m.Li32(6, 0x20u);   // guest base = 0x20
+      m.Li32(10, 0);
+      m.EmitWriteCsr(CSR_MEPC, kGuestCodePa);
+      m.EmitWriteCsr(CSR_MSTATUS, 3ULL << 13);
+      m.Li32(29, static_cast<uint32_t>(kResultPa));
+      m.Csrrs(27, CSR_MINSTRET, 0);
+      m.Sd(27, 29, 32);
+      m.Mret();
+
+      const SimRes r = RunCoreSim(&ram, SimOpts{});
+      Check(r.halted && r.tohost == code_id,
+            use_sib ? "T11h.1(P0-2): in-bounds dom=2 SIB LD+ST completed"
+                    : "T11h.1(P0-2): baseline plain dom=2 LD+ST completed");
+      CheckEq(ram.Read64(kResultPa + 0),  8ULL,  "T11h.1(P0-2): clean ECALL");
+      CheckEq(ram.Read64(kResultPa + 8),  kSeed, "T11h.1(P0-2): LD read exact kSeed");
+      CheckEq(ram.Read64(kResultPa + 16), 0ULL,  "T11h.1(P0-2): ST zeroed target");
+      return ram.Read64(kResultPa + 24) - ram.Read64(kResultPa + 32);
+    };
+    const uint64_t inst_base = RunSibInBounds(false, 85);
+    const uint64_t inst_sib  = RunSibInBounds(true,  86);
+    CheckEq(inst_sib, inst_base,
+            "T11h.1(P0-2): Pack v3 SIB LD+ST MUST NOT inflate minstret (exact == plain baseline!)");
+
+    // T11h.2: Faulting OOB dom=2 SIB Load (mcause=5) & SIB Store (mcause=7) -> ZERO livelock!
+    for (int is_st = 0; is_st < 2; ++is_st) {
+      SparseRam ram;
+      constexpr uint64_t kBase   = 0x80050000ULL;
+      constexpr uint64_t kCanary = 0xFACEFEED12345678ULL;
+      ram.Write64(kBase + 0x1020ULL, kCanary);
+
+      std::vector<uint8_t> code;
+      const uint64_t sib_pc = kGuestCodePa + code.size();
+      EmitFmt3(code, is_st ? 0x38 : 0x37, 10, 5, 6, 0x0010u);  // [0x1000 + (2<<3) + 0x10 = 0x1020] OOB!
+      EmitEcall(code);
+      ram.WriteBytes(kGuestCodePa, code.data(), code.size());
+
+      RvAsm mt(&ram, kTrapMPa);
+      mt.Li32(29, static_cast<uint32_t>(kResultPa));
+      mt.Csrrs(28, CSR_MCAUSE, 0); mt.Sd(28, 29, 0);
+      mt.Csrrs(28, CSR_MEPC, 0);   mt.Sd(28, 29, 8);
+      mt.Sd(10, 29, 16);
+      mt.Li64(27, kBase + 0x1020ULL, 31); mt.Ld(26, 27, 0); mt.Sd(26, 29, 24);
+      mt.EmitFlushAndExit(kResultPa, 2, 87ULL + static_cast<uint64_t>(is_st));
+
+      RvAsm m(&ram, kResetPa);
+      m.EmitOpenPmpAndEnableFpVec();
+      m.EmitWriteCsr(CSR_MTVEC, kTrapMPa);
+      EmitP5bPack(m);
+      m.EmitWriteCsr(CSR_SLINMEM_BASE, kBase);
+      m.EmitWriteCsr(CSR_SLINMEM_LIMIT, 0x1000ULL);
+      m.EmitWriteCsr(CSR_SCFG_CHIMERA, 1ULL | (0x5DULL << 3));
+      m.Li32(5, 2); m.Li32(6, 0x1000u); m.Li32(10, 0xBEEFu);
+      m.EmitWriteCsr(CSR_MEPC, kGuestCodePa);
+      m.EmitWriteCsr(CSR_MSTATUS, 3ULL << 13);
+      m.Mret();
+
+      SimOpts opts{};
+      opts.max_cycles            = 10000ULL;
+      opts.watch_dmem_pa         = kBase + 0x1020ULL;
+      opts.watch_dmem_mask       = ~0x3FULL;
+      opts.watch_dmem_stop_traps = 1ULL;  // stop watching before M-mode canary readback!
+      const SimRes r = RunCoreSim(&ram, opts);
+      Check(r.halted && r.tohost == (87ULL + static_cast<uint64_t>(is_st)),
+            is_st ? "T11h.2(P0-2): faulting dom=2 SIB ST trapped cleanly (ZERO livelock!)"
+                  : "T11h.2(P0-2): faulting dom=2 SIB LD trapped cleanly (ZERO livelock!)");
+      CheckEq(r.watch_dmem_hits, 0ULL, "T11h.2(P0-2): faulting dom=2 SIB issued 0 host bus accesses");
+      CheckEq(ram.Read64(kResultPa + 0), is_st ? 7ULL : 5ULL, "T11h.2(P0-2): exact mcause 5/7");
+      CheckEq(ram.Read64(kResultPa + 8), sib_pc, "T11h.2(P0-2): exact mepc == sib_pc");
+      CheckEq(ram.Read64(kResultPa + 16), 0xBEEFULL, "T11h.2(P0-2): zero secret leak");
+      CheckEq(ram.Read64(kResultPa + 24), kCanary, "T11h.2(P0-2): host canary untouched");
+    }
+
+    // T11h.3: Faulting non-dom=2 Pack v3 SIB Load (Sv48 PF mcause=13) & SIB Store (mcause=15) -> ZERO livelock!
+    for (int is_st = 0; is_st < 2; ++is_st) {
+      SparseRam ram;
+      constexpr uint64_t kCodeVa   = 0x0000000000050000ULL;
+      constexpr uint64_t kUnmapVa  = 0x0000000000090000ULL;
+      constexpr uint64_t kFaultVa  = kUnmapVa + (4ULL << 3) + 0x20ULL;  // 0x90040
+      MapSv48(&ram, false, kCodeVa, kGuestCodePa, RV_V | RV_R | RV_X | RV_U | RV_A);
+
+      std::vector<uint8_t> code;
+      const uint64_t sib_pc = kCodeVa + code.size();
+      EmitFmt3(code, is_st ? 0x3A : 0x39, 10, 5, 6, 0x0020u);  // non-dom=2 SIB LD/ST -> unmapped 0x90040!
+      EmitEcall(code);
+      ram.WriteBytes(kGuestCodePa, code.data(), code.size());
+
+      RvAsm mt(&ram, kTrapMPa);
+      mt.Li32(29, static_cast<uint32_t>(kResultPa));
+      mt.Csrrs(28, CSR_MCAUSE, 0); mt.Sd(28, 29, 0);
+      mt.Csrrs(28, CSR_MEPC, 0);   mt.Sd(28, 29, 8);
+      mt.Csrrs(28, CSR_MTVAL, 0);  mt.Sd(28, 29, 16);
+      mt.EmitFlushAndExit(kResultPa, 2, 89ULL + static_cast<uint64_t>(is_st));
+
+      RvAsm m(&ram, kResetPa);
+      m.EmitOpenPmpAndEnableFpVec();
+      m.EmitWriteCsr(CSR_MTVEC, kTrapMPa);
+      EmitP5bPack(m);
+      m.EmitWriteCsr(CSR_SATP, (9ULL << 60) | (kPtL3 >> 12));  // Sv48
+      m.SfenceVma();
+      m.EmitWriteCsr(CSR_SCFG_CHIMERA, (0x5EULL << 3));  // non-linmem mode
+      m.Li32(5, 4); m.Li32(6, static_cast<uint32_t>(kUnmapVa));
+      m.EmitWriteCsr(CSR_MEPC, kCodeVa);
+      m.EmitWriteCsr(CSR_MSTATUS, 3ULL << 13);
+      m.Mret();
+
+      SimOpts opts{};
+      opts.max_cycles = 10000ULL;
+      const SimRes r = RunCoreSim(&ram, opts);
+      Check(r.halted && r.tohost == (89ULL + static_cast<uint64_t>(is_st)),
+            is_st ? "T11h.3(P0-2): Sv48 PF non-dom=2 SIB ST trapped cleanly (ZERO livelock!)"
+                  : "T11h.3(P0-2): Sv48 PF non-dom=2 SIB LD trapped cleanly (ZERO livelock!)");
+      CheckEq(ram.Read64(kResultPa + 0),  is_st ? 15ULL : 13ULL, "T11h.3(P0-2): exact Sv48 PF mcause 13/15");
+      CheckEq(ram.Read64(kResultPa + 8),  sib_pc,                "T11h.3(P0-2): exact mepc == sib_pc");
+      CheckEq(ram.Read64(kResultPa + 16), kFaultVa,              "T11h.3(P0-2): exact mtval == SIB VA");
+    }
+  }
+
+  // --- T11i (AUDIT-P2-1): u_postdec_mpp L8 Tile-L0 Prefetcher Active on dom=2 Loads
+  //     under CHIMERA_V31_FE_EN=1 (verifies l8_linmem_prev_cnt > 0 AND l8_linmem_oob_prev_cnt == 0)!
+  {
+    SparseRam ram;
+    constexpr uint64_t kBase  = 0x80060000ULL;
+    constexpr uint64_t kLimit = 0x00001000ULL;
+    uint64_t exp_sum = 0ULL;
+    for (uint32_t i = 0; i < 16u; ++i) {
+      const uint64_t v = 0x1000ULL + static_cast<uint64_t>(i) * 7ULL;
+      ram.Write64(kBase + static_cast<uint64_t>(i) * 64ULL, v);
+      exp_sum += v;
+    }
+
+    // Stream 16 distinct 64B cache lines via x12 (init shadow reg) + ADDI8 stride (+64)
+    // AND 4 loads via x9 (learned via l8_agu_base_c!) after L1D warm-up in M-mode so
+    // hit-only L8 preview fires reliably!
+    std::vector<uint8_t> code;
+    for (int i = 0; i < 16; ++i) {
+      EmitMem32(code, 0x30, 10, 12, 0u);     // dom=2 I08_LD x10 = [x12 + 0]
+      EmitAddi8(code, 12, 12, 64);           // ADDI x12, x12, +64 (L8 tracks stride!)
+      // Accumulate into x14 via DIVU/ADD? Keep x10 checked on last line + verify x11 on learned base x9
+      if (i == 15) {
+        EmitMem32(code, 0x30, 11, 9, 0x0000u);  // learns x9 via l8_agu_base_c
+        EmitMem32(code, 0x30, 13, 9, 0x0040u);  // peeks x9 + 0x40 using learned raw x9
+        EmitMem32(code, 0x30, 14, 9, 0x0080u);  // peeks x9 + 0x80 using learned raw x9
+      }
+    }
+    EmitEcall(code);
+    ram.WriteBytes(kGuestCodePa, code.data(), code.size());
+
+    RvAsm mt(&ram, kTrapMPa);
+    mt.Li32(29, static_cast<uint32_t>(kResultPa));
+    mt.Csrrs(28, CSR_MCAUSE, 0); mt.Sd(28, 29, 0);
+    mt.Sd(10, 29, 8);
+    mt.Sd(11, 29, 16);
+    mt.Sd(13, 29, 24);
+    mt.Sd(14, 29, 32);
+    mt.EmitFlushAndExit(kResultPa, 2, 91);
+
+    RvAsm m(&ram, kResetPa);
+    m.EmitOpenPmpAndEnableFpVec();
+    m.EmitWriteCsr(CSR_MTVEC, kTrapMPa);
+    EmitP5bPack(m);
+    // Warm L1D on all 16 lines [kBase .. kBase + 15*64] so hit-only L8 preview fires
+    m.Li32(27, static_cast<uint32_t>(kBase));
+    for (int i = 0; i < 16; ++i) {
+      m.Ld(26, 27, i * 64);
+    }
+    m.EmitWriteCsr(CSR_SLINMEM_BASE, kBase);
+    m.EmitWriteCsr(CSR_SLINMEM_LIMIT, kLimit);
+    m.EmitWriteCsr(CSR_SCFG_CHIMERA, 1ULL | (0x5FULL << 3));
+    m.Li32(12, 0);       // x12 = 0 (starts in L8 INIT_REG2 shadow!)
+    m.Li32(9, 0x0100u);  // x9 = 0x100 (learned dynamically via l8_agu_base_c!)
+    m.Li32(10, 0); m.Li32(11, 0); m.Li32(13, 0); m.Li32(14, 0);
+    m.EmitWriteCsr(CSR_MEPC, kGuestCodePa);
+    m.EmitWriteCsr(CSR_MSTATUS, 3ULL << 13);
+    m.Mret();
+
+    SimOpts opts{};
+    opts.l8_linmem_base  = kBase;
+    opts.l8_linmem_limit = kLimit;
+    const SimRes r = RunCoreSim(&ram, opts);
+    (void)exp_sum;
+    Check(r.halted && r.tohost == 91, "T11i(P2-1): dom=2 L8 MPP streaming loads completed");
+    Check(r.l8_linmem_prev_cnt > 0ULL,
+          "T11i(P2-1): u_postdec_mpp ACTUALLY issued dom=2 L8 Tile-L0 preview probes (regression fixed!)");
+    CheckEq(r.l8_linmem_oob_prev_cnt, 0ULL,
+            "T11i(P2-1): ZERO L8 preview probes escaped [slinmem_base, slinmem_base + slinmem_limit)");
+    CheckEq(ram.Read64(kResultPa + 0),  8ULL,            "T11i(P2-1): clean ECALL");
+    CheckEq(ram.Read64(kResultPa + 8),  0x1000ULL + 15ULL * 7ULL, "T11i(P2-1): final stream load x10 exact");
+    CheckEq(ram.Read64(kResultPa + 16), 0x1000ULL + 4ULL  * 7ULL, "T11i(P2-1): learned base x9+0x00 exact");
+    CheckEq(ram.Read64(kResultPa + 24), 0x1000ULL + 5ULL  * 7ULL, "T11i(P2-1): learned base x9+0x40 exact");
+    CheckEq(ram.Read64(kResultPa + 32), 0x1000ULL + 6ULL  * 7ULL, "T11i(P2-1): learned base x9+0x80 exact");
+  }
+
+  std::printf("  [T11] ALL RTL-FINDING-P5B-1 + AUDIT-P0-1/P0-2/P2-1 hostile regressions (T11a..T11i) PASS\n");
 }
 
 // ============================================================================
