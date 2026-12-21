@@ -1,0 +1,82 @@
+{
+  "name": "jvm_v3",
+  "pack_id": 11,
+  "tier": 2,
+  "isa_family": "JVM Bytecode (Stack-RAT + I08 + TAG_GUARD_EQ)",
+  "description": "W4 v3.1 Tier-2 JVM Bytecode Pack v3: real JVM opcodes (bipush/iadd/isub/imul/iload/istore/iaload/iastore/ifne/checkcast->TAG_GUARD_EQ->4-cycle UEXIT/return) with Circular Stack-RAT and 66b I08 linear-memory bounds.",
+  "config": {
+    "slot_id": 1,
+    "bp_mode": "VAR_LUT",
+    "mode_key": 49,
+    "srat_en": true,
+    "linmem_guard_en": true,
+    "ext_rat_en": true,
+    "uoc_dis": true
+  },
+  "slot_cfg": {
+    "slot": 1,
+    "byte_sel": 0,
+    "shift": 0,
+    "mask": "0xFF"
+  },
+  "bp_lut": [
+    { "opcodes": ["0x00", "0x57", "0x60", "0x64", "0x68", "0xB1"], "base_len": 1, "comment": "1B nop/pop/iadd/isub/imul/return" },
+    { "opcodes": ["0x10", "0x15", "0x2E", "0x36", "0x4F", "0x9A"], "base_len": 2, "comment": "2B bipush/iload/iaload/istore/iastore/ifne" },
+    { "opcode": "0xC0", "base_len": 4, "comment": "4B checkcast -> TAG_GUARD_EQ [0xC0, exp_lo, exp_hi, mask8]" }
+  ],
+  "formats": [
+    {
+      "idx": 0,
+      "comment": "JVM 2B: local reg@8(4b,x0..15), imm8@byte1 signed",
+      "rd_pos": 8, "rd_w": 1, "rd_base": 0,
+      "rs1_pos": 8, "rs1_w": 1, "rs1_base": 0,
+      "rs2_pos": 0, "rs2_w": 0, "rs2_base": 0,
+      "imm_boff": 1, "imm_bitoff": 0, "imm_wc": 1, "imm_sext": true
+    },
+    {
+      "idx": 1,
+      "comment": "JVM 4B checkcast TAG_GUARD_EQ: imm24@byte1 unsigned (mask[23:16]|expect[15:0])",
+      "rd_pos": 0, "rd_w": 0, "rd_base": 0,
+      "rs1_pos": 0, "rs1_w": 0, "rs1_base": 0,
+      "rs2_pos": 0, "rs2_w": 0, "rs2_base": 0,
+      "imm_boff": 1, "imm_bitoff": 0, "imm_wc": 5, "imm_sext": false
+    }
+  ],
+  "srat_rules": [
+    { "rule_idx": 0, "mask": "0xFF", "match": "0x10", "op": "PUSH", "dst_idx": 0, "src0": 0, "src1": 0, "comment": "0x10 bipush" },
+    { "rule_idx": 1, "mask": "0xFF", "match": "0x15", "op": "PUSH", "dst_idx": 0, "src0": 0, "src1": 0, "comment": "0x15 iload" },
+    { "rule_idx": 2, "mask": "0xF0", "match": "0x60", "op": "POP",  "dst_idx": 1, "src0": 1, "src1": 0, "comment": "0x60/64/68 iadd/isub/imul" },
+    { "rule_idx": 3, "mask": "0xFF", "match": "0x36", "op": "POP",  "dst_idx": 0, "src0": 0, "src1": 0, "comment": "0x36 istore" },
+    { "rule_idx": 4, "mask": "0xFF", "match": "0x57", "op": "POP",  "dst_idx": 0, "src0": 0, "src1": 0, "comment": "0x57 pop" },
+    { "rule_idx": 5, "mask": "0xFF", "match": "0x4F", "op": "POP",  "dst_idx": 0, "src0": 1, "src1": 0, "comment": "0x4F iastore" },
+    { "rule_idx": 6, "mask": "0xFF", "match": "0x9A", "op": "POP",  "dst_idx": 0, "src0": 0, "src1": 0, "comment": "0x9A ifne" }
+  ],
+  "l1": [
+    { "opcode": "0x00", "comment": "nop",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_sel": "ZERO", "rs1_sel": "ZERO", "use_imm": true } },
+    { "opcode": "0x57", "comment": "pop",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_sel": "ZERO", "rs1_sel": "ZERO", "use_imm": true } },
+    { "opcode": "0x10", "comment": "bipush imm8",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_sel": "SRAT", "rs1_sel": "ZERO", "imm_sel": "F_IMM", "use_imm": true, "has_rd": true, "ffmt": 0 } },
+    { "opcode": "0x15", "comment": "iload reg",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_sel": "SRAT", "rs1_sel": "F_RS1", "imm_sel": "ZERO", "use_imm": true, "has_rd": true, "ffmt": 0 } },
+    { "opcode": "0x36", "comment": "istore reg",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_sel": "F_RD", "rs1_sel": "SRAT", "imm_sel": "ZERO", "use_imm": true, "has_rd": true, "ffmt": 0 } },
+    { "opcode": "0x60", "comment": "iadd",
+      "tpl": { "cls": "ALU", "op": "ADDW", "rd_sel": "SRAT", "rs1_sel": "SRAT", "rs2_sel": "SRAT", "has_rd": true } },
+    { "opcode": "0x64", "comment": "isub",
+      "tpl": { "cls": "ALU", "op": "SUBW", "rd_sel": "SRAT", "rs1_sel": "SRAT", "rs2_sel": "SRAT", "has_rd": true } },
+    { "opcode": "0x68", "comment": "imul",
+      "tpl": { "cls": "MD", "op": "MULW", "rd_sel": "SRAT", "rs1_sel": "SRAT", "rs2_sel": "SRAT", "has_rd": true } },
+    { "opcode": "0x2E", "comment": "iaload (I08 dom=2 bounds-guarded load, replaces top addr with val)",
+      "tpl": { "cls": "LD", "op": 0, "dom": 2, "rd_sel": "SRAT", "rs1_sel": "SRAT", "imm_sel": "F_IMM", "use_imm": true, "has_rd": true, "msz": 2, "flag0": true, "ffmt": 0 } },
+    { "opcode": "0x4F", "comment": "iastore (I08 dom=2 bounds-guarded store, addr=top+1, val=top)",
+      "tpl": { "cls": "ST", "op": 0, "dom": 2, "rs1_sel": "SRAT", "rs2_sel": "SRAT", "imm_sel": "F_IMM", "use_imm": true, "msz": 2, "ffmt": 0 } },
+    { "opcode": "0x9A", "comment": "ifne rel8",
+      "tpl": { "cls": "BR", "op": "COND", "aux_lo2": 1, "rs1_sel": "SRAT", "rs2_sel": "ZERO", "imm_sel": "F_IMM", "use_imm": true, "flag0": true, "ffmt": 0 } },
+    { "opcode": "0xC0", "comment": "checkcast -> TAG_GUARD_EQ on x14 (4-cycle CHIMERA.UEXIT on mismatch!)",
+      "tpl": { "cls": "ALU", "op": "TAG_GUARD_EQ", "ext": true, "rd_sel": "ZERO", "rs1_sel": "FIX_A", "fix_a": 14, "rs2_sel": "ZERO", "imm_sel": "F_IMM", "use_imm": true, "ffmt": 1 } },
+    { "opcode": "0xB1", "comment": "return -> ECALL",
+      "tpl": { "cls": "SYS", "op": "ECALL" } }
+  ]
+}

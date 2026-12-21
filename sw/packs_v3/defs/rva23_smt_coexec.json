@@ -1,0 +1,67 @@
+{
+  "name": "rva23_smt_coexec",
+  "pack_id": 10,
+  "tier": 2,
+  "isa_family": "RVA23 Pure-RV64 Track-B 4+4 SMT Co-Execution",
+  "description": "W4 v3.1 Tier-2 Pure-RV64 Track-B SMT Pack v3: genuine RV64IM instruction decode on u_v31_fe Track B (ADDI/ADD/SUB/MUL/XOR/LD/SD/BNE/JAL) for concurrent 4+4 SMT co-execution with Track A via mosaic_dual_fe_arb.",
+  "config": {
+    "slot_id": 1,
+    "bp_mode": "FIXED32",
+    "mode_key": 0,
+    "smt_coexec_en": true,
+    "uoc_dis": false,
+    "d3_sp_reg_id": 2
+  },
+  "slot_cfg": {
+    "slot": 1,
+    "byte_sel": 0,
+    "shift": 0,
+    "mask": "0x7F"
+  },
+  "formats": [
+    {
+      "idx": 0,
+      "comment": "RV64 I/R-type: rd@7(5b), rs1@15(5b), rs2@20(5b), imm12@[31:20] signed",
+      "rd_pos": 7, "rd_w": 2, "rd_base": 0,
+      "rs1_pos": 15, "rs1_w": 2, "rs1_base": 0,
+      "rs2_pos": 20, "rs2_w": 2, "rs2_base": 0,
+      "imm_boff": 2, "imm_bitoff": 4, "imm_wc": 2, "imm_sext": true
+    },
+    {
+      "idx": 1,
+      "comment": "RV64 S-type small offset: rs1@15(5b), rs2@20(5b), imm[3:0]@[10:7] unsigned",
+      "rd_pos": 7, "rd_w": 2, "rd_base": 0,
+      "rs1_pos": 15, "rs1_w": 2, "rs1_base": 0,
+      "rs2_pos": 20, "rs2_w": 2, "rs2_base": 0,
+      "imm_boff": 0, "imm_bitoff": 7, "imm_wc": 0, "imm_sext": false
+    },
+    {
+      "idx": 2,
+      "comment": "RV64 B-type short loop: rs1@15(5b), rs2@20(5b), imm[4:1]@[11:8] signed (scaled <<1)",
+      "rd_pos": 7, "rd_w": 2, "rd_base": 0,
+      "rs1_pos": 15, "rs1_w": 2, "rs1_base": 0,
+      "rs2_pos": 20, "rs2_w": 2, "rs2_base": 0,
+      "imm_boff": 1, "imm_bitoff": 0, "imm_wc": 0, "imm_sext": true
+    }
+  ],
+  "l1": [
+    { "opcode": "0x13", "comment": "RV64 ADDI rd, rs1, imm12",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "has_rd": true, "ffmt": 0 } },
+    { "opcode": "0x03", "comment": "RV64 LD rd, imm12(rs1)",
+      "tpl": { "cls": "LD", "op": 0, "rd_sel": "F_RD", "rs1_sel": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "has_rd": true, "msz": 3, "ffmt": 0 } },
+    { "opcode": "0x23", "comment": "RV64 SD rs2, imm(rs1)",
+      "tpl": { "cls": "ST", "op": 0, "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "imm_sel": "F_IMM", "use_imm": true, "msz": 3, "ffmt": 1 } }
+  ],
+  "cam": [
+    { "idx": 0, "comment": "RV64 ADD (f7=0x00, f3=0, op=0x33)", "mask": "0xFE00707F", "match": "0x00000033",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "has_rd": true, "ffmt": 0 } },
+    { "idx": 1, "comment": "RV64 SUB (f7=0x20, f3=0, op=0x33)", "mask": "0xFE00707F", "match": "0x40000033",
+      "tpl": { "cls": "ALU", "op": "SUB", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "has_rd": true, "ffmt": 0 } },
+    { "idx": 2, "comment": "RV64 MUL (f7=0x01, f3=0, op=0x33)", "mask": "0xFE00707F", "match": "0x02000033",
+      "tpl": { "cls": "MD", "op": "MUL", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "has_rd": true, "ffmt": 0 } },
+    { "idx": 3, "comment": "RV64 XOR (f7=0x00, f3=4, op=0x33)", "mask": "0xFE00707F", "match": "0x00004033",
+      "tpl": { "cls": "ALU", "op": "XOR", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "has_rd": true, "ffmt": 0 } },
+    { "idx": 4, "comment": "RV64 BNE (f3=1, op=0x63)", "mask": "0x0000707F", "match": "0x00001063",
+      "tpl": { "cls": "BR", "op": "COND", "aux_lo2": 1, "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "imm_sel": "F_IMM_SH1", "use_imm": true, "flag0": true, "ffmt": 2 } }
+  ]
+}

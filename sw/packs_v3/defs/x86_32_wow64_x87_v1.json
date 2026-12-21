@@ -1,0 +1,100 @@
+{
+  "name": "x86_32_wow64_x87_v1",
+  "pack_id": 5,
+  "tier": 2,
+  "isa_family": "x86-32 / WoW64 + x87 FP80 + MMX + Millicode",
+  "description": "W4 v3.1 Tier-2 x86-32 WoW64 + x87 Pack v3: 0x67 addr32 32-bit address truncation, native FP80 FPU (PACK/FADD/FMUL/FMA/FSQRT/FSCALE/FISTP/FSH_HI16), MMX 0xFFFF aliasing, and 1-cycle UOP_CALL_NATIVE (x2<->e6 swap) into certified 16 KiB Millicode ROM FSIN (0xD9 0xFE) & FPATAN (0xD9 0xF3).",
+  "config": {
+    "slot_id": 1,
+    "bp_mode": "VAR_LUT",
+    "mode_key": 33,
+    "linmem_guard_en": true,
+    "overlay_fp_vec": true,
+    "ext_rat_en": true,
+    "v31_partition_en": true,
+    "uoc_dis": true
+  },
+  "slot_cfg": {
+    "slot": 1,
+    "byte_sel": 0,
+    "shift": 0,
+    "mask": "0xFF"
+  },
+  "bp_lut": [
+    { "opcode": "0x67", "is_prefix": true, "base_len": 0, "comment": "1B x86-32 addr32 prefix (sc_pfx_cnt=1 + extra=0 + 3B LD/ST -> 4B!)" },
+    { "opcode": "0x90", "base_len": 1, "comment": "1B NOP" },
+    { "opcodes": ["0xD9", "0x0F"], "base_len": 2, "comment": "2B x87 FSIN (D9 FE) / FPATAN (D9 F3) / SYSCALL (0F 05)" },
+    { "opcodes": ["0x8B", "0x89"], "base_len": 3, "comment": "3B LD/ST (4B with 0x67 addr32 prefix)" },
+    { "opcodes": ["0x50", "0x51", "0x52", "0x53", "0x54", "0x55", "0x56", "0x57", "0x58", "0x59", "0x5A", "0x5B", "0x5C", "0x5D"], "base_len": 4, "comment": "4B x87 FP80/MMX micro-ops & e6 init" }
+  ],
+  "formats": [
+    {
+      "idx": 0,
+      "comment": "4B x87/FP80 [op, rd6, rs1_6, rs2_6/imm8]: rd@8(6b), rs1@16(6b), rs2@24(6b), imm8@byte3 unsigned",
+      "rd_pos": 8, "rd_w": 3, "rd_base": 0,
+      "rs1_pos": 16, "rs1_w": 3, "rs1_base": 0,
+      "rs2_pos": 24, "rs2_w": 3, "rs2_base": 0,
+      "imm_boff": 3, "imm_bitoff": 0, "imm_wc": 1, "imm_sext": false
+    },
+    {
+      "idx": 1,
+      "comment": "4B store/FSH_HI16 [op, pad, rs2_6, imm8]: rs2@16(6b), imm8@byte3 unsigned",
+      "rd_pos": 8, "rd_w": 3, "rd_base": 0,
+      "rs1_pos": 16, "rs1_w": 3, "rs1_base": 0,
+      "rs2_pos": 16, "rs2_w": 3, "rs2_base": 0,
+      "imm_boff": 3, "imm_bitoff": 0, "imm_wc": 1, "imm_sext": false
+    },
+    {
+      "idx": 2,
+      "comment": "4B prefixed addr32 [0x67, 0x8B/0x89, (rs1<<4)|rd, disp8]: rd@16(4b,x), rs1@20(4b,x), rs2@16(4b,x), disp8@byte3 unsigned",
+      "rd_pos": 16, "rd_w": 1, "rd_base": 0,
+      "rs1_pos": 20, "rs1_w": 1, "rs1_base": 0,
+      "rs2_pos": 16, "rs2_w": 1, "rs2_base": 0,
+      "imm_boff": 3, "imm_bitoff": 0, "imm_wc": 1, "imm_sext": false
+    }
+  ],
+  "l1": [
+    { "opcode": "0x90", "comment": "1B NOP",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_sel": "ZERO", "rs1_sel": "ZERO", "use_imm": true } },
+    { "opcode": "0x0F", "comment": "2B SYSCALL -> ECALL",
+      "tpl": { "cls": "SYS", "op": "ECALL" } },
+    { "opcode": "0x50", "comment": "LD rd, [x8 + imm8]",
+      "tpl": { "cls": "LD", "op": 0, "rd_sel": "F_RD", "rs1_sel": "FIX_A", "fix_a": 8, "imm_sel": "F_IMM", "use_imm": true, "has_rd": true, "msz": 3, "ffmt": 0 } },
+    { "opcode": "0x51", "comment": "SD rs2(@16), [x25 + imm8]",
+      "tpl": { "cls": "ST", "op": 0, "rs1_sel": "FIX_A", "fix_a": 25, "rs2_sel": "F_RS2", "imm_sel": "F_IMM", "use_imm": true, "msz": 3, "ffmt": 1 } },
+    { "opcode": "0x52", "comment": "FP80_PACK ST(rd), rs1(lo64), rs2(hi16)",
+      "tpl": { "cls": "FP", "op": "FP80_PACK", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "fp80_en": true, "has_rd": true, "msz_or_pc": 6, "ffmt": 0 } },
+    { "opcode": "0x53", "comment": "FP80_FADD ST(rd), ST(rs1), ST(rs2)",
+      "tpl": { "cls": "FP", "op": "FADD", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "fp80_en": true, "has_rd": true, "msz_or_pc": 6, "ffmt": 0 } },
+    { "opcode": "0x54", "comment": "FP80_FMUL ST(rd), ST(rs1), ST(rs2)",
+      "tpl": { "cls": "FP", "op": "FMUL", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "fp80_en": true, "has_rd": true, "msz_or_pc": 6, "ffmt": 0 } },
+    { "opcode": "0x55", "comment": "FP80_FMA ST(rd), ST(rs1), ST(rs2)",
+      "tpl": { "cls": "FP", "op": "FMA", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "fp80_en": true, "has_rd": true, "msz_or_pc": 6, "ffmt": 0 } },
+    { "opcode": "0x56", "comment": "FP80_FSQRT ST(rd), ST(rs1)",
+      "tpl": { "cls": "FP", "op": "FSQRT", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "fp80_en": true, "has_rd": true, "msz_or_pc": 6, "ffmt": 0 } },
+    { "opcode": "0x57", "comment": "FP80_FSCALE ST(rd), ST(rs1), ST(rs2)",
+      "tpl": { "cls": "FP", "op": "FADD", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "bit30": true, "fp80_en": true, "aux_hi2": 2, "has_rd": true, "msz_or_pc": 6, "ffmt": 0 } },
+    { "opcode": "0x58", "comment": "FP80_FISTP rd, ST(rs1)",
+      "tpl": { "cls": "FP", "op": "FISTP", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "bit25": true, "fp80_en": true, "has_rd": true, "msz_or_pc": 6, "ffmt": 0 } },
+    { "opcode": "0x59", "comment": "FP80_GET_LO64 rd, ST(rs1)",
+      "tpl": { "cls": "FP", "op": "GET_LO64", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "fp80_en": true, "aux_hi2": 0, "has_rd": true, "msz_or_pc": 6, "ffmt": 0 } },
+    { "opcode": "0x5A", "comment": "FP80_GET_HI16 rd, ST(rs1)",
+      "tpl": { "cls": "FP", "op": "GET_HI16", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "fp80_en": true, "aux_hi2": 1, "has_rd": true, "msz_or_pc": 6, "ffmt": 0 } },
+    { "opcode": "0x5B", "comment": "FP80_FSH_HI16 [x25 + imm8] = ST(rs2)",
+      "tpl": { "cls": "ST", "op": 0, "dom": 1, "rs1_sel": "FIX_A", "fix_a": 25, "rs2_sel": "F_RS2", "imm_sel": "F_IMM", "fsh_hi16": true, "use_imm": true, "msz": 1, "ffmt": 1 } },
+    { "opcode": "0x5C", "comment": "MMX_WRITE ST(rd), rs1(lo64) -> hi16=0xFFFF",
+      "tpl": { "cls": "FP", "op": "MMX_WRITE", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "mmx": true, "has_rd": true, "ffmt": 0 } },
+    { "opcode": "0x5D", "comment": "ADDI rd(6b incl. e6=38), rs1, imm8",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "has_rd": true, "ffmt": 0 } }
+  ],
+  "cam": [
+    { "idx": 0, "comment": "0x67 0x8B: addr32 64-bit LD rd, [zext32(rs1) + disp8] (op=0x34)", "mask": "0x0000FFFF", "match": "0x00008B67",
+      "tpl": { "cls": "LD", "op": "0x34", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "has_rd": true, "msz": 3, "ffmt": 2 } },
+    { "idx": 1, "comment": "0x67 0x89: addr32 64-bit ST [zext32(rs1) + disp8], rs2 (op=0x34)", "mask": "0x0000FFFF", "match": "0x00008967",
+      "tpl": { "cls": "ST", "op": "0x34", "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "imm_sel": "F_IMM", "use_imm": true, "msz": 3, "ffmt": 2 } },
+    { "idx": 2, "comment": "x87 FSIN (0xD9 0xFE) -> UOP_CALL_NATIVE to Millicode ROM FSIN trampoline in x20", "mask": "0x0000FFFF", "match": "0x0000FED9",
+      "tpl": { "cls": "SYS", "op": "CALL_NATIVE", "rs1_sel": "FIX_A", "fix_a": 20 } },
+    { "idx": 3, "comment": "x87 FPATAN (0xD9 0xF3) -> UOP_CALL_NATIVE to Millicode ROM FPATAN trampoline in x21", "mask": "0x0000FFFF", "match": "0x0000F3D9",
+      "tpl": { "cls": "SYS", "op": "CALL_NATIVE", "rs1_sel": "FIX_A", "fix_a": 21 } }
+  ]
+}

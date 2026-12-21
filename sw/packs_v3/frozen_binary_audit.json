@@ -1,0 +1,354 @@
+{
+  "schema": "w4_v31_frozen_binary_audit_v1",
+  "rtl_commit": "6ac4598d",
+  "constraints": {
+    "C1": "d1_d2_pipe.sv:1301-1340 -- No Register-Remap LUT: base_mode=0 drops guest reg 0 onto hardwired-zero x0; base_mode=2 (e0..e15) drops bit 4 so guest regs >=16 (X16..X30, SP=31) alias e0..e15.",
+    "C2": "d1_d2_pipe.sv:53-54,439-464 -- CAM_ENTRIES=16, FMT_ENTRIES=4, single 8b primary key, contiguous imm widths {4,8,12,16,20,24,26,32} only (blocks AArch64 split-imm ADRP/19b/7b, x86-64 ModRM/REX, Thumb-2 32b BL/PUSH-POP/PC+4).",
+    "C3": "bndry_predec.sv:163,378-431 -- Single shared 256x6b LenLUT and max 2-byte SC_AUX FSM cannot parse x86-64 ModRM+SIB+disp+imm lengths or Wasm variable-length LEB128 immediates.",
+    "C4": "mosaic_core.sv:44039,44085,45113 -- Only 8 byte0 SRAT rules, no WCF structured control-flow table, CALL_STACK_EN=0, 8-slot Stack-RAT without spill/fill, and L1-UOC disabled whenever srat_en=1.",
+    "C5": "mosaic_core.sv:44575 & v31_fe_top.sv:714 -- microstate `is_br` matcher inspects raw byte0 rather than slot_cfg-extracted key, constraining arbitrary-offset little-endian delay-slot branch detection."
+  },
+  "binaries": {
+    "a64_coremark": {
+      "path": "/tmp/w4_4isa_build/a64/a64_coremark.bin",
+      "bytes": 12848,
+      "insns": 3212,
+      "distinct_byte3_opcodes": 101,
+      "rd_eq_x0_pct": 12.64,
+      "rn_eq_x0_pct": 9.4,
+      "touches_x16_to_x31_sp_pct": 64.48,
+      "adrp_insns": 74,
+      "ldp_stp_insns": 122,
+      "bcond_insns": 245,
+      "blocking_constraints": [
+        "C1",
+        "C2"
+      ],
+      "verdict": "UNMODIFIED_CLANG_BIN_EXCEEDS_V31_FE_TABLE_AND_REMAP_BOUNDS",
+      "present": true
+    },
+    "a64_dhrystone": {
+      "path": "/tmp/w4_4isa_build/a64/a64_dhrystone.bin",
+      "bytes": 4720,
+      "insns": 1180,
+      "distinct_byte3_opcodes": 96,
+      "rd_eq_x0_pct": 23.39,
+      "rn_eq_x0_pct": 16.36,
+      "touches_x16_to_x31_sp_pct": 60.0,
+      "adrp_insns": 109,
+      "ldp_stp_insns": 63,
+      "bcond_insns": 24,
+      "blocking_constraints": [
+        "C1",
+        "C2"
+      ],
+      "verdict": "UNMODIFIED_CLANG_BIN_EXCEEDS_V31_FE_TABLE_AND_REMAP_BOUNDS",
+      "present": true
+    },
+    "x64_coremark": {
+      "path": "/tmp/w4_4isa_build/x64/x64_coremark.bin",
+      "bytes": 15184,
+      "distinct_byte_values": 254,
+      "rex_prefix_byte_density_pct": 13.77,
+      "esc_0x0f_byte_density_pct": 4.76,
+      "pfx_0x66_byte_density_pct": 2.55,
+      "blocking_constraints": [
+        "C1",
+        "C2",
+        "C3"
+      ],
+      "verdict": "UNMODIFIED_CLANG_BIN_EXCEEDS_V31_FE_MODRM_SIB_REX_BOUNDS",
+      "present": true
+    },
+    "x64_dhrystone": {
+      "path": "/tmp/w4_4isa_build/x64/x64_dhrystone.bin",
+      "bytes": 5200,
+      "distinct_byte_values": 227,
+      "rex_prefix_byte_density_pct": 10.6,
+      "esc_0x0f_byte_density_pct": 1.81,
+      "pfx_0x66_byte_density_pct": 1.17,
+      "blocking_constraints": [
+        "C1",
+        "C2",
+        "C3"
+      ],
+      "verdict": "UNMODIFIED_CLANG_BIN_EXCEEDS_V31_FE_MODRM_SIB_REX_BOUNDS",
+      "present": true
+    },
+    "t2_m0_coremark": {
+      "path": "/tmp/w4_4isa_build/t2_m0/t2_m0_coremark.bin",
+      "bytes": 18172,
+      "halfwords": 9086,
+      "distinct_byte1_opcodes": 188,
+      "thumb32_bl_prefix_count": 106,
+      "push_pop_reglist_count": 83,
+      "pc_rel_ldr_count": 123,
+      "hi_reg_0x44_count": 804,
+      "alu16_0x40_0x43_count": 847,
+      "blocking_constraints": [
+        "C2"
+      ],
+      "verdict": "UNMODIFIED_CLANG_BIN_NEEDS_32B_BL_PUSH_POP_PC4_AND_CAM_EXPANSION",
+      "present": true
+    },
+    "t2_m0_dhrystone": {
+      "path": "/tmp/w4_4isa_build/t2_m0/t2_m0_dhrystone.bin",
+      "bytes": 4488,
+      "halfwords": 2244,
+      "distinct_byte1_opcodes": 142,
+      "thumb32_bl_prefix_count": 128,
+      "push_pop_reglist_count": 42,
+      "pc_rel_ldr_count": 190,
+      "hi_reg_0x44_count": 195,
+      "alu16_0x40_0x43_count": 97,
+      "blocking_constraints": [
+        "C2"
+      ],
+      "verdict": "UNMODIFIED_CLANG_BIN_NEEDS_32B_BL_PUSH_POP_PC4_AND_CAM_EXPANSION",
+      "present": true
+    },
+    "coremark_w3c": {
+      "path": "/Users/flare/.gemini/antigravity/brain/51e8bbf8-fe87-4033-8b31-645697aea78e/scratch/wt_w4_v31_p5b_pack_v3/tests/benchmarks/wasm/coremark_w3c.wasm",
+      "bytes": 17746,
+      "valid_wasm_magic": true,
+      "code_section_bytes": 15486,
+      "function_bodies": 46,
+      "blocking_constraints": [
+        "C3",
+        "C4"
+      ],
+      "verdict": "UNMODIFIED_WASM_MODULE_NEEDS_LEB128_WCF_AND_CALL_STACK",
+      "present": true
+    },
+    "dhrystone_w3c": {
+      "path": "/Users/flare/.gemini/antigravity/brain/51e8bbf8-fe87-4033-8b31-645697aea78e/scratch/wt_w4_v31_p5b_pack_v3/tests/benchmarks/wasm/dhrystone_w3c.wasm",
+      "bytes": 7468,
+      "valid_wasm_magic": true,
+      "code_section_bytes": 5616,
+      "function_bodies": 23,
+      "blocking_constraints": [
+        "C3",
+        "C4"
+      ],
+      "verdict": "UNMODIFIED_WASM_MODULE_NEEDS_LEB128_WCF_AND_CALL_STACK",
+      "present": true
+    },
+    "coremark_as": {
+      "path": "/tmp/w4_4isa_build/coremark_as.wasm",
+      "bytes": 5060,
+      "valid_wasm_magic": true,
+      "code_section_bytes": 4839,
+      "function_bodies": 8,
+      "blocking_constraints": [
+        "C3",
+        "C4"
+      ],
+      "verdict": "UNMODIFIED_WASM_MODULE_NEEDS_LEB128_WCF_AND_CALL_STACK",
+      "present": true
+    },
+    "dhrystone_as": {
+      "path": "/tmp/w4_4isa_build/dhrystone_as.wasm",
+      "bytes": 3449,
+      "valid_wasm_magic": true,
+      "code_section_bytes": 3236,
+      "function_bodies": 3,
+      "blocking_constraints": [
+        "C3",
+        "C4"
+      ],
+      "verdict": "UNMODIFIED_WASM_MODULE_NEEDS_LEB128_WCF_AND_CALL_STACK",
+      "present": true
+    },
+    "coremark_py": {
+      "path": "/tmp/w4_4isa_build/coremark_py.wasm",
+      "bytes": 5138,
+      "valid_wasm_magic": true,
+      "code_section_bytes": 4854,
+      "function_bodies": 31,
+      "blocking_constraints": [
+        "C3",
+        "C4"
+      ],
+      "verdict": "UNMODIFIED_WASM_MODULE_NEEDS_LEB128_WCF_AND_CALL_STACK",
+      "present": true
+    },
+    "dhrystone_py": {
+      "path": "/tmp/w4_4isa_build/dhrystone_py.wasm",
+      "bytes": 2758,
+      "valid_wasm_magic": true,
+      "code_section_bytes": 2474,
+      "function_bodies": 20,
+      "blocking_constraints": [
+        "C3",
+        "C4"
+      ],
+      "verdict": "UNMODIFIED_WASM_MODULE_NEEDS_LEB128_WCF_AND_CALL_STACK",
+      "present": true
+    },
+    "suite1_a64_S": {
+      "path": "/tmp/w4_largeapp_jit_bench/suite1_bins/a64_large_app_S.bin",
+      "bytes": 20480,
+      "insns": 5120,
+      "distinct_byte3_opcodes": 119,
+      "rd_eq_x0_pct": 7.93,
+      "rn_eq_x0_pct": 7.89,
+      "touches_x16_to_x31_sp_pct": 57.25,
+      "adrp_insns": 80,
+      "ldp_stp_insns": 142,
+      "bcond_insns": 138,
+      "blocking_constraints": [
+        "C1",
+        "C2"
+      ],
+      "verdict": "UNMODIFIED_CLANG_BIN_EXCEEDS_V31_FE_TABLE_AND_REMAP_BOUNDS",
+      "present": true
+    },
+    "suite1_a64_M": {
+      "path": "/tmp/w4_largeapp_jit_bench/suite1_bins/a64_large_app_M.bin",
+      "bytes": 53248,
+      "insns": 13312,
+      "distinct_byte3_opcodes": 119,
+      "rd_eq_x0_pct": 2.75,
+      "rn_eq_x0_pct": 4.54,
+      "touches_x16_to_x31_sp_pct": 60.38,
+      "adrp_insns": 80,
+      "ldp_stp_insns": 215,
+      "bcond_insns": 150,
+      "blocking_constraints": [
+        "C1",
+        "C2"
+      ],
+      "verdict": "UNMODIFIED_CLANG_BIN_EXCEEDS_V31_FE_TABLE_AND_REMAP_BOUNDS",
+      "present": true
+    },
+    "suite1_a64_L": {
+      "path": "/tmp/w4_largeapp_jit_bench/suite1_bins/a64_large_app_L.bin",
+      "bytes": 98304,
+      "insns": 24576,
+      "distinct_byte3_opcodes": 119,
+      "rd_eq_x0_pct": 2.66,
+      "rn_eq_x0_pct": 4.97,
+      "touches_x16_to_x31_sp_pct": 60.38,
+      "adrp_insns": 80,
+      "ldp_stp_insns": 311,
+      "bcond_insns": 166,
+      "blocking_constraints": [
+        "C1",
+        "C2"
+      ],
+      "verdict": "UNMODIFIED_CLANG_BIN_EXCEEDS_V31_FE_TABLE_AND_REMAP_BOUNDS",
+      "present": true
+    },
+    "suite1_x64_S": {
+      "path": "/tmp/w4_largeapp_jit_bench/suite1_bins/x64_large_app_S.bin",
+      "bytes": 20480,
+      "distinct_byte_values": 256,
+      "rex_prefix_byte_density_pct": 11.47,
+      "esc_0x0f_byte_density_pct": 1.26,
+      "pfx_0x66_byte_density_pct": 0.77,
+      "blocking_constraints": [
+        "C1",
+        "C2",
+        "C3"
+      ],
+      "verdict": "UNMODIFIED_CLANG_BIN_EXCEEDS_V31_FE_MODRM_SIB_REX_BOUNDS",
+      "present": true
+    },
+    "suite1_x64_M": {
+      "path": "/tmp/w4_largeapp_jit_bench/suite1_bins/x64_large_app_M.bin",
+      "bytes": 61404,
+      "distinct_byte_values": 256,
+      "rex_prefix_byte_density_pct": 9.31,
+      "esc_0x0f_byte_density_pct": 0.49,
+      "pfx_0x66_byte_density_pct": 0.3,
+      "blocking_constraints": [
+        "C1",
+        "C2",
+        "C3"
+      ],
+      "verdict": "UNMODIFIED_CLANG_BIN_EXCEEDS_V31_FE_MODRM_SIB_REX_BOUNDS",
+      "present": true
+    },
+    "suite1_x64_L": {
+      "path": "/tmp/w4_largeapp_jit_bench/suite1_bins/x64_large_app_L.bin",
+      "bytes": 98301,
+      "distinct_byte_values": 256,
+      "rex_prefix_byte_density_pct": 10.51,
+      "esc_0x0f_byte_density_pct": 0.41,
+      "pfx_0x66_byte_density_pct": 0.29,
+      "blocking_constraints": [
+        "C1",
+        "C2",
+        "C3"
+      ],
+      "verdict": "UNMODIFIED_CLANG_BIN_EXCEEDS_V31_FE_MODRM_SIB_REX_BOUNDS",
+      "present": true
+    },
+    "suite2_a64_interp": {
+      "path": "/tmp/w4_largeapp_jit_bench/suite2_bins/a64_nested_interp.bin",
+      "bytes": 4096,
+      "insns": 1024,
+      "distinct_byte3_opcodes": 40,
+      "rd_eq_x0_pct": 72.07,
+      "rn_eq_x0_pct": 71.88,
+      "touches_x16_to_x31_sp_pct": 16.8,
+      "adrp_insns": 8,
+      "ldp_stp_insns": 11,
+      "bcond_insns": 17,
+      "blocking_constraints": [
+        "C1",
+        "C2"
+      ],
+      "verdict": "UNMODIFIED_CLANG_BIN_EXCEEDS_V31_FE_TABLE_AND_REMAP_BOUNDS",
+      "present": true
+    },
+    "suite2_a64_jit": {
+      "path": "/tmp/w4_largeapp_jit_bench/suite2_bins/a64_nested_jit.bin",
+      "bytes": 4096,
+      "insns": 1024,
+      "distinct_byte3_opcodes": 43,
+      "rd_eq_x0_pct": 50.1,
+      "rn_eq_x0_pct": 53.12,
+      "touches_x16_to_x31_sp_pct": 32.03,
+      "adrp_insns": 25,
+      "ldp_stp_insns": 18,
+      "bcond_insns": 18,
+      "blocking_constraints": [
+        "C1",
+        "C2"
+      ],
+      "verdict": "UNMODIFIED_CLANG_BIN_EXCEEDS_V31_FE_TABLE_AND_REMAP_BOUNDS",
+      "present": true
+    },
+    "suite2_x64_interp": {
+      "path": "/tmp/w4_largeapp_jit_bench/suite2_bins/x64_nested_interp.bin",
+      "bytes": 4096,
+      "distinct_byte_values": 182,
+      "rex_prefix_byte_density_pct": 3.49,
+      "esc_0x0f_byte_density_pct": 1.1,
+      "pfx_0x66_byte_density_pct": 0.37,
+      "blocking_constraints": [
+        "C1",
+        "C2",
+        "C3"
+      ],
+      "verdict": "UNMODIFIED_CLANG_BIN_EXCEEDS_V31_FE_MODRM_SIB_REX_BOUNDS",
+      "present": true
+    },
+    "suite2_x64_jit": {
+      "path": "/tmp/w4_largeapp_jit_bench/suite2_bins/x64_nested_jit.bin",
+      "bytes": 4096,
+      "distinct_byte_values": 188,
+      "rex_prefix_byte_density_pct": 10.21,
+      "esc_0x0f_byte_density_pct": 1.1,
+      "pfx_0x66_byte_density_pct": 0.51,
+      "blocking_constraints": [
+        "C1",
+        "C2",
+        "C3"
+      ],
+      "verdict": "UNMODIFIED_CLANG_BIN_EXCEEDS_V31_FE_MODRM_SIB_REX_BOUNDS",
+      "present": true
+    }
+  }
+}

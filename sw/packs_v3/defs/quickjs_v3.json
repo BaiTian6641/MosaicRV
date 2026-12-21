@@ -1,0 +1,83 @@
+{
+  "name": "quickjs_v3",
+  "pack_id": 13,
+  "tier": 2,
+  "isa_family": "QuickJS Bytecode (Stack-RAT + I08 + NaN/Tag Guard)",
+  "description": "W4 v3.1 Tier-2 QuickJS Bytecode Pack v3: real QuickJS opcodes (OP_push_i8/OP_add/OP_sub/OP_mul/OP_get_loc/OP_put_loc/OP_get_array_el/OP_put_array_el I08/OP_if_true8/OP_tag_guard->TAG_GUARD_EQ->4-cycle UEXIT/OP_return) on Circular Stack-RAT.",
+  "config": {
+    "slot_id": 1,
+    "bp_mode": "VAR_LUT",
+    "mode_key": 51,
+    "srat_en": true,
+    "linmem_guard_en": true,
+    "ext_rat_en": true,
+    "uoc_dis": true
+  },
+  "slot_cfg": {
+    "slot": 1,
+    "byte_sel": 0,
+    "shift": 0,
+    "mask": "0xFF"
+  },
+  "bp_lut": [
+    { "opcodes": ["0x00", "0x0E", "0x28", "0x9B", "0x9F", "0xA0"], "base_len": 1, "comment": "1B nop/drop/return/mul/add/sub" },
+    { "opcodes": ["0x39", "0x3A", "0x42", "0x43", "0xB5", "0xEC"], "base_len": 2, "comment": "2B get_loc/put_loc/get_array_el/put_array_el/push_i8/if_true8" },
+    { "opcode": "0xF1", "base_len": 4, "comment": "4B OP_tag_guard -> TAG_GUARD_EQ [0xF1, exp_lo, exp_hi, mask8]" }
+  ],
+  "formats": [
+    {
+      "idx": 0,
+      "comment": "QuickJS 2B: loc@8(4b,x0..15), imm8@byte1 signed",
+      "rd_pos": 8, "rd_w": 1, "rd_base": 0,
+      "rs1_pos": 8, "rs1_w": 1, "rs1_base": 0,
+      "rs2_pos": 0, "rs2_w": 0, "rs2_base": 0,
+      "imm_boff": 1, "imm_bitoff": 0, "imm_wc": 1, "imm_sext": true
+    },
+    {
+      "idx": 1,
+      "comment": "QuickJS 4B OP_tag_guard: imm24@byte1 unsigned",
+      "rd_pos": 0, "rd_w": 0, "rd_base": 0,
+      "rs1_pos": 0, "rs1_w": 0, "rs1_base": 0,
+      "rs2_pos": 0, "rs2_w": 0, "rs2_base": 0,
+      "imm_boff": 1, "imm_bitoff": 0, "imm_wc": 5, "imm_sext": false
+    }
+  ],
+  "srat_rules": [
+    { "rule_idx": 0, "mask": "0xFF", "match": "0xB5", "op": "PUSH", "dst_idx": 0, "src0": 0, "src1": 0, "comment": "0xB5 OP_push_i8" },
+    { "rule_idx": 1, "mask": "0xFF", "match": "0x39", "op": "PUSH", "dst_idx": 0, "src0": 0, "src1": 0, "comment": "0x39 OP_get_loc" },
+    { "rule_idx": 2, "mask": "0xF0", "match": "0x90", "op": "POP",  "dst_idx": 1, "src0": 1, "src1": 0, "comment": "0x9B/9F OP_mul/OP_add" },
+    { "rule_idx": 3, "mask": "0xFF", "match": "0xA0", "op": "POP",  "dst_idx": 1, "src0": 1, "src1": 0, "comment": "0xA0 OP_sub" },
+    { "rule_idx": 4, "mask": "0xFF", "match": "0x3A", "op": "POP",  "dst_idx": 0, "src0": 0, "src1": 0, "comment": "0x3A OP_put_loc" },
+    { "rule_idx": 5, "mask": "0xFF", "match": "0x0E", "op": "POP",  "dst_idx": 0, "src0": 0, "src1": 0, "comment": "0x0E OP_drop" },
+    { "rule_idx": 6, "mask": "0xFF", "match": "0x43", "op": "POP",  "dst_idx": 0, "src0": 1, "src1": 0, "comment": "0x43 OP_put_array_el" },
+    { "rule_idx": 7, "mask": "0xFF", "match": "0xEC", "op": "POP",  "dst_idx": 0, "src0": 0, "src1": 0, "comment": "0xEC OP_if_true8" }
+  ],
+  "l1": [
+    { "opcode": "0x00", "comment": "OP_nop",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_sel": "ZERO", "rs1_sel": "ZERO", "use_imm": true } },
+    { "opcode": "0x0E", "comment": "OP_drop",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_sel": "ZERO", "rs1_sel": "ZERO", "use_imm": true } },
+    { "opcode": "0xB5", "comment": "OP_push_i8",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_sel": "SRAT", "rs1_sel": "ZERO", "imm_sel": "F_IMM", "use_imm": true, "has_rd": true, "ffmt": 0 } },
+    { "opcode": "0x39", "comment": "OP_get_loc",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_sel": "SRAT", "rs1_sel": "F_RS1", "imm_sel": "ZERO", "use_imm": true, "has_rd": true, "ffmt": 0 } },
+    { "opcode": "0x3A", "comment": "OP_put_loc",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_sel": "F_RD", "rs1_sel": "SRAT", "imm_sel": "ZERO", "use_imm": true, "has_rd": true, "ffmt": 0 } },
+    { "opcode": "0x9F", "comment": "OP_add",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_sel": "SRAT", "rs1_sel": "SRAT", "rs2_sel": "SRAT", "has_rd": true } },
+    { "opcode": "0xA0", "comment": "OP_sub",
+      "tpl": { "cls": "ALU", "op": "SUB", "rd_sel": "SRAT", "rs1_sel": "SRAT", "rs2_sel": "SRAT", "has_rd": true } },
+    { "opcode": "0x9B", "comment": "OP_mul",
+      "tpl": { "cls": "MD", "op": "MUL", "rd_sel": "SRAT", "rs1_sel": "SRAT", "rs2_sel": "SRAT", "has_rd": true } },
+    { "opcode": "0x42", "comment": "OP_get_array_el (I08 dom=2 bounds-guarded load)",
+      "tpl": { "cls": "LD", "op": 0, "dom": 2, "rd_sel": "SRAT", "rs1_sel": "SRAT", "imm_sel": "F_IMM", "use_imm": true, "has_rd": true, "msz": 3, "ffmt": 0 } },
+    { "opcode": "0x43", "comment": "OP_put_array_el (I08 dom=2 bounds-guarded store)",
+      "tpl": { "cls": "ST", "op": 0, "dom": 2, "rs1_sel": "SRAT", "rs2_sel": "SRAT", "imm_sel": "F_IMM", "use_imm": true, "msz": 3, "ffmt": 0 } },
+    { "opcode": "0xEC", "comment": "OP_if_true8",
+      "tpl": { "cls": "BR", "op": "COND", "aux_lo2": 1, "rs1_sel": "SRAT", "rs2_sel": "ZERO", "imm_sel": "F_IMM", "use_imm": true, "flag0": true, "ffmt": 0 } },
+    { "opcode": "0xF1", "comment": "OP_tag_guard -> TAG_GUARD_EQ on x14 (4-cycle CHIMERA.UEXIT!)",
+      "tpl": { "cls": "ALU", "op": "TAG_GUARD_EQ", "ext": true, "rd_sel": "ZERO", "rs1_sel": "FIX_A", "fix_a": 14, "rs2_sel": "ZERO", "imm_sel": "F_IMM", "use_imm": true, "ffmt": 1 } },
+    { "opcode": "0x28", "comment": "OP_return -> ECALL",
+      "tpl": { "cls": "SYS", "op": "ECALL" } }
+  ]
+}

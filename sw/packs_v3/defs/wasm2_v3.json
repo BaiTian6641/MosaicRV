@@ -1,0 +1,89 @@
+{
+  "name": "wasm2_v3",
+  "pack_id": 4,
+  "tier": 1,
+  "isa_family": "WebAssembly 2.0 (Stack-RAT + I08 Linear Memory)",
+  "description": "W4 v3.1 Tier-1 WebAssembly 2.0 Pack v3: real Wasm opcodes (i32.const/add/sub/mul/and/or/xor, local.get/set, drop, i32.load/store with 66b I08 hardware bounds guard, br/br_if) using Circular Stack-RAT microstate.",
+  "config": {
+    "slot_id": 1,
+    "bp_mode": "VAR_LUT",
+    "mode_key": 20,
+    "srat_en": true,
+    "linmem_guard_en": true,
+    "ext_rat_en": true,
+    "uoc_dis": true
+  },
+  "slot_cfg": {
+    "slot": 1,
+    "byte_sel": 0,
+    "shift": 0,
+    "mask": "0xFF"
+  },
+  "bp_lut": [
+    { "opcodes": ["0x00", "0x01", "0x1A", "0x6A", "0x6B", "0x6C", "0x71", "0x72", "0x73"], "base_len": 1, "comment": "1B unreachable/nop/drop/i32 binops" },
+    { "opcodes": ["0x0C", "0x0D", "0x20", "0x21", "0x41"], "base_len": 2, "comment": "2B br/br_if/local.get/local.set/i32.const" },
+    { "opcodes": ["0x28", "0x36"], "base_len": 3, "comment": "3B i32.load / i32.store [op, align, off8]" }
+  ],
+  "formats": [
+    {
+      "idx": 0,
+      "comment": "Wasm 2B: local reg @ bit8 (4b, x0..15), imm8 @ byte1 signed",
+      "rd_pos": 8, "rd_w": 1, "rd_base": 0,
+      "rs1_pos": 8, "rs1_w": 1, "rs1_base": 0,
+      "rs2_pos": 0, "rs2_w": 0, "rs2_base": 0,
+      "imm_boff": 1, "imm_bitoff": 0, "imm_wc": 1, "imm_sext": true
+    },
+    {
+      "idx": 1,
+      "comment": "Wasm 3B mem [op, align, off8]: off8 @ byte2 unsigned",
+      "rd_pos": 0, "rd_w": 0, "rd_base": 0,
+      "rs1_pos": 0, "rs1_w": 0, "rs1_base": 0,
+      "rs2_pos": 0, "rs2_w": 0, "rs2_base": 0,
+      "imm_boff": 2, "imm_bitoff": 0, "imm_wc": 1, "imm_sext": false
+    }
+  ],
+  "srat_rules": [
+    { "rule_idx": 0, "mask": "0xFF", "match": "0x41", "op": "PUSH", "dst_idx": 0, "src0": 0, "src1": 0, "comment": "0x41 i32.const" },
+    { "rule_idx": 1, "mask": "0xFF", "match": "0x20", "op": "PUSH", "dst_idx": 0, "src0": 0, "src1": 0, "comment": "0x20 local.get" },
+    { "rule_idx": 2, "mask": "0xF0", "match": "0x60", "op": "POP",  "dst_idx": 1, "src0": 1, "src1": 0, "comment": "0x6A/6B/6C i32.add/sub/mul" },
+    { "rule_idx": 3, "mask": "0xF0", "match": "0x70", "op": "POP",  "dst_idx": 1, "src0": 1, "src1": 0, "comment": "0x71/72/73 i32.and/or/xor" },
+    { "rule_idx": 4, "mask": "0xFF", "match": "0x21", "op": "POP",  "dst_idx": 0, "src0": 0, "src1": 0, "comment": "0x21 local.set" },
+    { "rule_idx": 5, "mask": "0xFF", "match": "0x36", "op": "POP",  "dst_idx": 0, "src0": 1, "src1": 0, "comment": "0x36 i32.store (addr=top+1, val=top)" },
+    { "rule_idx": 6, "mask": "0xFF", "match": "0x1A", "op": "POP",  "dst_idx": 0, "src0": 0, "src1": 0, "comment": "0x1A drop" },
+    { "rule_idx": 7, "mask": "0xFF", "match": "0x0D", "op": "POP",  "dst_idx": 0, "src0": 0, "src1": 0, "comment": "0x0D br_if (cond=top)" }
+  ],
+  "l1": [
+    { "opcode": "0x00", "comment": "unreachable -> ECALL",
+      "tpl": { "cls": "SYS", "op": "ECALL" } },
+    { "opcode": "0x01", "comment": "nop",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_sel": "ZERO", "rs1_sel": "ZERO", "use_imm": true } },
+    { "opcode": "0x1A", "comment": "drop (SRAT POP + NOP)",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_sel": "ZERO", "rs1_sel": "ZERO", "use_imm": true } },
+    { "opcode": "0x41", "comment": "i32.const imm8 -> PUSH",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_sel": "SRAT", "rs1_sel": "ZERO", "imm_sel": "F_IMM", "use_imm": true, "has_rd": true, "ffmt": 0 } },
+    { "opcode": "0x20", "comment": "local.get reg -> PUSH",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_sel": "SRAT", "rs1_sel": "F_RS1", "imm_sel": "ZERO", "use_imm": true, "has_rd": true, "ffmt": 0 } },
+    { "opcode": "0x21", "comment": "local.set reg -> POP",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_sel": "F_RD", "rs1_sel": "SRAT", "imm_sel": "ZERO", "use_imm": true, "has_rd": true, "ffmt": 0 } },
+    { "opcode": "0x6A", "comment": "i32.add",
+      "tpl": { "cls": "ALU", "op": "ADDW", "rd_sel": "SRAT", "rs1_sel": "SRAT", "rs2_sel": "SRAT", "has_rd": true } },
+    { "opcode": "0x6B", "comment": "i32.sub",
+      "tpl": { "cls": "ALU", "op": "SUBW", "rd_sel": "SRAT", "rs1_sel": "SRAT", "rs2_sel": "SRAT", "has_rd": true } },
+    { "opcode": "0x6C", "comment": "i32.mul",
+      "tpl": { "cls": "MD", "op": "MULW", "rd_sel": "SRAT", "rs1_sel": "SRAT", "rs2_sel": "SRAT", "has_rd": true } },
+    { "opcode": "0x71", "comment": "i32.and",
+      "tpl": { "cls": "ALU", "op": "AND", "rd_sel": "SRAT", "rs1_sel": "SRAT", "rs2_sel": "SRAT", "has_rd": true } },
+    { "opcode": "0x72", "comment": "i32.or",
+      "tpl": { "cls": "ALU", "op": "OR", "rd_sel": "SRAT", "rs1_sel": "SRAT", "rs2_sel": "SRAT", "has_rd": true } },
+    { "opcode": "0x73", "comment": "i32.xor",
+      "tpl": { "cls": "ALU", "op": "XOR", "rd_sel": "SRAT", "rs1_sel": "SRAT", "rs2_sel": "SRAT", "has_rd": true } },
+    { "opcode": "0x28", "comment": "i32.load align, off8 (dom=2 I08 bounds-guarded, replaces top addr with val!)",
+      "tpl": { "cls": "LD", "op": 0, "dom": 2, "rd_sel": "SRAT", "rs1_sel": "SRAT", "imm_sel": "F_IMM", "use_imm": true, "has_rd": true, "msz": 2, "flag0": true, "ffmt": 1 } },
+    { "opcode": "0x36", "comment": "i32.store align, off8 (dom=2 I08 bounds-guarded, addr=top+1, val=top!)",
+      "tpl": { "cls": "ST", "op": 0, "dom": 2, "rs1_sel": "SRAT", "rs2_sel": "SRAT", "imm_sel": "F_IMM", "use_imm": true, "msz": 2, "ffmt": 1 } },
+    { "opcode": "0x0C", "comment": "br rel8",
+      "tpl": { "cls": "BR", "op": "JAL", "rd_sel": "ZERO", "imm_sel": "F_IMM", "use_imm": true, "flag0": true, "ffmt": 0 } },
+    { "opcode": "0x0D", "comment": "br_if rel8",
+      "tpl": { "cls": "BR", "op": "COND", "aux_lo2": 1, "rs1_sel": "SRAT", "rs2_sel": "ZERO", "imm_sel": "F_IMM", "use_imm": true, "flag0": true, "ffmt": 0 } }
+  ]
+}
