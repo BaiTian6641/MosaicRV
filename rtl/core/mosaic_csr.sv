@@ -1781,7 +1781,7 @@ module mosaic_csr #(
                             ((priv_q == mosaic_csr_pkg::MOSAIC_PRIV_S) && !mseccfg_q[9]) ||
                             ((priv_q == mosaic_csr_pkg::MOSAIC_PRIV_U) && !mseccfg_q[8]))));
     w22_ssp_illegal_c        = ENABLE_W22_CSRS && (csr_addr_i == CSR_SSP) && !w22_sse_active_c;
-    // W4 v4.0 / v3.1: Unvirtualized host Chimera CSRs (0x800..0x804, 0x5C8..0x5CA,
+    // W4 v4.0 / v3.1: Unvirtualized host Chimera CSRs (0x800..0x804, 0x5C0..0x5CA,
     // 0xDC0..0xDC1) trap with EXC_VIRTUAL_INSN (cause=22) whenever V=1 (VS/VU),
     // preventing guest disclosure or clobbering of host Chimera state.
     w22_uchimera_v_illegal_c = ENABLE_W22_CSRS && v_q &&
@@ -1790,6 +1790,7 @@ module mosaic_csr #(
                                 (csr_addr_i == CSR_UCHIMERA_EXIT_INFO) ||
                                 (csr_addr_i == CSR_UCHIMERA_SAVED_MODE) ||
                                 (csr_addr_i == CSR_UCHIMERA_RET_PC) ||
+                                (csr_addr_i[11:3] == 9'h0B8) ||
                                 (csr_addr_i == CSR_SCHIMERA_V31_CFG) ||
                                 (csr_addr_i == CSR_SCHIMERA_V31_DATA0) ||
                                 (csr_addr_i == CSR_SCHIMERA_V31_CMD) ||
