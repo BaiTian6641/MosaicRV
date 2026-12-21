@@ -218,6 +218,16 @@ static inline fp80_raw_t fp80_one(uint8_t sign) {
     return r;
 }
 
+/* P1-3: Canonicalize x87 pseudo-denormals (biased exp == 0, J-bit == 1) to min normal */
+static inline fp80_raw_t fp80_canon_input(uint64_t mant, uint64_t se) {
+    uint64_t rse = se & 0xFFFFU;
+    if (((rse & 0x7FFFU) == 0U) && ((mant & FP80_JBIT) != 0ULL)) {
+        rse |= 1U;
+    }
+    fp80_raw_t r = { mant, rse };
+    return r;
+}
+
 static __attribute__((noinline)) void store_res1(millicode_fp80_res_t *out_p,
                                                  fp80_raw_t r, uint64_t st) {
     if (out_p) {
@@ -505,7 +515,7 @@ static __attribute__((noinline)) void trig_reduce(fp80_unp_t u, uint32_t *n_mod2
             fw1 = (p3 << lsh) | (p2 >> sh);
             fw0 = 0ULL;
         }
-        if (((fw2 >> 20) == 0ULL) || (((~fw2) >> 20) == 0ULL)) {
+        if (((fw2 >> 44) == 0ULL) || (((~fw2) >> 44) == 0ULL)) {
             goto full_reduce;
         }
     } else {
@@ -605,7 +615,7 @@ static __attribute__((noinline)) sincos_norm_t sincos_core(fp80_unp_t u, int nee
 
     if (k == 0U) {
         sb_neg = r_sign;
-        if (r_norm == 0 || r_exp <= -32) {
+        if (r_norm == 0 || r_exp <= -34) {
             sb_sig = r_norm;
             sb_exp = r_exp;
             cb_sig = (u128)1 << 127;
@@ -720,12 +730,15 @@ static __attribute__((noinline)) void trig_dispatch(uint64_t mant, uint64_t se,
         st = MILLI_CC_C2;
         r0.mant = mant; r0.se = se & 0xFFFFU;
         r1 = fp80_zero(0);
-    } else if (u.exp < -33) {
+    } else if (u.exp < -34) {
         st = MILLI_FF_NX;
         if (mode == 1) {
             r0 = fp80_one(0);
         } else {
-            r0.mant = mant; r0.se = se & 0xFFFFU;
+            if (((se & 0x7FFFU) == 0U) && ((mant & FP80_JBIT) == 0ULL)) {
+                st |= MILLI_FF_UF;
+            }
+            r0 = fp80_canon_input(mant, se);
         }
     } else {
         sincos_norm_t sc = sincos_core(u, (mode == 0) ? 1 : ((mode == 1) ? 2 : 3));
@@ -778,7 +791,7 @@ void milli_fptan(uint64_t mant, uint64_t se, millicode_fp80_res_t *out_p) {
  */
 static __attribute__((noinline)) u128 atan_small_poly_norm(u128 u_norm, int32_t u_exp,
                                                            int32_t *out_exp) {
-    if (u_exp <= -32) {
+    if (u_exp <= -34) {
         *out_exp = u_exp;
         return u_norm;
     }
@@ -1028,11 +1041,11 @@ void milli_f2xm1(uint64_t mant, uint64_t se, millicode_fp80_res_t *out_p) {
     } else {
         uint32_t ak = (uint32_t)(((u.mant >> (uint32_t)(56 - u.exp)) + 1ULL) >> 1);
         k = u.sign ? -(int32_t)ak : (int32_t)ak;
-        u128 x_sc = (u128)u.mant << 64;
-        u128 k_sc = shl128((u128)ak, (uint32_t)(121 - u.exp));
+        u128 x_sc = (u128)u.mant << 63;
+        u128 k_sc = shl128((u128)ak, (uint32_t)(120 - u.exp));
         int x_ge = (x_sc >= k_sc);
         u128 diff = x_ge ? (x_sc - k_sc) : (k_sc - x_sc);
-        r_abs = (u.exp == 0) ? (diff >> 1) : shl128(diff, (uint32_t)(u.exp - 1));
+        r_abs = shl128(diff, (uint32_t)u.exp);
         r_neg = x_ge ? u.sign : (u.sign ^ 1);
     }
 
@@ -1059,6 +1072,7 @@ void milli_f2xm1(uint64_t mant, uint64_t se, millicode_fp80_res_t *out_p) {
         u128 p_norm = shl128(p, (uint32_t)lz);
         int32_t p_exp = ipart + (1 - lz);
         if (p_exp > 120) {
+            st |= MILLI_FF_NX;
             r = fp80_pack_norm128(0, p_exp, p_norm, &st);
         } else if (p_exp < -120) {
             st |= MILLI_FF_NX;
@@ -1085,7 +1099,7 @@ static __attribute__((noinline)) u128 log2_from_u_norm(u128 u_norm, int32_t u_ex
     u128 sum_norm = u_norm;
     int32_t sum_exp = u_exp;
 
-    if (u_exp >= -31) {
+    if (u_exp >= -33) {
         uint64_t u_hi   = (uint64_t)(u_norm >> 64);
         u128     u2_128 = (u128)u_hi * u_hi;
         uint64_t u2_top = (uint64_t)(u2_128 >> 64);
@@ -1181,7 +1195,7 @@ void milli_fyl2x(uint64_t y_m, uint64_t y_se,
     }
     if (ux.cls == CLS_ZERO) {
         if (uy.cls == CLS_ZERO) { r = fp80_canon_nan(&st); }
-        else { st |= MILLI_FF_DZ; r = fp80_inf(uy.sign ^ 1); }
+        else { if (uy.cls != CLS_INF) st |= MILLI_FF_DZ; r = fp80_inf(uy.sign ^ 1); }
         store_res1(out_p, r, st);
         return;
     }
@@ -1239,7 +1253,7 @@ void milli_fyl2xp1(uint64_t y_m, uint64_t y_se,
     }
     if (ux.sign && ux.exp == 0 && ux.mant == FP80_JBIT) {
         if (uy.cls == CLS_ZERO) { r = fp80_canon_nan(&st); }
-        else { st |= MILLI_FF_DZ; r = fp80_inf(uy.sign ^ 1); }
+        else { if (uy.cls != CLS_INF) st |= MILLI_FF_DZ; r = fp80_inf(uy.sign ^ 1); }
         store_res1(out_p, r, st);
         return;
     }
@@ -1345,7 +1359,7 @@ static __attribute__((noinline)) void fprem_common(uint64_t a_m, uint64_t a_se,
         return;
     }
     if (ub.cls == CLS_INF) {
-        r.mant = a_m; r.se = a_se & 0xFFFFU;
+        r = fp80_canon_input(a_m, a_se);
         store_res1(out_p, r, st);
         return;
     }
@@ -1377,7 +1391,7 @@ static __attribute__((noinline)) void fprem_common(uint64_t a_m, uint64_t a_se,
             rsign = ua.sign ^ 1;
             rexp  = ub.exp - 1;
         } else {
-            r.mant = a_m; r.se = a_se & 0xFFFFU;
+            r = fp80_canon_input(a_m, a_se);
             store_res1(out_p, r, 0ULL);
             return;
         }

@@ -286,6 +286,14 @@ def fp80_classify(mant: int, se: int) -> str:
     return "NORM"
 
 
+def fp80_canon_input(mant: int, se: int) -> tuple[int, int]:
+    """Canonicalize x87 pseudo-denormals (biased exp == 0, J-bit == 1) to min normal."""
+    rse = se & 0xFFFF
+    if (rse & 0x7FFF) == 0 and (mant & FP80_JBIT) != 0:
+        rse |= 1
+    return (mant, rse)
+
+
 def fp80_to_exact_rat(mant: int, se: int) -> tuple[int, int]:
     """Return exact signed value as (signed_int, shift) representing signed_int * 2^shift."""
     sign = (se >> 15) & 1
@@ -440,13 +448,14 @@ def oracle_eval(op: int, a_m: int, a_se: int, b_m: int, b_se: int) -> dict[str, 
         # Tiny |x| < 2^-100: avoid expensive huge-precision Decimal series; exact analytic!
         _, sh = fp80_to_exact_rat(a_m, a_se)
         if sh + 63 < -100:
+            ca_r0 = fp80_canon_input(a_m, a_se)
             if op == ID_FSIN:
-                return {"kind": "EXACT", "r0": (a_m, a_se), "c2": 0}
+                return {"kind": "EXACT", "r0": ca_r0, "c2": 0}
             if op == ID_FCOS:
                 return {"kind": "EXACT", "r0": (FP80_JBIT, FP80_BIAS), "c2": 0}
             if op == ID_FSINCOS:
-                return {"kind": "EXACT2", "r0": (a_m, a_se), "r1": (FP80_JBIT, FP80_BIAS), "c2": 0}
-            return {"kind": "EXACT2", "r0": (a_m, a_se), "r1": (FP80_JBIT, FP80_BIAS), "c2": 0}
+                return {"kind": "EXACT2", "r0": ca_r0, "r1": (FP80_JBIT, FP80_BIAS), "c2": 0}
+            return {"kind": "EXACT2", "r0": ca_r0, "r1": (FP80_JBIT, FP80_BIAS), "c2": 0}
 
         x = fp80_to_dec(a_m, a_se)
         sv, cv = dec_sincos(x)
@@ -608,7 +617,7 @@ def oracle_eval(op: int, a_m: int, a_se: int, b_m: int, b_se: int) -> dict[str, 
         if ca == "ZERO":
             return {"kind": "EXACT_CC", "r0": (0, sa << 15), "cc": 0}
         if cb == "INF":
-            return {"kind": "EXACT_CC", "r0": (a_m, a_se), "cc": 0}
+            return {"kind": "EXACT_CC", "r0": fp80_canon_input(a_m, a_se), "cc": 0}
 
         an, ash = fp80_to_exact_rat(a_m, a_se)
         bn, bsh = fp80_to_exact_rat(b_m, b_se)
@@ -750,6 +759,19 @@ def build_vector_suite() -> list[dict[str, Any]]:
         ("2^45+frac", fp80_pow2(45, 0, 0xB504F333F9DE6484)),
         ("2^58+frac", fp80_pow2(58, 1, 0xC90FDAA22168C235)),
         ("2^62+frac", fp80_pow2(62, 0, 0x921FB54442D18469)),
+        # Red-team regressions: P0-3 fast-path cancellation, P0-4 e-32/e-33 cutoffs, P1-3 subnorm/pden
+        ("p03_fp_e15_N20893", (0x8032A5CCC4014564, 0x400E)),
+        ("p03_fp_e15_N20916", (0x8056C6A60D234636, 0x400E)),
+        ("p03_fp_e15_N24572", (0x96C59B7AC3FD8662, 0x400E)),
+        ("p03_ph_cf_2549491779", (0x97F6284300000000, 0x401E)),
+        ("p03_near_1pi2_m1", (0xC90FDAA12168C235, 0x3FFF)),
+        ("p03_near_100pi2_p1", (0x9D1462CEAC19D7B9, 0x4006)),
+        ("p03_near_10000pi2_p1", (0xF56FDA62E9D06111, 0x400C)),
+        ("p04_e-32_mc", (0xC000000000000000, 0x3FDF)),
+        ("p04_e-32_mf", (0xFFFFFFFFFFFFFFFF, 0x3FDF)),
+        ("p04_e-33_mf", (0xFFFFFFFFFFFFFFFF, 0x3FDE)),
+        ("p13_subnorm_max", (0x7FFFFFFFFFFFFFFF, 0x0000)),
+        ("p13_pseudo_den", (0x8000000000000001, 0x0000)),
     ]
 
     for tag, v in trig_core:
@@ -809,6 +831,10 @@ def build_vector_suite() -> list[dict[str, Any]]:
         ("boundary_31_32", dec_to_fp80(Decimal(31) / Decimal(32)), ONE),
         ("sqrt3_1", dec_to_fp80(Decimal(3).sqrt()), ONE),
         ("1_sqrt3", ONE, dec_to_fp80(Decimal(3).sqrt())),
+        # Red-team regression P0-4: exp=-32/-33 polynomial cutoff boundary
+        ("p04_e-32_p", (0xFFFFFFFFFFFFFFFF, 0x3FDF), ONE),
+        ("p04_e-32_n", (0xFFFFFFFFFFFFFFFF, 0xBFDF), ONE),
+        ("p04_e-33_p", (0xFFFFFFFFFFFFFFFF, 0x3FDE), ONE),
     ]
     for tag, yv, xv in atan_cases:
         add(ID_FPATAN, f"fpatan_{tag}", yv, xv)
@@ -855,6 +881,19 @@ def build_vector_suite() -> list[dict[str, Any]]:
         ("ext_+1.5", fp80_from_str("1.5")),
         ("ext_-1.5", fp80_from_str("-1.5")),
         ("ext_+10.25", fp80_from_str("10.25")),
+        # Red-team regressions P0-2 (128-bit shift overflow at |x| in [2^n-1/128, 2^n)) & P2-3 (NX at x>=121)
+        ("p02_e0_ff00_p", (0xFF00000000000000, 0x3FFF)),
+        ("p02_e0_ff00_n", (0xFF00000000000000, 0xBFFF)),
+        ("p02_e0_ffff_p", (0xFFFFFFFFFFFFFFFF, 0x3FFF)),
+        ("p02_e0_ffff_n", (0xFFFFFFFFFFFFFFFF, 0xBFFF)),
+        ("p02_e1_ffff_p", (0xFFFFFFFFFFFFFFFF, 0x4000)),
+        ("p02_e1_ffff_n", (0xFFFFFFFFFFFFFFFF, 0xC000)),
+        ("p02_e4_ffff_p", (0xFFFFFFFFFFFFFFFF, 0x4003)),
+        ("p02_e4_ffff_n", (0xFFFFFFFFFFFFFFFF, 0xC003)),
+        ("p02_e12_ffff_p", (0xFFFFFFFFFFFFFFFF, 0x400B)),
+        ("p02_e13_ffff_p", (0xFFFFFFFFFFFFFFFF, 0x400C)),
+        ("p23_int121", fp80_from_str("121.0")),
+        ("p23_int125", fp80_from_str("125.0")),
     ]
     for tag, v in f2xm1_cases:
         add(ID_F2XM1, f"f2xm1_{tag}", v)
@@ -898,6 +937,11 @@ def build_vector_suite() -> list[dict[str, Any]]:
         ("1_j64_e0", ONE, (0xFF00000000000001, FP80_BIAS - 1)),
         ("ovf_y_big", fp80_pow2(16380, 0), fp80_pow2(100, 0)),
         ("udf_y_tiny", fp80_pow2(-16382, 0), fp80_add_ulps(*ONE, 16)),
+        # Red-team regressions P0-4 (u_exp=-32/-33) & P2-2 (no DZ on +-Inf * log2(0))
+        ("p04_u_m32", (0xB17217F56A24E1E2, 0x3FFF), (0x80000001FFFFFFFF, 0x3FFF)),
+        ("p04_u_m33", ONE, (0x80000000FFFFFFFF, 0x3FFF)),
+        ("p22_inf_p0", POS_INF, POS_ZERO),
+        ("p22_ninf_p0", NEG_INF, POS_ZERO),
     ]
     for tag, yv, xv in fyl2x_cases:
         add(ID_FYL2X, f"fyl2x_{tag}", yv, xv)
@@ -938,6 +982,12 @@ def build_vector_suite() -> list[dict[str, Any]]:
         ("x_-0.5", ONE, (FP80_JBIT, 0x8000 | (FP80_BIAS - 1))),
         ("x_-1+2^-50", ONE, dec_to_fp80(Decimal(-1) + (Decimal(2) ** Decimal(-50)))),
         ("x_2^70", ONE, fp80_pow2(70, 0)),
+        # Red-team regressions P0-4 (u_exp=-32/-33) & P2-2 (no DZ on +-Inf * log2(1-1))
+        ("p04_u_m32", (0xB17217F56A24E1E2, 0x3FFF), (0xFFFFFFFFFFFFFFFF, 0x3FE0)),
+        ("p04_u_m32_one", ONE, (0xFFFFFFFFFFFFFFFF, 0x3FE0)),
+        ("p04_u_m33", ONE, (0xFFFFFFFFFFFFFFFF, 0x3FDF)),
+        ("p22_inf_neg1", POS_INF, NEG_ONE),
+        ("p22_ninf_neg1", NEG_INF, NEG_ONE),
     ]
     for tag, yv, xv in fyl2xp1_cases:
         add(ID_FYL2XP1, f"fyl2xp1_{tag}", yv, xv)
@@ -980,6 +1030,9 @@ def build_vector_suite() -> list[dict[str, Any]]:
         ("D500_partial", fp80_pow2(500, 0, 0xC90FDAA22168C235), fp80_pow2(0, 0, 0xB17217F7D1CF79AB)),
         ("subnorm_rem", (0x7000000000000000, 0x0000), (0x3000000000000000, 0x0000)),
         ("norm_by_subnorm_D10", fp80_pow2(-16375, 0, 0xA000000000000001), (0x0100000000000001, 0x0000)),
+        # Red-team regression P1-3: pseudo-denormal canonicalization on unchanged-return paths
+        ("p13_pden_lt_one", (0x8000000000000001, 0x0000), ONE),
+        ("p13_pden_inf", (0x8000000000000001, 0x0000), POS_INF),
     ]
     for tag, av, bv in fprem_pairs:
         add(ID_FPREM, f"fprem_{tag}", av, bv)
@@ -1136,6 +1189,28 @@ def verify_dump(h0_path: Path, h1_path: Path | None, out_report: Path | None) ->
             if ulp > 1.0 or (gm1, gse1) != exp["r1"]:
                 ok = False
                 reason = f"FPTAN ULP={ulp:.4f}, r1=({gm1:#x},{gse1:#x})"
+
+        # Strict canonical & IEEE/x87 flag regressions (P1-3, P2-2, P2-3)
+        if (gse0 & 0x7FFF) == 0 and (gm0 & FP80_JBIT) != 0:
+            ok = False
+            reason += " pseudo-denormal r0 output"
+        if op in (ID_FSIN, ID_FSINCOS, ID_FPTAN):
+            if (v["a_se"] & 0x7FFF) == 0 and v["a_m"] != 0 and (v["a_m"] & FP80_JBIT) == 0:
+                if (gst & FF_UF) == 0:
+                    ok = False
+                    reason += " missing UF on subnormal trig"
+        if op == ID_F2XM1 and v["tag"] in ("f2xm1_p23_int121", "f2xm1_p23_int125"):
+            if (gst & FF_NX) == 0:
+                ok = False
+                reason += " missing NX on F2XM1(x>=121)"
+        if op == ID_FYL2X and v["tag"] in ("fyl2x_p22_inf_p0", "fyl2x_p22_ninf_p0"):
+            if (gst & FF_DZ) != 0:
+                ok = False
+                reason += " spurious DZ on FYL2X(+-Inf, 0)"
+        if op == ID_FYL2XP1 and v["tag"] in ("fyl2xp1_p22_inf_neg1", "fyl2xp1_p22_ninf_neg1"):
+            if (gst & FF_DZ) != 0:
+                ok = False
+                reason += " spurious DZ on FYL2XP1(+-Inf, -1)"
 
         if ulp >= st_rec["max_ulp"]:
             st_rec["max_ulp"] = round(ulp, 6)

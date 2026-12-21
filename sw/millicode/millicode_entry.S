@@ -82,17 +82,41 @@ __millicode_jump_table:
     .globl milli_verify_crc32c
     .type milli_verify_crc32c, @function
 milli_verify_crc32c:
+    /* P1-2: Reject NULL rom_base before any memory load */
+    beqz    a0, .Lcrc_bad_hdr
+
     /* Check magic */
     lwu     t0, 0(a0)
     li      t1, MILLICODE_MAGIC
     bne     t0, t1, .Lcrc_bad_magic
 
-    /* Check size_bytes in [0xC0, 16384] */
+    /* P1-2: Check version == MILLICODE_VERSION */
+    lwu     t0, 4(a0)
+    li      t1, MILLICODE_VERSION
+    bne     t0, t1, .Lcrc_bad_hdr
+
+    /* Check size_bytes in [0xC0, 16384] and 8-byte aligned */
     lwu     t2, 8(a0)
     li      t1, 0xC0
     bltu    t2, t1, .Lcrc_bad_size
     li      t1, MILLICODE_MAX_BYTES
     bgtu    t2, t1, .Lcrc_bad_size
+    andi    t5, t2, 7
+    bnez    t5, .Lcrc_bad_size
+
+    /* P1-2: Check entry_count == MILLICODE_ENTRY_COUNT (16) */
+    lwu     t0, 12(a0)
+    li      t1, MILLICODE_ENTRY_COUNT
+    bne     t0, t1, .Lcrc_bad_hdr
+
+    /* P1-2: Check code_bytes != 0 and 0xC0 + code_bytes + rodata_bytes <= size_bytes
+     * using 64-bit zero-extended arithmetic (prevents 32-bit wrap bypass) */
+    lwu     t0, 32(a0)
+    beqz    t0, .Lcrc_bad_size
+    lwu     t1, 36(a0)
+    add     t0, t0, t1
+    addi    t0, t0, 0xC0
+    bgtu    t0, t2, .Lcrc_bad_size
 
     /* Load expected crc32c */
     lwu     t6, 16(a0)
@@ -145,6 +169,11 @@ milli_verify_crc32c:
 
 .Lcrc_bad_size:
     li      a0, 3
+    li      a1, 0
+    ret
+
+.Lcrc_bad_hdr:
+    li      a0, 4
     li      a1, 0
     ret
     .size milli_verify_crc32c, .-milli_verify_crc32c

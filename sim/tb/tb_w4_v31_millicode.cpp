@@ -141,6 +141,7 @@ constexpr uint64_t kIdtCodeVsPa   = 0x80071000ULL;
 constexpr uint64_t kIdtCodeVuPa   = 0x80072000ULL;
 constexpr uint64_t kIdtVsIrqPa    = 0x80073000ULL;
 constexpr uint64_t kIdtDescPa     = 0x80074000ULL;
+constexpr uint64_t kIdtHsIrqPa    = 0x80075000ULL;
 constexpr uint64_t kGuestStkLoPa  = 0x80078000ULL;
 constexpr uint64_t kGuestStkHiPa  = 0x8007A000ULL;
 
@@ -317,17 +318,19 @@ class RvAsm {
 // Canonical `Vw4_chimera_mpu_top` Timing-Safe Runner (H0 == H1)
 // ============================================================================
 struct SimRes {
-  bool     halted   = false;
-  uint64_t cycles   = 0;
-  uint64_t tohost   = 0;
-  uint64_t trap_cnt = 0;
-  uint64_t commits  = 0;
-  uint64_t im_reqs  = 0;
-  uint64_t im_byp   = 0;
-  uint64_t dm_reqs  = 0;
+  bool     halted         = false;
+  bool     seip_triggered = false;
+  uint64_t cycles         = 0;
+  uint64_t tohost         = 0;
+  uint64_t trap_cnt       = 0;
+  uint64_t commits        = 0;
+  uint64_t im_reqs        = 0;
+  uint64_t im_byp         = 0;
+  uint64_t dm_reqs        = 0;
 };
 
-SimRes RunCoreSim(SparseRam* ram, uint64_t max_cycles = 2000000ULL, bool trace_window = false) {
+SimRes RunCoreSim(SparseRam* ram, uint64_t max_cycles = 2000000ULL, bool trace_window = false,
+                  uint64_t seip_trigger_pc = 0ULL) {
   auto ctx = std::make_unique<VerilatedContext>();
   auto dut = std::make_unique<Vw4_chimera_mpu_top>(ctx.get());
 
@@ -402,6 +405,7 @@ SimRes RunCoreSim(SparseRam* ram, uint64_t max_cycles = 2000000ULL, bool trace_w
   SimRes res{};
   int drain = 0;
   uint64_t last_im_a = 0;
+  bool seip_latched = false;
 
   for (uint64_t cyc = 0; cyc < max_cycles; ++cyc) {
     dut->clk_i = 0;
@@ -414,6 +418,11 @@ SimRes RunCoreSim(SparseRam* ram, uint64_t max_cycles = 2000000ULL, bool trace_w
     dut->coh_cmo_ready_i = 1;
     dut->l2uoc_mem_req_ready_i = 1;
     dut->mtime_i = 0x100000000ULL + cyc;
+    if (seip_trigger_pc != 0ULL && dut->arch_pc_o == seip_trigger_pc) {
+      seip_latched = true;
+      res.seip_triggered = true;
+    }
+    dut->irq_seip_i = seip_latched ? 1 : 0;
     dut->imem_req_ready_i = (im_q.size() < 4u) ? 1 : 0;
     dut->dmem_req_ready_i = (dm_q.size() < 4u) ? 1 : 0;
     if (!im_q.empty() && im_q.front().rdy <= cyc) {
@@ -663,7 +672,66 @@ void RunSuite0_RomIntegrityAndWriteLock() {
   CheckEq(ram.Read64(kResultPa + 32), 7ULL,                      "S0: PMP write-lock traps S-mode write to ROM (mcause=7)");
   CheckEq(ram.Read64(kResultPa + 40), kRomPa,                    "S0: PMP write-lock exact faulting mtval == kRomPa");
   CheckEq(ram.Read64(kResultPa + 48), MILLICODE_MAGIC,           "S0: Write-locked ROM magic intact after blocked write");
-  std::printf("  ROM size=%u/16384 B | CRC-32C=0x%08X | S0 cycles=%llu (commits=%llu) | Tamper caught | PMP write-lock verified!\n",
+
+  // P1-2 Regressions: Hostile header / NULL / alignment / truncation / 32b-wrap checks
+  auto RunCrcNeg = [&](const std::vector<uint8_t>& img, uint64_t arg_addr) -> uint64_t {
+    SparseRam nram;
+    nram.LoadBytes(kRomPa, kMillicodeV31Rom, MILLICODE_V31_ROM_SIZE_BYTES);
+    if (!img.empty()) nram.LoadBytes(kRomCopyPa, img.data(), img.size());
+    RvAsm na(&nram, kResetPa);
+    na.EmitEnableFpVec();
+    na.Li64(10, arg_addr);
+    na.EmitCallMilli(MILLI_ID_VERIFY_CRC32C);
+    na.Li32(18, static_cast<uint32_t>(kResultPa));
+    na.Sd(10, 18, 0);
+    na.EmitFlushRange(kResultPa, 2);
+    na.EmitTohostExit(1);
+    auto nres = RunCoreSim(&nram, 200000ULL);
+    Check(nres.halted && nres.tohost == 1 && nres.trap_cnt == 0, "S0-P1-2: CRC negative sim completed cleanly");
+    return nram.Read64(kResultPa + 0);
+  };
+  auto PatchU32 = [](std::vector<uint8_t>& v, size_t off, uint32_t val) {
+    v[off + 0] = static_cast<uint8_t>(val & 0xFFu);
+    v[off + 1] = static_cast<uint8_t>((val >> 8) & 0xFFu);
+    v[off + 2] = static_cast<uint8_t>((val >> 16) & 0xFFu);
+    v[off + 3] = static_cast<uint8_t>((val >> 24) & 0xFFu);
+  };
+  std::vector<uint8_t> base_img(kMillicodeV31Rom, kMillicodeV31Rom + MILLICODE_V31_ROM_SIZE_BYTES);
+  CheckEq(RunCrcNeg({}, 0ULL), 4ULL, "S0-P1-2: NULL rom_base explicitly rejected (ret=4)");
+  {
+    auto v = base_img;
+    PatchU32(v, 4, 0xDEAD0001u);
+    PatchU32(v, 16, HostCrc32c(v.data(), v.size()));
+    CheckEq(RunCrcNeg(v, kRomCopyPa), 4ULL, "S0-P1-2: Bad version with valid CRC rejected (ret=4)");
+  }
+  {
+    std::vector<uint8_t> v(base_img.begin(), base_img.begin() + 0xC1);
+    PatchU32(v, 8, 0xC1u);
+    PatchU32(v, 16, HostCrc32c(v.data(), v.size()));
+    CheckEq(RunCrcNeg(v, kRomCopyPa), 3ULL, "S0-P1-2: Unaligned size_bytes with valid CRC rejected (ret=3)");
+  }
+  {
+    std::vector<uint8_t> v(base_img.begin(), base_img.begin() + 0xC0);
+    PatchU32(v, 8, 0xC0u);
+    PatchU32(v, 16, HostCrc32c(v.data(), v.size()));
+    CheckEq(RunCrcNeg(v, kRomCopyPa), 3ULL, "S0-P1-2: Truncated 0xC0 image with valid CRC rejected (ret=3)");
+  }
+  {
+    auto v = base_img;
+    PatchU32(v, 12, 15u);
+    PatchU32(v, 16, HostCrc32c(v.data(), v.size()));
+    CheckEq(RunCrcNeg(v, kRomCopyPa), 4ULL, "S0-P1-2: Bad entry_count with valid CRC rejected (ret=4)");
+  }
+  {
+    std::vector<uint8_t> v(base_img.begin(), base_img.begin() + 0xC0);
+    PatchU32(v, 8, 0xC0u);
+    PatchU32(v, 32, 0xFFFFFF00u);
+    PatchU32(v, 36, 0x00000100u);
+    PatchU32(v, 16, HostCrc32c(v.data(), v.size()));
+    CheckEq(RunCrcNeg(v, kRomCopyPa), 3ULL, "S0-P1-2: 32-bit code+rodata wrap attempt rejected (ret=3)");
+  }
+
+  std::printf("  ROM size=%u/16384 B | CRC-32C=0x%08X | S0 cycles=%llu (commits=%llu) | Tamper + 6x P1-2 Header Checks + PMP write-lock verified!\n",
               MILLICODE_V31_ROM_SIZE_BYTES, MILLICODE_V31_ROM_CRC32C,
               static_cast<unsigned long long>(res.cycles),
               static_cast<unsigned long long>(res.commits));
@@ -765,13 +833,13 @@ void RunSuite1_Fp80Transcendentals(bool run_600 = true) {
     a.EmitFlushRange(kResultPa, 4);
     a.EmitTohostExit(1);
 
-    auto res = RunCoreSim(&ram, 600000ULL);
-    std::printf("  S1a 600-vec sim: halted=%d cycles=%llu traps=%llu tohost=%llu\n",
-                res.halted ? 1 : 0, static_cast<unsigned long long>(res.cycles),
+    auto res = RunCoreSim(&ram, 800000ULL);
+    std::printf("  S1a %u-vec sim: halted=%d cycles=%llu traps=%llu tohost=%llu\n",
+                FP80_TEST_VEC_COUNT, res.halted ? 1 : 0, static_cast<unsigned long long>(res.cycles),
                 static_cast<unsigned long long>(res.trap_cnt),
                 static_cast<unsigned long long>(res.tohost));
-    Check(res.halted && res.tohost == 1, "S1: All 600 FP80 vectors + partial FPREM loop completed");
-    CheckEq(res.trap_cnt, 0ULL, "S1: Zero traps across all 600 FP80 vectors");
+    Check(res.halted && res.tohost == 1, "S1: All FP80 vectors + partial FPREM loop completed");
+    CheckEq(res.trap_cnt, 0ULL, "S1: Zero traps across all FP80 vectors");
 
     g_fp80_outs.clear();
     g_fp80_outs.reserve(FP80_TEST_VEC_COUNT);
@@ -1449,6 +1517,11 @@ void RunSuite3_HsIdtInjection() {
       vu.Csrrs(25, CSR_CYCLE, 0);   // FIRST VU guest instruction!
       vu.Sub(25, 25, 24);
       vu.Li32(18, static_cast<uint32_t>(kResultPa));
+      // P0-1 Regression: Dump ALL 14 caller-saved/temp GPRs BEFORE touching any temp reg!
+      const uint32_t scrub_regs[14] = {1, 5, 6, 7, 12, 13, 14, 15, 16, 17, 28, 29, 30, 31};
+      for (int r = 0; r < 14; ++r) {
+        vu.Sd(scrub_regs[r], 18, 256 + r * 8);
+      }
       const uint64_t beq_warm = vu.pc();
       vu.Beq(26, 0, 0);
       vu.Sd(25, 18, 0);             // cold round-trip cycles
@@ -1458,6 +1531,7 @@ void RunSuite3_HsIdtInjection() {
       vu.Sd(25, 18, 192);           // warm round-trip cycles
       vu.Patch(j_after, RvAsm::J(static_cast<int32_t>(vu.pc() - j_after), 0));
       vu.Sd(10, 18, 8);
+      vu.Sd(11, 18, 200);           // a1 == vscause_val
       for (int q = 0; q < 6; ++q) {
         vu.Ld(5, 10, q * 8);
         vu.Sd(5, 18, 16 + q * 8);
@@ -1466,10 +1540,24 @@ void RunSuite3_HsIdtInjection() {
     }
     {
       RvAsm hs(&ram, kIdtCodeHsPa);
+      // Poison caller-saved/temp GPRs with HS secrets & set non-zero ra via jalr ra
+      hs.Li64(5,  0xDEADBEEFCAFE0005ULL, 7);
+      hs.Li64(6,  0xDEADBEEFCAFE0006ULL, 7);
+      hs.Li64(7,  0xDEADBEEFCAFE0007ULL, 12);
+      hs.Li64(12, 0xDEADBEEFCAFE000CULL, 13);
+      hs.Li64(13, 0xDEADBEEFCAFE000DULL, 14);
+      hs.Li64(14, 0xDEADBEEFCAFE000EULL, 15);
+      hs.Li64(15, 0xDEADBEEFCAFE000FULL, 16);
+      hs.Li64(16, 0xDEADBEEFCAFE0010ULL, 17);
+      hs.Li64(17, 0xDEADBEEFCAFE0011ULL, 28);
+      hs.Li64(28, 0xDEADBEEFCAFE001CULL, 29);
+      hs.Li64(29, 0xDEADBEEFCAFE001DULL, 30);
+      hs.Li64(30, 0xDEADBEEFCAFE001EULL, 31);
+      hs.Li64(31, 0xDEADBEEFCAFE001FULL, 10);
       hs.Li32(10, static_cast<uint32_t>(kIdtDescPa));
       hs.Li32(19, static_cast<uint32_t>(kJumpBasePa + 4u * MILLI_ID_HS_IDT_INJECT));
       hs.Csrrs(24, CSR_CYCLE, 0);
-      hs.Jalr(0, 19, 0);
+      hs.Jalr(1, 19, 0);            // sets non-zero HS ra!
     }
 
     RvAsm boot(&ram, kResetPa);
@@ -1490,7 +1578,13 @@ void RunSuite3_HsIdtInjection() {
     const uint64_t mst = ram.Read64(kResultPa + 136);
     CheckEq((mst >> 39) & 1ULL, 1ULL,                            "S3b: Hardware mstatus.MPV == 1 (proves V=1!)");
     CheckEq((mst >> 11) & 3ULL, 0ULL,                            "S3b: Hardware mstatus.MPP == 0 (proves U-mode VU!)");
-    std::printf("  HS -> VU 48B IDT injection round-trip: cold=%llu cyc | warm=%llu cyc (V=1,U hardware-verified!)\n",
+    CheckEq(ram.Read64(kResultPa + 200), 15ULL,                  "S3b-P0-1: VU received exact a1 == vscause_val");
+    bool gpr_scrub_ok = true;
+    for (int r = 0; r < 14; ++r) {
+      if (ram.Read64(kResultPa + 256 + r * 8) != 0ULL) gpr_scrub_ok = false;
+    }
+    Check(gpr_scrub_ok, "S3b-P0-1: Zero HS->VU GPR secret leak across all 14 caller-saved/temp regs (ra,t0..t6,a2..a7)");
+    std::printf("  HS -> VU 48B IDT injection round-trip: cold=%llu cyc | warm=%llu cyc (V=1,U + 14-GPR scrub verified!)\n",
                 static_cast<unsigned long long>(g_idt_vu_cycles),
                 static_cast<unsigned long long>(g_idt_vu_warm_cycles));
   }
@@ -1521,6 +1615,12 @@ void RunSuite3_HsIdtInjection() {
     ram.Write64(kIdtDescPa + 0x180 + MILLI_IDT_OFF_GUEST_RSP, kGuestStkLoPa + 124ULL);
     ram.Write64(kIdtDescPa + 0x180 + MILLI_IDT_OFF_STACK_LO,  kGuestStkLoPa);
     ram.Write64(kIdtDescPa + 0x180 + MILLI_IDT_OFF_STACK_HI,  kGuestStkHiPa);
+    // [4] (P2-1): valid stack bounds, non-zero reserved flags[63:3] -> MILLI_IDT_ERR_BAD_FLAGS (-5)
+    ram.Write64(kIdtDescPa + 0x200 + MILLI_IDT_OFF_GUEST_RSP, kGuestStkHiPa - 64ULL);
+    ram.Write64(kIdtDescPa + 0x200 + MILLI_IDT_OFF_STACK_LO,  kGuestStkLoPa);
+    ram.Write64(kIdtDescPa + 0x200 + MILLI_IDT_OFF_STACK_HI,  kGuestStkHiPa);
+    ram.Write64(kIdtDescPa + 0x200 + MILLI_IDT_OFF_HANDLER_PC, kIdtCodeVuPa);
+    ram.Write64(kIdtDescPa + 0x200 + MILLI_IDT_OFF_FLAGS,     (1ULL << 3) | 0xDEAD000000000000ULL);
 
     {
       RvAsm hs(&ram, kIdtCodeHsPa);
@@ -1529,8 +1629,8 @@ void RunSuite3_HsIdtInjection() {
       hs.Li32(10, 0);
       hs.EmitCallMilli(MILLI_ID_HS_IDT_INJECT);
       hs.Sd(10, 18, 0);
-      // Cases 1..4: bad descriptors -> -2, -3, -3, -4
-      for (int c = 0; c < 4; ++c) {
+      // Cases 1..5: bad descriptors -> -2, -3, -3, -4, -5
+      for (int c = 0; c < 5; ++c) {
         hs.Li32(10, static_cast<uint32_t>(kIdtDescPa + c * 0x80));
         hs.EmitCallMilli(MILLI_ID_HS_IDT_INJECT);
         hs.Sd(10, 18, (c + 1) * 8);
@@ -1542,18 +1642,19 @@ void RunSuite3_HsIdtInjection() {
     EmitBootToHs(boot, kIdtCodeHsPa);
 
     auto res = RunCoreSim(&ram, 200000ULL);
-    Check(res.halted && res.tohost == 1, "S3c: All 5 fault-safe rejections completed cleanly in HS-mode");
+    Check(res.halted && res.tohost == 1, "S3c: All 6 fault-safe rejections completed cleanly in HS-mode");
     CheckEq(ram.Read64(kResultPa + 0),  static_cast<uint64_t>(MILLI_IDT_ERR_NULL_DESC),   "S3c: NULL desc -> -1");
     CheckEq(ram.Read64(kResultPa + 8),  static_cast<uint64_t>(MILLI_IDT_ERR_STACK_UNDER), "S3c: Underflow -> -2");
     CheckEq(ram.Read64(kResultPa + 16), static_cast<uint64_t>(MILLI_IDT_ERR_STACK_OOB),   "S3c: Below limit_lo -> -3");
     CheckEq(ram.Read64(kResultPa + 24), static_cast<uint64_t>(MILLI_IDT_ERR_STACK_OOB),   "S3c: Above limit_hi -> -3");
     CheckEq(ram.Read64(kResultPa + 32), static_cast<uint64_t>(MILLI_IDT_ERR_STACK_ALIGN), "S3c: Unaligned RSP -> -4");
+    CheckEq(ram.Read64(kResultPa + 40), static_cast<uint64_t>(MILLI_IDT_ERR_BAD_FLAGS),   "S3c-P2-1: Reserved flags[63:3] -> -5");
     CheckEq(ram.Read64(kResultPa + 128), 9ULL, "S3c: Stayed in HS-mode without SRET (mcause == 9)");
     bool untouched = true;
     for (uint64_t p = kGuestStkLoPa; p < kGuestStkLoPa + 256ULL; p += 8) {
       if (ram.Read64(p) != kSentinel) untouched = false;
     }
-    Check(untouched, "S3c: Zero bytes clobbered on guest stack across all 5 rejections");
+    Check(untouched, "S3c: Zero bytes clobbered on guest stack across all 6 rejections");
   }
 
   // --- Test 3d: Live Hardware VS-Mode Virtual Interrupt Delivery via HVIP ---
@@ -1612,6 +1713,87 @@ void RunSuite3_HsIdtInjection() {
     CheckEq(ram.Read64(kResultPa + 16), 1ULL, "S3d: Hardware VS interrupt vector vstvec executed!");
     CheckEq(ram.Read64(kResultPa + 0),  (1ULL << 63) | 1ULL, "S3d: VS scause == (1<<63)|1 (translated VSSIP)");
     CheckEq(ram.Read64(kResultPa + 8),  kIdtCodeVsPa,        "S3d: VS sepc == interrupted handler entry PC");
+  }
+
+  // --- Test 3e (P1-1 Regression): Atomic HS-Mode SRET Trampoline Under Live SEIP + sstatus.SIE=1 ---
+  {
+    SparseRam ram;
+    SetupBase(&ram);
+    constexpr uint64_t kGuestRsp0 = kGuestStkHiPa - 64ULL;
+    ram.Write64(kIdtDescPa + MILLI_IDT_OFF_GUEST_RIP,    0x00007FFFABCD1234ULL);
+    ram.Write64(kIdtDescPa + MILLI_IDT_OFF_GUEST_RSP,    kGuestRsp0);
+    ram.Write64(kIdtDescPa + MILLI_IDT_OFF_STACK_LO,     kGuestStkLoPa);
+    ram.Write64(kIdtDescPa + MILLI_IDT_OFF_STACK_HI,     kGuestStkHiPa);
+    ram.Write64(kIdtDescPa + MILLI_IDT_OFF_HANDLER_PC,   kIdtCodeVuPa);
+    ram.Write64(kIdtDescPa + MILLI_IDT_OFF_VSCAUSE,      13ULL);
+    ram.Write64(kIdtDescPa + MILLI_IDT_OFF_VSTVAL,       0x0000112233445566ULL);
+    ram.Write64(kIdtDescPa + MILLI_IDT_OFF_FLAGS,        0ULL);
+
+    // Dynamically locate `csrw sepc, t3` (0x141E1073) inside milli_hs_idt_inject!
+    const uint32_t idt_off =
+        static_cast<uint32_t>(kMillicodeV31Rom[MILLICODE_OFFSET_TABLE_OFF + 4u * MILLI_ID_HS_IDT_INJECT + 0]) |
+        (static_cast<uint32_t>(kMillicodeV31Rom[MILLICODE_OFFSET_TABLE_OFF + 4u * MILLI_ID_HS_IDT_INJECT + 1]) << 8) |
+        (static_cast<uint32_t>(kMillicodeV31Rom[MILLICODE_OFFSET_TABLE_OFF + 4u * MILLI_ID_HS_IDT_INJECT + 2]) << 16) |
+        (static_cast<uint32_t>(kMillicodeV31Rom[MILLICODE_OFFSET_TABLE_OFF + 4u * MILLI_ID_HS_IDT_INJECT + 3]) << 24);
+    uint64_t csrw_sepc_pa = 0ULL;
+    for (uint32_t off = idt_off; off + 4u <= MILLICODE_V31_ROM_SIZE_BYTES && off < idt_off + 260u; off += 2u) {
+      const uint32_t w =
+          static_cast<uint32_t>(kMillicodeV31Rom[off + 0]) |
+          (static_cast<uint32_t>(kMillicodeV31Rom[off + 1]) << 8) |
+          (static_cast<uint32_t>(kMillicodeV31Rom[off + 2]) << 16) |
+          (static_cast<uint32_t>(kMillicodeV31Rom[off + 3]) << 24);
+      if (w == 0x141E1073u) {
+        csrw_sepc_pa = kRomPa + off;
+        break;
+      }
+    }
+    Check(csrw_sepc_pa != 0ULL, "S3e-P1-1: Located csrw sepc, t3 inside milli_hs_idt_inject");
+
+    // HS-mode SEIP trap vector: record sepc/scause/hstatus if SEIP fires
+    {
+      RvAsm hirq(&ram, kIdtHsIrqPa);
+      hirq.Li32(18, static_cast<uint32_t>(kResultPa));
+      hirq.Li32(5, 1u);               hirq.Sd(5, 18, 0);
+      hirq.Csrrs(5, CSR_SEPC, 0);     hirq.Sd(5, 18, 8);
+      hirq.Csrrs(5, CSR_SCAUSE, 0);   hirq.Sd(5, 18, 16);
+      hirq.Csrrs(5, CSR_HSTATUS, 0);  hirq.Sd(5, 18, 24);
+      hirq.Ecall();
+    }
+    { RvAsm vu(&ram, kIdtCodeVuPa); vu.Ecall(); }
+    {
+      RvAsm hs(&ram, kIdtCodeHsPa);
+      hs.Li32(5, static_cast<uint32_t>(kIdtHsIrqPa)); hs.Csrrw(0, CSR_STVEC, 5);
+      hs.Li32(5, 1u << 9); hs.Csrrs(0, CSR_SIE, 5);      // enable SEIE
+      hs.Li32(5, 1u << 1); hs.Csrrs(0, CSR_SSTATUS, 5);  // sstatus.SIE = 1 on entry!
+      hs.Li32(10, static_cast<uint32_t>(kIdtDescPa));
+      hs.EmitCallMilli(MILLI_ID_HS_IDT_INJECT);
+      hs.Ecall();
+    }
+    RvAsm boot(&ram, kResetPa);
+    boot.Li32(5, 1u << 9);
+    boot.Csrrw(0, CSR_MIDELEG, 5);   // delegate SEIP to HS-mode
+    EmitBootToHs(boot, kIdtCodeHsPa);
+
+    auto res = RunCoreSim(&ram, 200000ULL, false, csrw_sepc_pa);
+    Check(res.halted && res.tohost == 1, "S3e-P1-1: Atomic HS trampoline under live SEIP completed");
+    Check(res.seip_triggered, "S3e-P1-1: irq_seip_i actually triggered mid-trampoline at csrw sepc, t3");
+    const uint64_t hirq_taken = ram.Read64(kResultPa + 0);
+    const uint64_t hirq_sepc  = ram.Read64(kResultPa + 8);
+    const uint64_t hirq_hst   = ram.Read64(kResultPa + 24);
+    // Must NEVER be hijacked inside ROM [kRomPa, kRomPa+16384): if SEIP fired at all, it MUST
+    // only fire AFTER atomic SRET entered VU at kIdtCodeVuPa (with hstatus.SPV == 1)!
+    const bool hijacked_in_rom = (hirq_taken != 0ULL) &&
+                                 ((hirq_sepc != kIdtCodeVuPa) || (((hirq_hst >> 7) & 1ULL) == 0ULL));
+    Check(!hijacked_in_rom, "S3e-P1-1: Zero HS-mode trampoline hijack (csrci sstatus,2 kept SRET atomic!)");
+    CheckEq(ram.Read64(kResultPa + 144), 0x00007FFFABCD1234ULL, "S3e-P1-1: vsepc committed atomically");
+    CheckEq(ram.Read64(kResultPa + 152), 13ULL,                 "S3e-P1-1: vscause committed atomically");
+    CheckEq(ram.Read64(kResultPa + 160), 0x0000112233445566ULL, "S3e-P1-1: vstval committed atomically");
+    CheckEq(ram.Read64(kGuestRsp0 - 40ULL), 0x00007FFFABCD1234ULL, "S3e-P1-1: Guest stack frame committed atomically");
+    std::printf("  S3e-P1-1 Atomic Trampoline: seip_fired=%d hirq_taken=%llu sepc=0x%08llx SPV=%llu (0 hijacks!)\n",
+                res.seip_triggered ? 1 : 0,
+                static_cast<unsigned long long>(hirq_taken),
+                static_cast<unsigned long long>(hirq_sepc),
+                static_cast<unsigned long long>((hirq_hst >> 7) & 1ULL));
   }
 }
 

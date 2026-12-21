@@ -36,6 +36,9 @@ milli_hs_idt_inject:
 
     /* Load control flags, guest RSP, and fault-safe stack window bounds */
     ld      t0, MILLI_IDT_OFF_FLAGS(a0)
+    /* P2-1: Reject non-zero reserved desc->flags[63:3] before mutating state */
+    srli    t4, t0, 3
+    bnez    t4, .Lidt_err_flags
     ld      t1, MILLI_IDT_OFF_GUEST_RSP(a0)
     ld      t2, MILLI_IDT_OFF_STACK_LO(a0)
     ld      t3, MILLI_IDT_OFF_STACK_HI(a0)
@@ -57,6 +60,10 @@ milli_hs_idt_inject:
     bgtu    t1, t3, .Lidt_err_oob
     andi    t5, t6, 7
     bnez    t5, .Lidt_err_align
+
+    /* P1-1: Enter atomic HS-mode critical section by masking HS interrupts
+     * (sstatus.SIE = 0) before mutating guest stack, out_guest_rsp, or CSRs. */
+    csrci   0x100, 2
 
     /* Load guest frame fields and push 40B or 48B interrupt frame */
     ld      a2, MILLI_IDT_OFF_GUEST_RIP(a0)
@@ -122,8 +129,24 @@ milli_hs_idt_inject:
     csrc    0x100, t5               /* sstatus.SPP = 0 -> VU-mode */
 
 .Lidt_sret:
-    /* Deliver new_guest_rsp in a0 and vscause_val in a1 directly to guest */
+    /* Deliver new_guest_rsp in a0 and vscause_val in a1 directly to guest.
+     * P0-1: Zero all 14 caller-saved/temp GPRs (ra, t0..t6, a2..a7) so no
+     * HS-mode return PC, vstval, descriptor pointer, or scratch leaks to VU/VS. */
     mv      a0, t6
+    li      ra, 0
+    li      t0, 0
+    li      t1, 0
+    li      t2, 0
+    li      t3, 0
+    li      t4, 0
+    li      t5, 0
+    li      t6, 0
+    li      a2, 0
+    li      a3, 0
+    li      a4, 0
+    li      a5, 0
+    li      a6, 0
+    li      a7, 0
     sret
 
 .Lidt_err_null:
@@ -137,5 +160,8 @@ milli_hs_idt_inject:
     ret
 .Lidt_err_align:
     li      a0, MILLI_IDT_ERR_STACK_ALIGN
+    ret
+.Lidt_err_flags:
+    li      a0, MILLI_IDT_ERR_BAD_FLAGS
     ret
     .size milli_hs_idt_inject, .-milli_hs_idt_inject

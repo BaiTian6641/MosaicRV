@@ -82,6 +82,7 @@
 #define MILLI_IDT_ERR_STACK_UNDER   (-2)
 #define MILLI_IDT_ERR_STACK_OOB     (-3)
 #define MILLI_IDT_ERR_STACK_ALIGN   (-4)
+#define MILLI_IDT_ERR_BAD_FLAGS     (-5)
 
 #ifndef __ASSEMBLER__
 
