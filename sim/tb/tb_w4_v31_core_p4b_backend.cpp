@@ -123,6 +123,8 @@ constexpr uint16_t CSR_MCAUSE              = 0x342;
 constexpr uint16_t CSR_MTVAL               = 0x343;
 constexpr uint16_t CSR_PMPCFG0             = 0x3A0;
 constexpr uint16_t CSR_PMPADDR0            = 0x3B0;
+constexpr uint16_t CSR_PMPADDR1            = 0x3B1;
+constexpr uint16_t CSR_PMPADDR2            = 0x3B2;
 constexpr uint16_t CSR_SCFG_CHIMERA        = 0x5C0;
 constexpr uint16_t CSR_SAUX6               = 0x5C1;
 constexpr uint16_t CSR_SLINMEM_BASE        = 0x5C2;
@@ -150,6 +152,7 @@ constexpr uint64_t kSlowDataPa   = 0x80064000ULL;
 constexpr uint64_t kTargetDataPa = 0x80065000ULL;
 constexpr uint64_t kSlow2DataPa  = 0x80066000ULL;
 constexpr uint64_t kTgt2DataPa   = 0x80067000ULL;
+constexpr uint64_t kNonContigPa  = 0x80070000ULL;
 
 constexpr uint64_t kGuestCodeVa  = 0x00040000ULL;
 constexpr uint64_t kNativeFnVa   = 0x00042000ULL;
@@ -913,12 +916,15 @@ void SetupSv48UserEnv(SparseRam* ram, bool map_unmap_page = false) {
   }
 }
 
-void EmitPmpAndSv48Boot(RvAsm& a, uint64_t scfg_chimera_val, uint64_t entry_va, uint64_t mpp_bits = 0ULL) {
-  // Open all physical memory in PMP0 (NAPOT)
-  a.Li64(5, 0x3FFFFFFFFFFFFFULL);
-  a.Csrrw(0, CSR_PMPADDR0, 5);
-  a.Li32(5, 0x1Fu);  // A=NAPOT, R=1, W=1, X=1
-  a.Csrrw(0, CSR_PMPCFG0, 5);
+void EmitPmpAndSv48Boot(RvAsm& a, uint64_t scfg_chimera_val, uint64_t entry_va,
+                        uint64_t mpp_bits = 0ULL, bool custom_pmp = false, bool fp_off = false) {
+  if (!custom_pmp) {
+    // Open all physical memory in PMP0 (NAPOT)
+    a.Li64(5, 0x3FFFFFFFFFFFFFULL);
+    a.Csrrw(0, CSR_PMPADDR0, 5);
+    a.Li32(5, 0x1Fu);  // A=NAPOT, R=1, W=1, X=1
+    a.Csrrw(0, CSR_PMPCFG0, 5);
+  }
   // Set MTVEC = kTrapMPa
   a.Li32(5, static_cast<uint32_t>(kTrapMPa));
   a.Csrrw(0, CSR_MTVEC, 5);
@@ -929,16 +935,15 @@ void EmitPmpAndSv48Boot(RvAsm& a, uint64_t scfg_chimera_val, uint64_t entry_va, 
   // Configure SCFG_CHIMERA
   a.Li64(5, scfg_chimera_val);
   a.Csrrw(0, CSR_SCFG_CHIMERA, 5);
-  // Set MEPC = entry_va, MSTATUS.MPP = mpp_bits (0=U, 1=S), FS=Dirty(3), VS=Dirty(3)
+  // Set MEPC = entry_va, MSTATUS.MPP = mpp_bits (0=U, 1=S), FS=(Off or Dirty), VS=Dirty(3)
   a.Li64(5, entry_va);
   a.Csrrw(0, CSR_MEPC, 5);
-  a.Li64(5, (mpp_bits << 11) | (3ULL << 13) | (3ULL << 9));
+  a.Li64(5, (mpp_bits << 11) | (fp_off ? 0ULL : (3ULL << 13)) | (3ULL << 9));
   a.Csrrw(0, CSR_MSTATUS, 5);
 }
 
-// Standard M-mode trap handler recording {mcause, mepc, mtval, x2, count} into kResultPa
-// and exiting on ECALL (cause=8) or advancing mepc+4 on controlled fault probes.
-void EmitTrapHandlerLogAndExit(SparseRam* ram, bool flush_guest_data = false) {
+// Standard M-mode trap handler recording {mcause, mepc, mtval, x2, x10..x13} into kResultPa
+void EmitTrapHandlerLogAndExit(SparseRam* ram, bool flush_guest_data = false, bool flush_xpg_pages = false) {
   RvAsm t(ram, kTrapMPa);
   t.Li32(28, static_cast<uint32_t>(kResultPa));
   t.Csrrs(29, CSR_MCAUSE, 0);
@@ -961,6 +966,13 @@ void EmitTrapHandlerLogAndExit(SparseRam* ram, bool flush_guest_data = false) {
     t.Addi(28, 28, 64);
     t.Addi(29, 29, -1);
     t.Bne(29, 0, static_cast<int32_t>(fl - t.pc()));
+  }
+  if (flush_xpg_pages) {
+    t.Fence();
+    t.Li64(28, kGuestDataPa + 0xFC0ULL); t.CboFlush(28);
+    t.Li64(28, kGuestDataPa + 0x1000ULL); t.CboFlush(28);
+    t.Li64(28, kNonContigPa); t.CboFlush(28);
+    t.Fence();
   }
   t.EmitFlushAndExit(kResultPa, 4, 1);
 }
@@ -2035,6 +2047,226 @@ void RunTest6RedTeamHardening() {
   }
 }
 
+// ============================================================================
+// TEST 7: Round-2 Red-Team Hardening (R2-P0-1, R2-P0-2, R2-P1-1)
+//   - T7a (R2-P0-1): 3-reg LDM/STM + 2-op Post-Index LDP/STP fault atomicity
+//                    AND clean non-faulting completion (incl. base writeback!)
+//   - T7b (R2-P0-2): Unmapped cross-page SD & LD isolation + NON-CONTIGUOUS
+//                    cross-page misaligned SD & LD (VA 0x50000->PA 0x80050000,
+//                    VA 0x51000->PA 0x80070000 at 0x50FFE!) + Page-2 PMP deny!
+//   - T7c (R2-P1-1): Paired LDP strict program-order fault priority
+//                    (Load 0 slow fault beats Load 1 FP-off!).
+// ============================================================================
+void RunTest7Round2Hardening() {
+  std::printf("[TEST 7] Round-2 Hardening (R2-P0-1 3-reg LDM/STM & PostIdx LDP/STP, R2-P0-2 Non-Contiguous Cross-Page SD/LD + PMP, R2-P1-1 Load0>Load1 Priority)\n");
+
+  // --- T7a-1 (R2-P0-1): 3-reg LDM {x10,x11,x12} page-straddle atomicity ---
+  {
+    SparseRam ram; SetupSv48UserEnv(&ram); EmitTrapHandlerLogAndExit(&ram);
+    ram.Write64(kGuestDataPa + 0xFF0ULL, 0x1111222233334444ULL);
+    ram.Write64(kGuestDataPa + 0xFF8ULL, 0x5555666677778888ULL);
+    RvAsm b(&ram, kResetPa);
+    EmitPmpAndSv48Boot(b, (0x41ULL << 3) | 0x3ULL, kGuestCodeVa, 0ULL);
+    b.Li64(2,  kGuestDataVa + 0xFF0ULL);
+    b.Li64(10, 0xDEADBEEF00000010ULL);
+    b.Li64(11, 0xDEADBEEF00000011ULL);
+    b.Li64(12, 0xDEADBEEF00000012ULL);
+    b.Mret();
+    SimOpts opts; opts.load_pack = true;
+    opts.extra_tpls.push_back({22, PackTplWord(6, 0, 0, false, false, false, false, false, true, true, false, 62, 3), 0x50, 4, PackLutDesc(PackBf16(8, 16, false, 0)), true, 1, 0x1C00ULL});
+    ram.Write32(kGuestCodePa + 0x00, Guest4(0x50, 0, 2, 0));
+    ram.Write32(kGuestCodePa + 0x04, Guest4(0xFF, 0, 0, 0));
+    const SimRes r = RunCoreSim(&ram, opts);
+    Check(r.halted, "T7a-1: 3-reg LDM fault halted");
+    CheckEq(ram.Read64(kResultPa + 0),  13ULL, "T7a-1(R2-P0-1): 3-reg LDM mcause=13");
+    CheckEq(ram.Read64(kResultPa + 16), kUnmapAfterVa, "T7a-1(R2-P0-1): 3-reg LDM mtval=0x51000");
+    CheckEq(ram.Read64(kResultPa + 32), 0xDEADBEEF00000010ULL, "T7a-1(R2-P0-1): x10 untouched");
+    CheckEq(ram.Read64(kResultPa + 40), 0xDEADBEEF00000011ULL, "T7a-1(R2-P0-1): x11 untouched");
+  }
+
+  // --- T7a-2 (R2-P0-1): 3-reg STM {x10,x11,x12} page-straddle atomicity ---
+  {
+    SparseRam ram; SetupSv48UserEnv(&ram); EmitTrapHandlerLogAndExit(&ram, false, true);
+    ram.Write64(kGuestDataPa + 0xFF0ULL, 0x0123456789ABCDE0ULL);
+    ram.Write64(kGuestDataPa + 0xFF8ULL, 0x0123456789ABCDE8ULL);
+    RvAsm b(&ram, kResetPa);
+    EmitPmpAndSv48Boot(b, (0x41ULL << 3) | 0x3ULL, kGuestCodeVa, 0ULL);
+    b.Li64(2,  kGuestDataVa + 0xFF0ULL);
+    b.Li64(10, 0xBAD5704E00000010ULL);
+    b.Li64(11, 0xBAD5704E00000011ULL);
+    b.Li64(12, 0xBAD5704E00000012ULL);
+    b.Mret();
+    SimOpts opts; opts.load_pack = true;
+    opts.extra_tpls.push_back({24, PackTplWord(6, 0, 0, false, false, false, false, false, true, true, true, 62, 3), 0x51, 4, PackLutDesc(PackBf16(8, 16, false, 0)), true, 1, 0x1C00ULL});
+    ram.Write32(kGuestCodePa + 0x00, Guest4(0x51, 0, 2, 0));
+    ram.Write32(kGuestCodePa + 0x04, Guest4(0xFF, 0, 0, 0));
+    const SimRes r = RunCoreSim(&ram, opts);
+    Check(r.halted, "T7a-2: 3-reg STM fault halted");
+    CheckEq(ram.Read64(kResultPa + 0), 15ULL, "T7a-2(R2-P0-1): 3-reg STM mcause=15");
+    CheckEq(ram.Read64(kGuestDataPa + 0xFF0ULL), 0x0123456789ABCDE0ULL, "T7a-2(R2-P0-1): RAM[FF0] untouched");
+    CheckEq(ram.Read64(kGuestDataPa + 0xFF8ULL), 0x0123456789ABCDE8ULL, "T7a-2(R2-P0-1): RAM[FF8] untouched");
+  }
+
+  // --- T7a-3 (R2-P0-1): 2-op Post-Index STP & LDP fault atomicity + clean non-faulting completion ---
+  {
+    // Post-index STP fault: [SD x10, SD x11, ADDI x2, x2, +16] -> zero RAM or x2 mutation!
+    SparseRam ram; SetupSv48UserEnv(&ram); EmitTrapHandlerLogAndExit(&ram, false, true);
+    ram.Write64(kGuestDataPa + 0xFF8ULL, 0x0123456789ABCDEFULL);
+    RvAsm b(&ram, kResetPa);
+    EmitPmpAndSv48Boot(b, (0x41ULL << 3) | 0x3ULL, kGuestCodeVa, 0ULL);
+    b.Li64(2,  kGuestDataVa + 0xFF8ULL);
+    b.Li64(10, 0xBAD5704E00000010ULL);
+    b.Li64(11, 0xBAD5704E00000011ULL);
+    b.Mret();
+    SimOpts opts; opts.load_pack = true;
+    opts.extra_tpls.push_back({24, PackTplWord(6, 0, 0, false, false, false, false, false, true, true, true, 62, 3, false, 0, false, (1u << 9)), 0x51, 4, PackLutDesc(PackBf16(8, 16, false, 0)), true, 1, 0x0C00ULL});
+    ram.Write32(kGuestCodePa + 0x00, Guest4(0x51, 0, 2, 0));
+    ram.Write32(kGuestCodePa + 0x04, Guest4(0xFF, 0, 0, 0));
+    const SimRes r = RunCoreSim(&ram, opts);
+    Check(r.halted, "T7a-3a: post-idx STP fault halted");
+    CheckEq(ram.Read64(kResultPa + 0), 15ULL, "T7a-3a(R2-P0-1): post-idx STP mcause=15");
+    CheckEq(ram.Read64(kResultPa + 24), kGuestDataVa + 0xFF8ULL, "T7a-3a(R2-P0-1): base x2 untouched");
+    CheckEq(ram.Read64(kGuestDataPa + 0xFF8ULL), 0x0123456789ABCDEFULL, "T7a-3a(R2-P0-1): RAM[FF8] untouched");
+  }
+  {
+    // Clean non-faulting 3-reg STM + 3-reg LDM + post-index STP + post-index LDP!
+    SparseRam ram; SetupSv48UserEnv(&ram); EmitTrapHandlerLogAndExit(&ram, true, false);
+    RvAsm b(&ram, kResetPa);
+    EmitPmpAndSv48Boot(b, (0x41ULL << 3) | 0x3ULL, kGuestCodeVa, 0ULL);
+    b.Li64(2,  kGuestDataVa + 0x40ULL);
+    b.Li64(10, 0xAAA1111122223333ULL);
+    b.Li64(11, 0xBBB4444455556666ULL);
+    b.Li64(12, 0xCCC7777788889999ULL);
+    b.Mret();
+    SimOpts opts; opts.load_pack = true;
+    // op 0x51: 3-reg STM {x10,x11,x12} + post-idx (+24!)
+    opts.extra_tpls.push_back({24, PackTplWord(6, 0, 0, false, false, false, false, false, true, true, true,  62, 3, false, 0, false, (1u << 9)), 0x51, 4, PackLutDesc(PackBf16(8, 16, false, 0)), true, 1, 0x1C00ULL});
+    // op 0x50: 3-reg LDM {x10,x11,x12} + post-idx (+24!)
+    opts.extra_tpls.push_back({22, PackTplWord(6, 0, 0, false, false, false, false, false, true, true, false, 62, 3, false, 0, false, (1u << 9)), 0x50, 4, PackLutDesc(PackBf16(8, 16, false, 0)), true, 1, 0x1C00ULL});
+    uint64_t pc = kGuestCodePa;
+    ram.Write32(pc, Guest4(0x51, 0, 2, 0));     pc += 4;  // STM {x10..x12}, [x2]! -> x2 += 24
+    ram.Write32(pc, Guest4(0x10, 10, 0, 0));    pc += 4;  // clear x10..x12
+    ram.Write32(pc, Guest4(0x10, 11, 0, 0));    pc += 4;
+    ram.Write32(pc, Guest4(0x10, 12, 0, 0));    pc += 4;
+    ram.Write32(pc, Guest4(0x10, 2,  2, 0xE8)); pc += 4;  // x2 -= 24 (sign-ext -24 = 0xE8)
+    ram.Write32(pc, Guest4(0x50, 0,  2, 0));    pc += 4;  // LDM {x10..x12}, [x2]! -> x2 += 24
+    ram.Write32(pc, Guest4(0xFF, 0,  0, 0));    pc += 4;
+    const SimRes r = RunCoreSim(&ram, opts);
+    Check(r.halted, "T7a-3b: clean post-idx 3-reg STM/LDM halted");
+    CheckEq(ram.Read64(kResultPa + 0),  8ULL, "T7a-3b(R2-P0-1): clean ECALL exit");
+    CheckEq(ram.Read64(kResultPa + 24), kGuestDataVa + 0x58ULL, "T7a-3b(R2-P0-1): base x2 post-incremented +24");
+    CheckEq(ram.Read64(kResultPa + 32), 0xAAA1111122223333ULL, "T7a-3b(R2-P0-1): x10 reloaded");
+    CheckEq(ram.Read64(kResultPa + 40), 0xBBB4444455556666ULL, "T7a-3b(R2-P0-1): x11 reloaded");
+    CheckEq(ram.Read64(kResultPa + 48), 0xCCC7777788889999ULL, "T7a-3b(R2-P0-1): x12 reloaded");
+  }
+
+  // --- T7b-1 & T7b-2 (R2-P0-2): Unmapped Cross-Page Misaligned SD & LD Isolation ---
+  for (int is_st = 0; is_st < 2; ++is_st) {
+    SparseRam ram; SetupSv48UserEnv(&ram, false); EmitTrapHandlerLogAndExit(&ram, false, true);
+    ram.Write64(kGuestDataPa + 0xFF8ULL,  0x0123456789ABCDE8ULL);
+    ram.Write64(kGuestDataPa + 0x1000ULL, 0x5E4714E100000000ULL);
+    RvAsm b(&ram, kResetPa);
+    EmitPmpAndSv48Boot(b, 0ULL, kNativeFnVa, 0ULL);
+    b.Li64(5,  kGuestDataVa + 0xFFEULL);
+    b.Li64(10, 0xBAD5704E99887766ULL);
+    b.Mret();
+    RvAsm u(&ram, kNativeFnPa);
+    if (is_st) u.Sd(10, 5, 0);
+    else       u.Ld(10, 5, 0);
+    u.Ecall();
+    const SimRes r = RunCoreSim(&ram, SimOpts{});
+    Check(r.halted, is_st ? "T7b-1: cross-page SD fault halted" : "T7b-2: cross-page LD fault halted");
+    CheckEq(ram.Read64(kResultPa + 0),  is_st ? 15ULL : 13ULL, is_st ? "T7b-1(R2-P0-2): cross-page SD mcause=15" : "T7b-2(R2-P0-2): cross-page LD mcause=13");
+    CheckEq(ram.Read64(kResultPa + 16), kUnmapAfterVa, is_st ? "T7b-1(R2-P0-2): SD mtval=0x51000" : "T7b-2(R2-P0-2): LD mtval=0x51000");
+    CheckEq(ram.Read64(kGuestDataPa + 0xFF8ULL),  0x0123456789ABCDE8ULL, "T7b(R2-P0-2): Page 0 RAM untouched");
+    CheckEq(ram.Read64(kGuestDataPa + 0x1000ULL), 0x5E4714E100000000ULL, "T7b(R2-P0-2): unmapped PA0+8 untouched");
+    if (!is_st) CheckEq(ram.Read64(kResultPa + 32), 0xBAD5704E99887766ULL, "T7b-2(R2-P0-2): x10 untouched on cross-page LD fault");
+  }
+
+  // --- T7b-3 (R2-P0-2): Non-Contiguous Cross-Page Misaligned SD AND LD! ---
+  // Map VA 0x50000 -> PA 0x80050000, VA 0x51000 -> PA 0x80070000 (NON-CONTIGUOUS!).
+  // Leave PA 0x80051000 seeded with poison 0x5E4714E1DEADBEEFULL to prove Beat 1 hits PA 0x80070000!
+  {
+    SparseRam ram; SetupSv48UserEnv(&ram, false);
+    MapSv48(&ram, false, kUnmapAfterVa, kNonContigPa, RV_V|RV_R|RV_W|RV_U|RV_A|RV_D);
+    EmitTrapHandlerLogAndExit(&ram, false, true);
+    ram.Write64(kGuestDataPa + 0xFF8ULL,  0xAAAABBBBCCCCDDDDULL);
+    ram.Write64(kGuestDataPa + 0x1000ULL, 0x5E4714E1DEADBEEFULL);  // Physical adjacent page (NOT mapped!)
+    ram.Write64(kNonContigPa + 0x000ULL,  0xEEEE000000000000ULL);  // Mapped non-contiguous Page 2!
+    RvAsm b(&ram, kResetPa);
+    EmitPmpAndSv48Boot(b, 0ULL, kNativeFnVa, 0ULL);
+    b.Li64(5, 0x1122334455667788ULL);
+    b.Li64(6, kGuestDataVa + 0xFFEULL);  // Cross-page 8B: 2B @ VA 0x50FFE (PA 0x80050FFE), 6B @ VA 0x51000 (PA 0x80070000)
+    b.Li64(7, kGuestDataVa + 0xFF8ULL);
+    b.Li64(8, kUnmapAfterVa);
+    b.Mret();
+    RvAsm u(&ram, kNativeFnPa);
+    u.Sd(5,  6, 0);   // Non-contiguous cross-page SD!
+    u.Ld(10, 6, 0);   // Non-contiguous cross-page LD -> MUST read 0x1122334455667788!
+    u.Ld(11, 7, 0);   // Verify Page 0 DW == 0x7788BBBBCCCCDDDD!
+    u.Ld(12, 8, 0);   // Verify Page 1 DW == 0xEEEE112233445566!
+    u.Ecall();
+    const SimRes r = RunCoreSim(&ram, SimOpts{});
+    Check(r.halted, "T7b-3: non-contiguous cross-page SD+LD halted");
+    CheckEq(ram.Read64(kResultPa + 0),  8ULL, "T7b-3(R2-P0-2): clean ECALL exit");
+    CheckEq(ram.Read64(kResultPa + 32), 0x1122334455667788ULL, "T7b-3(R2-P0-2): non-contiguous cross-page LD stitched PA0+PA1 exact!");
+    CheckEq(ram.Read64(kResultPa + 40), 0x7788BBBBCCCCDDDDULL, "T7b-3(R2-P0-2): Page 0 low 2B written & other 6B preserved");
+    CheckEq(ram.Read64(kResultPa + 48), 0xEEEE112233445566ULL, "T7b-3(R2-P0-2): Page 1 (PA 0x80070000) high 6B written & top 2B preserved");
+    CheckEq(ram.Read64(kGuestDataPa + 0xFF8ULL),  0x7788BBBBCCCCDDDDULL, "T7b-3(R2-P0-2): RAM[0x80050FF8] flushed exact");
+    CheckEq(ram.Read64(kNonContigPa + 0x000ULL),  0xEEEE112233445566ULL, "T7b-3(R2-P0-2): RAM[0x80070000] flushed exact");
+    CheckEq(ram.Read64(kGuestDataPa + 0x1000ULL), 0x5E4714E1DEADBEEFULL, "T7b-3(R2-P0-2): unmapped adjacent PA 0x80051000 100% UNTOUCHED!");
+  }
+
+  // --- T7b-4 (R2-P0-2): Non-Contiguous Cross-Page Page-2 PMP Deny (SD -> cause 7, LD -> cause 5) ---
+  for (int is_st = 0; is_st < 2; ++is_st) {
+    SparseRam ram; SetupSv48UserEnv(&ram, false);
+    MapSv48(&ram, false, kUnmapAfterVa, kNonContigPa, RV_V|RV_R|RV_W|RV_U|RV_A|RV_D);
+    EmitTrapHandlerLogAndExit(&ram, false, true);
+    ram.Write64(kGuestDataPa + 0xFF8ULL, 0x0123456789ABCDEFULL);
+    ram.Write64(kNonContigPa + 0x000ULL, 0xFEDCBA9876543210ULL);
+    RvAsm b(&ram, kResetPa);
+    // TOR PMP: pmp0 [0, 0x80070000): RWX; pmp1 [0x80070000, 0x80071000): R-only (for SD) or 0 (for LD); pmp2 [0x80071000, 0x90000000): RWX
+    b.Li64(5, kNonContigPa >> 2);             b.Csrrw(0, CSR_PMPADDR0, 5);
+    b.Li64(5, (kNonContigPa + 0x1000ULL) >> 2); b.Csrrw(0, CSR_PMPADDR1, 5);
+    b.Li64(5, 0x90000000ULL >> 2);            b.Csrrw(0, CSR_PMPADDR2, 5);
+    b.Li64(5, is_st ? 0x000F090FULL : 0x000F080FULL); b.Csrrw(0, CSR_PMPCFG0, 5);
+    EmitPmpAndSv48Boot(b, 0ULL, kNativeFnVa, 0ULL, /*custom_pmp=*/true);
+    b.Li64(5,  kGuestDataVa + 0xFFEULL);
+    b.Li64(10, 0xBAD5704E11223344ULL);
+    b.Mret();
+    RvAsm u(&ram, kNativeFnPa);
+    if (is_st) u.Sd(10, 5, 0);
+    else       u.Ld(10, 5, 0);
+    u.Ecall();
+    const SimRes r = RunCoreSim(&ram, SimOpts{});
+    Check(r.halted, is_st ? "T7b-4-st: cross-page Page-2 PMP deny halted" : "T7b-4-ld: cross-page Page-2 PMP deny halted");
+    CheckEq(ram.Read64(kResultPa + 0),  is_st ? 7ULL : 5ULL, is_st ? "T7b-4(R2-P0-2): Page-2 PMP deny SD mcause=7" : "T7b-4(R2-P0-2): Page-2 PMP deny LD mcause=5");
+    CheckEq(ram.Read64(kResultPa + 16), kUnmapAfterVa, "T7b-4(R2-P0-2): Page-2 PMP deny mtval=0x51000");
+    CheckEq(ram.Read64(kGuestDataPa + 0xFF8ULL), 0x0123456789ABCDEFULL, "T7b-4(R2-P0-2): Page 0 RAM untouched");
+    CheckEq(ram.Read64(kNonContigPa + 0x000ULL), 0xFEDCBA9876543210ULL, "T7b-4(R2-P0-2): Page 1 RAM untouched");
+  }
+
+  // --- T7c (R2-P1-1): Paired LDP Load 0 Slow Fault Beats Load 1 FP-Off! ---
+  {
+    SparseRam ram; SetupSv48UserEnv(&ram, false); EmitTrapHandlerLogAndExit(&ram);
+    RvAsm b(&ram, kResetPa);
+    EmitPmpAndSv48Boot(b, (0x41ULL << 3) | 0x3ULL, kGuestCodeVa, 0ULL, /*custom_pmp=*/false, /*fp_off=*/true);
+    b.Li64(5, kUnmapAfterVa);   // Load 0: UNMAPPED (slow PTW -> cause=13)
+    b.Li64(6, kGuestDataVa);    // Load 1: FLD f0 with FS=Off (would be cause=2 if not gated!)
+    b.Mret();
+    SimOpts opts; opts.load_pack = true;
+    opts.extra_tpls.push_back({26, PackTplWord(10, 0, 1, true, true,  true, false, false, false, false, false, 0, 3, false, 0, false, 0u), 0x55, 4, PackLutDesc(PackBf16(8, 16, false, 0)), true, 3, (1ULL << 20)});
+    opts.extra_tpls.push_back({27, PackTplWord(10, 1, 2, true, false, true, false, false, false, false, false, 0x10, 3, false, 0, false, 0u), 0, 0, 0});
+    ram.Write32(kGuestCodePa + 0x00, Guest4(0x55, 10, 5, 6));
+    ram.Write32(kGuestCodePa + 0x04, Guest4(0xFF, 0, 0, 0));
+    const SimRes r = RunCoreSim(&ram, opts);
+    Check(r.halted, "T7c: paired LDP Load0>Load1 halted");
+    CheckEq(ram.Read64(kResultPa + 0),  13ULL, "T7c(R2-P1-1): Load 0 fault (cause=13) beat Load 1 FP-off (cause=2)!");
+    CheckEq(ram.Read64(kResultPa + 8),  kGuestCodeVa, "T7c(R2-P1-1): exact mepc == kGuestCodeVa (NOT +2!)");
+    CheckEq(ram.Read64(kResultPa + 16), kUnmapAfterVa, "T7c(R2-P1-1): exact mtval == 0x51000");
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -2046,6 +2278,7 @@ int main(int argc, char** argv) {
   RunTest4PairedLsuAndWcb();
   RunTest5PerUopZtso();
   RunTest6RedTeamHardening();
+  RunTest7Round2Hardening();
   std::printf("=== SUMMARY: pass=%d fail=%d parity=0x%016llx ===\n",
               g_pass, g_fail, static_cast<unsigned long long>(g_parity));
   return (g_fail == 0) ? 0 : 1;

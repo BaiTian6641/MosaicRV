@@ -48,7 +48,9 @@ module mosaic_lsu_pool #(
     output logic [1:0] o_pipe_txn_kind [N],
     output logic [31:0] o_txn_ctr, o_misaligned_ctr, o_access_fault_ctr,
     output logic [31:0] o_lr_ctr, o_sc_ok_ctr, o_sc_fail_ctr,
-    input  logic        fast_path_en_i = 1'b0
+    input  logic        fast_path_en_i = 1'b0,
+    input  logic        req_pa_hi_valid_i = 1'b0,
+    input  logic [60:0] req_pa_hi_dw_i = 61'd0
 );
   logic [N-1:0] req_ready, rsp_valid, rsp_ready;
   logic [N-1:0] mem_valid, mem_ready, mem_rsp_ready;
@@ -95,7 +97,9 @@ module mosaic_lsu_pool #(
         .o_last_fault_cause(), .o_last_fault_tval(), .o_inflight_addr(), .o_inflight_size(),
         .o_txn_id(txn_id[p]), .o_txn_dev(txn_dev[p]), .o_txn_kind(txn_kind[p]),
         .o_lr_ctr(lr_ctr[p]), .o_sc_ok_ctr(sc_ok_ctr[p]), .o_sc_fail_ctr(sc_fail_ctr[p]),
-        .fast_path_en_i(fast_path_en_i)
+        .fast_path_en_i(fast_path_en_i),
+        .req_pa_hi_valid_i(req_pa_hi_valid_i),
+        .req_pa_hi_dw_i(req_pa_hi_dw_i)
       );
 /* verilator lint_on PINCONNECTEMPTY */
     end

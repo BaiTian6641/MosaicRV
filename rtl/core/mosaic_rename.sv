@@ -971,9 +971,10 @@ module mosaic_rename #(
         alloc_old_gen[k] = zext_gen(pre_e6_gen_c[k]);
       end else begin
         for (int unsigned j = 0; j < k; j++) begin
-          if (alloc_new_valid[j] && alloc_rd_eff[j] == alloc_rd_eff[k] && alloc_is_fp[j] == alloc_is_fp[k]) begin
-            alloc_old_tag[k] = alloc_new_tag[j];
-            alloc_old_gen[k] = alloc_new_gen[j];
+          if ((alloc_new_valid[j] || alloc_zero_eff[j] || alloc_mv_eff[j]) &&
+              alloc_rd_eff[j] == alloc_rd_eff[k] && alloc_is_fp[j] == alloc_is_fp[k]) begin
+            alloc_old_tag[k] = alloc_zero_eff[j] ? '0 : (alloc_mv_eff[j] ? mv_tag_c[j] : alloc_new_tag[j]);
+            alloc_old_gen[k] = alloc_zero_eff[j] ? '0 : (alloc_mv_eff[j] ? zext_gen(mv_gen_c[j]) : alloc_new_gen[j]);
           end
         end
       end
@@ -3694,15 +3695,6 @@ module mosaic_rename #(
           alloc_new_tag[k]   = scan_free(search, ptr);
           alloc_new_gen_i[k] = gen_next_c[alloc_new_tag[k]];
           alloc_new_gen[k]   = zext_gen(alloc_new_gen_i[k]);
-          alloc_old_valid[k] = alloc_new_valid[k];
-          alloc_old_tag[k]   = alloc_is_fp[k] ? spec_map_fp_t[at_c][alloc_rd[k]] : spec_map_t[at_c][alloc_rd_eff[k]];
-          alloc_old_gen[k]   = zext_gen(alloc_is_fp[k] ? spec_gen_fp_t[at_c][alloc_rd[k]] : spec_gen_t[at_c][alloc_rd_eff[k]]);
-          for (int unsigned j = 0; j < k; j++) begin
-            if (alloc_new_valid[j] && (alloc_rd_eff[j] == alloc_rd_eff[k]) && (alloc_is_fp[j] == alloc_is_fp[k])) begin
-              alloc_old_tag[k] = alloc_new_tag[j];
-              alloc_old_gen[k] = alloc_new_gen[j];
-            end
-          end
           if (wants_tag[k]) begin
             available[alloc_new_tag[k]] = 1'b0;
             ptr = next_tag(alloc_new_tag[k]);
@@ -3717,6 +3709,18 @@ module mosaic_rename #(
                               !alloc_zero_idiom_i[k] && alloc_mv_en_i[k];
           mv_tag_c[k]       = spec_map_t[at_c][mv_src_eff[k]];
           mv_gen_c[k]       = spec_gen_t[at_c][mv_src_eff[k]];
+        end
+        for (int unsigned k = 0; k < LANES; k++) begin
+          alloc_old_valid[k] = alloc_new_valid[k];
+          alloc_old_tag[k]   = alloc_is_fp[k] ? spec_map_fp_t[at_c][alloc_rd[k]] : spec_map_t[at_c][alloc_rd_eff[k]];
+          alloc_old_gen[k]   = zext_gen(alloc_is_fp[k] ? spec_gen_fp_t[at_c][alloc_rd[k]] : spec_gen_t[at_c][alloc_rd_eff[k]]);
+          for (int unsigned j = 0; j < k; j++) begin
+            if ((alloc_new_valid[j] || alloc_zero_eff[j] || alloc_mv_eff[j]) &&
+                (alloc_rd_eff[j] == alloc_rd_eff[k]) && (alloc_is_fp[j] == alloc_is_fp[k])) begin
+              alloc_old_tag[k] = alloc_zero_eff[j] ? '0 : (alloc_mv_eff[j] ? mv_tag_c[j] : alloc_new_tag[j]);
+              alloc_old_gen[k] = alloc_zero_eff[j] ? '0 : (alloc_mv_eff[j] ? zext_gen(mv_gen_c[j]) : alloc_new_gen[j]);
+            end
+          end
         end
       end
 

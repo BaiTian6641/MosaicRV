@@ -1354,29 +1354,69 @@ module mosaic_core #(
   logic                    chimera_ret_ovl_skip_q;
   logic                    native_call_ovl_clean_q;
   logic                    chimera_ret_into_ovl_c;
-  // W4 v3.1 Phase 4B (P0-4): Single-PC 2-uop paired LDP/STP atomic commit & preflight
+  // W4 v3.1 Phase 4B (P0-4 + R2-P0-1 + R2-P0-2 + R2-P1-1):
+  // Generalized 4-wide multi-uop LDP/LDM/STP/STM atomic commit & 2-page cross-page preflight.
   localparam bit          CORE_PAIR_MEM_EN = CORE_W4_CHIMERA && (CORE_RET_N >= 2);
-  localparam int unsigned PAIR_L1          = (CORE_RET_N >= 2) ? 1 : 0;
+  localparam int unsigned PAIR_ST_MAX      = 4;
   logic [CORE_ROB_N-1:0]   rob_cvm_is_load_q;
   logic [CORE_ROB_N-1:0]   rob_cvm_pair_head_q;
   logic                    pair_ld_head0_c, pair_st_head0_c;
-  logic                    pair_ld1_fp_off_c, pair_ld1_ready_ok_c, pair_ld_hold0_c;
-  logic                    pair_ld1_trap_now_c, pair_ld1_allow_exec_c;
+  logic [1:0]              pair_ld_end_c, pair_st_end_c;
+  logic                    pair_ld_all_ready_c, pair_ld_hold0_c;
+  logic                    pair_ld_trap_now_c, pair_ld_trap_fp_off_c;
+  logic [1:0]              pair_ld_trap_lane_c;
+  logic [3:0]              pair_ld_allow_lane_c;
+  logic [2:0]              pair_st_nst_c;
+  logic                    pair_st_has_alu_wb_c, pair_st_wait_alloc_c;
   logic                    pair_st0_ok_q;
-  logic [CORE_IDX_W-1:0]   pair_st0_ridx_q;
-  logic [CORE_RGEN_W-1:0]  pair_st0_rgen_q;
-  logic [63:0]             pair_st0_pa_q;
-  logic [1:0]              pair_st0_pbmt_q;
-  logic                    pair_st0_match_c, pair_st0_pass_c;
-  logic                    pair_st1_sq_ready_c, pair_st1_check_en_c;
-  logic                    pair_st1_rob_exc_c, pair_st1_fp_off_c;
-  logic                    st_hit1_c, st_udtlb_hit1_c, st_hit1_eff_c, st_fault1_c, st_want1_c;
-  logic [63:0]             st_pa1_c;
-  logic                    store1_xl_fault_c, store1_pmp_deny_c, st1_pmp_need_c;
-  logic                    pair_st1_ready_ok_c, pair_st_hold0_c, pair_st1_trap_now_c;
+  logic [2:0]              pair_st_chk_cnt_q;
+  logic [2:0]              pair_st_commit_rem_q;
+  logic [1:0]              pair_st_commit_pos_q;
+  logic [CORE_IDX_W-1:0]   pair_st_ridx_q   [0:PAIR_ST_MAX-1];
+  logic [CORE_RGEN_W-1:0]  pair_st_rgen_q   [0:PAIR_ST_MAX-1];
+  logic [63:0]             pair_st_pa_q     [0:PAIR_ST_MAX-1];
+  logic [1:0]              pair_st_pbmt_q   [0:PAIR_ST_MAX-1];
+  logic [63:0]             pair_st_pa_hi_q  [0:PAIR_ST_MAX-1];
+  logic [PAIR_ST_MAX-1:0]  pair_st_pa_hi_v_q;
+  logic                    pair_st_drain_hit_c;
+  logic                    pair_st_all_ready_c, pair_st_hold0_c;
+  logic                    pair_st_wb_fp_off_c, pair_st_wb_trap_c;
+  logic                    pair_st_trap_now_c;
+  logic [1:0]              st_chk_lane_c;
+  logic                    st_chk_en_c, st_chk_xl_en_c, st_chk_cross_c;
+  logic [63:0]             st_chk_va0_c, st_chk_va1_c;
+  logic [2:0]              st_chk_size_c;
+  logic [3:0]              st_chk_bytes_c, st_chk_lo_bytes_c, st_chk_hi_bytes_c;
+  logic                    st_xpg_p0_ok_q;
+  logic [CORE_IDX_W-1:0]   st_xpg_ridx_q;
+  logic [CORE_RGEN_W-1:0]  st_xpg_rgen_q;
+  logic [63:0]             st_xpg_pa0_q;
+  logic [1:0]              st_xpg_pbmt0_q;
+  logic                    st_xpg_match_c, st_xpg_hold0_c;
+  logic                    st_r0_match_lo_c, st_r0_match_hi_c, st_hit_cur_c;
+  logic [63:0]             st_pa_cur_c;
+  logic [1:0]              st_pbmt_cur_c;
+  logic [3:0]              st_pmp_bytes_cur_c;
+  logic                    st_want_cur_c, st_xl_fault_lo_c, st_xl_fault_hi_c, st_xl_fault_cur_c;
+  logic                    st_chk_pmp_need_c, st_chk_pmp_deny_c;
+  logic                    st_cur_fp_off_c, st_cur_rob_exc_c, st_cur_pass_c;
+  logic                    st_req_hi_c, st_req_hi_q, st_r0_hi_q;
   logic [63:0]             pmp_store_addr_eff_c;
   logic [3:0]              pmp_store_bytes_eff_c;
-  logic [CORE_MEM_ID_W-1:0] rob_head1_id;
+  logic [3:0]              sq_pay_ready_vec;
+  logic [CORE_MEM_ID_W-1:0] sq_pay_id_vec   [0:PAIR_ST_MAX-1];
+  logic [CORE_XLEN-1:0]    sq_pay_addr_vec  [0:PAIR_ST_MAX-1];
+  logic [CORE_XLEN-1:0]    sq_pay_data_vec  [0:PAIR_ST_MAX-1];
+  logic [CORE_SIZE_W-1:0]  sq_pay_size_vec  [0:PAIR_ST_MAX-1];
+  logic [CORE_MEM_ID_W-1:0] rob_head_id_vec [0:PAIR_ST_MAX-1];
+  // 4-element zero-padded ROB head views for clean parameter-safe indexing across CORE_RET_N=1..4
+  logic [3:0]              rh_valid_v, rh_ready_v, rh_exc_v, rh_is_store_v, rh_is_load_v, rh_is_spec_v;
+  logic [CORE_IDX_W-1:0]   rh_idx_v   [0:PAIR_ST_MAX-1];
+  logic [CORE_RGEN_W-1:0]  rh_gen_v   [0:PAIR_ST_MAX-1];
+  logic [CORE_MEM_ID_W-1:0] rh_sqid_v [0:PAIR_ST_MAX-1];
+  logic [CORE_XLEN-1:0]    rh_cause_v [0:PAIR_ST_MAX-1];
+  logic [CORE_XLEN-1:0]    rh_tval_v  [0:PAIR_ST_MAX-1];
+  logic [3:0]              rh_fp_off_v;
   logic                    ztso_any_active_c;
   logic                    lq_req_ztso_w, lq_req2_ztso_w;
   logic                    ztso_ep_ld0_blk_c;
@@ -1577,7 +1617,9 @@ module mosaic_core #(
   logic        aux6_alloc_stall_c;
   logic [63:0] csr_vsatp_prev_q, csr_hgatp_prev_q;
   logic        csr_v_prev_q;
+  /* verilator lint_off UNUSEDSIGNAL */
   logic [1:0]  cvm_scfg_ext_ovl_prev_q, cvm_omni_ext_ovl_prev_q;
+  /* verilator lint_on UNUSEDSIGNAL */
   logic        ztso_replay_pend_q, ztso_replay_eff_v_c, ztso_replay_redir_c;
   logic [CORE_IDX_W-1:0] ztso_replay_rob_q, ztso_replay_eff_rob_c;
   logic        ztso_replay_in_v_c;
@@ -2606,16 +2648,24 @@ module mosaic_core #(
   // The load translation stage. In Bare it is a wire (`lq_bypass_c`); with
   // paging it holds the offered load until its translation is known, then either
   // presents the physical request to the endpoint or hands the fault back to the
-  // load queue itself.
-  localparam logic [1:0] LS_EMPTY = 2'd0, LS_XL = 2'd1, LS_PRESENT = 2'd2,
-                         LS_FAULT = 2'd3;
-  logic [1:0]  lq_stg_state_q;
+  // load queue itself. Cross-page misaligned accesses (R2-P0-2) translate and
+  // PMP-check Page 2 (`LS_XL_HI` / `LS_PMP_HI`) before entering `LS_PRESENT`.
+  localparam logic [2:0] LS_EMPTY = 3'd0, LS_XL = 3'd1, LS_PRESENT = 3'd2,
+                         LS_FAULT = 3'd3, LS_XL_HI = 3'd4, LS_PMP_HI = 3'd5;
+  logic [2:0]  lq_stg_state_q;
   logic        lq_bypass_c, lq_tx_valid, lq_tx_ready;
   mosaic_uop_pkg::lsu_req_t lq_tx_req;
   logic [63:0] lq_tx_tval;
   logic        lq_xl_req_valid, lq_xl_req_accepted, lq_xl_wait_q;
   mosaic_uop_pkg::lsu_req_t lq_hold_q;
-  logic [63:0] lq_hold_tval_q, lq_hold_pa_q;
+  logic [63:0] lq_hold_tval_q, lq_hold_pa_q, lq_hold_pa_hi_q;
+  logic        lq_hold_cross_q, lq_hold_pa_hi_v_q;
+  logic [51:0] lq_req_vpn_q;
+  logic [63:0] lq_xl_va_c;
+  logic        lq_pmp_hi_need_c, pmp_gnt_lq_hi_c;
+  logic [3:0]  lq_pmp_hi_bytes_c;
+  logic        ep_pa_hi_valid_c, ser_hold_pa_hi_v_q, ser_out_pa_hi_v_c;
+  logic [60:0] ep_pa_hi_dw_c, ser_hold_pa_hi_dw_q, ser_out_pa_hi_dw_c;
   logic [1:0]  lq_hold_pbmt_q;    // Svpbmt: the translated access's PBMT
   logic [1:0]  lq_tx_pbmt_c;
   logic [1:0]  lq_priv_q;
@@ -2649,9 +2699,8 @@ module mosaic_core #(
 
   // The store translation: a per-lane result for the commit decision and a
   // FIFO of translated physical addresses for the drains that follow.
-  logic st_hit0_c, st_hit0_eff_c, st_fault0_c;
+  logic st_hit0_eff_c, st_fault0_c;
   logic [63:0] st_pa0_c;
-  logic [1:0] st_pbmt0_c;
   // The lane-0 store's architectural cause: 12/13/15 (or 1/5/7) as the class,
   // plus 8 for a guest-page fault. Five bits because 20/21/23 need the fifth.
   logic [4:0]  st_cause0_c;
@@ -2727,6 +2776,10 @@ module mosaic_core #(
   logic        sq_inflight_cmo_q, sq_inflight_cross_q;
   logic [2:0]  sq_inflight_size_q;
   logic [63:0] st_fifo_pa [0:CORE_SQ_N-1];
+  logic [60:0] st_fifo_pa_hi_dw [0:CORE_SQ_N-1];
+  logic [CORE_SQ_N-1:0] st_fifo_pa_hi_v_q;
+  logic        sq_drain_pa_hi_v_c;
+  logic [60:0] sq_drain_pa_hi_dw_c;
   logic [2:0]  st_fifo_size [0:CORE_SQ_N-1];
   // Svpbmt: the drain FIFO's parallel PBMT, pushed and popped with the address
   // so a store drain carries the attribute its translation produced.
@@ -21476,9 +21529,13 @@ module mosaic_core #(
   assign ztso_ep_ld_blk_c     = ztso_any_active_c && lsu_pool_load_busy;
   assign ztso_ep_ld0_blk_c    = lq_req_ztso_w && ztso_ep_ld_blk_c;
   assign ztso_mid_macro_ld0_c = lq_req_ztso_w && rob_cvm_mid_macro_w[lq_tx_req.id.rob_index] &&
-                                !(pair_ld1_allow_exec_c && (lq_tx_req.id.rob_index == rob_head_index[PAIR_L1]));
+                                !((pair_ld_allow_lane_c[1] && (lq_tx_req.id.rob_index == rh_idx_v[1])) ||
+                                  (pair_ld_allow_lane_c[2] && (lq_tx_req.id.rob_index == rh_idx_v[2])) ||
+                                  (pair_ld_allow_lane_c[3] && (lq_tx_req.id.rob_index == rh_idx_v[3])));
   assign ztso_mid_macro_ld1_c = lq_req2_ztso_w && rob_cvm_mid_macro_w[lq_req2.id.rob_index] &&
-                                !(pair_ld1_allow_exec_c && (lq_req2.id.rob_index == rob_head_index[PAIR_L1]));
+                                !((pair_ld_allow_lane_c[1] && (lq_req2.id.rob_index == rh_idx_v[1])) ||
+                                  (pair_ld_allow_lane_c[2] && (lq_req2.id.rob_index == rh_idx_v[2])) ||
+                                  (pair_ld_allow_lane_c[3] && (lq_req2.id.rob_index == rh_idx_v[3])));
 /* verilator lint_off PINCONNECTEMPTY */
   mosaic_h_exec u_h_exec (
       .priv_i(csr_priv), .v_i(csr_v), .hstatus_i(csr_hstatus),
@@ -22690,14 +22747,21 @@ module mosaic_core #(
 
   // Head instruction has dist==0 and can never be younger than a branch, so
   // `ztso_replay_redir_c` needs no `br_rec_fire_c` dependency (acyclic).
-  // When a paired LDP head is held at Lane 0 waiting for Lane 1, a TSO snoop
-  // violation on Lane 1 also replays cleanly from the paired LDP's own PC!
+  // When an atomic LDP/LDM head is held at Lane 0 waiting for Lanes 1..3, a TSO
+  // snoop violation on any constituent load lane also replays from the macro PC!
   assign ztso_replay_redir_c = ztso_any_active_c && rob_head_valid[0] &&
                                ((ztso_replay_pend_q && (rob_head_index[0] == ztso_replay_rob_q)) ||
                                 (ztso_replay_in_v_c && (rob_head_index[0] == ztso_replay_in_rob_c)) ||
-                                (pair_ld_head0_c && rob_head_valid[PAIR_L1] &&
-                                 ((ztso_replay_pend_q && (rob_head_index[PAIR_L1] == ztso_replay_rob_q)) ||
-                                  (ztso_replay_in_v_c && (rob_head_index[PAIR_L1] == ztso_replay_in_rob_c))))) &&
+                                (pair_ld_head0_c &&
+                                 ((rh_valid_v[1] && (2'd1 <= pair_ld_end_c) &&
+                                   ((ztso_replay_pend_q && (rh_idx_v[1] == ztso_replay_rob_q)) ||
+                                    (ztso_replay_in_v_c && (rh_idx_v[1] == ztso_replay_in_rob_c)))) ||
+                                  (rh_valid_v[2] && (2'd2 <= pair_ld_end_c) &&
+                                   ((ztso_replay_pend_q && (rh_idx_v[2] == ztso_replay_rob_q)) ||
+                                    (ztso_replay_in_v_c && (rh_idx_v[2] == ztso_replay_in_rob_c)))) ||
+                                  (rh_valid_v[3] && (2'd3 <= pair_ld_end_c) &&
+                                   ((ztso_replay_pend_q && (rh_idx_v[3] == ztso_replay_rob_q)) ||
+                                    (ztso_replay_in_v_c && (rh_idx_v[3] == ztso_replay_in_rob_c))))))) &&
                                !rob_head_exc[0] && !sys_head &&
                                !redirect_valid && !recovering;
   assign rob_head_replay_c   = fus_defuse_redir_c || ztso_replay_redir_c || cvm_smc_replay_redir_w;
@@ -22814,6 +22878,7 @@ module mosaic_core #(
   assign core_can_trap = rob_head_valid[0] && !rob_head_exc[0] && !sys_head &&
                          !(CORE_VEC_VIQ ? vec_at_head : vec_valid_q) &&
                          !rob_head_replay_c && !cvm_smc_replay_pend_w && !rob_head0_cvm_no_irq_w &&
+                         !pair_st_drain_hit_c &&
                          !redirect_valid && !recovering && !wfi_halt &&
                          !dev_ser_busy && !uv_mir_wr_nonempty_c;
 
@@ -22940,66 +23005,253 @@ module mosaic_core #(
                                       ? rob_call_tgt_q[rob_head_index[0]]
                                       : csr_uchimera_ret_pc);
 
-  // W4 v3.1 Phase 4B (P0-4): Single-PC 2-uop paired LDP/STP atomic commit & preflight.
-  // Holds Uop 0 at ROB Lane 0 until Uop 1 at ROB Lane 1 has completed & passed translation/PMP,
-  // so a 2nd-op page/PMP/access fault squashes BOTH uops with ZERO architectural register/RAM mutation!
-  assign pair_ld_head0_c = CORE_PAIR_MEM_EN && rob_head_valid[0] && !rob_head_exc[0] &&
-                           rob_cvm_pair_head_q[rob_head_index[0]] && rob_cvm_is_load_q[rob_head_index[0]] &&
-                           (!rob_head_valid[PAIR_L1] ||
-                            (!rob_cvm_gfirst_w[rob_head_index[PAIR_L1]] &&
-                             rob_cvm_glast_w[rob_head_index[PAIR_L1]] &&
-                             rob_cvm_is_load_q[rob_head_index[PAIR_L1]]));
-  assign pair_st_head0_c = CORE_PAIR_MEM_EN && rob_head_valid[0] && !rob_head_exc[0] &&
-                           rob_cvm_pair_head_q[rob_head_index[0]] && desc_is_store[0] &&
-                           (!rob_head_valid[PAIR_L1] ||
-                            (!rob_cvm_gfirst_w[rob_head_index[PAIR_L1]] &&
-                             rob_cvm_glast_w[rob_head_index[PAIR_L1]] &&
-                             desc_is_store[PAIR_L1]));
-  assign pair_ld1_fp_off_c = pair_ld_head0_c && rob_head_valid[PAIR_L1] && !rob_head_exc[PAIR_L1] &&
-                             ((CORE_UVRF_EN && cvm_overlay_fp_vec_c)
-                              ? ((vs_state_off_c && fp_state_dep_mem[rob_head_index[PAIR_L1]]) ||
-                                 (fp_state_off_c && rob_ext_persist_dep_q[rob_head_index[PAIR_L1]]))
-                              : (fp_state_off_c && fp_state_dep_mem[rob_head_index[PAIR_L1]]));
-  assign pair_ld1_ready_ok_c = rob_head_valid[PAIR_L1] && rob_head_ready[PAIR_L1] && !rob_head_exc[PAIR_L1] &&
-                               !pair_ld1_fp_off_c &&
-                               !(ztso_replay_eff_v_c && (ztso_replay_eff_rob_c == rob_head_index[PAIR_L1]));
-  assign pair_ld_hold0_c     = pair_ld_head0_c && !pair_ld1_ready_ok_c;
-  assign pair_ld1_trap_now_c = pair_ld_head0_c && rob_head_valid[PAIR_L1] &&
-                               (rob_head_exc[PAIR_L1] || pair_ld1_fp_off_c) &&
-                               !trap_decision && !rob_head_replay_c && !cvm_smc_replay_pend_w &&
-                               !store0_pmp_deny_c && !st_lane0_blocks_c && !store0_xl_fault_c &&
-                               !fp_fs_trap_now && !cfi_lpad_trap_now_c &&
-                               !uexit_fallback_trap_now_c && !call_ret_trap_now_c &&
-                               !redirect_valid && !recovering;
-  assign pair_ld1_allow_exec_c = pair_ld_head0_c && rob_head_valid[PAIR_L1] && rob_head_ready[0] &&
-                                 !ztso_replay_pend_q && !cvm_smc_replay_pend_w &&
-                                 !trap_decision && !fp_fs_trap_now && !cfi_lpad_trap_now_c;
-  assign pair_st0_match_c    = pair_st_head0_c && pair_st0_ok_q &&
-                               (pair_st0_ridx_q == rob_head_index[0]) &&
-                               (pair_st0_rgen_q == rob_head_gen[0]);
-  assign pair_st0_pass_c     = pair_st_head0_c && !pair_st0_match_c &&
-                               rob_head_ready[0] && sq_pay0_ready &&
-                               !st_want0_c && !st0_pmp_wait_c &&
-                               !store0_xl_fault_c && !store0_pmp_deny_c &&
-                               !fp_fs_trap_now && !cfi_lpad_trap_now_c &&
-                               !trap_decision && !rob_head_replay_c && !cvm_smc_replay_pend_w &&
-                               !redirect_valid && !recovering;
-  assign pair_st1_sq_ready_c = sq_pay1_ready && (sq_pay1_id == sq_commit_id[PAIR_L1]);
-  assign pair_st1_check_en_c = pair_st0_match_c && rob_head_valid[PAIR_L1] &&
-                               !rob_head_exc[PAIR_L1] && rob_head_ready[PAIR_L1] && pair_st1_sq_ready_c;
-  assign pair_st1_rob_exc_c  = pair_st0_match_c && rob_head_valid[PAIR_L1] && rob_head_exc[PAIR_L1];
-  assign pair_st1_fp_off_c   = pair_st0_match_c && rob_head_valid[PAIR_L1] && !rob_head_exc[PAIR_L1] &&
-                               ((CORE_UVRF_EN && cvm_overlay_fp_vec_c)
-                                ? ((vs_state_off_c && fp_state_dep_mem[rob_head_index[PAIR_L1]]) ||
-                                   (fp_state_off_c && rob_ext_persist_dep_q[rob_head_index[PAIR_L1]]))
-                                : (fp_state_off_c && fp_state_dep_mem[rob_head_index[PAIR_L1]]));
-  assign pair_st1_ready_ok_c = pair_st1_check_en_c && !pair_st1_fp_off_c &&
-                               !st_want1_c && !st1_pmp_need_c &&
-                               !store1_xl_fault_c && !store1_pmp_deny_c;
-  assign pair_st_hold0_c     = pair_st_head0_c && !pair_st1_ready_ok_c;
-  assign pair_st1_trap_now_c = pair_st0_match_c &&
-                               (pair_st1_rob_exc_c || pair_st1_fp_off_c ||
-                                store1_xl_fault_c || store1_pmp_deny_c) &&
+  // W4 v3.1 Phase 4B (P0-4 + R2-P0-1 + R2-P1-1):
+  // Generalized 4-wide multi-uop LDP/LDM/STP/STM atomic commit & strict in-order fault priority.
+  always_comb begin : p_pair_rob_views
+    for (int unsigned l = 0; l < PAIR_ST_MAX; l++) begin
+      rh_valid_v[l]    = 1'b0;
+      rh_ready_v[l]    = 1'b0;
+      rh_exc_v[l]      = 1'b0;
+      rh_is_store_v[l] = 1'b0;
+      rh_is_load_v[l]  = 1'b0;
+      rh_is_spec_v[l]  = 1'b0;
+      rh_idx_v[l]      = {CORE_IDX_W{1'b0}};
+      rh_gen_v[l]      = {CORE_RGEN_W{1'b0}};
+      rh_sqid_v[l]     = {CORE_MEM_ID_W{1'b0}};
+      rh_cause_v[l]    = {CORE_XLEN{1'b0}};
+      rh_tval_v[l]     = {CORE_XLEN{1'b0}};
+      rh_fp_off_v[l]   = 1'b0;
+    end
+    for (int unsigned l = 0; l < CORE_RET_N; l++) begin
+      if (l < PAIR_ST_MAX) begin
+        rh_valid_v[l]    = rob_head_valid[l];
+        rh_ready_v[l]    = rob_head_ready[l];
+        rh_exc_v[l]      = rob_head_exc[l];
+        rh_is_store_v[l] = desc_is_store[l];
+        rh_is_load_v[l]  = rob_cvm_is_load_q[rob_head_index[l]];
+        rh_is_spec_v[l]  = desc_special[l];
+        rh_idx_v[l]      = rob_head_index[l];
+        rh_gen_v[l]      = rob_head_gen[l];
+        rh_sqid_v[l]     = sq_commit_id[l];
+        rh_cause_v[l]    = pay_exc_cause_vec[l];
+        rh_tval_v[l]     = pay_exc_tval_vec[l];
+        rh_fp_off_v[l]   = (CORE_UVRF_EN && cvm_overlay_fp_vec_c)
+                         ? ((vs_state_off_c && fp_state_dep_mem[rob_head_index[l]]) ||
+                            (fp_state_off_c && rob_ext_persist_dep_q[rob_head_index[l]]))
+                         : (fp_state_off_c && fp_state_dep_mem[rob_head_index[l]]);
+      end
+    end
+  end
+
+  logic pair_ld_found_end_c;
+  always_comb begin : p_pair_ld_detect
+    logic       ok_v, found_end_v, wait_alloc_v;
+    logic [1:0] end_l_v;
+    ok_v         = CORE_PAIR_MEM_EN && rh_valid_v[0] && !rh_exc_v[0] &&
+                   rob_cvm_pair_head_q[rh_idx_v[0]] && rh_is_load_v[0];
+    found_end_v  = 1'b0;
+    wait_alloc_v = 1'b0;
+    end_l_v      = 2'd1;
+    for (int unsigned l = 1; l < PAIR_ST_MAX; l++) begin
+      if (ok_v && !found_end_v && !wait_alloc_v) begin
+        if (l >= CORE_RET_N) begin
+          ok_v = 1'b0;
+        end else if (!rh_valid_v[l]) begin
+          wait_alloc_v = 1'b1;
+        end else if (rob_cvm_gfirst_w[rh_idx_v[l]]) begin
+          ok_v = 1'b0;
+        end else if (rh_is_load_v[l]) begin
+          if (rob_cvm_glast_w[rh_idx_v[l]]) begin
+            found_end_v = 1'b1;
+            end_l_v     = l[1:0];
+          end
+        end else if (rob_cvm_glast_w[rh_idx_v[l]] && !rh_is_store_v[l] && !rh_is_spec_v[l] && (l >= 2)) begin
+          // Trailing pure-ALU post-index base writeback (e.g. LDP + ADDI base, base, +16)
+          found_end_v = 1'b1;
+          end_l_v     = l[1:0];
+        end else begin
+          ok_v = 1'b0;
+        end
+      end
+    end
+    // If all 4 ROB head lanes are valid and glast==0 (5+ uop macro), release cleanly to avoid deadlock.
+    if (ok_v && !found_end_v && !wait_alloc_v) begin
+      ok_v = 1'b0;
+    end
+    pair_ld_head0_c     = ok_v;
+    pair_ld_end_c       = end_l_v;
+    pair_ld_found_end_c = ok_v && found_end_v;
+  end
+
+  always_comb begin : p_pair_ld_ctrl
+    logic       prefix_ok_v;
+    logic       trap_v, trap_fp_v;
+    logic [1:0] trap_l_v;
+    logic [3:0] allow_v;
+    logic [3:0] lane_zrep_v;
+    for (int unsigned l = 0; l < PAIR_ST_MAX; l++) begin
+      lane_zrep_v[l] = ztso_replay_eff_v_c && (ztso_replay_eff_rob_c == rh_idx_v[l]);
+    end
+
+    // Strict program-order completion & fault priority (R2-P1-1):
+    // Lane j>0 may ONLY raise a trap (or unblock serialized/Ztso execution) after ALL older
+    // lanes 0..j-1 have completed cleanly (rh_ready_v && !rh_exc_v && !rh_fp_off_v && !zrep)!
+    prefix_ok_v = pair_ld_head0_c && rh_ready_v[0] && !rh_exc_v[0] && !fp_fs_trap_now && !lane_zrep_v[0];
+    trap_v      = 1'b0;
+    trap_fp_v   = 1'b0;
+    trap_l_v    = 2'd1;
+    allow_v     = 4'b0000;
+    for (int unsigned l = 1; l < PAIR_ST_MAX; l++) begin
+      if (pair_ld_found_end_c && (l[1:0] <= pair_ld_end_c)) begin
+        if (prefix_ok_v && rh_valid_v[l]) begin
+          allow_v[l] = !ztso_replay_pend_q && !cvm_smc_replay_pend_w &&
+                       !trap_decision && !fp_fs_trap_now && !cfi_lpad_trap_now_c;
+          if (!trap_v) begin
+            if (rh_exc_v[l]) begin
+              trap_v      = 1'b1;
+              trap_fp_v   = 1'b0;
+              trap_l_v    = l[1:0];
+              prefix_ok_v = 1'b0;
+            end else if (rh_fp_off_v[l]) begin
+              trap_v      = 1'b1;
+              trap_fp_v   = 1'b1;
+              trap_l_v    = l[1:0];
+              prefix_ok_v = 1'b0;
+            end else if (!rh_ready_v[l]) begin
+              prefix_ok_v = 1'b0;
+            end else if (lane_zrep_v[l]) begin
+              prefix_ok_v = 1'b0;
+            end
+          end
+        end else begin
+          prefix_ok_v = 1'b0;
+        end
+      end
+    end
+    pair_ld_all_ready_c   = pair_ld_found_end_c && prefix_ok_v;
+    pair_ld_hold0_c       = pair_ld_head0_c && (!pair_ld_all_ready_c || csr_irq_imminent);
+    pair_ld_trap_lane_c   = trap_l_v;
+    pair_ld_trap_fp_off_c = trap_fp_v;
+    pair_ld_allow_lane_c  = allow_v;
+    pair_ld_trap_now_c    = pair_ld_found_end_c && trap_v &&
+                            !trap_decision && !rob_head_replay_c && !cvm_smc_replay_pend_w &&
+                            !store0_pmp_deny_c && !st_lane0_blocks_c && !store0_xl_fault_c &&
+                            !fp_fs_trap_now && !cfi_lpad_trap_now_c &&
+                            !uexit_fallback_trap_now_c && !call_ret_trap_now_c &&
+                            !redirect_valid && !recovering;
+  end
+
+  // Generalized 4-wide multi-uop STP/STM atomic preflight + commit-drain detector (R2-P0-1)
+  assign pair_st_drain_hit_c = CORE_PAIR_MEM_EN && (pair_st_commit_rem_q != 3'd0) &&
+                               rh_valid_v[0] && rh_is_store_v[0] &&
+                               (pair_st_ridx_q[pair_st_commit_pos_q] == rh_idx_v[0]) &&
+                               (pair_st_rgen_q[pair_st_commit_pos_q] == rh_gen_v[0]);
+
+  always_comb begin : p_pair_st_detect
+    logic       ok_v, found_end_v, wait_alloc_v, has_wb_v;
+    logic [2:0] nst_v;
+    logic [1:0] end_l_v;
+    ok_v         = CORE_PAIR_MEM_EN && !pair_st_drain_hit_c && rh_valid_v[0] && !rh_exc_v[0] &&
+                   rob_cvm_pair_head_q[rh_idx_v[0]] && rh_is_store_v[0];
+    found_end_v  = 1'b0;
+    wait_alloc_v = 1'b0;
+    has_wb_v     = 1'b0;
+    nst_v        = 3'd1;
+    end_l_v      = 2'd1;
+    for (int unsigned l = 1; l < PAIR_ST_MAX; l++) begin
+      if (ok_v && !found_end_v && !wait_alloc_v) begin
+        if (l >= CORE_RET_N) begin
+          ok_v = 1'b0;
+        end else if (!rh_valid_v[l]) begin
+          wait_alloc_v = 1'b1;
+        end else if (rob_cvm_gfirst_w[rh_idx_v[l]]) begin
+          ok_v = 1'b0;
+        end else if (rh_is_store_v[l]) begin
+          nst_v = nst_v + 3'd1;
+          if (rob_cvm_glast_w[rh_idx_v[l]]) begin
+            found_end_v = 1'b1;
+            end_l_v     = l[1:0];
+          end
+        end else if (rob_cvm_glast_w[rh_idx_v[l]] && !rh_is_load_v[l] && !rh_is_spec_v[l] && (nst_v >= 3'd2)) begin
+          // Trailing pure-ALU post-index base writeback (e.g. STP + ADDI base, base, +16)
+          found_end_v = 1'b1;
+          has_wb_v    = 1'b1;
+          end_l_v     = l[1:0];
+        end else begin
+          ok_v = 1'b0;
+        end
+      end
+    end
+    if (ok_v && !found_end_v && !wait_alloc_v) begin
+      ok_v = 1'b0;
+    end
+    if (ok_v && found_end_v && (nst_v < 3'd2)) begin
+      ok_v = 1'b0;
+    end
+    pair_st_head0_c      = ok_v;
+    pair_st_nst_c        = nst_v;
+    pair_st_end_c        = end_l_v;
+    pair_st_has_alu_wb_c = ok_v && found_end_v && has_wb_v;
+    pair_st_wait_alloc_c = ok_v && wait_alloc_v;
+  end
+
+  assign st_chk_lane_c = (pair_st_head0_c && !pair_st_wait_alloc_c && (pair_st_chk_cnt_q < pair_st_nst_c))
+                       ? pair_st_chk_cnt_q[1:0] : 2'd0;
+  assign st_chk_en_c   = !pair_st_drain_hit_c &&
+                         (pair_st_head0_c
+                          ? (!pair_st_wait_alloc_c && (pair_st_chk_cnt_q < pair_st_nst_c) &&
+                             rh_valid_v[st_chk_lane_c] && rh_ready_v[st_chk_lane_c] && !rh_exc_v[st_chk_lane_c] &&
+                             sq_pay_ready_vec[st_chk_lane_c] &&
+                             ((st_chk_lane_c == 2'd0) ||
+                              (sq_pay_id_vec[st_chk_lane_c] == rh_sqid_v[st_chk_lane_c])))
+                          : (rob_head_valid[0] && desc_is_store[0] && ret_req[0] && sq_pay_ready_vec[0]));
+  assign st_cur_rob_exc_c = pair_st_head0_c && !pair_st_wait_alloc_c &&
+                            (pair_st_chk_cnt_q != 3'd0) && (pair_st_chk_cnt_q < pair_st_nst_c) &&
+                            rh_valid_v[st_chk_lane_c] && rh_exc_v[st_chk_lane_c];
+  assign st_cur_fp_off_c  = pair_st_head0_c && !pair_st_wait_alloc_c &&
+                            (pair_st_chk_cnt_q != 3'd0) && (pair_st_chk_cnt_q < pair_st_nst_c) &&
+                            rh_valid_v[st_chk_lane_c] && !rh_exc_v[st_chk_lane_c] &&
+                            rh_fp_off_v[st_chk_lane_c];
+  assign st_chk_va0_c     = sq_pay_addr_vec[st_chk_lane_c];
+  assign st_chk_size_c    = sq_pay_size_vec[st_chk_lane_c];
+  assign st_chk_bytes_c   = 4'(mosaic_uop_pkg::size_bytes(st_chk_size_c));
+  assign st_chk_xl_en_c   = (st_chk_lane_c == 2'd0) ? (h_store_c ? h_context_paged_c : xlate_active_c)
+                                                    : xlate_active_c;
+  assign st_chk_cross_c   = st_chk_xl_en_c && !st_chk_size_c[2] &&
+                            core_pmp_cross_base_page(st_chk_va0_c, st_chk_bytes_c, pg16k_eff_c);
+  assign st_chk_va1_c     = core_next_base_page(st_chk_va0_c, pg16k_eff_c);
+  assign st_chk_lo_bytes_c = 4'd8 - {1'b0, st_chk_va0_c[2:0]};
+  assign st_chk_hi_bytes_c = st_chk_bytes_c - st_chk_lo_bytes_c;
+  assign st_xpg_match_c   = st_chk_en_c && st_chk_cross_c && st_xpg_p0_ok_q &&
+                            (st_xpg_ridx_q == rh_idx_v[st_chk_lane_c]) &&
+                            (st_xpg_rgen_q == rh_gen_v[st_chk_lane_c]);
+  assign st_xpg_hold0_c   = !pair_st_head0_c && !pair_st_drain_hit_c &&
+                            st_chk_en_c && st_chk_cross_c && !st_xpg_match_c;
+
+  assign st_cur_pass_c    = st_chk_en_c && !st_want_cur_c && !st_chk_pmp_need_c &&
+                            !st_xl_fault_cur_c && !st_chk_pmp_deny_c &&
+                            !st_cur_fp_off_c &&
+                            ((st_chk_lane_c != 2'd0) || (!fp_fs_trap_now && !cfi_lpad_trap_now_c)) &&
+                            !trap_decision && !rob_head_replay_c && !cvm_smc_replay_pend_w &&
+                            !redirect_valid && !recovering;
+
+  assign pair_st_wb_fp_off_c = pair_st_has_alu_wb_c && rh_valid_v[pair_st_end_c] &&
+                               !rh_exc_v[pair_st_end_c] && rh_fp_off_v[pair_st_end_c];
+  assign pair_st_wb_trap_c   = pair_st_head0_c && !pair_st_wait_alloc_c &&
+                               (pair_st_chk_cnt_q == pair_st_nst_c) && pair_st_has_alu_wb_c &&
+                               rh_valid_v[pair_st_end_c] &&
+                               (rh_exc_v[pair_st_end_c] || pair_st_wb_fp_off_c);
+  assign pair_st_all_ready_c = pair_st_head0_c && !pair_st_wait_alloc_c &&
+                               (pair_st_chk_cnt_q == pair_st_nst_c) &&
+                               (!pair_st_has_alu_wb_c ||
+                                (rh_valid_v[pair_st_end_c] && rh_ready_v[pair_st_end_c] &&
+                                 !rh_exc_v[pair_st_end_c] && !pair_st_wb_fp_off_c));
+  assign pair_st_hold0_c     = pair_st_head0_c && (!pair_st_all_ready_c || csr_irq_imminent);
+  assign pair_st_trap_now_c  = pair_st_head0_c && !pair_st_wait_alloc_c &&
+                               (((pair_st_chk_cnt_q != 3'd0) && (pair_st_chk_cnt_q < pair_st_nst_c) &&
+                                 (st_cur_rob_exc_c || st_cur_fp_off_c ||
+                                  st_xl_fault_cur_c || st_chk_pmp_deny_c)) ||
+                                pair_st_wb_trap_c) &&
                                !trap_decision && !rob_head_replay_c && !cvm_smc_replay_pend_w &&
                                !redirect_valid && !recovering;
 
@@ -23007,6 +23259,7 @@ module mosaic_core #(
                          !cvm_smc_replay_pend_w &&
                          !store0_pmp_deny_c &&
                          !st_lane0_blocks_c && !store0_xl_fault_c &&
+                         !st_xpg_hold0_c &&
                          !fp_fs_trap_now && !cfi_lpad_trap_now_c &&
                          !uexit_fallback_trap_now_c && !call_ret_trap_now_c &&
                          !pair_ld_hold0_c && !pair_st_hold0_c &&
@@ -23445,33 +23698,47 @@ module mosaic_core #(
         sys_trap_htval_q     <= 64'd0;
         sys_trap_htinst_q    <= 64'd0;
         sys_trap_epc_delta_q <= 3'd0;
-      end else if (pair_ld1_trap_now_c) begin
-        // W4 v3.1 Phase 4B (P0-4): Single-PC paired LDP 2nd-op fault squashes BOTH uops atomically!
+      end else if (pair_ld_trap_now_c) begin
+        // W4 v3.1 Phase 4B (P0-4 + R2-P0-1 + R2-P1-1): Multi-uop LDP/LDM fault in strict program order!
         sys_trap_q           <= 1'b1;
-        sys_trap_cause_q     <= pair_ld1_fp_off_c ? mosaic_pkg::EXC_ILLEGAL_INSN : pay_exc_cause_vec[PAIR_L1];
-        sys_trap_tval_q      <= pair_ld1_fp_off_c ? {CORE_XLEN{1'b0}} : pay_exc_tval_vec[PAIR_L1];
-        sys_trap_htval_q     <= (!pair_ld1_fp_off_c && lq_xl_htval_valid_q &&
-                                 (lq_xl_htval_idx_q == rob_head_index[PAIR_L1]) &&
-                                 (lq_xl_htval_gen_q == rob_head_gen[PAIR_L1])) ? lq_xl_htval_q : 64'd0;
-        sys_trap_htinst_q    <= (!pair_ld1_fp_off_c && lq_xl_htval_valid_q &&
-                                 (lq_xl_htval_idx_q == rob_head_index[PAIR_L1]) &&
-                                 (lq_xl_htval_gen_q == rob_head_gen[PAIR_L1])) ? lq_xl_htinst_q : 64'd0;
-        sys_trap_epc_delta_q <= rob_sec_op_fault_q[rob_head_index[PAIR_L1]]
-                              ? rob_sec_pc_delta_q[rob_head_index[PAIR_L1]] : 3'd0;
-      end else if (pair_st1_trap_now_c) begin
-        // W4 v3.1 Phase 4B (P0-4): Single-PC paired STP 2nd-op fault squashes BOTH stores atomically!
+        sys_trap_cause_q     <= pair_ld_trap_fp_off_c ? mosaic_pkg::EXC_ILLEGAL_INSN
+                                                      : rh_cause_v[pair_ld_trap_lane_c];
+        sys_trap_tval_q      <= pair_ld_trap_fp_off_c ? {CORE_XLEN{1'b0}}
+                                                      : rh_tval_v[pair_ld_trap_lane_c];
+        sys_trap_htval_q     <= (!pair_ld_trap_fp_off_c && lq_xl_htval_valid_q &&
+                                 (lq_xl_htval_idx_q == rh_idx_v[pair_ld_trap_lane_c]) &&
+                                 (lq_xl_htval_gen_q == rh_gen_v[pair_ld_trap_lane_c])) ? lq_xl_htval_q : 64'd0;
+        sys_trap_htinst_q    <= (!pair_ld_trap_fp_off_c && lq_xl_htval_valid_q &&
+                                 (lq_xl_htval_idx_q == rh_idx_v[pair_ld_trap_lane_c]) &&
+                                 (lq_xl_htval_gen_q == rh_gen_v[pair_ld_trap_lane_c])) ? lq_xl_htinst_q : 64'd0;
+        sys_trap_epc_delta_q <= rob_sec_op_fault_q[rh_idx_v[pair_ld_trap_lane_c]]
+                              ? rob_sec_pc_delta_q[rh_idx_v[pair_ld_trap_lane_c]] : 3'd0;
+      end else if (pair_st_trap_now_c) begin
+        // W4 v3.1 Phase 4B (P0-4 + R2-P0-1 + R2-P0-2): Multi-uop STP/STM fault squashes ALL stores atomically!
         sys_trap_q           <= 1'b1;
-        sys_trap_cause_q     <= pair_st1_rob_exc_c ? pay_exc_cause_vec[PAIR_L1]
-                              : (store1_xl_fault_c ? {59'd0, (st_r0_fault_q ? st_r0_cause_q : 5'd6)}
-                              : (store1_pmp_deny_c ? mosaic_pkg::EXC_STORE_ACCESS
-                                                   : mosaic_pkg::EXC_ILLEGAL_INSN));
-        sys_trap_tval_q      <= pair_st1_rob_exc_c ? pay_exc_tval_vec[PAIR_L1]
-                              : (store1_xl_fault_c ? ((HIER_MMU_V31_EN && st_r0_fault_q) ? st_r0_tval_q : sq_pay1_addr)
-                              : (store1_pmp_deny_c ? sq_pay1_addr : {CORE_XLEN{1'b0}}));
-        sys_trap_htval_q     <= (!pair_st1_rob_exc_c && store1_xl_fault_c) ? st_r0_htval_q : 64'd0;
-        sys_trap_htinst_q    <= (!pair_st1_rob_exc_c && store1_xl_fault_c) ? st_r0_htinst_q : 64'd0;
-        sys_trap_epc_delta_q <= rob_sec_op_fault_q[rob_head_index[PAIR_L1]]
-                              ? rob_sec_pc_delta_q[rob_head_index[PAIR_L1]] : 3'd0;
+        if (pair_st_wb_trap_c) begin
+          sys_trap_cause_q     <= pair_st_wb_fp_off_c ? mosaic_pkg::EXC_ILLEGAL_INSN : rh_cause_v[pair_st_end_c];
+          sys_trap_tval_q      <= pair_st_wb_fp_off_c ? {CORE_XLEN{1'b0}} : rh_tval_v[pair_st_end_c];
+          sys_trap_htval_q     <= 64'd0;
+          sys_trap_htinst_q    <= 64'd0;
+          sys_trap_epc_delta_q <= 3'd0;
+        end else begin
+          sys_trap_cause_q     <= st_cur_rob_exc_c ? rh_cause_v[st_chk_lane_c]
+                                : (st_xl_fault_cur_c ? {59'd0, (st_r0_fault_q ? st_r0_cause_q : 5'd6)}
+                                : (st_chk_pmp_deny_c ? mosaic_pkg::EXC_STORE_ACCESS
+                                                     : mosaic_pkg::EXC_ILLEGAL_INSN));
+          sys_trap_tval_q      <= st_cur_rob_exc_c ? rh_tval_v[st_chk_lane_c]
+                                : (st_xl_fault_cur_c
+                                   ? ((HIER_MMU_V31_EN && st_r0_fault_q) ? st_r0_tval_q
+                                      : ((st_xpg_match_c && st_r0_fault_q) ? st_chk_va1_c : st_chk_va0_c))
+                                : (st_chk_pmp_deny_c
+                                   ? (st_xpg_match_c ? st_chk_va1_c : st_chk_va0_c)
+                                   : {CORE_XLEN{1'b0}}));
+          sys_trap_htval_q     <= (!st_cur_rob_exc_c && st_xl_fault_cur_c && st_r0_fault_q) ? st_r0_htval_q : 64'd0;
+          sys_trap_htinst_q    <= (!st_cur_rob_exc_c && st_xl_fault_cur_c && st_r0_fault_q) ? st_r0_htinst_q : 64'd0;
+          sys_trap_epc_delta_q <= rob_sec_op_fault_q[rh_idx_v[st_chk_lane_c]]
+                                ? rob_sec_pc_delta_q[rh_idx_v[st_chk_lane_c]] : 3'd0;
+        end
       end
 
       if (sys_wb_valid)     sys_exec_ctr <= sys_exec_ctr + 32'd1;
@@ -23836,38 +24103,39 @@ module mosaic_core #(
   assign sq_pay0_valid = sq_commit_valid[0] && sq_commit_ok[0] && sq_pay0_ready;
 `endif
   always_comb begin
-    sq_pay0_ready = 1'b0;
-    sq_pay0_id    = '0;
-    sq_pay0_addr  = '0;
-    sq_pay0_data  = '0;
-    sq_pay0_size  = '0;
-    sq_pay1_ready = 1'b0;
-    sq_pay1_id    = '0;
-    sq_pay1_addr  = '0;
-    sq_pay1_data  = '0;
-    sq_pay1_size  = '0;
+    for (int unsigned s = 0; s < PAIR_ST_MAX; s++) begin
+      sq_pay_ready_vec[s] = 1'b0;
+      sq_pay_id_vec[s]    = '0;
+      sq_pay_addr_vec[s]  = '0;
+      sq_pay_data_vec[s]  = '0;
+      sq_pay_size_vec[s]  = '0;
+    end
     for (int i = 0; i < CORE_SQ_N; i++) begin
-      if ((CORE_SQ_CNT_W'(i) == sq_auth_cnt) && (CORE_SQ_CNT_W'(i) < sq_count)) begin
-        sq_pay0_ready = sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_ADDR_VALID] &&
-                        sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_DATA_VALID];
-        sq_pay0_id    = sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_ID +: CORE_MEM_ID_W];
-        sq_pay0_addr  = sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_BASE +: CORE_XLEN] +
-                        sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_IMM +: CORE_XLEN];
-        sq_pay0_data  = sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_DATA +: CORE_XLEN];
-        sq_pay0_size  = sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_SIZE +: CORE_SIZE_W];
-      end
-      if ((CORE_MULTI_ST_RET || CORE_PAIR_MEM_EN) &&
-          (CORE_SQ_CNT_W'(i) == (sq_auth_cnt + CORE_SQ_CNT_W'(1))) &&
-          (CORE_SQ_CNT_W'(i) < sq_count)) begin
-        sq_pay1_ready = sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_ADDR_VALID] &&
-                        sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_DATA_VALID];
-        sq_pay1_id    = sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_ID +: CORE_MEM_ID_W];
-        sq_pay1_addr  = sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_BASE +: CORE_XLEN] +
-                        sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_IMM +: CORE_XLEN];
-        sq_pay1_data  = sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_DATA +: CORE_XLEN];
-        sq_pay1_size  = sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_SIZE +: CORE_SIZE_W];
+      for (int unsigned s = 0; s < PAIR_ST_MAX; s++) begin
+        if (((s == 0) || ((s == 1) && (CORE_MULTI_ST_RET || CORE_PAIR_MEM_EN)) ||
+             ((s >= 2) && CORE_PAIR_MEM_EN)) &&
+            (CORE_SQ_CNT_W'(i) == (sq_auth_cnt + CORE_SQ_CNT_W'(s))) &&
+            (CORE_SQ_CNT_W'(i) < sq_count)) begin
+          sq_pay_ready_vec[s] = sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_ADDR_VALID] &&
+                                sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_DATA_VALID];
+          sq_pay_id_vec[s]    = sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_ID +: CORE_MEM_ID_W];
+          sq_pay_addr_vec[s]  = sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_BASE +: CORE_XLEN] +
+                                sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_IMM +: CORE_XLEN];
+          sq_pay_data_vec[s]  = sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_DATA +: CORE_XLEN];
+          sq_pay_size_vec[s]  = sq_entry_pay[i*CORE_SQ_ENTRY_W + CORE_SQ_OFF_SIZE +: CORE_SIZE_W];
+        end
       end
     end
+    sq_pay0_ready = sq_pay_ready_vec[0];
+    sq_pay0_id    = sq_pay_id_vec[0];
+    sq_pay0_addr  = sq_pay_addr_vec[0];
+    sq_pay0_data  = sq_pay_data_vec[0];
+    sq_pay0_size  = sq_pay_size_vec[0];
+    sq_pay1_ready = sq_pay_ready_vec[1];
+    sq_pay1_id    = sq_pay_id_vec[1];
+    sq_pay1_addr  = sq_pay_addr_vec[1];
+    sq_pay1_data  = sq_pay_data_vec[1];
+    sq_pay1_size  = sq_pay_size_vec[1];
   end
 `ifdef MOSAIC_CORE_MUTANT_STORE_SIZE_WRONG
   assign sq_pay0_size_ev = CORE_SIZE_W'(mosaic_pkg::SZ_WORD);
@@ -24057,7 +24325,7 @@ module mosaic_core #(
     assign fe_prefix_has_misp_c[0] = fe_head_unrec_misp_c[0];
     assign st_prefix_cnt_c[0]      = 2'd0;
     assign lane0_store_pair_ok_c = fe_fast_fetch_en_i && !ztso_en_c &&
-        !rob_uop_ztso_q[rob_head_index[0]] && !pair_st_head0_c &&
+        !rob_uop_ztso_q[rob_head_index[0]] && !pair_st_head0_c && !pair_st_drain_hit_c && !st_chk_cross_c &&
         desc_is_store[0] && !h_guest_mem[rob_head_index[0]] && !cvm_st0_smc_hit_w &&
         !rob_st_aq_q[rob_head_index[0]] && !rob_st_rl_q[rob_head_index[0]] &&
         !sq_pay0_size[2] && sq_pay0_ready &&
@@ -25836,14 +26104,15 @@ module mosaic_core #(
           uc_imc_st_conflict_c = 1'b1;
         end
         if (sq_drain_valid &&
-            (sq_drain_req.size[2] || (sq_drain_pa_c[63:6] == uc_imc_bus_req.addr[63:6]))) begin
+            (sq_drain_req.size[2] || sq_drain_pa_hi_v_c ||
+             (sq_drain_pa_c[63:6] == uc_imc_bus_req.addr[63:6]))) begin
           uc_imc_st_conflict_c = 1'b1;
         end
         sf_idx_v = {ST_FIFO_PTR_W{1'b0}};
         for (int unsigned k = 0; k < CORE_SQ_N; k++) begin
           if (CORE_SQ_CNT_W'(k) < st_fifo_cnt_q) begin
             sf_idx_v = st_fifo_ptr_add(st_fifo_head_q, ST_FIFO_PTR_W'(k));
-            if (st_fifo_size[sf_idx_v][2] ||
+            if (st_fifo_size[sf_idx_v][2] || st_fifo_pa_hi_v_q[sf_idx_v] ||
                 (st_fifo_pa[sf_idx_v][63:6] == uc_imc_bus_req.addr[63:6])) begin
               uc_imc_st_conflict_c = 1'b1;
             end
@@ -25919,14 +26188,15 @@ module mosaic_core #(
             pf_st_conflict_c = 1'b1;
           end
           if (sq_drain_valid &&
-              (sq_drain_req.size[2] || (sq_drain_pa_c[63:6] == pf_pend_line_q))) begin
+              (sq_drain_req.size[2] || sq_drain_pa_hi_v_c ||
+               (sq_drain_pa_c[63:6] == pf_pend_line_q))) begin
             pf_st_conflict_c = 1'b1;
           end
           sf_idx_v = {ST_FIFO_PTR_W{1'b0}};
           for (int unsigned k = 0; k < CORE_SQ_N; k++) begin
             if (CORE_SQ_CNT_W'(k) < st_fifo_cnt_q) begin
               sf_idx_v = st_fifo_ptr_add(st_fifo_head_q, ST_FIFO_PTR_W'(k));
-              if (st_fifo_size[sf_idx_v][2] ||
+              if (st_fifo_size[sf_idx_v][2] || st_fifo_pa_hi_v_q[sf_idx_v] ||
                   (st_fifo_pa[sf_idx_v][63:6] == pf_pend_line_q)) begin
                 pf_st_conflict_c = 1'b1;
               end
@@ -26519,7 +26789,7 @@ module mosaic_core #(
     logic [51:0] ld0_vp_v, ld1_vp_v, st0_vp_v;
     ld0_vp_v        = lq_req_addr_c[63:12];
     ld1_vp_v        = lq_req2_va_c[63:12];
-    st0_vp_v        = pair_st0_match_c ? sq_pay1_addr[63:12] : sq_pay0_addr[63:12];
+    st0_vp_v        = st_chk_va0_c[63:12];
     udtlb_ld0_hit_c = 1'b0;
     udtlb_ld0_ppn_c = 44'd0;
     udtlb_ld0_pmp_c = 4'd0;
@@ -26627,8 +26897,11 @@ module mosaic_core #(
   assign cfi_ord_store_ss_fault_c  = cfi_mem_access_valid_c && !cfi_mem_access_is_ss_op_c &&
                                      cfi_mem_access_is_store_c && cfi_exc_valid_w &&
                                      (cfi_exc_cause_w == 6'd15);
-  assign lq_xl_req_valid = (lq_stg_state_q == LS_XL) && !lq_xl_wait_q &&
-                           !st_req_valid;
+  assign lq_xl_va_c      = (lq_stg_state_q == LS_XL_HI)
+                         ? core_next_base_page(lq_hold_tval_q, pg16k_eff_c)
+                         : (lq_hold_q.base + lq_hold_q.imm);
+  assign lq_xl_req_valid = ((lq_stg_state_q == LS_XL) || (lq_stg_state_q == LS_XL_HI)) &&
+                           !lq_xl_wait_q && !st_req_valid;
 
   // The load queue's ready is the stage's, not the endpoint's: the queue is told
   // "taken" when the stage accepts it, and the stage owns it until its response.
@@ -26658,7 +26931,7 @@ module mosaic_core #(
   assign ptw_xl_req_valid   = !ptw_busy_q && (st_req_valid || lq_xl_req_valid ||
                                               vec_xl_req_valid_c || cfi_xl_req_valid_c);
   assign ptw_xl_va          = ptw_sel_st_c ? st_req_va
-                            : (ptw_sel_lq_c ? (lq_hold_q.base + lq_hold_q.imm)
+                            : (ptw_sel_lq_c ? lq_xl_va_c
                             : (ptw_sel_vec_c ? vec_xl_va_c : cfi_xl_req_va_c));
   assign ptw_xl_kind        = ptw_sel_st_c ? 2'd1
                             : (ptw_sel_lq_c ? (lq_is_store_c ? 2'd1 : 2'd0)
@@ -26805,18 +27078,59 @@ module mosaic_core #(
   endfunction
 
   // ------------------------------------------------------ the store translation
-  assign st_hit0_c = st_r0_valid_q && rob_head_valid[0] &&
-                     (st_r0_idx_q == rob_head_index[0]) && (st_r0_gen_q == rob_head_gen[0]);
-  assign st_udtlb_hit_c = xlate_active_c && !pg16k_eff_c && !csr_v && !data_v_xl && !h_store_c &&
-                          rob_head_valid[0] && desc_is_store[0] && ret_req[0] && sq_pay0_ready &&
-                          (store_env_verdict_c == 0) && !sq_pay0_size[2] &&
-                          !core_pmp_cross_base_page(sq_pay0_addr, (4'd1 << sq_pay0_size[1:0]), 1'b0) &&
-                          udtlb_st0_hit_c;
-  assign st_hit0_eff_c = st_hit0_c || st_udtlb_hit_c;
-  // Check the matching head before retirement, not the live SQ payload at
-  // PTW response time. Translation faults take priority over alignment.
-  assign st_fault0_c = st_hit0_c && (st_r0_fault_q ||
-      pbmt_misaligned(st_r0_pbmt_q, sq_pay0_size, st_r0_pa_q[2:0]));
+  // W4 v3.1 Phase 4B (R2-P0-1 + R2-P0-2): Unified 4-wide multi-store preflight &
+  // 2-page Zicclsm cross-page store translation/PMP verification!
+  assign st_r0_match_lo_c = st_r0_valid_q && !st_r0_hi_q && st_chk_en_c &&
+                            (st_r0_idx_q == rh_idx_v[st_chk_lane_c]) &&
+                            (st_r0_gen_q == rh_gen_v[st_chk_lane_c]);
+  assign st_r0_match_hi_c = st_r0_valid_q && st_r0_hi_q && st_xpg_match_c &&
+                            (st_r0_idx_q == rh_idx_v[st_chk_lane_c]) &&
+                            (st_r0_gen_q == rh_gen_v[st_chk_lane_c]);
+  assign st_udtlb_hit_c   = xlate_active_c && !pg16k_eff_c && !csr_v && !data_v_xl && !h_store_c &&
+                            st_chk_en_c && ((st_chk_lane_c != 2'd0) || (store_env_verdict_c == 0)) &&
+                            !st_chk_size_c[2] && !st_chk_cross_c &&
+                            udtlb_st0_hit_c;
+  assign st_hit_cur_c     = st_xpg_match_c ? st_r0_match_hi_c : (st_r0_match_lo_c || st_udtlb_hit_c);
+
+  assign st_xl_fault_lo_c = st_r0_match_lo_c && (st_r0_fault_q ||
+                            pbmt_misaligned(st_r0_pbmt_q, st_chk_size_c, st_r0_pa_q[2:0]) ||
+                            (st_chk_cross_c &&
+                             (!mosaic_cfg_pkg::mosaic_pa_cacheable(st_r0_pa_q) ||
+                              !mosaic_cfg_pkg::mosaic_pa_is_ram(st_r0_pa_q))));
+  assign st_xl_fault_hi_c = st_r0_match_hi_c && (st_r0_fault_q ||
+                            (st_r0_pbmt_q != 2'd0) ||
+                            !mosaic_cfg_pkg::mosaic_pa_cacheable(st_r0_pa_q) ||
+                            !mosaic_cfg_pkg::mosaic_pa_is_ram(st_r0_pa_q));
+  assign st_xl_fault_cur_c = st_chk_en_c && st_chk_xl_en_c &&
+                             ((st_chk_lane_c != 2'd0) || (store_env_verdict_c == 0)) &&
+                             (st_xpg_match_c ? st_xl_fault_hi_c : st_xl_fault_lo_c);
+
+  assign st_pa_cur_c = st_xpg_match_c
+                     ? (st_r0_match_hi_c ? st_r0_pa_q : st_chk_va1_c)
+                     : (st_r0_match_lo_c ? st_r0_pa_q
+                        : (st_udtlb_hit_c ? {8'd0, udtlb_st0_ppn_c, st_chk_va0_c[11:0]}
+                                          : st_chk_va0_c));
+  assign st_pbmt_cur_c = st_xpg_match_c
+                       ? (st_r0_match_hi_c ? st_r0_pbmt_q : 2'd0)
+                       : (st_r0_match_lo_c ? st_r0_pbmt_q : 2'd0);
+  assign st_pmp_bytes_cur_c = st_chk_cross_c
+                            ? (st_xpg_match_c ? st_chk_hi_bytes_c : st_chk_lo_bytes_c)
+                            : st_chk_bytes_c;
+  assign st_want_cur_c = st_chk_en_c && st_chk_xl_en_c &&
+                         ((st_chk_lane_c != 2'd0) || (store_env_verdict_c == 0)) &&
+                         !st_hit_cur_c;
+  assign st_req_hi_c   = st_xpg_match_c;
+  assign st_req_valid  = st_want_cur_c;
+  assign st_req_va     = st_req_hi_c ? st_chk_va1_c : st_chk_va0_c;
+  assign st_req_idx    = rh_idx_v[st_chk_lane_c];
+  assign st_req_gen    = rh_gen_v[st_chk_lane_c];
+
+  // Lane-0 views (active during single-store check or Store 0 of multi-store preflight)
+  logic st_lane0_active_c;
+  assign st_lane0_active_c = !pair_st_drain_hit_c &&
+                             (!pair_st_head0_c || (!pair_st_wait_alloc_c && (pair_st_chk_cnt_q == 3'd0)));
+  assign st_hit0_eff_c     = st_lane0_active_c && st_hit_cur_c;
+  assign st_fault0_c       = st_lane0_active_c && (st_xpg_match_c ? st_xl_fault_hi_c : st_xl_fault_lo_c);
   always_comb begin
     h_store_physical_fault_c = store_fault_kind(pmp_store_addr0_c, sq_pay0_size);
     if (h_store_physical_fault_c == STORE_MISALIGN &&
@@ -26827,49 +27141,23 @@ module mosaic_core #(
                        : store_env_verdict_c == 1 ? 5'd2
                        : st_fault0_c ? (st_r0_fault_q ? st_r0_cause_q : 5'd6)
                        : h_store_physical_fault_c == STORE_MISALIGN ? 5'd6 : 5'd7;
-  assign st_pa0_c    = st_hit0_c ? st_r0_pa_q
-                     : (st_udtlb_hit_c ? {8'd0, udtlb_st0_ppn_c, sq_pay0_addr[11:0]} : sq_pay0_addr);
-  // Svpbmt: the drain's PBMT. A lane whose translation is not (or no longer) the
-  // current one carries no translation, so its attribute is the default (PMA).
-  assign st_pbmt0_c  = st_hit0_c ? st_r0_pbmt_q : 2'd0;
+  assign st_pa0_c    = st_pa_cur_c;
   // The attribute of the transaction the core offers the endpoint: a store drain
   // takes the FIFO head's, a load the held translation's. Bare/M loads never
   // held a translation, so `lq_hold_pbmt_q` is 0 for them.
   assign lq_tx_pbmt_c = lq_bypass_c ? 2'd0 : lq_hold_pbmt_q;
 
-  assign st_want0_c = (h_store_c ? h_context_paged_c : xlate_active_c) &&
-                      rob_head_valid[0] && desc_is_store[0] && ret_req[0] &&
-                      !pair_st0_match_c &&
-                      !st_hit0_eff_c && store_env_verdict_c == 0;
-  // W4 v3.1 Phase 4B (P0-4): Store 1 translation preflight during Phase 2 of paired STP
-  assign st_hit1_c       = st_r0_valid_q && rob_head_valid[PAIR_L1] &&
-                           (st_r0_idx_q == rob_head_index[PAIR_L1]) && (st_r0_gen_q == rob_head_gen[PAIR_L1]);
-  assign st_udtlb_hit1_c = xlate_active_c && !pg16k_eff_c && !csr_v && !data_v_xl && !h_store_c &&
-                           pair_st1_check_en_c && !sq_pay1_size[2] &&
-                           !core_pmp_cross_base_page(sq_pay1_addr, (4'd1 << sq_pay1_size[1:0]), 1'b0) &&
-                           udtlb_st0_hit_c;
-  assign st_hit1_eff_c   = st_hit1_c || st_udtlb_hit1_c;
-  assign st_fault1_c     = st_hit1_c && (st_r0_fault_q ||
-                           pbmt_misaligned(st_r0_pbmt_q, sq_pay1_size, st_r0_pa_q[2:0]));
-  assign st_pa1_c        = st_hit1_c ? st_r0_pa_q
-                         : (st_udtlb_hit1_c ? {8'd0, udtlb_st0_ppn_c, sq_pay1_addr[11:0]} : sq_pay1_addr);
-  assign st_want1_c      = pair_st1_check_en_c && xlate_active_c && !st_hit1_eff_c;
-  assign store1_xl_fault_c = pair_st1_check_en_c && xlate_active_c && st_fault1_c;
-
+  assign st_want0_c        = st_lane0_active_c && st_want_cur_c;
   assign st_lane0_blocks_c = st_want0_c || st0_pmp_wait_c;
-  assign st_req_valid = st_want0_c || st_want1_c;
-  assign st_req_va    = st_want1_c ? sq_pay1_addr : sq_pay0_addr;
-  assign st_req_idx   = st_want1_c ? rob_head_index[PAIR_L1] : rob_head_index[0];
-  assign st_req_gen   = st_want1_c ? rob_head_gen[PAIR_L1] : rob_head_gen[0];
 
   // The commit-boundary fault, and the PMP address the commit check must use:
   // the translated physical address when the store has one, its effective
   // address otherwise (Bare, where they are the same value).
   assign store0_xl_fault_c = rob_head_valid[0] && desc_is_store[0] && ret_req[0] &&
-                             !pair_st0_match_c &&
+                             st_lane0_active_c &&
                              (store_env_verdict_c != 0 ||
-                              ((h_store_c ? h_context_paged_c : xlate_active_c) && st_fault0_c) ||
-                              (h_store_c && (!h_context_paged_c || st_hit0_c) &&
+                              (st_chk_en_c && st_xl_fault_cur_c) ||
+                              (h_store_c && (!h_context_paged_c || st_r0_match_lo_c) && !st_chk_cross_c &&
                                h_store_physical_fault_c != STORE_OK));
   assign store0_xl_fault_now = store0_xl_fault_c && !trap_decision;
   assign pmp_store_addr0_c = (st_hit0_eff_c && desc_is_store[0]) ? st_pa0_c : sq_pay0_addr;
@@ -26906,6 +27194,10 @@ module mosaic_core #(
                        ? st_fifo_rl_q[st_fifo_head_q] : 1'b0;
   assign sq_drain_ztso_c = (st_fifo_cnt_q != {CORE_SQ_CNT_W{1'b0}})
                          ? st_fifo_ztso_q[st_fifo_head_q] : 1'b0;
+  assign sq_drain_pa_hi_v_c  = (st_fifo_cnt_q != {CORE_SQ_CNT_W{1'b0}})
+                             ? st_fifo_pa_hi_v_q[st_fifo_head_q] : 1'b0;
+  assign sq_drain_pa_hi_dw_c = (st_fifo_cnt_q != {CORE_SQ_CNT_W{1'b0}})
+                             ? st_fifo_pa_hi_dw[st_fifo_head_q] : 61'd0;
   assign st_push0_aq_c = st_push0_c && rob_st_aq_q[sq_pay0_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]];
   assign st_push1_aq_c = st_push1_c && rob_st_aq_q[sq_pay1_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]];
   assign st_fifo_cnt_next_c = st_fifo_cnt_q
@@ -27052,11 +27344,29 @@ module mosaic_core #(
       st_req_va_q       <= 64'd0;
       st_req_vpn_q      <= 52'd0;
       st_req_v_q        <= 1'b0;
+      st_req_hi_q       <= 1'b0;
+      st_r0_hi_q        <= 1'b0;
+      lq_hold_cross_q   <= 1'b0;
+      lq_hold_pa_hi_q   <= 64'd0;
+      lq_hold_pa_hi_v_q <= 1'b0;
+      lq_req_vpn_q      <= 52'd0;
+      st_xpg_p0_ok_q    <= 1'b0;
+      st_xpg_ridx_q     <= {CORE_IDX_W{1'b0}};
+      st_xpg_rgen_q     <= {CORE_RGEN_W{1'b0}};
+      st_xpg_pa0_q      <= 64'd0;
+      st_xpg_pbmt0_q    <= 2'd0;
       pair_st0_ok_q     <= 1'b0;
-      pair_st0_ridx_q   <= {CORE_IDX_W{1'b0}};
-      pair_st0_rgen_q   <= {CORE_RGEN_W{1'b0}};
-      pair_st0_pa_q     <= 64'd0;
-      pair_st0_pbmt_q   <= 2'd0;
+      pair_st_chk_cnt_q    <= 3'd0;
+      pair_st_commit_rem_q <= 3'd0;
+      pair_st_commit_pos_q <= 2'd0;
+      pair_st_pa_hi_v_q    <= {PAIR_ST_MAX{1'b0}};
+      for (int unsigned pi = 0; pi < PAIR_ST_MAX; pi++) begin
+        pair_st_ridx_q[pi]  <= {CORE_IDX_W{1'b0}};
+        pair_st_rgen_q[pi]  <= {CORE_RGEN_W{1'b0}};
+        pair_st_pa_q[pi]    <= 64'd0;
+        pair_st_pbmt_q[pi]  <= 2'd0;
+        pair_st_pa_hi_q[pi] <= 64'd0;
+      end
       udtlb_v_q         <= 8'd0;
       udtlb_r_q         <= 8'd0;
       udtlb_w_q         <= 8'd0;
@@ -27085,6 +27395,9 @@ module mosaic_core #(
           st_req_va_q  <= st_req_va;
           st_req_vpn_q <= st_req_va[63:12];
           st_req_v_q   <= h_store_c || data_v_xl;
+          st_req_hi_q  <= st_req_hi_c;
+        end else if (ptw_sel_lq_c) begin
+          lq_req_vpn_q <= lq_xl_va_c[63:12];
         end
       end
       // 8-Entry Micro-DTLB Shadow maintenance (flushed on any context/TLB/PMP/mode change)
@@ -27107,7 +27420,7 @@ module mosaic_core #(
         logic [2:0]  ud_slot_v;
         logic [51:0] ud_vpn_v;
         ud_is_st_v = (ptw_owner_q == 2'd1);
-        ud_vpn_v   = ud_is_st_v ? st_req_vpn_q : lq_hold_tval_q[63:12];
+        ud_vpn_v   = ud_is_st_v ? st_req_vpn_q : lq_req_vpn_q;
         ud_hit_v   = 1'b0;
         ud_free_v  = 1'b0;
         ud_slot_v  = udtlb_repl_q;
@@ -27146,10 +27459,15 @@ module mosaic_core #(
       // ------------------------------------------------------ the load stage
       case (lq_stg_state_q)
         LS_EMPTY: begin
-          lq_xl_wait_q <= 1'b0;
+          lq_xl_wait_q      <= 1'b0;
+          lq_hold_pa_hi_v_q <= 1'b0;
           if (!lq_bypass_c && lq_req_valid) begin
-            lq_hold_q      <= lq_req;
-            lq_hold_tval_q <= lq_req.base + lq_req.imm;
+            lq_hold_q       <= lq_req;
+            lq_hold_tval_q  <= lq_req.base + lq_req.imm;
+            lq_hold_cross_q <= !lq_req.we && !lq_req.is_amo && !lq_req.is_lr &&
+                               !lq_req.is_sc && !lq_req.size[2] &&
+                               core_pmp_cross_base_page(lq_req_addr_c,
+                                 4'(mosaic_uop_pkg::size_bytes(lq_req.size)), pg16k_eff_c);
             lq_priv_q      <= h_load_c ? h_guest_priv : eff_priv_c;
             lq_exec_q      <= h_load_c && h_guest_exec_perm;
             lq_mode_q      <= csr_satp[63:60];
@@ -27190,8 +27508,9 @@ module mosaic_core #(
         end
         LS_XL: begin
           if (lq_flush || lq_hold_pflush_c || csr_pmp_or_sec_we_c) begin
-            lq_xl_wait_q   <= 1'b0;
-            lq_stg_state_q <= LS_EMPTY;
+            lq_xl_wait_q      <= 1'b0;
+            lq_hold_pa_hi_v_q <= 1'b0;
+            lq_stg_state_q    <= LS_EMPTY;
           end else if (!lq_xl_wait_q) begin
             if (lq_xl_req_accepted) lq_xl_wait_q <= 1'b1;
           end else if (ptw_xl_rsp_valid && ptw_xl_rsp_ready && (ptw_owner_q == 2'd0)) begin
@@ -27215,22 +27534,107 @@ module mosaic_core #(
               lq_hold_pa_q   <= ptw_xl_pa;
               lq_hold_pbmt_q <= ptw_xl_pbmt;
               lq_hold_pmp_q  <= dtlb_eff_pmp_c;
+              // W4 v3.1 Phase 4B (R2-P0-2): Cross-page misaligned loads MUST translate
+              // and PMP-check Page 2 before issuing Beat 0!
+              if (lq_hold_cross_q && mosaic_cfg_pkg::mosaic_pa_cacheable(ptw_xl_pa)) begin
+                lq_stg_state_q <= LS_XL_HI;
+              end else begin
+                lq_stg_state_q <= LS_PRESENT;
+              end
+            end
+          end
+        end
+        LS_XL_HI: begin
+          if (lq_flush || lq_hold_pflush_c || csr_pmp_or_sec_we_c) begin
+            lq_xl_wait_q      <= 1'b0;
+            lq_hold_pa_hi_v_q <= 1'b0;
+            lq_stg_state_q    <= LS_EMPTY;
+          end else if (!lq_xl_wait_q) begin
+            if (lq_xl_req_accepted) lq_xl_wait_q <= 1'b1;
+          end else if (ptw_xl_rsp_valid && ptw_xl_rsp_ready && (ptw_owner_q == 2'd0)) begin
+            lq_xl_wait_q <= 1'b0;
+            if (ptw_xl_fault || cfi_ord_store_ss_fault_c) begin
+              lq_hold_tval_q      <= (HIER_MMU_V31_EN && ptw_xl_fault)
+                                   ? mmu_d0_rsp_tval_c
+                                   : core_next_base_page(lq_hold_tval_q, pg16k_eff_c);
+              lq_xl_cause_q       <= ptw_xl_fault ? (ptw_xl_cause + (ptw_xl_guest ? 5'd8 : 5'd0)) : 5'd15;
+              lq_xl_htval_q       <= (ptw_xl_fault && ptw_xl_guest) ? ptw_xl_htval : 64'd0;
+              lq_xl_htinst_q      <= (ptw_xl_fault && ptw_xl_guest) ? ptw_xl_htinst : 64'd0;
+              lq_xl_htval_idx_q   <= lq_hold_q.id.rob_index;
+              lq_xl_htval_gen_q   <= lq_hold_q.id.rob_gen;
+              lq_xl_htval_valid_q <= ptw_xl_fault && ptw_xl_guest;
+              lq_hold_pa_hi_v_q   <= 1'b0;
+              lq_stg_state_q      <= LS_FAULT;
+            end else if ((ptw_xl_pbmt != 2'd0) ||
+                         !mosaic_cfg_pkg::mosaic_pa_cacheable(ptw_xl_pa) ||
+                         !mosaic_cfg_pkg::mosaic_pa_is_ram(ptw_xl_pa)) begin
+              lq_xl_cause_q       <= 5'd4;
+              lq_xl_htval_valid_q <= 1'b0;
+              lq_hold_pa_hi_v_q   <= 1'b0;
+              lq_stg_state_q      <= LS_FAULT;
+            end else begin
+              lq_hold_pa_hi_q   <= ptw_xl_pa;
+              lq_hold_pa_hi_v_q <= 1'b1;
+              if (!CORE_HAS_PMP) begin
+                lq_stg_state_q <= LS_PRESENT;
+              end else if (!pmp_table_active_c) begin
+                if (lq_priv_q == mosaic_csr_pkg::MOSAIC_PRIV_M) begin
+                  lq_stg_state_q <= LS_PRESENT;
+                end else begin
+                  lq_hold_tval_q      <= core_next_base_page(lq_hold_tval_q, pg16k_eff_c);
+                  lq_xl_cause_q       <= 5'd5;
+                  lq_xl_htval_valid_q <= 1'b0;
+                  lq_hold_pa_hi_v_q   <= 1'b0;
+                  lq_stg_state_q      <= LS_FAULT;
+                end
+              end else if (dtlb_eff_pmp_c[3] && !pmp_smepmp_active_c) begin
+                if (dtlb_eff_pmp_c[2]) begin
+                  lq_stg_state_q <= LS_PRESENT;
+                end else begin
+                  lq_hold_tval_q      <= core_next_base_page(lq_hold_tval_q, pg16k_eff_c);
+                  lq_xl_cause_q       <= 5'd5;
+                  lq_xl_htval_valid_q <= 1'b0;
+                  lq_hold_pa_hi_v_q   <= 1'b0;
+                  lq_stg_state_q      <= LS_FAULT;
+                end
+              end else begin
+                lq_stg_state_q <= LS_PMP_HI;
+              end
+            end
+          end
+        end
+        LS_PMP_HI: begin
+          if (lq_flush || lq_hold_pflush_c || csr_pmp_or_sec_we_c) begin
+            lq_hold_pa_hi_v_q <= 1'b0;
+            lq_stg_state_q    <= LS_EMPTY;
+          end else if (pmp_gnt_lq_hi_c) begin
+            if (pmp_shared_allow_w) begin
               lq_stg_state_q <= LS_PRESENT;
+            end else begin
+              lq_hold_tval_q      <= core_next_base_page(lq_hold_tval_q, pg16k_eff_c);
+              lq_xl_cause_q       <= 5'd5;
+              lq_xl_htval_valid_q <= 1'b0;
+              lq_hold_pa_hi_v_q   <= 1'b0;
+              lq_stg_state_q      <= LS_FAULT;
             end
           end
         end
         LS_PRESENT: begin
           if (lq_flush || lq_hold_pflush_c || csr_pmp_or_sec_we_c) begin
-            lq_stg_state_q <= LS_EMPTY;
+            lq_hold_pa_hi_v_q <= 1'b0;
+            lq_stg_state_q    <= LS_EMPTY;
           end else if (lq_tx_valid && lq_tx_ready) begin
-            lq_stg_state_q <= LS_EMPTY;
+            lq_hold_pa_hi_v_q <= 1'b0;
+            lq_stg_state_q    <= LS_EMPTY;
           end
         end
         LS_FAULT: begin
           if (lq_flush || lq_hold_pflush_c) begin
-            lq_stg_state_q <= LS_EMPTY;
+            lq_hold_pa_hi_v_q <= 1'b0;
+            lq_stg_state_q    <= LS_EMPTY;
           end else if (lq_xl_fault_valid && lq_rsp_ready) begin
-            lq_stg_state_q <= LS_EMPTY;
+            lq_hold_pa_hi_v_q <= 1'b0;
+            lq_stg_state_q    <= LS_EMPTY;
           end
         end
         default: lq_stg_state_q <= LS_EMPTY;
@@ -27241,6 +27645,7 @@ module mosaic_core #(
         st_r0_valid_q  <= 1'b1;
         st_r0_idx_q    <= st_req_idx_q;
         st_r0_gen_q    <= st_req_gen_q;
+        st_r0_hi_q     <= st_req_hi_q;
         st_r0_pa_q     <= ptw_xl_pa;
         st_r0_pbmt_q   <= ptw_xl_pbmt;
         st_r0_pmp_q    <= dtlb_eff_pmp_c;
@@ -27251,14 +27656,20 @@ module mosaic_core #(
         st_r0_tval_q   <= HIER_MMU_V31_EN ? mmu_d0_rsp_tval_c : st_req_va_q;
       end
       if (csr_pmp_or_sec_we_c) begin
-        st_r0_valid_q <= 1'b0;
-        pair_st0_ok_q <= 1'b0;
+        st_r0_valid_q        <= 1'b0;
+        st_xpg_p0_ok_q       <= 1'b0;
+        pair_st0_ok_q        <= 1'b0;
+        pair_st_chk_cnt_q    <= 3'd0;
+        pair_st_commit_rem_q <= 3'd0;
       end
       // A result is consumed by the retirement it authorised, and a redirect
       // discards anything it might still be used for.
       if (rob_flush_pulse) begin
-        st_r0_valid_q <= 1'b0;
-        pair_st0_ok_q <= 1'b0;
+        st_r0_valid_q        <= 1'b0;
+        st_xpg_p0_ok_q       <= 1'b0;
+        pair_st0_ok_q        <= 1'b0;
+        pair_st_chk_cnt_q    <= 3'd0;
+        pair_st_commit_rem_q <= 3'd0;
         // The load's guest-page-fault record belongs to a load the redirect
         // discards; clearing it here is what keeps a stale GPA out of a later
         // same-index trap.
@@ -27268,6 +27679,10 @@ module mosaic_core #(
             CoreRobIsYounger(st_r0_idx_q, rob_head_index[0], br_rec_keep_cnt_c)) begin
           st_r0_valid_q <= 1'b0;
         end
+        if (st_xpg_p0_ok_q &&
+            CoreRobIsYounger(st_xpg_ridx_q, rob_head_index[0], br_rec_keep_cnt_c)) begin
+          st_xpg_p0_ok_q <= 1'b0;
+        end
         if (lq_xl_htval_valid_q &&
             CoreRobIsYounger(lq_xl_htval_idx_q, rob_head_index[0], br_rec_keep_cnt_c)) begin
           lq_xl_htval_valid_q <= 1'b0;
@@ -27275,13 +27690,37 @@ module mosaic_core #(
       end
       if (rob_retire_ack[0] && desc_is_store[0]) begin
         if (st_r0_idx_q == rob_head_index[0]) st_r0_valid_q <= 1'b0;
-        pair_st0_ok_q <= 1'b0;
-      end else if (pair_st0_pass_c && !csr_pmp_or_sec_we_c && !rob_flush_pulse) begin
-        pair_st0_ok_q   <= 1'b1;
-        pair_st0_ridx_q <= rob_head_index[0];
-        pair_st0_rgen_q <= rob_head_gen[0];
-        pair_st0_pa_q   <= st_pa0_c;
-        pair_st0_pbmt_q <= st_pbmt0_c;
+        st_xpg_p0_ok_q <= 1'b0;
+        if (pair_st_head0_c && pair_st_all_ready_c) begin
+          pair_st_chk_cnt_q    <= 3'd0;
+          pair_st0_ok_q        <= 1'b0;
+          pair_st_commit_rem_q <= pair_st_nst_c - 3'd1;
+          pair_st_commit_pos_q <= 2'd1;
+        end else if (pair_st_drain_hit_c) begin
+          pair_st_commit_rem_q <= pair_st_commit_rem_q - 3'd1;
+          pair_st_commit_pos_q <= pair_st_commit_pos_q + 2'd1;
+        end
+      end else if (st_cur_pass_c && !csr_pmp_or_sec_we_c && !rob_flush_pulse) begin
+        if (st_chk_cross_c && !st_xpg_match_c) begin
+          st_xpg_p0_ok_q <= 1'b1;
+          st_xpg_ridx_q  <= rh_idx_v[st_chk_lane_c];
+          st_xpg_rgen_q  <= rh_gen_v[st_chk_lane_c];
+          st_xpg_pa0_q   <= st_pa_cur_c;
+          st_xpg_pbmt0_q <= st_pbmt_cur_c;
+        end else if (pair_st_head0_c && !pair_st_wait_alloc_c && (pair_st_chk_cnt_q < pair_st_nst_c)) begin
+          pair_st_ridx_q[st_chk_lane_c]    <= rh_idx_v[st_chk_lane_c];
+          pair_st_rgen_q[st_chk_lane_c]    <= rh_gen_v[st_chk_lane_c];
+          pair_st_pa_q[st_chk_lane_c]      <= st_xpg_match_c ? st_xpg_pa0_q   : st_pa_cur_c;
+          pair_st_pbmt_q[st_chk_lane_c]    <= st_xpg_match_c ? st_xpg_pbmt0_q : st_pbmt_cur_c;
+          pair_st_pa_hi_q[st_chk_lane_c]   <= st_pa_cur_c;
+          pair_st_pa_hi_v_q[st_chk_lane_c] <= st_xpg_match_c;
+          pair_st_chk_cnt_q                <= pair_st_chk_cnt_q + 3'd1;
+          if (pair_st_chk_cnt_q == 3'd0) pair_st0_ok_q <= 1'b1;
+          st_xpg_p0_ok_q                   <= 1'b0;
+        end
+      end else if (!pair_st_head0_c && !pair_st_drain_hit_c) begin
+        pair_st_chk_cnt_q <= 3'd0;
+        pair_st0_ok_q     <= 1'b0;
       end
 
       // Wave 13C-3 (Zalasr O(1)): update O(1) unretired `st_aq` FIFO control
@@ -27337,12 +27776,27 @@ module mosaic_core #(
       end
     end
     if (st_push0_c) begin
-      st_fifo_pa[st_fifo_tail_q]     <= sq_commit_ok[0] ? (pair_st0_match_c ? pair_st0_pa_q   : st_pa0_c)   : sq_pay0_addr;
-      st_fifo_size[st_fifo_tail_q]   <= sq_pay0_size;
-      st_fifo_pbmt[st_fifo_tail_q]   <= sq_commit_ok[0] ? (pair_st0_match_c ? pair_st0_pbmt_q : st_pbmt0_c) : 2'd0;
-      st_fifo_aq_q[st_fifo_tail_q]   <= rob_st_aq_q[sq_pay0_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]];
-      st_fifo_rl_q[st_fifo_tail_q]   <= rob_st_rl_q[sq_pay0_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]];
-      st_fifo_ztso_q[st_fifo_tail_q] <= rob_uop_ztso_q[sq_pay0_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]];
+      logic        st_p0_use_pair_v;
+      logic [1:0]  st_p0_pair_idx_v;
+      st_p0_use_pair_v = pair_st_head0_c || pair_st_drain_hit_c;
+      st_p0_pair_idx_v = pair_st_drain_hit_c ? pair_st_commit_pos_q : 2'd0;
+      st_fifo_pa[st_fifo_tail_q]       <= sq_commit_ok[0]
+                                        ? (st_p0_use_pair_v ? pair_st_pa_q[st_p0_pair_idx_v]
+                                                            : (st_xpg_match_c ? st_xpg_pa0_q : st_pa_cur_c))
+                                        : sq_pay0_addr;
+      st_fifo_size[st_fifo_tail_q]     <= sq_pay0_size;
+      st_fifo_pbmt[st_fifo_tail_q]     <= sq_commit_ok[0]
+                                        ? (st_p0_use_pair_v ? pair_st_pbmt_q[st_p0_pair_idx_v]
+                                                            : (st_xpg_match_c ? st_xpg_pbmt0_q : st_pbmt_cur_c))
+                                        : 2'd0;
+      st_fifo_pa_hi_v_q[st_fifo_tail_q] <= sq_commit_ok[0] &&
+                                           (st_p0_use_pair_v ? pair_st_pa_hi_v_q[st_p0_pair_idx_v]
+                                                             : st_xpg_match_c);
+      st_fifo_pa_hi_dw[st_fifo_tail_q]  <= st_p0_use_pair_v ? pair_st_pa_hi_q[st_p0_pair_idx_v][63:3]
+                                                            : st_pa_cur_c[63:3];
+      st_fifo_aq_q[st_fifo_tail_q]     <= rob_st_aq_q[sq_pay0_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]];
+      st_fifo_rl_q[st_fifo_tail_q]     <= rob_st_rl_q[sq_pay0_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]];
+      st_fifo_ztso_q[st_fifo_tail_q]   <= rob_uop_ztso_q[sq_pay0_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]];
       st_fifo_inval_flush[st_fifo_tail_q] <= sq_commit_ok[0] && (sq_pay0_size == 4) &&
                                             (h_cbo_inval_flush ||
                                              (csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_U &&
@@ -27354,6 +27808,8 @@ module mosaic_core #(
       st_fifo_pa[st_tail1_v]          <= sq_pay1_addr;
       st_fifo_size[st_tail1_v]        <= sq_pay1_size;
       st_fifo_pbmt[st_tail1_v]        <= 2'd0;
+      st_fifo_pa_hi_v_q[st_tail1_v]   <= 1'b0;
+      st_fifo_pa_hi_dw[st_tail1_v]    <= 61'd0;
       st_fifo_aq_q[st_tail1_v]        <= rob_st_aq_q[sq_pay1_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]];
       st_fifo_rl_q[st_tail1_v]        <= rob_st_rl_q[sq_pay1_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]];
       st_fifo_ztso_q[st_tail1_v]      <= rob_uop_ztso_q[sq_pay1_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]];
@@ -27373,7 +27829,8 @@ module mosaic_core #(
       if (st_pop_c) begin
         sq_inflight_pa_q    <= sq_drain_pa_c;
         sq_inflight_cmo_q   <= sq_drain_req.size[2];
-        sq_inflight_cross_q <= (({1'b0, sq_drain_pa_c[5:0]} + (7'd1 << sq_drain_req.size[1:0])) > 7'd64);
+        sq_inflight_cross_q <= (({1'b0, sq_drain_pa_c[5:0]} + (7'd1 << sq_drain_req.size[1:0])) > 7'd64) ||
+                               sq_drain_pa_hi_v_c;
         sq_inflight_size_q  <= sq_drain_req.size;
         sq_inflight_aq_q    <= sq_drain_aq_c;
       end
@@ -27392,21 +27849,27 @@ module mosaic_core #(
   assign lq_tx_pa_c = lq_tx_req.base + lq_tx_req.imm;
   always_comb begin
     logic [ST_FIFO_PTR_W-1:0] sf_idx_v;
+    logic                     lq_tx_xpg_v;
+    lq_tx_xpg_v = !lq_bypass_c && (lq_stg_state_q == LS_PRESENT) && lq_hold_pa_hi_v_q;
     st_fifo_ld_overlap_c = sq_drain_valid &&
-                           pa_byte_overlap(sq_drain_pa_c, sq_drain_req.size,
-                                           lq_tx_pa_c, lq_tx_req.size);
-    st_fifo_ld2_overlap_c = sq_drain_valid &&
+                           (sq_drain_pa_hi_v_c || lq_tx_xpg_v ||
                             pa_byte_overlap(sq_drain_pa_c, sq_drain_req.size,
-                                            uc_l0_pa2_c, lq_req2.size);
+                                            lq_tx_pa_c, lq_tx_req.size));
+    st_fifo_ld2_overlap_c = sq_drain_valid &&
+                            (sq_drain_pa_hi_v_c ||
+                             pa_byte_overlap(sq_drain_pa_c, sq_drain_req.size,
+                                             uc_l0_pa2_c, lq_req2.size));
     sf_idx_v = {ST_FIFO_PTR_W{1'b0}};
     for (int unsigned k = 0; k < CORE_SQ_N; k++) begin
       if (CORE_SQ_CNT_W'(k) < st_fifo_cnt_q) begin
         sf_idx_v = st_fifo_ptr_add(st_fifo_head_q, ST_FIFO_PTR_W'(k));
-        if (pa_byte_overlap(st_fifo_pa[sf_idx_v], st_fifo_size[sf_idx_v],
+        if (st_fifo_pa_hi_v_q[sf_idx_v] || lq_tx_xpg_v ||
+            pa_byte_overlap(st_fifo_pa[sf_idx_v], st_fifo_size[sf_idx_v],
                             lq_tx_pa_c, lq_tx_req.size)) begin
           st_fifo_ld_overlap_c = 1'b1;
         end
-        if (pa_byte_overlap(st_fifo_pa[sf_idx_v], st_fifo_size[sf_idx_v],
+        if (st_fifo_pa_hi_v_q[sf_idx_v] ||
+            pa_byte_overlap(st_fifo_pa[sf_idx_v], st_fifo_size[sf_idx_v],
                             uc_l0_pa2_c, lq_req2.size)) begin
           st_fifo_ld2_overlap_c = 1'b1;
         end
@@ -27565,8 +28028,12 @@ module mosaic_core #(
   // The identity of the ROB head, built exactly as every other identity in this
   // file is (one uop per macro, one hart), so the comparison below is a whole
   // identity and not a wrapping index.
-  assign rob_head_id  = {CORE_HART_ID, rob_head_index[0], rob_head_gen[0], {CORE_UOP_W{1'b0}}};
-  assign rob_head1_id = {CORE_HART_ID, rob_head_index[PAIR_L1], rob_head_gen[PAIR_L1], {CORE_UOP_W{1'b0}}};
+  assign rob_head_id = {CORE_HART_ID, rob_head_index[0], rob_head_gen[0], {CORE_UOP_W{1'b0}}};
+  always_comb begin : p_rob_head_id_vec
+    for (int unsigned l = 0; l < PAIR_ST_MAX; l++) begin
+      rob_head_id_vec[l] = {CORE_HART_ID, rh_idx_v[l], rh_gen_v[l], {CORE_UOP_W{1'b0}}};
+    end
+  end
 
   // A device is non-speculative when it cannot be squashed. `rob_boundary_ok` is
   // the same legal-boundary conjunction the system unit uses: not a redirect in
@@ -27584,8 +28051,12 @@ module mosaic_core #(
   assign ser_nonspec_c = ep_req.we ? 1'b1
                                    : (rob_head_valid[0] && rob_boundary_ok && !cvm_smc_replay_pend_w &&
                                       (mosaic_uop_pkg::uop_id_eq(ep_req.id, rob_head_id) ||
-                                       (pair_ld1_allow_exec_c &&
-                                        mosaic_uop_pkg::uop_id_eq(ep_req.id, rob_head1_id))));
+                                       (pair_ld_allow_lane_c[1] &&
+                                        mosaic_uop_pkg::uop_id_eq(ep_req.id, rob_head_id_vec[1])) ||
+                                       (pair_ld_allow_lane_c[2] &&
+                                        mosaic_uop_pkg::uop_id_eq(ep_req.id, rob_head_id_vec[2])) ||
+                                       (pair_ld_allow_lane_c[3] &&
+                                        mosaic_uop_pkg::uop_id_eq(ep_req.id, rob_head_id_vec[3]))));
 `endif
 
   // An FP load's device read is irreversible. The load reaches this window
@@ -27646,6 +28117,13 @@ module mosaic_core #(
   assign ser_out_dev_c = ser_hold_valid_q && ser_hold_dev_q;
 `endif
 
+  assign ep_pa_hi_valid_c   = sq_drain_sel_c
+                            ? sq_drain_pa_hi_v_c
+                            : (!lq_bypass_c && (lq_stg_state_q == LS_PRESENT) && lq_hold_pa_hi_v_q);
+  assign ep_pa_hi_dw_c      = sq_drain_sel_c ? sq_drain_pa_hi_dw_c : lq_hold_pa_hi_q[63:3];
+  assign ser_out_pa_hi_v_c  = ser_hold_valid_q ? ser_hold_pa_hi_v_q  : ep_pa_hi_valid_c;
+  assign ser_out_pa_hi_dw_c = ser_hold_valid_q ? ser_hold_pa_hi_dw_q : ep_pa_hi_dw_c;
+
   assign ser_take_c = ep_req_valid && ep_req_ready && ser_serialize_c;
   assign cas_take_c = ser_take_c && amo_active_c && amo_hit_is_cas;
   assign ser_accept_c = ser_req_valid && ser_ep_req_ready;
@@ -27671,6 +28149,8 @@ module mosaic_core #(
       ser_hold_tval_q        <= 64'd0;
       ser_hold_pbmt_q        <= 2'd0;
       ser_hold_pmp_q         <= 4'd0;
+      ser_hold_pa_hi_v_q     <= 1'b0;
+      ser_hold_pa_hi_dw_q    <= 61'd0;
       dev_txn_ctr_q          <= 32'd0;
       ram_txn_ctr_q          <= 32'd0;
       dev_wait_ctr_q         <= 32'd0;
@@ -27690,9 +28170,11 @@ module mosaic_core #(
         // the same reason its identity and device attribute do -- the queue mux
         // may be presenting a different request by the time the endpoint takes
         // this one.
-        ser_hold_tval_q  <= ep_tval_c;
-        ser_hold_pbmt_q  <= ep_pbmt_c;
-        ser_hold_pmp_q   <= sq_drain_sel_c ? 4'd0 : l0_eff_tlb_pmp_c;
+        ser_hold_tval_q     <= ep_tval_c;
+        ser_hold_pbmt_q     <= ep_pbmt_c;
+        ser_hold_pmp_q      <= sq_drain_sel_c ? 4'd0 : l0_eff_tlb_pmp_c;
+        ser_hold_pa_hi_v_q  <= ep_pa_hi_valid_c;
+        ser_hold_pa_hi_dw_q <= ep_pa_hi_dw_c;
         // The PMA attribute of *this* transaction, not of whatever the mux
         // happens to offer after it. An AMO (also serialized) latches 0.
         ser_hold_dev_q   <= ser_is_device_c;
@@ -27888,8 +28370,12 @@ module mosaic_core #(
   // access is store-class (`lsu_req_w_c` below), which is what makes the refusal
   // a store access fault, as norm:cbm_unperm_fault / norm:cbz_unperm_fault
   // require.
-  assign lsu_req_bytes_c = ser_req.size[2] ? 4'd8
-                                           : 4'(mosaic_uop_pkg::size_bytes(ser_req.size));
+  logic [2:0] ser_req_addr_lo_c;
+  assign ser_req_addr_lo_c = ser_req.base[2:0] + ser_req.imm[2:0];
+  assign lsu_req_bytes_c   = ser_req.size[2] ? 4'd8
+                           : (ser_out_pa_hi_v_c
+                              ? (4'd8 - {1'b0, ser_req_addr_lo_c})
+                              : 4'(mosaic_uop_pkg::size_bytes(ser_req.size)));
   assign lsu_req_w_c     = ser_req.we | ser_req.is_amo | ser_req.is_sc;
   assign lsu_req_r_c     = ~lsu_req_w_c;
   assign eff_priv_c      = ((csr_priv == mosaic_csr_pkg::MOSAIC_PRIV_M) &&
@@ -27918,12 +28404,14 @@ module mosaic_core #(
   // Only the head store can authorise. It is the first unauthorised SQ entry
   // at the watermark; every younger store is held before retirement and gets
   // this same translation/PMP service once it becomes head.
-  logic [3:0] pmp_store_bytes0_c;
-  assign pmp_store_bytes0_c = 4'(mosaic_uop_pkg::size_bytes(sq_pay0_size));
   logic first_store_c;
   assign first_store_c = ret_req[0] && rob_head_valid[0] && rob_head_ready[0] &&
                          desc_is_store[0] && sq_pay0_ready;
 
+  assign st_chk_pmp_deny_c = st_chk_en_c &&
+                             ((st_chk_lane_c != 2'd0) || (store_env_verdict_c == 0)) &&
+                             !pmp_store_allow0_c && !st_want_cur_c &&
+                             !st_chk_pmp_need_c && !st_xl_fault_cur_c;
 `ifdef MOSAIC_PMP_MUTANT_STORE_DENY_NOT_TAKEN
   // NEGATIVE CONTROL for D5: the commit-path check is removed, so a store is
   // authorised on its retirement exactly as it was before the fix and the
@@ -27937,11 +28425,9 @@ module mosaic_core #(
   // physical address (`pmp_store_addr0_c` on the store-commit port below) and it
   // is suppressed while the translation is unresolved or has itself faulted: a
   // page fault is decided by the translation, not by the PMP.
-  assign store0_pmp_deny_c = first_store_c && desc_is_store[0] && !pair_st0_match_c &&
-                             !pmp_store_allow0_c && !st_lane0_blocks_c && !store0_xl_fault_c;
+  assign store0_pmp_deny_c = first_store_c && st_lane0_active_c &&
+                             st_chk_pmp_deny_c && !store0_xl_fault_c;
 `endif
-  assign store1_pmp_deny_c = pair_st1_check_en_c && !pmp_store_allow0_c &&
-                             !st_want1_c && !st1_pmp_need_c && !store1_xl_fault_c;
 
   // The trap the commit path takes: the lane-0 store's own exception, at its
   // own PC (the trap controller's synchronous epc is the ROB head) with the
@@ -27951,7 +28437,9 @@ module mosaic_core #(
   assign store_pmp_trap_now    = (store0_pmp_deny_c || store0_xl_fault_now) &&
                                  !trap_decision && !cvm_smc_replay_pend_w &&
                                  !fus_defuse_st_arm_c && !fus_defuse_store_q;
-  assign store_pmp_trap_addr_c = store_env_verdict_c != 0 ? 64'd0 : sq_pay0_addr;
+  assign store_pmp_trap_addr_c = store_env_verdict_c != 0 ? 64'd0
+                               : ((st_xpg_match_c && (!store0_xl_fault_c || st_r0_fault_q))
+                                  ? st_chk_va1_c : sq_pay0_addr);
 
   // ===========================================================================
   // Wave 20A: PMP-in-TLB + 4-entry Bare Page-Uniform PMP Micro-Cache +
@@ -27973,6 +28461,14 @@ module mosaic_core #(
   );
     if (pg16k) core_pmp_cross_base_page = ({1'b0, addr[13:0]} + {11'd0, bytes}) > 15'h4000;
     else       core_pmp_cross_base_page = ({1'b0, addr[11:0]} + {9'd0,  bytes}) > 13'h1000;
+  endfunction
+
+  function automatic logic [63:0] core_next_base_page(
+      input logic [63:0] addr,
+      input logic        pg16k
+  );
+    if (pg16k) core_next_base_page = {addr[63:14] + 50'd1, 14'd0};
+    else       core_next_base_page = {addr[63:12] + 52'd1, 12'd0};
   endfunction
   /* verilator lint_on UNUSEDSIGNAL */
 
@@ -28445,12 +28941,8 @@ module mosaic_core #(
   logic        st0_uc_allow_c, st0_tlb_hit_c, st0_res_match_c;
   logic        st0_pmp_need_c, st0_pmp_matched_c, st0_pmp_locked_c;
 
-  assign pmp_store_addr_eff_c  = pair_st0_match_c
-                               ? ((st_hit1_eff_c && pair_st1_check_en_c) ? st_pa1_c : sq_pay1_addr)
-                               : pmp_store_addr0_c;
-  assign pmp_store_bytes_eff_c = pair_st0_match_c
-                               ? 4'(mosaic_uop_pkg::size_bytes(sq_pay1_size))
-                               : pmp_store_bytes0_c;
+  assign pmp_store_addr_eff_c  = st_pa_cur_c;
+  assign pmp_store_bytes_eff_c = st_pmp_bytes_cur_c;
 
   assign st0_uc_c = core_pmp_uc_lookup(pmp_store_addr_eff_c, pmp_store_bytes_eff_c, pg16k_eff_c,
                         pmp_uc_valid_q, pmp_uc_pfn_q[0], pmp_uc_pfn_q[1], pmp_uc_pfn_q[2], pmp_uc_pfn_q[3],
@@ -28459,11 +28951,10 @@ module mosaic_core #(
   assign st0_uc_allow_c  = core_pmp_perm_allow(st0_uc_c[1], st0_uc_c[0], st0_uc_c[4:2],
                                1'b0, 1'b1, 1'b0, st0_priv_c);
   logic [3:0] st0_tlb_pmp_c;
-  assign st0_tlb_pmp_c   = pair_st0_match_c
-                         ? (st_hit1_c ? st_r0_pmp_q : (st_udtlb_hit1_c ? udtlb_st0_pmp_c : 4'd0))
-                         : (st_hit0_c ? st_r0_pmp_q : (st_udtlb_hit_c  ? udtlb_st0_pmp_c : 4'd0));
-  assign st0_tlb_hit_c   = (pair_st0_match_c ? (st_hit1_eff_c && pair_st1_check_en_c)
-                                             : (st_hit0_eff_c && desc_is_store[0])) &&
+  assign st0_tlb_pmp_c   = (st_xpg_match_c ? st_r0_match_hi_c : st_r0_match_lo_c)
+                         ? st_r0_pmp_q
+                         : (st_udtlb_hit_c ? udtlb_st0_pmp_c : 4'd0);
+  assign st0_tlb_hit_c   = st_chk_en_c && st_hit_cur_c &&
                            st0_tlb_pmp_c[3] &&
                            !pmp_smepmp_active_c &&
                            !core_pmp_cross_base_page(pmp_store_addr_eff_c, pmp_store_bytes_eff_c, pg16k_eff_c);
@@ -28474,17 +28965,15 @@ module mosaic_core #(
   assign pmp_store_allow0_c = 1'b1;
   assign st0_pmp_matched_c  = 1'b0;
   assign st0_pmp_locked_c   = 1'b0;
+  assign st_chk_pmp_need_c  = 1'b0;
   assign st0_pmp_need_c     = 1'b0;
-  assign st1_pmp_need_c     = 1'b0;
 `else
-  assign st0_pmp_need_c = pmp_table_active_c && rob_head_valid[0] && desc_is_store[0] &&
-                          !pair_st0_match_c &&
-                          ret_req[0] && sq_pay0_ready && !st_want0_c && !store0_xl_fault_c &&
-                          !st0_tlb_hit_c && !st0_uc_c[5] && !st0_res_match_c;
-  assign st1_pmp_need_c = pmp_table_active_c && pair_st1_check_en_c &&
-                          !st_want1_c && !store1_xl_fault_c &&
-                          !st0_tlb_hit_c && !st0_uc_c[5] && !st0_res_match_c;
-  assign st0_pmp_wait_c = st0_pmp_need_c;
+  assign st_chk_pmp_need_c = pmp_table_active_c && st_chk_en_c &&
+                             ((st_chk_lane_c != 2'd0) || (store_env_verdict_c == 0)) &&
+                             !st_want_cur_c && !st_xl_fault_cur_c &&
+                             !st0_tlb_hit_c && !st0_uc_c[5] && !st0_res_match_c;
+  assign st0_pmp_need_c    = st_lane0_active_c && st_chk_pmp_need_c;
+  assign st0_pmp_wait_c    = st0_pmp_need_c;
   assign pmp_store_allow0_c = !CORE_HAS_PMP ? 1'b1
                             : !pmp_table_active_c ? (st0_priv_c == mosaic_csr_pkg::MOSAIC_PRIV_M)
                             : st0_tlb_hit_c ? st0_tlb_pmp_c[2]
@@ -28700,6 +29189,10 @@ module mosaic_core #(
   assign itlb_fill_want_c = !HIER_MMU_V31_EN && CORE_HAS_PMP && fe_lbuf_pmp_any_en_c &&
                             itlb_xl_rsp_valid && itlb_unused_attr[2];
 
+  assign lq_pmp_hi_need_c  = (lq_stg_state_q == LS_PMP_HI);
+  assign lq_pmp_hi_bytes_c = 4'(mosaic_uop_pkg::size_bytes(lq_hold_q.size)) -
+                             (4'd8 - {1'b0, lq_hold_tval_q[2:0]});
+
   always_comb begin
     pmp_gnt_ptw_c     = 1'b0;
     pmp_gnt_dtlb_c    = 1'b0;
@@ -28708,6 +29201,7 @@ module mosaic_core #(
     pmp_gnt_st0_c     = 1'b0;
     pmp_gnt_cas_c     = 1'b0;
     pmp_gnt_ep_c      = 1'b0;
+    pmp_gnt_lq_hi_c   = 1'b0;
     pmp_gnt_vec_c     = 1'b0;
     pmp_gnt_cfi_c     = 1'b0;
     pmp_gnt_fe1_c     = 1'b0;
@@ -28757,7 +29251,7 @@ module mosaic_core #(
       pmp_mux_x_c       = 1'b1;
       pmp_mux_priv_c    = csr_priv;
       pmp_mux_sup_lvl_c = itlb_unused_attr[1:0];
-    end else if (st0_pmp_need_c || st1_pmp_need_c) begin
+    end else if (st_chk_pmp_need_c) begin
       pmp_gnt_st0_c   = 1'b1;
       pmp_mux_addr_c  = pmp_store_addr_eff_c;
       pmp_mux_bytes_c = pmp_store_bytes_eff_c;
@@ -28781,6 +29275,14 @@ module mosaic_core #(
       pmp_mux_w_c     = lsu_req_w_c;
       pmp_mux_x_c     = ep_req_x_c;
       pmp_mux_priv_c  = ep_priv_c;
+    end else if (lq_pmp_hi_need_c) begin
+      pmp_gnt_lq_hi_c = 1'b1;
+      pmp_mux_addr_c  = lq_hold_pa_hi_q;
+      pmp_mux_bytes_c = lq_pmp_hi_bytes_c;
+      pmp_mux_r_c     = !lq_exec_q;
+      pmp_mux_w_c     = 1'b0;
+      pmp_mux_x_c     = lq_exec_q;
+      pmp_mux_priv_c  = lq_priv_q;
     end else if (vec_pmp_need_c) begin
       pmp_gnt_vec_c   = 1'b1;
       pmp_mux_addr_c  = vec_pmp_addr_c;
@@ -28830,7 +29332,7 @@ module mosaic_core #(
   assign cfi_pmp_allow_c       = pmp_shared_allow_w;
   assign pmp_arb_valid_c       = pmp_gnt_ptw_c || pmp_gnt_dtlb_c || pmp_gnt_iptw_c ||
                                  pmp_gnt_itlb_c || pmp_gnt_st0_c || pmp_gnt_cas_c ||
-                                 pmp_gnt_ep_c || pmp_gnt_vec_c || pmp_gnt_cfi_c ||
+                                 pmp_gnt_ep_c || pmp_gnt_lq_hi_c || pmp_gnt_vec_c || pmp_gnt_cfi_c ||
                                  pmp_gnt_fe1_c || pmp_gnt_fe2_c || pmp_gnt_cvm_c;
   assign pmp_shared_raw_rwx_w  = {pmp_raw_x_w, pmp_raw_w_w, pmp_raw_r_w};
   assign mmu_v31_pmp_fill_valid = HIER_MMU_V31_EN && CORE_HAS_PMP && fe_lbuf_pmp_any_en_c &&
@@ -29010,7 +29512,7 @@ module mosaic_core #(
                                   (pmp_arb_valid_c && pmp_shared_matched_w);
   assign pmp_cnt_data_deny_c    = (ser_req_valid && !ep_pmp_wait_c && !pmp_data_allow) ||
                                   store0_pmp_deny_c ||
-                                  ((pmp_gnt_ptw_c || pmp_gnt_iptw_c || pmp_gnt_vec_c || pmp_gnt_cfi_c) && !pmp_shared_allow_w);
+                                  ((pmp_gnt_ptw_c || pmp_gnt_iptw_c || pmp_gnt_lq_hi_c || pmp_gnt_vec_c || pmp_gnt_cfi_c) && !pmp_shared_allow_w);
   assign pmp_cnt_data_locked_c  = (ser_req_valid && !ep_pmp_wait_c && pmp_data_locked) ||
                                   (first_store_c && desc_is_store[0] && !st_lane0_blocks_c &&
                                    !store0_xl_fault_c && st0_pmp_locked_c) ||
@@ -29134,7 +29636,9 @@ module mosaic_core #(
       .o_lr_ctr             (ep_lr_ctr),
       .o_sc_ok_ctr          (ep_sc_ok_ctr),
       .o_sc_fail_ctr        (ep_sc_fail_ctr),
-      .fast_path_en_i       (fe_fast_fetch_en_i)
+      .fast_path_en_i       (fe_fast_fetch_en_i),
+      .req_pa_hi_valid_i    (ser_out_pa_hi_v_c),
+      .req_pa_hi_dw_i       (ser_out_pa_hi_dw_c)
   );
 
   // Wave 13B-5: Mux u_amo Zacas CAS engine cleanly with u_lsu (mutually exclusive:
@@ -29206,6 +29710,7 @@ module mosaic_core #(
                                   mosaic_cfg_pkg::mosaic_pa_normal(sq_drain_pa_c) &&
                                   !mosaic_uop_pkg::is_device_addr(sq_drain_pa_c);
       assign wcb_st_is_normal_c = cache_en_i && !ztso_en_c && !sq_drain_ztso_c &&
+                                  !sq_drain_pa_hi_v_c &&
                                   !sq_drain_req.size[2] &&
                                   !sq_drain_req.is_amo && !sq_drain_req.is_lr && !sq_drain_req.is_sc &&
                                   !sq_drain_aq_c && !sq_drain_rl_c &&
@@ -33775,18 +34280,20 @@ module mosaic_core #(
     for (int unsigned k = 0; k < CORE_SQ_N; k++) begin
       if (CORE_SQ_CNT_W'(k) < st_fifo_cnt_q) begin
         sf_idx_v = st_fifo_ptr_add(st_fifo_head_q, ST_FIFO_PTR_W'(k));
-        if (CORE_L0_EXACT_SQ
-            ? pa_byte_overlap(st_fifo_pa[sf_idx_v], st_fifo_size[sf_idx_v],
-                              uc_l0_pa_c, lq_tx_req.size)
-            : ((st_fifo_pa[sf_idx_v][63:6] == uc_l0_pa_c[63:6]) ||
-               ((st_fifo_pa[sf_idx_v] + 64'd8) >> 6 == {6'd0, uc_l0_pa_c[63:6]}))) begin
+        if (st_fifo_pa_hi_v_q[sf_idx_v] ||
+            (CORE_L0_EXACT_SQ
+             ? pa_byte_overlap(st_fifo_pa[sf_idx_v], st_fifo_size[sf_idx_v],
+                               uc_l0_pa_c, lq_tx_req.size)
+             : ((st_fifo_pa[sf_idx_v][63:6] == uc_l0_pa_c[63:6]) ||
+                ((st_fifo_pa[sf_idx_v] + 64'd8) >> 6 == {6'd0, uc_l0_pa_c[63:6]})))) begin
           uc_l0_sq_overlap_c = 1'b1;
         end
-        if (CORE_L0_EXACT_SQ
-            ? pa_byte_overlap(st_fifo_pa[sf_idx_v], st_fifo_size[sf_idx_v],
-                              uc_l0_pa2_c, lq_req2.size)
-            : ((st_fifo_pa[sf_idx_v][63:6] == uc_l0_pa2_c[63:6]) ||
-               ((st_fifo_pa[sf_idx_v] + 64'd8) >> 6 == {6'd0, uc_l0_pa2_c[63:6]}))) begin
+        if (st_fifo_pa_hi_v_q[sf_idx_v] ||
+            (CORE_L0_EXACT_SQ
+             ? pa_byte_overlap(st_fifo_pa[sf_idx_v], st_fifo_size[sf_idx_v],
+                               uc_l0_pa2_c, lq_req2.size)
+             : ((st_fifo_pa[sf_idx_v][63:6] == uc_l0_pa2_c[63:6]) ||
+                ((st_fifo_pa[sf_idx_v] + 64'd8) >> 6 == {6'd0, uc_l0_pa2_c[63:6]})))) begin
           uc_l0_sq_overlap2_c = 1'b1;
         end
       end
@@ -34496,7 +35003,8 @@ module mosaic_core #(
           uc_imc_bus_st_conflict_c = 1'b1;
         end
         if (sq_drain_valid &&
-            (sq_drain_req.size[2] || (sq_drain_pa_c[63:6] == uc_imc_bus_paline_q))) begin
+            (sq_drain_req.size[2] || sq_drain_pa_hi_v_c ||
+             (sq_drain_pa_c[63:6] == uc_imc_bus_paline_q))) begin
           uc_imc_bus_st_conflict_c = 1'b1;
         end
         if (ext_write_valid &&
@@ -34507,7 +35015,7 @@ module mosaic_core #(
         for (int unsigned k = 0; k < CORE_SQ_N; k++) begin
           if (CORE_SQ_CNT_W'(k) < st_fifo_cnt_q) begin
             sf_idx_v = st_fifo_ptr_add(st_fifo_head_q, ST_FIFO_PTR_W'(k));
-            if (st_fifo_size[sf_idx_v][2] ||
+            if (st_fifo_size[sf_idx_v][2] || st_fifo_pa_hi_v_q[sf_idx_v] ||
                 (st_fifo_pa[sf_idx_v][63:6] == uc_imc_bus_paline_q)) begin
               uc_imc_bus_st_conflict_c = 1'b1;
             end
@@ -35354,21 +35862,23 @@ module mosaic_core #(
           uc_l0_dc_fill1_st_conflict_c = 1'b1;
         end
         if (sq_drain_valid &&
-            (sq_drain_req.size[2] || (sq_drain_pa_c[63:6] == dc_fill_sel_pa_c[63:6]))) begin
+            (sq_drain_req.size[2] || sq_drain_pa_hi_v_c ||
+             (sq_drain_pa_c[63:6] == dc_fill_sel_pa_c[63:6]))) begin
           uc_l0_dc_fill_st_conflict_c = 1'b1;
         end
         if (sq_drain_valid &&
-            (sq_drain_req.size[2] || (sq_drain_pa_c[63:6] == dc_cpu_rsp2_line_pa[63:6]))) begin
+            (sq_drain_req.size[2] || sq_drain_pa_hi_v_c ||
+             (sq_drain_pa_c[63:6] == dc_cpu_rsp2_line_pa[63:6]))) begin
           uc_l0_dc_fill1_st_conflict_c = 1'b1;
         end
         for (int unsigned k = 0; k < CORE_SQ_N; k++) begin
           if (CORE_SQ_CNT_W'(k) < st_fifo_cnt_q) begin
             sf_idx_v = st_fifo_ptr_add(st_fifo_head_q, ST_FIFO_PTR_W'(k));
-            if (st_fifo_size[sf_idx_v][2] ||
+            if (st_fifo_size[sf_idx_v][2] || st_fifo_pa_hi_v_q[sf_idx_v] ||
                 (st_fifo_pa[sf_idx_v][63:6] == dc_fill_sel_pa_c[63:6])) begin
               uc_l0_dc_fill_st_conflict_c = 1'b1;
             end
-            if (st_fifo_size[sf_idx_v][2] ||
+            if (st_fifo_size[sf_idx_v][2] || st_fifo_pa_hi_v_q[sf_idx_v] ||
                 (st_fifo_pa[sf_idx_v][63:6] == dc_cpu_rsp2_line_pa[63:6])) begin
               uc_l0_dc_fill1_st_conflict_c = 1'b1;
             end
@@ -35436,13 +35946,14 @@ module mosaic_core #(
           uc_l0_imc_fill_st_conflict_c = 1'b1;
         end
         if (sq_drain_valid &&
-            (sq_drain_req.size[2] || (sq_drain_pa_c[63:6] == uc_imc_bus_done_paline_q))) begin
+            (sq_drain_req.size[2] || sq_drain_pa_hi_v_c ||
+             (sq_drain_pa_c[63:6] == uc_imc_bus_done_paline_q))) begin
           uc_l0_imc_fill_st_conflict_c = 1'b1;
         end
         for (int unsigned k = 0; k < CORE_SQ_N; k++) begin
           if (CORE_SQ_CNT_W'(k) < st_fifo_cnt_q) begin
             sf_idx_v = st_fifo_ptr_add(st_fifo_head_q, ST_FIFO_PTR_W'(k));
-            if (st_fifo_size[sf_idx_v][2] ||
+            if (st_fifo_size[sf_idx_v][2] || st_fifo_pa_hi_v_q[sf_idx_v] ||
                 (st_fifo_pa[sf_idx_v][63:6] == uc_imc_bus_done_paline_q)) begin
               uc_l0_imc_fill_st_conflict_c = 1'b1;
             end
@@ -36641,18 +37152,20 @@ module mosaic_core #(
           for (int unsigned k = 0; k < CORE_SQ_N; k++) begin
             if (CORE_SQ_CNT_W'(k) < st_fifo_cnt_q) begin
               sf_idx_v = st_fifo_ptr_add(st_fifo_head_q, ST_FIFO_PTR_W'(k));
-              if (CORE_L0_EXACT_SQ
-                  ? pa_byte_overlap(st_fifo_pa[sf_idx_v], st_fifo_size[sf_idx_v],
-                                    uc_l0_pa_c, lq_tx_req.size)
-                  : ((st_fifo_pa[sf_idx_v][63:6] == uc_l0_pa_c[63:6]) ||
-                     ((st_fifo_pa[sf_idx_v] + 64'd8) >> 6 == {6'd0, uc_l0_pa_c[63:6]}))) begin
+              if (st_fifo_pa_hi_v_q[sf_idx_v] ||
+                  (CORE_L0_EXACT_SQ
+                   ? pa_byte_overlap(st_fifo_pa[sf_idx_v], st_fifo_size[sf_idx_v],
+                                     uc_l0_pa_c, lq_tx_req.size)
+                   : ((st_fifo_pa[sf_idx_v][63:6] == uc_l0_pa_c[63:6]) ||
+                      ((st_fifo_pa[sf_idx_v] + 64'd8) >> 6 == {6'd0, uc_l0_pa_c[63:6]})))) begin
                 l0_sq_overlap_c = 1'b1;
               end
-              if (CORE_L0_EXACT_SQ
-                  ? pa_byte_overlap(st_fifo_pa[sf_idx_v], st_fifo_size[sf_idx_v],
-                                    uc_l0_pa2_c, lq_req2.size)
-                  : ((st_fifo_pa[sf_idx_v][63:6] == uc_l0_pa2_c[63:6]) ||
-                     ((st_fifo_pa[sf_idx_v] + 64'd8) >> 6 == {6'd0, uc_l0_pa2_c[63:6]}))) begin
+              if (st_fifo_pa_hi_v_q[sf_idx_v] ||
+                  (CORE_L0_EXACT_SQ
+                   ? pa_byte_overlap(st_fifo_pa[sf_idx_v], st_fifo_size[sf_idx_v],
+                                     uc_l0_pa2_c, lq_req2.size)
+                   : ((st_fifo_pa[sf_idx_v][63:6] == uc_l0_pa2_c[63:6]) ||
+                      ((st_fifo_pa[sf_idx_v] + 64'd8) >> 6 == {6'd0, uc_l0_pa2_c[63:6]})))) begin
                 l0_sq_overlap2_c = 1'b1;
               end
             end
@@ -36796,7 +37309,8 @@ module mosaic_core #(
                                : ((ser_take_c && ser_is_amo_c) ? ser_addr_c : ep_mem_req.addr);
             l0_inv_cmo_q      <= ep_mem_req_valid && ep_mem_req_ready && ep_mem_req.size[2];
             l0_inv_cmo_pa_q   <= ep_mem_req.addr;
-            l0_inv_cross_q    <= (sc_acc_v &&
+            l0_inv_cross_q    <= (st_pop_c && sq_drain_pa_hi_v_c) ||
+                                 (sc_acc_v &&
                                   (({1'b0, ep_mem_req.addr[5:0]} + (7'd1 << ep_mem_req.size[1:0])) > 7'd64)) ||
                                  (vc_acc_v && (vec_mem_req_addr[5:0] > 6'd56)) ||
                                  (sc_acc_v && vc_acc_v && (ep_mem_req.addr[63:6] != vec_mem_req_addr[63:6]));
@@ -36860,7 +37374,8 @@ module mosaic_core #(
                                  (l0_upd_spill_inv_c && (l0_inv_store_q || l0_st_vc_c || l0_st_sq_inv_c)) ||
                                  (l0_upd_sq_ok_c && l0_upd_store_q && (sq_drain_pa_c[63:6] == l0_upd_pa_q[63:6])) ||
                                  (l0_st_vc_c && (vec_mem_req_addr[5:0] > 6'd56)) ||
-                                 (l0_st_sq_inv_c && (({1'b0, sq_drain_pa_c[5:0]} + (7'd1 << sq_drain_req.size[1:0])) > 7'd64));
+                                 (l0_st_sq_inv_c && (sq_drain_pa_hi_v_c ||
+                                  (({1'b0, sq_drain_pa_c[5:0]} + (7'd1 << sq_drain_req.size[1:0])) > 7'd64)));
         assign l0_req_pin_c    = rob_head_valid[0] && mosaic_uop_pkg::uop_id_eq(lq_tx_req.id, rob_head_id);
 
         // Dual parallel L1D fill ports with physical-PA store-conflict guards (Lever L6B)
@@ -36896,7 +37411,8 @@ module mosaic_core #(
           l0_dc_fill_st_conf_c  = 1'b0;
           l0_dc_fill1_st_conf_c = 1'b0;
           sf_idx_v              = {ST_FIFO_PTR_W{1'b0}};
-          sqd_cross_v           = (({1'b0, sq_drain_pa_c[5:0]} + (7'd1 << sq_drain_req.size[1:0])) > 7'd64);
+          sqd_cross_v           = (({1'b0, sq_drain_pa_c[5:0]} + (7'd1 << sq_drain_req.size[1:0])) > 7'd64) ||
+                                  sq_drain_pa_hi_v_c;
           sf_cross_v            = 1'b0;
           if (CORE_L1D_NB_EN) begin
             // Lever L6B: all addresses compared here (`l0_dc_sel_pa_c`, `dc_cpu_rsp2_line_pa`,
@@ -36952,7 +37468,8 @@ module mosaic_core #(
               for (int unsigned k = 0; k < CORE_SQ_N; k++) begin
                 if (CORE_SQ_CNT_W'(k) < st_fifo_cnt_q) begin
                   sf_idx_v   = st_fifo_ptr_add(st_fifo_head_q, ST_FIFO_PTR_W'(k));
-                  sf_cross_v = (({1'b0, st_fifo_pa[sf_idx_v][5:0]} + (7'd1 << st_fifo_size[sf_idx_v][1:0])) > 7'd64);
+                  sf_cross_v = (({1'b0, st_fifo_pa[sf_idx_v][5:0]} + (7'd1 << st_fifo_size[sf_idx_v][1:0])) > 7'd64) ||
+                               st_fifo_pa_hi_v_q[sf_idx_v];
                   if (st_fifo_size[sf_idx_v][2] || sf_cross_v ||
                       (st_fifo_pa[sf_idx_v][63:6] == l0_dc_sel_pa_c[63:6])) begin
                     l0_dc_fill_st_conf_c = 1'b1;
@@ -37414,7 +37931,7 @@ module mosaic_core #(
                                 (sq_inflight_cmo_q || sq_inflight_cross_q ||
                                  (sq_inflight_pa_q[63:6] == uc_pmp_probe_pa_c[63:6]))) ||
                                (sq_drain_valid &&
-                                (sq_drain_req.size[2] ||
+                                (sq_drain_req.size[2] || sq_drain_pa_hi_v_c ||
                                  (({1'b0, sq_drain_pa_c[5:0]} + (7'd1 << sq_drain_req.size[1:0])) > 7'd64) ||
                                  (sq_drain_pa_c[63:6] == uc_pmp_probe_pa_c[63:6])));
             if (CORE_WCB_ACT_EN &&
@@ -37426,7 +37943,7 @@ module mosaic_core #(
             for (int unsigned k = 0; k < CORE_SQ_N; k++) begin
               if (CORE_SQ_CNT_W'(k) < st_fifo_cnt_q) begin
                 sf_idx_v = st_fifo_ptr_add(st_fifo_head_q, ST_FIFO_PTR_W'(k));
-                if (st_fifo_size[sf_idx_v][2] ||
+                if (st_fifo_size[sf_idx_v][2] || st_fifo_pa_hi_v_q[sf_idx_v] ||
                     (({1'b0, st_fifo_pa[sf_idx_v][5:0]} + (7'd1 << st_fifo_size[sf_idx_v][1:0])) > 7'd64) ||
                     (st_fifo_pa[sf_idx_v][63:6] == uc_pmp_probe_pa_c[63:6])) begin
                   l8_sq_pa_match_c = 1'b1;

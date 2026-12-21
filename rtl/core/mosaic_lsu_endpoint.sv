@@ -214,7 +214,11 @@ module mosaic_lsu_endpoint #(
     output logic [31:0]                   o_lr_ctr,
     output logic [31:0]                   o_sc_ok_ctr,
     output logic [31:0]                   o_sc_fail_ctr,
-    input  logic                          fast_path_en_i = 1'b0
+    input  logic                          fast_path_en_i = 1'b0,
+    // W4 v3.1 Phase 4B (R2-P0-2): Translated Page-2 physical doubleword address
+    // (`PA1[63:3]`) for cross-page misaligned Zicclsm split accesses.
+    input  logic                          req_pa_hi_valid_i = 1'b0,
+    input  logic [60:0]                   req_pa_hi_dw_i = 61'd0
 );
 
   // --------------------------------------------------------------- localparams
@@ -513,6 +517,8 @@ module mosaic_lsu_endpoint #(
   // `split_hi_q` marks the high one.
   logic        split_q, split_hi_q, misalign_win_q;
   logic [63:0] split_lo_q;
+  logic        pa_hi_valid_q;
+  logic [60:0] pa_hi_dw_q;
 
   // The bytes of the access that fall in the high window: `bytes - (8 - low)`.
   // A split access always has low + bytes > 8, so this is at least one.
@@ -521,9 +527,12 @@ module mosaic_lsu_endpoint #(
                             (4'd8 - 4'({1'b0, addr_q[2:0]}));
 
   // The window base of the beat being offered. An 8-byte-aligned window, so the
-  // beat never crosses a 64 B cache block.
+  // beat never crosses a 64 B cache block. For cross-page misaligned accesses
+  // under paging (R2-P0-2), Beat 1 targets the independently translated PA1.
   logic [63:0] split_win_base_c;
-  assign split_win_base_c = {addr_q[63:3], 3'b000} + (split_hi_q ? 64'd8 : 64'd0);
+  assign split_win_base_c = split_hi_q
+      ? (pa_hi_valid_q ? {pa_hi_dw_q, 3'b000} : ({addr_q[63:3], 3'b000} + 64'd8))
+      : {addr_q[63:3], 3'b000};
 
   // The high beat carries operand byte `(8 - low)` at lane 0.
   logic [7:0] split_hi_shift_c;
@@ -802,6 +811,8 @@ module mosaic_lsu_endpoint #(
       split_hi_q         <= 1'b0;
       misalign_win_q     <= 1'b0;
       split_lo_q         <= 64'd0;
+      pa_hi_valid_q      <= 1'b0;
+      pa_hi_dw_q         <= 61'd0;
 `ifdef MOSAIC_AMO_MUTANT_SPLIT
       amo_pending_q      <= 1'b0;
 `endif
@@ -863,6 +874,8 @@ module mosaic_lsu_endpoint #(
             req_q.is_sc      <= req_i.is_sc;
             addr_q           <= addr_c;
             tval_q           <= req_tval_i;
+            pa_hi_valid_q    <= req_pa_hi_valid_i;
+            pa_hi_dw_q       <= req_pa_hi_dw_i;
 
             if (req_i.we) store_ctr_q <= store_ctr_q + 32'd1;
             else          load_ctr_q  <= load_ctr_q  + 32'd1;
