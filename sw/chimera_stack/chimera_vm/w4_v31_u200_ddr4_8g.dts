@@ -1,0 +1,204 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * MosaicRV W4 Chimera-Omni v3.1 (Alveo U200 / VCU1525 + 8 GiB Lexar DDR4)
+ * UEFI / OpenSBI / Linux 6.x Guest & Host Device Tree Source
+ * (`w4_v31_u200_ddr4_8g.dts`).
+ *
+ * Matches `products/w4_chimera_mpu/cluster/w4_cluster_top.sv` + Alveo U200
+ * 8 GiB Lexar DDR4-3200 Non-ECC 1Rx8 UDIMM (`X005BA0VF9`) exact memory map:
+ *   - 0x0200_0000 (64 KiB)   : ACLINT v1.0 (MSWI + MTIMER; SSWI unwired, omitted)
+ *   - 0x0C00_0000 (64 MiB)   : PLIC v1.0 (64 IRQ sources, M+S contexts)
+ *   - 0x1000_0000 (4 KiB)    : NS16550A UART (reg-shift=2, PLIC IRQ 1)
+ *   - 0x1000_1000 (4 KiB)    : VirtIO v2 MMIO split-VQ transport (PLIC IRQ 2)
+ *   - 0x1000_2000 (4 KiB)    : VirtIO-Net / VirtIO-Console MMIO slot 1 (PLIC IRQ 4)
+ *   - 0x1002_0000 (4 KiB)    : MosaicRV W4 Cluster RAS/Debug/Telemetry CSR (PLIC IRQ 3)
+ *   - 0x8000_0000 (8 GiB)    : Alveo U200 Lexar DDR4 MIG main memory window
+ *                              (0x8000_0000 .. 0x2_7FFF_FFFF, cacheable)
+ *   - 0x8000_8000 (16 KiB)   : Reserved Write-Locked W4 v3.1 Millicode ROM
+ *                              (CRC-32C = 0xDFC73E92, PMP NAPOT R+X, W=0)
+ *
+ * Safety Note:
+ *   Smaia/Ssaia and /soc/aplic + /soc/imsics are intentionally OMITTED because
+ *   W4 v3.1 boots Linux 6.x cleanly on ACLINT + PLIC + Sstc + NS16550A with
+ *   zero illegal indirect-CSR traps.
+ */
+
+/dts-v1/;
+
+/ {
+	#address-cells = <2>;
+	#size-cells = <2>;
+	compatible = "mosaic,w4-v31-u200-ddr4", "mosaic,w4-cluster";
+	model = "MosaicRV W4 Chimera-Omni v3.1 on Xilinx Alveo U200 (8 GiB DDR4)";
+
+	aliases {
+		serial0 = &uart0;
+	};
+
+	chosen {
+		stdout-path = "/soc/serial@10000000:115200n8";
+		bootargs = "console=ttyS0,115200 earlycon=sbi rdinit=/init";
+		mosaic,uefi-boot-services = "enabled";
+		mosaic,chimera-v31-millicode-crc32c = <0xDFC73E92>;
+	};
+
+	memory@80000000 {
+		device_type = "memory";
+		/* 8 GiB Lexar DDR4-3200 Non-ECC 1Rx8 UDIMM at 0x8000_0000..0x2_7FFF_FFFF */
+		reg = <0x0 0x80000000 0x2 0x00000000>;
+	};
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		millicode_rom: millicode-rom@80008000 {
+			compatible = "mosaic,w4-v31-millicode-rom";
+			reg = <0x0 0x80008000 0x0 0x00004000>;
+			no-map;
+		};
+	};
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		timebase-frequency = <10000000>;
+
+		cpu0: cpu@0 {
+			device_type = "cpu";
+			reg = <0>;
+			status = "okay";
+			compatible = "mosaic,w4-chimera-v31", "riscv";
+			/* Boots in RVWMO (mcfg_ztso=0); omit ztso so Linux keeps RVWMO fences */
+			riscv,isa = "rv64imafdcvh_zicbom_zicboz_zicntr_zicsr_zifencei_zihpm_zba_zbb_zbs_zicond_zacas_zabha_zalasr_svpbmt_svadu_sstc_sscofpmf";
+			riscv,cbom-block-size = <64>;
+			riscv,cboz-block-size = <64>;
+			mmu-type = "riscv,sv48";
+			clock-frequency = <100000000>;
+			i-cache-block-size = <64>;
+			d-cache-block-size = <64>;
+			i-cache-sets = <256>;
+			d-cache-sets = <256>;
+			i-cache-size = <65536>;
+			d-cache-size = <65536>;
+			next-level-cache = <&l2_cache>;
+
+			cpu0_intc: interrupt-controller {
+				#interrupt-cells = <1>;
+				interrupt-controller;
+				compatible = "riscv,cpu-intc";
+			};
+		};
+
+		cpu1: cpu@1 {
+			device_type = "cpu";
+			reg = <1>;
+			status = "okay";
+			compatible = "mosaic,w4-chimera-v31", "riscv";
+			riscv,isa = "rv64imafdcvh_zicbom_zicboz_zicntr_zicsr_zifencei_zihpm_zba_zbb_zbs_zicond_zacas_zabha_zalasr_svpbmt_svadu_sstc_sscofpmf";
+			riscv,cbom-block-size = <64>;
+			riscv,cboz-block-size = <64>;
+			mmu-type = "riscv,sv48";
+			clock-frequency = <100000000>;
+			i-cache-block-size = <64>;
+			d-cache-block-size = <64>;
+			i-cache-sets = <256>;
+			d-cache-sets = <256>;
+			i-cache-size = <65536>;
+			d-cache-size = <65536>;
+			next-level-cache = <&l2_cache>;
+
+			cpu1_intc: interrupt-controller {
+				#interrupt-cells = <1>;
+				interrupt-controller;
+				compatible = "riscv,cpu-intc";
+			};
+		};
+
+		l2_cache: l2-cache {
+			compatible = "mosaic,moxor-l2-cache", "cache";
+			cache-level = <2>;
+			cache-unified;
+			cache-line-size = <64>;
+			cache-block-size = <64>;
+			cache-sets = <64>;
+			cache-size = <16384>;
+		};
+	};
+
+	chimera-v31 {
+		compatible = "mosaic,chimera-omni-v31";
+		mosaic,millicode-size-bytes = <16328>;
+		mosaic,millicode-max-bytes = <16384>;
+		mosaic,millicode-crc32c = <0xDFC73E92>;
+		mosaic,multi-radix-ptw2;
+		mosaic,split-granule-mmu;
+		mosaic,uop-call-native;
+		mosaic,slot0-hook-cam-entries = <16>;
+	};
+
+	soc {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		compatible = "simple-bus";
+		ranges;
+
+		clint@2000000 {
+			compatible = "riscv,clint0";
+			reg = <0x0 0x02000000 0x0 0x00010000>;
+			interrupts-extended = <
+				&cpu0_intc 3 &cpu0_intc 7
+				&cpu1_intc 3 &cpu1_intc 7
+			>;
+		};
+
+		plic0: plic@c000000 {
+			#interrupt-cells = <1>;
+			#address-cells = <0>;
+			compatible = "mosaic,plic-1.0", "riscv,plic0";
+			interrupt-controller;
+			reg = <0x0 0x0C000000 0x0 0x04000000>;
+			riscv,ndev = <64>;
+			interrupts-extended = <
+				&cpu0_intc 11 &cpu0_intc 9
+				&cpu1_intc 11 &cpu1_intc 9
+			>;
+		};
+
+		uart0: serial@10000000 {
+			compatible = "ns16550a";
+			reg = <0x0 0x10000000 0x0 0x00001000>;
+			reg-shift = <2>;
+			reg-io-width = <4>;
+			clock-frequency = <100000000>;
+			interrupt-parent = <&plic0>;
+			interrupts = <1>;
+		};
+
+		virtio_blk: virtio-mmio@10001000 {
+			compatible = "virtio,mmio";
+			reg = <0x0 0x10001000 0x0 0x00001000>;
+			interrupt-parent = <&plic0>;
+			interrupts = <2>;
+			dma-coherent;
+			status = "okay";
+		};
+
+		virtio_net: virtio-mmio@10002000 {
+			compatible = "virtio,mmio";
+			reg = <0x0 0x10002000 0x0 0x00001000>;
+			interrupt-parent = <&plic0>;
+			interrupts = <4>;
+			dma-coherent;
+			status = "disabled";
+		};
+
+		cluster-csr@10020000 {
+			compatible = "mosaic,w4-cluster-csr";
+			reg = <0x0 0x10020000 0x0 0x00001000>;
+			interrupt-parent = <&plic0>;
+			interrupts = <3>;
+		};
+	};
+};
