@@ -18,11 +18,15 @@ export OMP_NUM_THREADS=1
 
 OUT_ROOT="/tmp/w4_v31_pack_v3_build"
 SKU_DIR="$OUT_ROOT/sku_W4_STD_PROD"
+W4_FROZEN_4ISA_DIR="${W4_FROZEN_4ISA_DIR:-/tmp/w4_4isa_build}"
+W4_LARGEAPP_DIR="${W4_LARGEAPP_DIR:-/tmp/w4_largeapp_jit_bench}"
 mkdir -p "$OUT_ROOT"
 
 echo "=== [1/5] Compiling & Verifying All 14 CRC-32C Signed Pack v3 Binaries ==="
 python3 sw/packs_v3/pack_v3_compiler.py --verify
-python3 sw/packs_v3/audit_frozen_binaries.py
+python3 sw/packs_v3/audit_frozen_binaries.py \
+  --frozen-4isa-dir "$W4_FROZEN_4ISA_DIR" \
+  --largeapp-dir "$W4_LARGEAPP_DIR"
 
 if [ ! -f "$SKU_DIR/rtl/mosaic_cfg_pkg.svh" ]; then
   python3 products/w4_chimera_mpu/scripts/gen_product_manifest.py \
@@ -90,9 +94,13 @@ build_variant "H0" 0
 build_variant "H1" 1
 
 echo "=== [3-4/5] Running Live W4 v3.1 Full-Core Benchmarks (H0 & H1 --timing ICS55 in parallel) ==="
-"$OUT_ROOT/obj_H0/sim_H0" --variant H0 --wt "$WT_ROOT" --out "$OUT_ROOT/h0_results.json" > "$OUT_ROOT/h0_run.log" 2>&1 &
+"$OUT_ROOT/obj_H0/sim_H0" --variant H0 --wt "$WT_ROOT" \
+  --frozen-4isa-dir "$W4_FROZEN_4ISA_DIR" --largeapp-dir "$W4_LARGEAPP_DIR" \
+  --out "$OUT_ROOT/h0_results.json" > "$OUT_ROOT/h0_run.log" 2>&1 &
 PID_H0=$!
-"$OUT_ROOT/obj_H1/sim_H1" --variant H1 --wt "$WT_ROOT" --out "$OUT_ROOT/h1_results.json" > "$OUT_ROOT/h1_run.log" 2>&1 &
+"$OUT_ROOT/obj_H1/sim_H1" --variant H1 --wt "$WT_ROOT" \
+  --frozen-4isa-dir "$W4_FROZEN_4ISA_DIR" --largeapp-dir "$W4_LARGEAPP_DIR" \
+  --out "$OUT_ROOT/h1_results.json" > "$OUT_ROOT/h1_run.log" 2>&1 &
 PID_H1=$!
 RC_H0=0; wait "$PID_H0" || RC_H0=$?
 RC_H1=0; wait "$PID_H1" || RC_H1=$?

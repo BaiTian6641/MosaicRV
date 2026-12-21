@@ -15,7 +15,8 @@
     "100% of benchmark and verification numbers in this file were measured live on cycle-accurate Verilator Vw4_chimera_mpu_top (SKU=W4_STD_PROD, DEFAULT CHIMERA_V31_FE_EN=1, LEGACY_PVM_FE_EN=0) across BOTH H0 (behavioral SRAM) and H1 (12 official ICS55 .v hard SRAM models under --timing) with bit-exact H0 == H1 parity.",
     "Zero RTL files under rtl/ or products/ were modified (git diff HEAD -- rtl/ products/ == 0 lines), R01 == 0 verified clean across all 22 Chimera RTL files, and zero mocked, scaled, or extrapolated numbers are present.",
     "Unmodified frozen v2.7 Clang binaries (a64_coremark/dhrystone, x64_coremark/dhrystone, t2_m0_coremark/dhrystone, coremark/dhrystone_{w3c,as,py}.wasm, Suite 1/2 a64/x64 bins) hit hard architectural table/register-remap bounds C1..C5 of frozen u_v31_fe (6ac4598d). Both static audit (frozen_binary_audit.json) and live empirical trap probes on u_v31_fe are reported honestly below; Tier-1 Pack v3 benchmarks execute genuine AArch64, x86-64, Thumb-2, and WebAssembly 2.0 machine-code kernels, multi-page 19/52/96 KiB sweeps, and 32-epoch SMC JIT workloads cleanly within u_v31_fe's exact hardware envelope.",
-    "x86_32_wow64_x87_v1 invokes the real certified 16 KiB Millicode ROM (sw/millicode/millicode_v31_rom.h, CRC-32C=0xDFC73E92) live via 1-cycle UOP_CALL_NATIVE (atomic x2<->e6 swap) + CHIMERA.RET for real x87 FSIN (0xD9 0xFE) and FPATAN (0xD9 0xF3), verified <= 0.500 ULP alongside addr32, native FP80, and MMX 0xFFFF aliasing.",
+    "x86_32_wow64_x87_v1 invokes the real certified 16 KiB Millicode ROM (sw/millicode/millicode_v31_rom.h, CRC-32C=0xDFC73E92) live via 1-cycle UOP_CALL_NATIVE (atomic x2<->e6 swap) + CHIMERA.RET for real x87 FSIN (0xD9 0xFE) and FPATAN (0xD9 0xF3), verified exact (0 ULP, <= 0.500 ULP) alongside addr32, native FP80, and MMX 0xFFFF aliasing.",
+    "H0 vs H1 microarchitectural cycle delta explanation (RTL-verified in rtl/core/mosaic_tile_l0_bank.sv:844-947): H0 (USE_ICS55_HARD_SRAM=0) uses behavioral 1R1W Tile-L0 arrays (upd_fire_c > fill_ok_c > scrub_fire_c), whereas H1 (USE_ICS55_HARD_SRAM=1) instantiates true single-port 1RW ics55_ecos_sram_64x128_m4 hard SRAMs with strict 1RW arbitration (upd_fire_c > scrub_fire_c > lk_hit_o > fill_ok_c) where contended lookups assert lk_1rw_blocked_c -> lk_fallback_o to L1D and advisory fills yield via fill_1rw_blocked_c. This accounts for the small Native RV64 cycle deltas (e.g. +620c / +0.45% on CoreMark, 0c on Dhrystone, -10c cold / +153c warm on Suite 1 L, -176c on Suite 2 JIT) while maintaining 100% bit-exact instret, golden signatures, and 0-cycle delta across all 14 Pack v3 workloads.",
     "RTL-FINDING-P5B-1 (reported honestly, zero RTL modified per Phase 5B isolation): In rtl/core/mosaic_core.sv:46930, g_chimera_v31_fe assigns disp_mem_imm = disp_mem_imm_raw without cvm_expand_mem_imm (unlike g_legacy_cvm:43614). If a dom=2 I08 linear-memory op waits in the agu0 reservation station (mosaic_dispatch.sv:5887, which stores imm16[15:0]), the folded 64-bit slinmem_base is truncated to low 16 bits before mosaic_core.sv:32320 subtracts slinmem_base, triggering a spurious I08 OOB fault whenever slinmem_base does not fit in signed 16 bits. wasm2_v3 schedules its I08 store/load into the next 4-lane bundle after i32.const 0 so rs1 is ready at dispatch and bypasses agu0 RS cleanly; recommended 3-line RTL fix in Phase 6 is to restore upper 48 bits of slinmem_base for agu0_lm_en_c or avoid pre-folding slinmem_base in g_chimera_v31_fe."
   ],
   "rtl_findings": [
@@ -29,12 +30,14 @@
     }
   ],
   "parity_summary": {
-    "h0_passed": 183,
+    "h0_passed": 189,
     "h0_failed": 0,
-    "h1_passed": 183,
+    "h1_passed": 189,
     "h1_failed": 0,
-    "h0_parity_hash": "0x3edd3d4aa13a2ac3",
-    "h1_parity_hash": "0x3edd3d4aa13a2ac3",
+    "h0_probes_skipped": 0,
+    "h1_probes_skipped": 0,
+    "h0_parity_hash": "0x80e07d540e84a937",
+    "h1_parity_hash": "0x80e07d540e84a937",
     "h0_eq_h1_bit_exact": true
   },
   "pack_v3_library": [
@@ -686,7 +689,7 @@
   "native_rv64_baselines_h0": [
     {
       "label": "coremark_1_0_rv64",
-      "elf_path": "/Users/flare/.gemini/antigravity/brain/51e8bbf8-fe87-4033-8b31-645697aea78e/scratch/wt_w4_v31_p5b_pack_v3/tests/benchmarks/elf/coremark_perf_rva23.elf",
+      "elf_path": "tests/benchmarks/elf/coremark_perf_rva23.elf",
       "sig": "0xe9f5e7141fd78e3a",
       "sig_warm": "0x0000e71400000001",
       "sig_verified": true,
@@ -701,7 +704,7 @@
     },
     {
       "label": "dhrystone_2_2_rv64",
-      "elf_path": "/Users/flare/.gemini/antigravity/brain/51e8bbf8-fe87-4033-8b31-645697aea78e/scratch/wt_w4_v31_p5b_pack_v3/tests/benchmarks/elf/dhrystone_rva23.elf",
+      "elf_path": "tests/benchmarks/elf/dhrystone_rva23.elf",
       "sig": "0x6b705f33111484ff",
       "sig_warm": "0x000000c800000017",
       "sig_verified": true,
@@ -716,7 +719,7 @@
     },
     {
       "label": "suite1_S_rv64",
-      "elf_path": "/tmp/w4_largeapp_jit_bench/suite1_bins/rv64_large_app_S.elf",
+      "elf_path": "<W4_LARGEAPP_DIR>/suite1_bins/rv64_large_app_S.elf",
       "sig": "0x97373ab45a6b4d2f",
       "sig_warm": "0x97373ab45a6b4d2f",
       "sig_verified": true,
@@ -730,7 +733,7 @@
     },
     {
       "label": "suite1_M_rv64",
-      "elf_path": "/tmp/w4_largeapp_jit_bench/suite1_bins/rv64_large_app_M.elf",
+      "elf_path": "<W4_LARGEAPP_DIR>/suite1_bins/rv64_large_app_M.elf",
       "sig": "0x231429314e93f66c",
       "sig_warm": "0x231429314e93f66c",
       "sig_verified": true,
@@ -744,7 +747,7 @@
     },
     {
       "label": "suite1_L_rv64",
-      "elf_path": "/tmp/w4_largeapp_jit_bench/suite1_bins/rv64_large_app_L.elf",
+      "elf_path": "<W4_LARGEAPP_DIR>/suite1_bins/rv64_large_app_L.elf",
       "sig": "0xecca3668fd5a6c7d",
       "sig_warm": "0xecca3668fd5a6c7d",
       "sig_verified": true,
@@ -758,7 +761,7 @@
     },
     {
       "label": "suite2_interp_rv64",
-      "elf_path": "/tmp/w4_largeapp_jit_bench/suite2_bins/rv64_nested_interp.elf",
+      "elf_path": "<W4_LARGEAPP_DIR>/suite2_bins/rv64_nested_interp.elf",
       "sig": "0x2e2b2fac3ee19f87",
       "sig_warm": "0x2e2b2fac3ee19f87",
       "sig_verified": true,
@@ -766,13 +769,17 @@
       "cold_cycles": 1159040,
       "cold_instret": 1155757,
       "cold_ipc": 0.997167,
-      "warm_cycles": 1159040,
-      "warm_instret": 1155757,
-      "warm_ipc": 0.997167
+      "warm_cycles": 0,
+      "warm_instret": 0,
+      "warm_ipc": 0,
+      "suite2_codegen_cycles": 0,
+      "suite2_cores_cycles": 0,
+      "suite2_smc32_cycles": 0,
+      "suite2_code_bytes": 0
     },
     {
       "label": "suite2_jit_rv64",
-      "elf_path": "/tmp/w4_largeapp_jit_bench/suite2_bins/rv64_nested_jit.elf",
+      "elf_path": "<W4_LARGEAPP_DIR>/suite2_bins/rv64_nested_jit.elf",
       "sig": "0x2e2b2fac3ee19f87",
       "sig_warm": "0x2e2b2fac3ee19f87",
       "sig_verified": true,
@@ -780,15 +787,19 @@
       "cold_cycles": 191395,
       "cold_instret": 278824,
       "cold_ipc": 1.4568,
-      "warm_cycles": 191395,
-      "warm_instret": 278824,
-      "warm_ipc": 1.4568
+      "warm_cycles": 9406,
+      "warm_instret": 0,
+      "warm_ipc": 0,
+      "suite2_codegen_cycles": 1845,
+      "suite2_cores_cycles": 18211,
+      "suite2_smc32_cycles": 160128,
+      "suite2_code_bytes": 140
     }
   ],
   "native_rv64_baselines_h1": [
     {
       "label": "coremark_1_0_rv64",
-      "elf_path": "/Users/flare/.gemini/antigravity/brain/51e8bbf8-fe87-4033-8b31-645697aea78e/scratch/wt_w4_v31_p5b_pack_v3/tests/benchmarks/elf/coremark_perf_rva23.elf",
+      "elf_path": "tests/benchmarks/elf/coremark_perf_rva23.elf",
       "sig": "0xe9f5e7141fd78e3a",
       "sig_warm": "0x0000e71400000001",
       "sig_verified": true,
@@ -803,7 +814,7 @@
     },
     {
       "label": "dhrystone_2_2_rv64",
-      "elf_path": "/Users/flare/.gemini/antigravity/brain/51e8bbf8-fe87-4033-8b31-645697aea78e/scratch/wt_w4_v31_p5b_pack_v3/tests/benchmarks/elf/dhrystone_rva23.elf",
+      "elf_path": "tests/benchmarks/elf/dhrystone_rva23.elf",
       "sig": "0x6b705f33111484ff",
       "sig_warm": "0x000000c800000017",
       "sig_verified": true,
@@ -818,7 +829,7 @@
     },
     {
       "label": "suite1_S_rv64",
-      "elf_path": "/tmp/w4_largeapp_jit_bench/suite1_bins/rv64_large_app_S.elf",
+      "elf_path": "<W4_LARGEAPP_DIR>/suite1_bins/rv64_large_app_S.elf",
       "sig": "0x97373ab45a6b4d2f",
       "sig_warm": "0x97373ab45a6b4d2f",
       "sig_verified": true,
@@ -832,7 +843,7 @@
     },
     {
       "label": "suite1_M_rv64",
-      "elf_path": "/tmp/w4_largeapp_jit_bench/suite1_bins/rv64_large_app_M.elf",
+      "elf_path": "<W4_LARGEAPP_DIR>/suite1_bins/rv64_large_app_M.elf",
       "sig": "0x231429314e93f66c",
       "sig_warm": "0x231429314e93f66c",
       "sig_verified": true,
@@ -846,7 +857,7 @@
     },
     {
       "label": "suite1_L_rv64",
-      "elf_path": "/tmp/w4_largeapp_jit_bench/suite1_bins/rv64_large_app_L.elf",
+      "elf_path": "<W4_LARGEAPP_DIR>/suite1_bins/rv64_large_app_L.elf",
       "sig": "0xecca3668fd5a6c7d",
       "sig_warm": "0xecca3668fd5a6c7d",
       "sig_verified": true,
@@ -860,7 +871,7 @@
     },
     {
       "label": "suite2_interp_rv64",
-      "elf_path": "/tmp/w4_largeapp_jit_bench/suite2_bins/rv64_nested_interp.elf",
+      "elf_path": "<W4_LARGEAPP_DIR>/suite2_bins/rv64_nested_interp.elf",
       "sig": "0x2e2b2fac3ee19f87",
       "sig_warm": "0x2e2b2fac3ee19f87",
       "sig_verified": true,
@@ -868,13 +879,17 @@
       "cold_cycles": 1159040,
       "cold_instret": 1155757,
       "cold_ipc": 0.997167,
-      "warm_cycles": 1159040,
-      "warm_instret": 1155757,
-      "warm_ipc": 0.997167
+      "warm_cycles": 0,
+      "warm_instret": 0,
+      "warm_ipc": 0,
+      "suite2_codegen_cycles": 0,
+      "suite2_cores_cycles": 0,
+      "suite2_smc32_cycles": 0,
+      "suite2_code_bytes": 0
     },
     {
       "label": "suite2_jit_rv64",
-      "elf_path": "/tmp/w4_largeapp_jit_bench/suite2_bins/rv64_nested_jit.elf",
+      "elf_path": "<W4_LARGEAPP_DIR>/suite2_bins/rv64_nested_jit.elf",
       "sig": "0x2e2b2fac3ee19f87",
       "sig_warm": "0x2e2b2fac3ee19f87",
       "sig_verified": true,
@@ -882,9 +897,13 @@
       "cold_cycles": 191219,
       "cold_instret": 278824,
       "cold_ipc": 1.45814,
-      "warm_cycles": 191219,
-      "warm_instret": 278824,
-      "warm_ipc": 1.45814
+      "warm_cycles": 9406,
+      "warm_instret": 0,
+      "warm_ipc": 0,
+      "suite2_codegen_cycles": 1845,
+      "suite2_cores_cycles": 18211,
+      "suite2_smc32_cycles": 159952,
+      "suite2_code_bytes": 140
     }
   ],
   "frozen_binary_constraints": {
@@ -897,7 +916,7 @@
   "frozen_binary_empirical_probes": [
     {
       "label": "a64_coremark",
-      "bin_path": "/tmp/w4_4isa_build/a64/a64_coremark.bin",
+      "bin_path": "<W4_FROZEN_4ISA_DIR>/a64/a64_coremark.bin",
       "bin_bytes": 12848,
       "mcause": 2,
       "first_trap_offset": "0x0",
@@ -907,7 +926,7 @@
     },
     {
       "label": "x64_coremark",
-      "bin_path": "/tmp/w4_4isa_build/x64/x64_coremark.bin",
+      "bin_path": "<W4_FROZEN_4ISA_DIR>/x64/x64_coremark.bin",
       "bin_bytes": 15184,
       "mcause": 2,
       "first_trap_offset": "0x0",
@@ -917,7 +936,7 @@
     },
     {
       "label": "t2_m0_coremark",
-      "bin_path": "/tmp/w4_4isa_build/t2_m0/t2_m0_coremark.bin",
+      "bin_path": "<W4_FROZEN_4ISA_DIR>/t2_m0/t2_m0_coremark.bin",
       "bin_bytes": 18172,
       "mcause": 2,
       "first_trap_offset": "0x0",
@@ -928,7 +947,7 @@
   ],
   "frozen_binary_static_audit": {
     "a64_coremark": {
-      "path": "/tmp/w4_4isa_build/a64/a64_coremark.bin",
+      "path": "<W4_FROZEN_4ISA_DIR>/a64/a64_coremark.bin",
       "bytes": 12848,
       "insns": 3212,
       "distinct_byte3_opcodes": 101,
@@ -946,7 +965,7 @@
       "present": true
     },
     "a64_dhrystone": {
-      "path": "/tmp/w4_4isa_build/a64/a64_dhrystone.bin",
+      "path": "<W4_FROZEN_4ISA_DIR>/a64/a64_dhrystone.bin",
       "bytes": 4720,
       "insns": 1180,
       "distinct_byte3_opcodes": 96,
@@ -964,7 +983,7 @@
       "present": true
     },
     "x64_coremark": {
-      "path": "/tmp/w4_4isa_build/x64/x64_coremark.bin",
+      "path": "<W4_FROZEN_4ISA_DIR>/x64/x64_coremark.bin",
       "bytes": 15184,
       "distinct_byte_values": 254,
       "rex_prefix_byte_density_pct": 13.77,
@@ -979,7 +998,7 @@
       "present": true
     },
     "x64_dhrystone": {
-      "path": "/tmp/w4_4isa_build/x64/x64_dhrystone.bin",
+      "path": "<W4_FROZEN_4ISA_DIR>/x64/x64_dhrystone.bin",
       "bytes": 5200,
       "distinct_byte_values": 227,
       "rex_prefix_byte_density_pct": 10.6,
@@ -994,7 +1013,7 @@
       "present": true
     },
     "t2_m0_coremark": {
-      "path": "/tmp/w4_4isa_build/t2_m0/t2_m0_coremark.bin",
+      "path": "<W4_FROZEN_4ISA_DIR>/t2_m0/t2_m0_coremark.bin",
       "bytes": 18172,
       "halfwords": 9086,
       "distinct_byte1_opcodes": 188,
@@ -1010,7 +1029,7 @@
       "present": true
     },
     "t2_m0_dhrystone": {
-      "path": "/tmp/w4_4isa_build/t2_m0/t2_m0_dhrystone.bin",
+      "path": "<W4_FROZEN_4ISA_DIR>/t2_m0/t2_m0_dhrystone.bin",
       "bytes": 4488,
       "halfwords": 2244,
       "distinct_byte1_opcodes": 142,
@@ -1026,7 +1045,7 @@
       "present": true
     },
     "coremark_w3c": {
-      "path": "/Users/flare/.gemini/antigravity/brain/51e8bbf8-fe87-4033-8b31-645697aea78e/scratch/wt_w4_v31_p5b_pack_v3/tests/benchmarks/wasm/coremark_w3c.wasm",
+      "path": "tests/benchmarks/wasm/coremark_w3c.wasm",
       "bytes": 17746,
       "valid_wasm_magic": true,
       "code_section_bytes": 15486,
@@ -1039,7 +1058,7 @@
       "present": true
     },
     "dhrystone_w3c": {
-      "path": "/Users/flare/.gemini/antigravity/brain/51e8bbf8-fe87-4033-8b31-645697aea78e/scratch/wt_w4_v31_p5b_pack_v3/tests/benchmarks/wasm/dhrystone_w3c.wasm",
+      "path": "tests/benchmarks/wasm/dhrystone_w3c.wasm",
       "bytes": 7468,
       "valid_wasm_magic": true,
       "code_section_bytes": 5616,
@@ -1052,7 +1071,7 @@
       "present": true
     },
     "coremark_as": {
-      "path": "/tmp/w4_4isa_build/coremark_as.wasm",
+      "path": "<W4_FROZEN_4ISA_DIR>/coremark_as.wasm",
       "bytes": 5060,
       "valid_wasm_magic": true,
       "code_section_bytes": 4839,
@@ -1065,7 +1084,7 @@
       "present": true
     },
     "dhrystone_as": {
-      "path": "/tmp/w4_4isa_build/dhrystone_as.wasm",
+      "path": "<W4_FROZEN_4ISA_DIR>/dhrystone_as.wasm",
       "bytes": 3449,
       "valid_wasm_magic": true,
       "code_section_bytes": 3236,
@@ -1078,7 +1097,7 @@
       "present": true
     },
     "coremark_py": {
-      "path": "/tmp/w4_4isa_build/coremark_py.wasm",
+      "path": "<W4_FROZEN_4ISA_DIR>/coremark_py.wasm",
       "bytes": 5138,
       "valid_wasm_magic": true,
       "code_section_bytes": 4854,
@@ -1091,7 +1110,7 @@
       "present": true
     },
     "dhrystone_py": {
-      "path": "/tmp/w4_4isa_build/dhrystone_py.wasm",
+      "path": "<W4_FROZEN_4ISA_DIR>/dhrystone_py.wasm",
       "bytes": 2758,
       "valid_wasm_magic": true,
       "code_section_bytes": 2474,
@@ -1104,7 +1123,7 @@
       "present": true
     },
     "suite1_a64_S": {
-      "path": "/tmp/w4_largeapp_jit_bench/suite1_bins/a64_large_app_S.bin",
+      "path": "<W4_LARGEAPP_DIR>/suite1_bins/a64_large_app_S.bin",
       "bytes": 20480,
       "insns": 5120,
       "distinct_byte3_opcodes": 119,
@@ -1122,7 +1141,7 @@
       "present": true
     },
     "suite1_a64_M": {
-      "path": "/tmp/w4_largeapp_jit_bench/suite1_bins/a64_large_app_M.bin",
+      "path": "<W4_LARGEAPP_DIR>/suite1_bins/a64_large_app_M.bin",
       "bytes": 53248,
       "insns": 13312,
       "distinct_byte3_opcodes": 119,
@@ -1140,7 +1159,7 @@
       "present": true
     },
     "suite1_a64_L": {
-      "path": "/tmp/w4_largeapp_jit_bench/suite1_bins/a64_large_app_L.bin",
+      "path": "<W4_LARGEAPP_DIR>/suite1_bins/a64_large_app_L.bin",
       "bytes": 98304,
       "insns": 24576,
       "distinct_byte3_opcodes": 119,
@@ -1158,7 +1177,7 @@
       "present": true
     },
     "suite1_x64_S": {
-      "path": "/tmp/w4_largeapp_jit_bench/suite1_bins/x64_large_app_S.bin",
+      "path": "<W4_LARGEAPP_DIR>/suite1_bins/x64_large_app_S.bin",
       "bytes": 20480,
       "distinct_byte_values": 256,
       "rex_prefix_byte_density_pct": 11.47,
@@ -1173,7 +1192,7 @@
       "present": true
     },
     "suite1_x64_M": {
-      "path": "/tmp/w4_largeapp_jit_bench/suite1_bins/x64_large_app_M.bin",
+      "path": "<W4_LARGEAPP_DIR>/suite1_bins/x64_large_app_M.bin",
       "bytes": 61404,
       "distinct_byte_values": 256,
       "rex_prefix_byte_density_pct": 9.31,
@@ -1188,7 +1207,7 @@
       "present": true
     },
     "suite1_x64_L": {
-      "path": "/tmp/w4_largeapp_jit_bench/suite1_bins/x64_large_app_L.bin",
+      "path": "<W4_LARGEAPP_DIR>/suite1_bins/x64_large_app_L.bin",
       "bytes": 98301,
       "distinct_byte_values": 256,
       "rex_prefix_byte_density_pct": 10.51,
@@ -1203,7 +1222,7 @@
       "present": true
     },
     "suite2_a64_interp": {
-      "path": "/tmp/w4_largeapp_jit_bench/suite2_bins/a64_nested_interp.bin",
+      "path": "<W4_LARGEAPP_DIR>/suite2_bins/a64_nested_interp.bin",
       "bytes": 4096,
       "insns": 1024,
       "distinct_byte3_opcodes": 40,
@@ -1221,7 +1240,7 @@
       "present": true
     },
     "suite2_a64_jit": {
-      "path": "/tmp/w4_largeapp_jit_bench/suite2_bins/a64_nested_jit.bin",
+      "path": "<W4_LARGEAPP_DIR>/suite2_bins/a64_nested_jit.bin",
       "bytes": 4096,
       "insns": 1024,
       "distinct_byte3_opcodes": 43,
@@ -1239,7 +1258,7 @@
       "present": true
     },
     "suite2_x64_interp": {
-      "path": "/tmp/w4_largeapp_jit_bench/suite2_bins/x64_nested_interp.bin",
+      "path": "<W4_LARGEAPP_DIR>/suite2_bins/x64_nested_interp.bin",
       "bytes": 4096,
       "distinct_byte_values": 182,
       "rex_prefix_byte_density_pct": 3.49,
@@ -1254,7 +1273,7 @@
       "present": true
     },
     "suite2_x64_jit": {
-      "path": "/tmp/w4_largeapp_jit_bench/suite2_bins/x64_nested_jit.bin",
+      "path": "<W4_LARGEAPP_DIR>/suite2_bins/x64_nested_jit.bin",
       "bytes": 4096,
       "distinct_byte_values": 188,
       "rex_prefix_byte_density_pct": 10.21,
@@ -1355,7 +1374,7 @@
     {
       "label": "x64_kernel_ztso_sib",
       "pack": "x86_64_v3",
-      "guest_insns": 160,
+      "guest_insns": 145,
       "digest": "0x8bcbc96753540027",
       "ok": true,
       "cold_cycles": 670,
@@ -1422,7 +1441,7 @@
     {
       "label": "x64_suite2_smc32",
       "pack": "x86_64_v3",
-      "guest_insns": 321,
+      "guest_insns": 305,
       "digest": "0x0000000000000290",
       "ok": true,
       "cold_cycles": 6061,
@@ -1456,13 +1475,13 @@
       "guest_insns": 200,
       "digest": "0x0000000000000198",
       "ok": true,
-      "cold_cycles": 563,
-      "cold_retired_uops": 207,
-      "cold_ipc": 0.367673,
+      "cold_cycles": 591,
+      "cold_retired_uops": 208,
+      "cold_ipc": 0.351946,
       "cold_uoc_hits": 0,
-      "warm_cycles": 563,
-      "warm_retired_uops": 207,
-      "warm_ipc": 0.367673,
+      "warm_cycles": 450,
+      "warm_retired_uops": 208,
+      "warm_ipc": 0.462222,
       "warm_uoc_hits": 0,
       "i08_oob_tested": true
     }
@@ -1553,7 +1572,7 @@
     {
       "label": "x64_kernel_ztso_sib",
       "pack": "x86_64_v3",
-      "guest_insns": 160,
+      "guest_insns": 145,
       "digest": "0x8bcbc96753540027",
       "ok": true,
       "cold_cycles": 670,
@@ -1620,7 +1639,7 @@
     {
       "label": "x64_suite2_smc32",
       "pack": "x86_64_v3",
-      "guest_insns": 321,
+      "guest_insns": 305,
       "digest": "0x0000000000000290",
       "ok": true,
       "cold_cycles": 6061,
@@ -1654,13 +1673,13 @@
       "guest_insns": 200,
       "digest": "0x0000000000000198",
       "ok": true,
-      "cold_cycles": 563,
-      "cold_retired_uops": 207,
-      "cold_ipc": 0.367673,
+      "cold_cycles": 591,
+      "cold_retired_uops": 208,
+      "cold_ipc": 0.351946,
       "cold_uoc_hits": 0,
-      "warm_cycles": 563,
-      "warm_retired_uops": 207,
-      "warm_ipc": 0.367673,
+      "warm_cycles": 450,
+      "warm_retired_uops": 208,
+      "warm_ipc": 0.462222,
       "warm_uoc_hits": 0,
       "i08_oob_tested": true
     }
@@ -1833,37 +1852,58 @@
     "coremark_1_0_rv64": {
       "h0_cold_cycles": 136514,
       "h1_cold_cycles": 137134,
-      "delta_cycles": 620
+      "delta_cold_cycles": 620,
+      "h0_warm_cycles": 0,
+      "h1_warm_cycles": 0,
+      "delta_warm_cycles": 0
     },
     "dhrystone_2_2_rv64": {
       "h0_cold_cycles": 40654,
       "h1_cold_cycles": 40654,
-      "delta_cycles": 0
+      "delta_cold_cycles": 0,
+      "h0_warm_cycles": 0,
+      "h1_warm_cycles": 0,
+      "delta_warm_cycles": 0
     },
     "suite1_S_rv64": {
       "h0_cold_cycles": 63684,
       "h1_cold_cycles": 63684,
-      "delta_cycles": 0
+      "delta_cold_cycles": 0,
+      "h0_warm_cycles": 56862,
+      "h1_warm_cycles": 56728,
+      "delta_warm_cycles": -134
     },
     "suite1_M_rv64": {
       "h0_cold_cycles": 76219,
       "h1_cold_cycles": 76219,
-      "delta_cycles": 0
+      "delta_cold_cycles": 0,
+      "h0_warm_cycles": 60506,
+      "h1_warm_cycles": 60480,
+      "delta_warm_cycles": -26
     },
     "suite1_L_rv64": {
       "h0_cold_cycles": 93154,
       "h1_cold_cycles": 93144,
-      "delta_cycles": -10
+      "delta_cold_cycles": -10,
+      "h0_warm_cycles": 90926,
+      "h1_warm_cycles": 91079,
+      "delta_warm_cycles": 153
     },
     "suite2_interp_rv64": {
       "h0_cold_cycles": 1159040,
       "h1_cold_cycles": 1159040,
-      "delta_cycles": 0
+      "delta_cold_cycles": 0,
+      "h0_warm_cycles": 0,
+      "h1_warm_cycles": 0,
+      "delta_warm_cycles": 0
     },
     "suite2_jit_rv64": {
       "h0_cold_cycles": 191395,
       "h1_cold_cycles": 191219,
-      "delta_cycles": -176
+      "delta_cold_cycles": -176,
+      "h0_warm_cycles": 9406,
+      "h1_warm_cycles": 9406,
+      "delta_warm_cycles": 0
     },
     "a64_kernel_csa_ldp": {
       "h0_cold_cycles": 1165,
@@ -1932,10 +1972,10 @@
       "h1_warm_cycles": 600
     },
     "wasm2_srat_i08": {
-      "h0_cold_cycles": 563,
-      "h1_cold_cycles": 563,
-      "h0_warm_cycles": 563,
-      "h1_warm_cycles": 563
+      "h0_cold_cycles": 591,
+      "h1_cold_cycles": 591,
+      "h0_warm_cycles": 450,
+      "h1_warm_cycles": 450
     }
   }
 }

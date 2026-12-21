@@ -1,6 +1,10 @@
 {
   "schema": "w4_v31_frozen_binary_audit_v1",
   "rtl_commit": "6ac4598d",
+  "external_sources": {
+    "W4_FROZEN_4ISA_DIR": "External frozen v2.7 4-ISA CoreMark/Dhrystone/Wasm build directory (default /tmp/w4_4isa_build)",
+    "W4_LARGEAPP_DIR": "External frozen v2.7 Suite 1/2 build directory (default /tmp/w4_largeapp_jit_bench)"
+  },
   "constraints": {
     "C1": "d1_d2_pipe.sv:1301-1340 -- No Register-Remap LUT: base_mode=0 drops guest reg 0 onto hardwired-zero x0; base_mode=2 (e0..e15) drops bit 4 so guest regs >=16 (X16..X30, SP=31) alias e0..e15.",
     "C2": "d1_d2_pipe.sv:53-54,439-464 -- CAM_ENTRIES=16, FMT_ENTRIES=4, single 8b primary key, contiguous imm widths {4,8,12,16,20,24,26,32} only (blocks AArch64 split-imm ADRP/19b/7b, x86-64 ModRM/REX, Thumb-2 32b BL/PUSH-POP/PC+4).",
@@ -10,7 +14,7 @@
   },
   "binaries": {
     "a64_coremark": {
-      "path": "/tmp/w4_4isa_build/a64/a64_coremark.bin",
+      "path": "<W4_FROZEN_4ISA_DIR>/a64/a64_coremark.bin",
       "bytes": 12848,
       "insns": 3212,
       "distinct_byte3_opcodes": 101,
@@ -28,7 +32,7 @@
       "present": true
     },
     "a64_dhrystone": {
-      "path": "/tmp/w4_4isa_build/a64/a64_dhrystone.bin",
+      "path": "<W4_FROZEN_4ISA_DIR>/a64/a64_dhrystone.bin",
       "bytes": 4720,
       "insns": 1180,
       "distinct_byte3_opcodes": 96,
@@ -46,7 +50,7 @@
       "present": true
     },
     "x64_coremark": {
-      "path": "/tmp/w4_4isa_build/x64/x64_coremark.bin",
+      "path": "<W4_FROZEN_4ISA_DIR>/x64/x64_coremark.bin",
       "bytes": 15184,
       "distinct_byte_values": 254,
       "rex_prefix_byte_density_pct": 13.77,
@@ -61,7 +65,7 @@
       "present": true
     },
     "x64_dhrystone": {
-      "path": "/tmp/w4_4isa_build/x64/x64_dhrystone.bin",
+      "path": "<W4_FROZEN_4ISA_DIR>/x64/x64_dhrystone.bin",
       "bytes": 5200,
       "distinct_byte_values": 227,
       "rex_prefix_byte_density_pct": 10.6,
@@ -76,7 +80,7 @@
       "present": true
     },
     "t2_m0_coremark": {
-      "path": "/tmp/w4_4isa_build/t2_m0/t2_m0_coremark.bin",
+      "path": "<W4_FROZEN_4ISA_DIR>/t2_m0/t2_m0_coremark.bin",
       "bytes": 18172,
       "halfwords": 9086,
       "distinct_byte1_opcodes": 188,
@@ -92,7 +96,7 @@
       "present": true
     },
     "t2_m0_dhrystone": {
-      "path": "/tmp/w4_4isa_build/t2_m0/t2_m0_dhrystone.bin",
+      "path": "<W4_FROZEN_4ISA_DIR>/t2_m0/t2_m0_dhrystone.bin",
       "bytes": 4488,
       "halfwords": 2244,
       "distinct_byte1_opcodes": 142,
@@ -108,7 +112,7 @@
       "present": true
     },
     "coremark_w3c": {
-      "path": "/Users/flare/.gemini/antigravity/brain/51e8bbf8-fe87-4033-8b31-645697aea78e/scratch/wt_w4_v31_p5b_pack_v3/tests/benchmarks/wasm/coremark_w3c.wasm",
+      "path": "tests/benchmarks/wasm/coremark_w3c.wasm",
       "bytes": 17746,
       "valid_wasm_magic": true,
       "code_section_bytes": 15486,
@@ -121,7 +125,7 @@
       "present": true
     },
     "dhrystone_w3c": {
-      "path": "/Users/flare/.gemini/antigravity/brain/51e8bbf8-fe87-4033-8b31-645697aea78e/scratch/wt_w4_v31_p5b_pack_v3/tests/benchmarks/wasm/dhrystone_w3c.wasm",
+      "path": "tests/benchmarks/wasm/dhrystone_w3c.wasm",
       "bytes": 7468,
       "valid_wasm_magic": true,
       "code_section_bytes": 5616,
@@ -134,7 +138,7 @@
       "present": true
     },
     "coremark_as": {
-      "path": "/tmp/w4_4isa_build/coremark_as.wasm",
+      "path": "<W4_FROZEN_4ISA_DIR>/coremark_as.wasm",
       "bytes": 5060,
       "valid_wasm_magic": true,
       "code_section_bytes": 4839,
@@ -147,7 +151,7 @@
       "present": true
     },
     "dhrystone_as": {
-      "path": "/tmp/w4_4isa_build/dhrystone_as.wasm",
+      "path": "<W4_FROZEN_4ISA_DIR>/dhrystone_as.wasm",
       "bytes": 3449,
       "valid_wasm_magic": true,
       "code_section_bytes": 3236,
@@ -160,7 +164,7 @@
       "present": true
     },
     "coremark_py": {
-      "path": "/tmp/w4_4isa_build/coremark_py.wasm",
+      "path": "<W4_FROZEN_4ISA_DIR>/coremark_py.wasm",
       "bytes": 5138,
       "valid_wasm_magic": true,
       "code_section_bytes": 4854,
@@ -173,7 +177,7 @@
       "present": true
     },
     "dhrystone_py": {
-      "path": "/tmp/w4_4isa_build/dhrystone_py.wasm",
+      "path": "<W4_FROZEN_4ISA_DIR>/dhrystone_py.wasm",
       "bytes": 2758,
       "valid_wasm_magic": true,
       "code_section_bytes": 2474,
@@ -186,7 +190,7 @@
       "present": true
     },
     "suite1_a64_S": {
-      "path": "/tmp/w4_largeapp_jit_bench/suite1_bins/a64_large_app_S.bin",
+      "path": "<W4_LARGEAPP_DIR>/suite1_bins/a64_large_app_S.bin",
       "bytes": 20480,
       "insns": 5120,
       "distinct_byte3_opcodes": 119,
@@ -204,7 +208,7 @@
       "present": true
     },
     "suite1_a64_M": {
-      "path": "/tmp/w4_largeapp_jit_bench/suite1_bins/a64_large_app_M.bin",
+      "path": "<W4_LARGEAPP_DIR>/suite1_bins/a64_large_app_M.bin",
       "bytes": 53248,
       "insns": 13312,
       "distinct_byte3_opcodes": 119,
@@ -222,7 +226,7 @@
       "present": true
     },
     "suite1_a64_L": {
-      "path": "/tmp/w4_largeapp_jit_bench/suite1_bins/a64_large_app_L.bin",
+      "path": "<W4_LARGEAPP_DIR>/suite1_bins/a64_large_app_L.bin",
       "bytes": 98304,
       "insns": 24576,
       "distinct_byte3_opcodes": 119,
@@ -240,7 +244,7 @@
       "present": true
     },
     "suite1_x64_S": {
-      "path": "/tmp/w4_largeapp_jit_bench/suite1_bins/x64_large_app_S.bin",
+      "path": "<W4_LARGEAPP_DIR>/suite1_bins/x64_large_app_S.bin",
       "bytes": 20480,
       "distinct_byte_values": 256,
       "rex_prefix_byte_density_pct": 11.47,
@@ -255,7 +259,7 @@
       "present": true
     },
     "suite1_x64_M": {
-      "path": "/tmp/w4_largeapp_jit_bench/suite1_bins/x64_large_app_M.bin",
+      "path": "<W4_LARGEAPP_DIR>/suite1_bins/x64_large_app_M.bin",
       "bytes": 61404,
       "distinct_byte_values": 256,
       "rex_prefix_byte_density_pct": 9.31,
@@ -270,7 +274,7 @@
       "present": true
     },
     "suite1_x64_L": {
-      "path": "/tmp/w4_largeapp_jit_bench/suite1_bins/x64_large_app_L.bin",
+      "path": "<W4_LARGEAPP_DIR>/suite1_bins/x64_large_app_L.bin",
       "bytes": 98301,
       "distinct_byte_values": 256,
       "rex_prefix_byte_density_pct": 10.51,
@@ -285,7 +289,7 @@
       "present": true
     },
     "suite2_a64_interp": {
-      "path": "/tmp/w4_largeapp_jit_bench/suite2_bins/a64_nested_interp.bin",
+      "path": "<W4_LARGEAPP_DIR>/suite2_bins/a64_nested_interp.bin",
       "bytes": 4096,
       "insns": 1024,
       "distinct_byte3_opcodes": 40,
@@ -303,7 +307,7 @@
       "present": true
     },
     "suite2_a64_jit": {
-      "path": "/tmp/w4_largeapp_jit_bench/suite2_bins/a64_nested_jit.bin",
+      "path": "<W4_LARGEAPP_DIR>/suite2_bins/a64_nested_jit.bin",
       "bytes": 4096,
       "insns": 1024,
       "distinct_byte3_opcodes": 43,
@@ -321,7 +325,7 @@
       "present": true
     },
     "suite2_x64_interp": {
-      "path": "/tmp/w4_largeapp_jit_bench/suite2_bins/x64_nested_interp.bin",
+      "path": "<W4_LARGEAPP_DIR>/suite2_bins/x64_nested_interp.bin",
       "bytes": 4096,
       "distinct_byte_values": 182,
       "rex_prefix_byte_density_pct": 3.49,
@@ -336,7 +340,7 @@
       "present": true
     },
     "suite2_x64_jit": {
-      "path": "/tmp/w4_largeapp_jit_bench/suite2_bins/x64_nested_jit.bin",
+      "path": "<W4_LARGEAPP_DIR>/suite2_bins/x64_nested_jit.bin",
       "bytes": 4096,
       "distinct_byte_values": 188,
       "rex_prefix_byte_density_pct": 10.21,

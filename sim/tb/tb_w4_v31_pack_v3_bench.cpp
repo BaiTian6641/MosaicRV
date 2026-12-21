@@ -53,6 +53,8 @@ namespace {
 
 int g_pass = 0;
 int g_fail = 0;
+int g_probes_skipped = 0;
+bool g_allow_missing_probes = false;
 uint64_t g_parity = 14695981039346656037ULL;
 
 uint64_t Fnv1a64(uint64_t h, uint64_t v) {
@@ -718,14 +720,18 @@ void VerifyAll14PacksCrc32c() {
 // ============================================================================
 // SECTION 1: Canonical Native RV64 Baselines on W4 v3.1 (H0 & H1)
 // ============================================================================
+enum class NativeTelemKind { kSinglePass, kSuite1TwoPass, kSuite2Timing };
+
 void RunNativeElfBench(const std::string& label, const std::string& elf_path,
+                       const std::string& portable_elf_path,
                        uint64_t exp_sig, bool sig_in_slot1,
                        bool is_coremark, bool is_dhrystone,
+                       NativeTelemKind telem_kind,
                        uint64_t max_cycles) {
   SparseRam ram;
   uint64_t entry = 0;
   if (!ram.LoadElf64(elf_path, &entry)) {
-    std::fprintf(stderr, "  [SKIP/FAIL] Missing ELF: %s\n", elf_path.c_str());
+    std::fprintf(stderr, "  [FAIL] Missing ELF: %s\n", elf_path.c_str());
     Check(false, "Load ELF " + label);
     return;
   }
@@ -737,11 +743,24 @@ void RunNativeElfBench(const std::string& label, const std::string& elf_path,
   const uint64_t sig0 = ram.Read64(0x80000400ULL);
   const uint64_t sig1 = ram.Read64(0x80000408ULL);
   const uint64_t sig2 = ram.Read64(0x80000410ULL);
-  const bool has_warm_telem = (!is_coremark && !is_dhrystone);
   const uint64_t cold_cyc = ram.Read64(0x800010D8ULL);
   const uint64_t cold_ins = ram.Read64(0x800010E0ULL);
-  const uint64_t warm_cyc = has_warm_telem ? ram.Read64(0x80001100ULL) : 0ULL;
-  const uint64_t warm_ins = has_warm_telem ? ram.Read64(0x80001108ULL) : 0ULL;
+  uint64_t warm_cyc = 0ULL;
+  uint64_t warm_ins = 0ULL;
+  uint64_t s2_codegen_cyc = 0ULL, s2_cores_cyc = 0ULL, s2_smc32_cyc = 0ULL, s2_code_bytes = 0ULL;
+  if (telem_kind == NativeTelemKind::kSuite1TwoPass) {
+    warm_cyc = ram.Read64(0x80001100ULL);
+    warm_ins = ram.Read64(0x80001108ULL);
+  } else if (telem_kind == NativeTelemKind::kSuite2Timing) {
+    // Per sim/tb/w4_largeapp_nested_jit/nested_jit_bench.c:834-841:
+    // ext[0]=total_cyc, ext[1]=total_ins, ext[2]=5, ext[3]=codegen_cyc,
+    // ext[4]=warm_cyc (@ 0x80001120), ext[5]=cores_cyc, ext[6]=smc32_cyc, ext[7]=code_bytes
+    s2_codegen_cyc = ram.Read64(0x80001118ULL);
+    warm_cyc       = ram.Read64(0x80001120ULL);
+    s2_cores_cyc   = ram.Read64(0x80001128ULL);
+    s2_smc32_cyc   = ram.Read64(0x80001130ULL);
+    s2_code_bytes  = ram.Read64(0x80001138ULL);
+  }
   const uint64_t got_sig  = sig_in_slot1 ? sig1 : sig0;
 
   Check(r.halted && r.tohost == 1ULL, "Native ELF completed: " + label);
@@ -749,7 +768,7 @@ void RunNativeElfBench(const std::string& label, const std::string& elf_path,
   g_parity = Fnv1a64(g_parity, cold_ins);
 
   const double cold_ipc = cold_cyc ? static_cast<double>(cold_ins) / static_cast<double>(cold_cyc) : 0.0;
-  const double warm_ipc = warm_cyc ? static_cast<double>(warm_ins) / static_cast<double>(warm_cyc) : 0.0;
+  const double warm_ipc = (warm_cyc && warm_ins) ? static_cast<double>(warm_ins) / static_cast<double>(warm_cyc) : 0.0;
   const double cm_mhz   = (is_coremark && cold_cyc) ? (1e6 / static_cast<double>(cold_cyc)) : 0.0;
   const double dmips_mhz= (is_dhrystone && cold_cyc) ? ((200.0 * 1e6 / static_cast<double>(cold_cyc)) / 1757.0) : 0.0;
 
@@ -760,14 +779,22 @@ void RunNativeElfBench(const std::string& label, const std::string& elf_path,
   if (is_coremark) std::printf(" CM/MHz=%.4f", cm_mhz);
   if (is_dhrystone) std::printf(" DMIPS/MHz=%.4f", dmips_mhz);
   if (warm_cyc > 0) {
-    std::printf(" warm_cyc=%llu warm_ins=%llu warm_ipc=%.4f",
-                static_cast<unsigned long long>(warm_cyc),
-                static_cast<unsigned long long>(warm_ins), warm_ipc);
+    if (warm_ins > 0) {
+      std::printf(" warm_cyc=%llu warm_ins=%llu warm_ipc=%.4f",
+                  static_cast<unsigned long long>(warm_cyc),
+                  static_cast<unsigned long long>(warm_ins), warm_ipc);
+    } else {
+      std::printf(" warm_cyc=%llu codegen_cyc=%llu cores_cyc=%llu smc32_cyc=%llu",
+                  static_cast<unsigned long long>(warm_cyc),
+                  static_cast<unsigned long long>(s2_codegen_cyc),
+                  static_cast<unsigned long long>(s2_cores_cyc),
+                  static_cast<unsigned long long>(s2_smc32_cyc));
+    }
   }
   std::printf("\n");
 
   std::ostringstream js;
-  js << "{\"label\":\"" << label << "\",\"elf_path\":\"" << elf_path
+  js << "{\"label\":\"" << label << "\",\"elf_path\":\"" << portable_elf_path
      << "\",\"sig\":\"" << Hex64(got_sig) << "\",\"sig_warm\":\"" << Hex64(sig2)
      << "\",\"sig_verified\":" << ((got_sig == exp_sig) ? "true" : "false")
      << ",\"total_cycles\":" << r.cycles
@@ -777,6 +804,12 @@ void RunNativeElfBench(const std::string& label, const std::string& elf_path,
      << ",\"warm_ipc\":" << warm_ipc;
   if (is_coremark) js << ",\"cm_per_mhz\":" << cm_mhz;
   if (is_dhrystone) js << ",\"dmips_per_mhz\":" << dmips_mhz;
+  if (telem_kind == NativeTelemKind::kSuite2Timing) {
+    js << ",\"suite2_codegen_cycles\":" << s2_codegen_cyc
+       << ",\"suite2_cores_cycles\":" << s2_cores_cyc
+       << ",\"suite2_smc32_cycles\":" << s2_smc32_cyc
+       << ",\"suite2_code_bytes\":" << s2_code_bytes;
+  }
   js << "}";
   g_json.native_elfs.push_back(js.str());
 }
@@ -785,10 +818,29 @@ void RunNativeElfBench(const std::string& label, const std::string& elf_path,
 // SECTION 2: Empirical Unmodified Frozen v2.7 Binary Trap-Boundary Probes
 // ============================================================================
 void ProbeFrozenBinary(const std::string& label, uint32_t pack_id,
-                       const std::string& bin_path, const std::string& constraint_ref) {
+                       const std::string& bin_path,
+                       const std::string& portable_bin_path,
+                       const std::string& constraint_ref) {
   SparseRam ram;
   size_t nbytes = 0;
   if (!ram.LoadFileBytes(bin_path, kGuestCodePa, &nbytes)) {
+    if (!g_allow_missing_probes) {
+      std::fprintf(stderr, "  [FAIL] Missing required frozen probe binary: %s (%s)\n",
+                   label.c_str(), bin_path.c_str());
+      Check(false, "Frozen probe binary present: " + label);
+      std::ostringstream js;
+      js << "{\"label\":\"" << label << "\",\"bin_path\":\"" << portable_bin_path
+         << "\",\"missing\":true,\"skipped\":false,\"constraint\":\"" << constraint_ref << "\"}";
+      g_json.frozen_probes.push_back(js.str());
+    } else {
+      ++g_probes_skipped;
+      std::printf("  [FROZEN PROBE %-16s] SKIPPED (--allow-missing-probes; missing %s)\n",
+                  label.c_str(), bin_path.c_str());
+      std::ostringstream js;
+      js << "{\"label\":\"" << label << "\",\"bin_path\":\"" << portable_bin_path
+         << "\",\"missing\":true,\"skipped\":true,\"constraint\":\"" << constraint_ref << "\"}";
+      g_json.frozen_probes.push_back(js.str());
+    }
     return;
   }
   // M-mode trap handler captures exact first mcause, mepc, mtval and exits immediately
@@ -830,7 +882,7 @@ void ProbeFrozenBinary(const std::string& label, uint32_t pack_id,
               constraint_ref.c_str());
 
   std::ostringstream js;
-  js << "{\"label\":\"" << label << "\",\"bin_path\":\"" << bin_path
+  js << "{\"label\":\"" << label << "\",\"bin_path\":\"" << portable_bin_path
      << "\",\"bin_bytes\":" << nbytes << ",\"mcause\":" << mcause
      << ",\"first_trap_offset\":\"0x" << std::hex << off << std::dec
      << "\",\"raw_guest_word\":\"" << Hex64(raw_w)
@@ -1104,7 +1156,8 @@ void RunTier1_X86_64() {
     B({0x8A, X64_MODRM(1, 3, 5), 0});      // MOV RBX, [RBP+0] (slow)
     B({0x8A, X64_MODRM(1, 5, 6), 0});      // MOV RBP, [RSI+0] (ztso=1 -> MUST observe kNewVal!)
     // Pad to offset 61 so 5B 0x81 straddles 64B line 0 -> line 1!
-    while ((code.size() & 63u) != 61u) B({0x90});
+    uint64_t nop_cnt = 0;
+    while ((code.size() & 63u) != 61u) { B({0x90}); ++nop_cnt; }
     B({0x81, X64_MODRM(3, 0, 0), 0x20, 0x01, 0x00});  // 5B ADD RAX, 0x0120 -> RAX = 0x124
     B({0x66, 0x05, 0x10, 0x00});                       // 4B prefixed 0x66 0x05: ADD RAX, 0x0010 -> RAX = 0x134
     // Warm loop (32 iters -> L1-UOC hits!): RCX += 3, DEC RDI, JNE loop
@@ -1124,13 +1177,19 @@ void RunTier1_X86_64() {
         0xFFFFFFFFFFFFFFFFULL, 0ULL, 1ULL, 5ULL, kGuestDataPa, kSlowDataPa, kTargetDataPa, 32ULL};
     const TwoPassRes tp = RunTwoPassTier1Guest(&ram, PACK_V3_ID_X86_64_V3, kGuestCodePa, seed, o);
     Check(tp.ok, "x64_kernel: cold & warm passes clean");
-    CheckEq(tp.e_cold[0], 0x134ULL, "x64_kernel: CF+SPAZO + 64B straddle + 0x66 prefix RAX==0x134");
-    CheckEq(tp.e_cold[1], 1ULL + 32ULL * 3ULL, "x64_kernel: warm loop RCX==97");
-    CheckEq(tp.e_cold[2], 0x5566778899AABBCCULL, "x64_kernel: 4B SIB CSA AGU RDX exact");
-    CheckEq(tp.e_cold[5], kNewVal, "x64_kernel: uop.ztso=1 snoop replay observed kNewVal");
+    CheckEq(tp.e_cold[0], 0x134ULL, "x64_kernel: cold CF+SPAZO + 64B straddle + 0x66 prefix RAX==0x134");
+    CheckEq(tp.e_cold[1], 1ULL + 32ULL * 3ULL, "x64_kernel: cold loop RCX==97");
+    CheckEq(tp.e_cold[2], 0x5566778899AABBCCULL, "x64_kernel: cold 4B SIB CSA AGU RDX exact");
+    CheckEq(tp.e_cold[5], kNewVal, "x64_kernel: cold uop.ztso=1 snoop replay observed kNewVal");
+    CheckEq(tp.e_warm[0], 0x134ULL, "x64_kernel: warm CF+SPAZO + 64B straddle + 0x66 prefix RAX==0x134");
+    CheckEq(tp.e_warm[1], 1ULL + 32ULL * 3ULL, "x64_kernel: warm loop RCX==97");
+    CheckEq(tp.e_warm[2], 0x5566778899AABBCCULL, "x64_kernel: warm 4B SIB CSA AGU RDX exact");
+    CheckEq(tp.e_warm[5], kNewVal, "x64_kernel: warm uop.ztso=1 RBP==kNewVal");
     Check(tp.ztso_replays >= 1, "x64_kernel: live ztso_replay_ctr >= 1");
     Check(tp.warm_uoc > 0, "x64_kernel: L1-UOC warm hits > 0");
-    RecordTier1Json("x64_kernel_ztso_sib", "x86_64_v3", 160, tp,
+    // Exact dynamic guest insns: 9 pre-pad (poison skipped) + nop_cnt(37) + 2 post-pad + 32*3 loop + 1 SYSCALL = 145
+    const uint64_t exact_x64_insns = 9ULL + nop_cnt + 2ULL + 32ULL * 3ULL + 1ULL;
+    RecordTier1Json("x64_kernel_ztso_sib", "x86_64_v3", exact_x64_insns, tp,
                     tp.e_cold[0] ^ tp.e_cold[1] ^ tp.e_cold[2] ^ tp.e_cold[5],
                     "\"ztso_replays\":" + std::to_string(tp.ztso_replays));
   }
@@ -1226,7 +1285,8 @@ void RunTier1_X86_64() {
     Check(tp.ok, "x64_suite2_smc32: 32-epoch var-len SMC JIT completed cleanly");
     CheckEq(tp.e_cold[0], exp_sum, "x64_suite2_smc32: cold 32-epoch sum exact (0 stale bndry/UOC!)");
     CheckEq(tp.e_warm[0], exp_sum, "x64_suite2_smc32: warm 32-epoch sum exact (0 stale bndry/UOC!)");
-    RecordTier1Json("x64_suite2_smc32", "x86_64_v3", 32 * 10 + 1, tp, exp_sum, "\"smc_epochs\":32");
+    // Exact dynamic guest insns: 32*7 loop + 16*3 even JIT (ADD+NOP+RET) + 16*2 odd JIT (ADD4B+RET) + 1 SYSCALL = 305
+    RecordTier1Json("x64_suite2_smc32", "x86_64_v3", 32 * 7 + 16 * 3 + 16 * 2 + 1, tp, exp_sum, "\"smc_epochs\":32");
   }
 }
 
@@ -1271,24 +1331,17 @@ void RunTier1_Thumb2() {
   RecordTier1Json("thumb2_kernel_f16", "thumb2_v3", 32 * 8 + 4, tp, exp0 ^ exp4);
 }
 
-// --- 3D: Tier-1 Pack #04 `wasm2_v3` (Stack-RAT + I08 Linear Memory + Negative OOB Trap)
+// --- 3D: Tier-1 Pack #04 `wasm2_v3` (Genuine 2-Pass Cold+Warm Stack-RAT + I08 + Negative OOB Trap)
 void RunTier1_Wasm2() {
   std::printf("=== [3D] Tier-1 Pack #04: wasm2_v3 (Circular Stack-RAT + 66b I08 Bounds Guard) ===\n");
-  // Positive run: Stack-RAT loop computing sum & storing/loading through I08 linmem
+  // Positive 2-pass run: Pass 0 (Cold) + Pass 1 (Warm, after SRAT reset & clearing I08 RAM slot!)
   {
     SparseRam ram;
+    // Trap dispatcher via x27 (Pass 0 -> kPhase2Pa -> Pass 1 -> kPhase3Pa -> exit)
     RvAsm mt(&ram, kTrapMPa);
-    mt.Li32(29, static_cast<uint32_t>(kResultPa));
-    mt.Csrrs(28, CSR_MCYCLE, 0);   mt.Sd(28, 29, 0);
-    mt.Csrrs(28, CSR_MINSTRET, 0); mt.Sd(28, 29, 8);
-    mt.Csrrs(28, CSR_MCAUSE, 0);   mt.Sd(28, 29, 16);
-    mt.Sd(10, 29, 24);  // local 10 (sum)
-    mt.Sd(11, 29, 32);  // local 11 (loaded from I08 linmem)
-    mt.Csrrs(28, CSR_MEPC, 0);     mt.Sd(28, 29, 56);
-    mt.Csrrs(28, CSR_MTVAL, 0);    mt.Sd(28, 29, 64);
-    mt.EmitFlushAndExit(kResultPa, 3, 1);
+    mt.Jalr(0, 27, 0);
 
-    // Locals: x10=sum(0), x11=0, x12=count(16), x13=0(offset)
+    // Locals: x10=sum(0), x11=0, x12=count(16)
     std::vector<uint8_t> code;
     auto B = [&](std::initializer_list<uint8_t> bs) { for (uint8_t b : bs) code.push_back(b); };
     const size_t loop_off = code.size();
@@ -1321,6 +1374,7 @@ void RunTier1_Wasm2() {
     B({0x00});             // unreachable -> ECALL
     ram.WriteBytes(kGuestCodePa, code.data(), code.size());
 
+    // Phase 0 (Reset): load wasm2_v3 -> launch Pass 0 (Cold)
     RvAsm m(&ram, kResetPa);
     m.EmitOpenPmpAndEnableFpVec();
     m.EmitWriteCsr(CSR_MTVEC, kTrapMPa);
@@ -1329,30 +1383,66 @@ void RunTier1_Wasm2() {
     m.EmitWriteCsr(CSR_SLINMEM_LIMIT, 4096ULL);
     m.EmitWriteCsr(CSR_SCFG_CHIMERA, reinterpret_cast<const pack_v3_header_t*>(kPackV3Bin_wasm2_v3)->scfg_chimera);
     m.Li32(10, 0); m.Li32(11, 0); m.Li32(12, 16);
+    m.Li32(27, static_cast<uint32_t>(kPhase2Pa));
     m.EmitWriteCsr(CSR_MEPC, kGuestCodePa);
     m.EmitWriteCsr(CSR_MSTATUS, (3ULL << 13) | (3ULL << 9));
     m.Li32(29, static_cast<uint32_t>(kResultPa));
-    m.Csrrs(28, CSR_MCYCLE, 0);   m.Sd(28, 29, 40);
-    m.Csrrs(28, CSR_MINSTRET, 0); m.Sd(28, 29, 48);
+    m.Csrrs(28, CSR_MCYCLE, 0);   m.Sd(28, 29, 0);
+    m.Csrrs(28, CSR_MINSTRET, 0); m.Sd(28, 29, 8);
     m.Mret();
+
+    // Phase 2 (after Pass 0 ECALL): record Cold metrics, reset SRAT, zero I08 slot, launch Pass 1 (Warm!)
+    RvAsm p2(&ram, kPhase2Pa);
+    p2.Li32(29, static_cast<uint32_t>(kResultPa));
+    p2.Csrrs(28, CSR_MCYCLE, 0);   p2.Sd(28, 29, 16);
+    p2.Csrrs(28, CSR_MINSTRET, 0); p2.Sd(28, 29, 24);
+    p2.Csrrs(28, CSR_MCAUSE, 0);   p2.Sd(28, 29, 32);
+    p2.Sd(10, 29, 40);  // cold sum
+    p2.Sd(11, 29, 48);  // cold I08 roundtrip
+    p2.EmitWriteCsr(CSR_V31_DATA0, 0ULL);
+    p2.EmitWriteCsr(CSR_V31_CMD, 11ULL);  // V31_CMD_SRAT_RST
+    p2.Fence();
+    p2.Li32(28, static_cast<uint32_t>(kGuestDataPa));
+    p2.Sw(0, 28, 16);  // clear linmem[16] so Pass 1 independently verifies I08 store+load!
+    p2.Fence();
+    p2.Li32(10, 0); p2.Li32(11, 0); p2.Li32(12, 16);
+    p2.Li32(27, static_cast<uint32_t>(kPhase3Pa));
+    p2.EmitWriteCsr(CSR_MEPC, kGuestCodePa);
+    p2.EmitWriteCsr(CSR_MSTATUS, (3ULL << 13) | (3ULL << 9));
+    p2.Li32(29, static_cast<uint32_t>(kResultPa));
+    p2.Csrrs(28, CSR_MCYCLE, 0);   p2.Sd(28, 29, 56);
+    p2.Csrrs(28, CSR_MINSTRET, 0); p2.Sd(28, 29, 64);
+    p2.Mret();
+
+    // Phase 3 (after Pass 1 ECALL): record Warm metrics -> flush & exit
+    RvAsm p3(&ram, kPhase3Pa);
+    p3.Li32(29, static_cast<uint32_t>(kResultPa));
+    p3.Csrrs(28, CSR_MCYCLE, 0);   p3.Sd(28, 29, 72);
+    p3.Csrrs(28, CSR_MINSTRET, 0); p3.Sd(28, 29, 80);
+    p3.Csrrs(28, CSR_MCAUSE, 0);   p3.Sd(28, 29, 88);
+    p3.Sd(10, 29, 96);   // warm sum
+    p3.Sd(11, 29, 104);  // warm I08 roundtrip
+    p3.EmitFlushAndExit(kResultPa, 4, 1);
 
     const SimRes r = RunCoreSim(&ram, SimOpts{});
     const uint64_t exp = 3ULL * (16ULL * 17ULL / 2ULL);  // 408
-    const uint64_t cyc = ram.Read64(kResultPa + 0) - ram.Read64(kResultPa + 40);
-    const uint64_t ins = ram.Read64(kResultPa + 8) - ram.Read64(kResultPa + 48);
-    if (ram.Read64(kResultPa + 16) != 8ULL) {
-      std::fprintf(stderr, "  [DIAG wasm2] mcause=%llu mepc=0x%llx mtval=0x%llx\n",
-                   (unsigned long long)ram.Read64(kResultPa + 16),
-                   (unsigned long long)ram.Read64(kResultPa + 56),
-                   (unsigned long long)ram.Read64(kResultPa + 64));
-    }
-    Check(r.halted && r.tohost == 1ULL && ram.Read64(kResultPa + 16) == 8ULL, "wasm2_v3: clean ECALL exit");
-    CheckEq(ram.Read64(kResultPa + 24), exp, "wasm2_v3: Stack-RAT loop sum == 408");
-    CheckEq(ram.Read64(kResultPa + 32), exp, "wasm2_v3: I08 store/load roundtrip == 408");
+    const uint64_t cold_cyc = ram.Read64(kResultPa + 16) - ram.Read64(kResultPa + 0);
+    const uint64_t cold_ins = ram.Read64(kResultPa + 24) - ram.Read64(kResultPa + 8);
+    const uint64_t warm_cyc = ram.Read64(kResultPa + 72) - ram.Read64(kResultPa + 56);
+    const uint64_t warm_ins = ram.Read64(kResultPa + 80) - ram.Read64(kResultPa + 64);
+
+    Check(r.halted && r.tohost == 1ULL &&
+          ram.Read64(kResultPa + 32) == 8ULL && ram.Read64(kResultPa + 88) == 8ULL,
+          "wasm2_v3: genuine 2-pass cold & warm clean ECALL exits");
+    CheckEq(ram.Read64(kResultPa + 40), exp, "wasm2_v3: cold Stack-RAT loop sum == 408");
+    CheckEq(ram.Read64(kResultPa + 48), exp, "wasm2_v3: cold I08 store/load roundtrip == 408");
+    CheckEq(ram.Read64(kResultPa + 96), exp, "wasm2_v3: warm Stack-RAT loop sum == 408");
+    CheckEq(ram.Read64(kResultPa + 104), exp, "wasm2_v3: warm I08 store/load roundtrip == 408");
 
     TwoPassRes tp{};
-    tp.ok = r.halted && ram.Read64(kResultPa + 32) == exp;
-    tp.cold_cyc = cyc; tp.cold_ins = ins; tp.warm_cyc = cyc; tp.warm_ins = ins;
+    tp.ok = r.halted && ram.Read64(kResultPa + 48) == exp && ram.Read64(kResultPa + 104) == exp;
+    tp.cold_cyc = cold_cyc; tp.cold_ins = cold_ins;
+    tp.warm_cyc = warm_cyc; tp.warm_ins = warm_ins;
     RecordTier1Json("wasm2_srat_i08", "wasm2_v3", 16 * 12 + 8, tp, exp, "\"i08_oob_tested\":true");
   }
 
@@ -1557,12 +1647,12 @@ void RunTier2_X86_32_Wow64_X87() {
   CheckEq(ram.Read16(kResultPa + 16), 0x4003u, "x86_32_wow64_x87_v1: FSH_HI16(FMA=25.75) == 0x4003");
   CheckEq(ram.Read16(kResultPa + 18), 0xFFFFu, "x86_32_wow64_x87_v1: MMX hi16 == 0xFFFF");
   CheckEq(ram.Read64(kResultPa + 24), 0x0000000022223330ULL, "x86_32_wow64_x87_v1: guest x2 preserved across CALL_NATIVE/CHIMERA.RET");
-  Check(fsin_se == kE_0_5 && fsin_ulp <= 1ULL, "x86_32_wow64_x87_v1: Millicode FSIN(pi/6)=0.5 <=0.5ULP");
-  Check(fpat_se == kE_Pi4 && fpat_ulp <= 1ULL, "x86_32_wow64_x87_v1: Millicode FPATAN(1,1)=pi/4 <=0.5ULP");
+  Check(fsin_se == kE_0_5 && fsin_ulp == 0ULL, "x86_32_wow64_x87_v1: Millicode FSIN(pi/6)=0.5 exact (0 ULP, <=0.5 ULP)");
+  Check(fpat_se == kE_Pi4 && fpat_ulp == 0ULL, "x86_32_wow64_x87_v1: Millicode FPATAN(1,1)=pi/4 exact (0 ULP, <=0.5 ULP)");
 
   const uint64_t cyc = ram.Read64(kResultPa + 32) - ram.Read64(kResultPa + 72);
   const uint64_t ins = ram.Read64(kResultPa + 40) - ram.Read64(kResultPa + 80);
-  RecordTier2Json("x86_32_wow64_x87_v1", r.halted && fsin_ulp <= 1ULL && fpat_ulp <= 1ULL,
+  RecordTier2Json("x86_32_wow64_x87_v1", r.halted && fsin_ulp == 0ULL && fpat_ulp == 0ULL,
                   cyc, ins, fsin_m ^ fpat_m ^ ram.Read64(kResultPa + 0),
                   "addr32+FP80+MMX+CALL_NATIVE(FSIN_ulp=" + std::to_string(fsin_ulp) +
                   ",FPATAN_ulp=" + std::to_string(fpat_ulp) + ")");
@@ -2050,6 +2140,7 @@ void WriteJsonReport(const std::string& out_path, const std::string& variant) {
   f << "  \"variant\": \"" << variant << "\",\n";
   f << "  \"passed\": " << g_pass << ",\n";
   f << "  \"failed\": " << g_fail << ",\n";
+  f << "  \"probes_skipped\": " << g_probes_skipped << ",\n";
   f << "  \"parity_hash\": \"" << Hex64(g_parity) << "\",\n";
   EmitArr("native_rv64_baselines", g_json.native_elfs, true);
   EmitArr("frozen_binary_empirical_probes", g_json.frozen_probes, true);
@@ -2065,12 +2156,19 @@ int main(int argc, char** argv) {
   std::string variant = "H0";
   std::string out_path;
   std::string wt_root = ".";
+  const char* env_f4 = std::getenv("W4_FROZEN_4ISA_DIR");
+  const char* env_la = std::getenv("W4_LARGEAPP_DIR");
+  std::string frozen_4isa_dir = (env_f4 && *env_f4) ? env_f4 : "/tmp/w4_4isa_build";
+  std::string largeapp_dir    = (env_la && *env_la) ? env_la : "/tmp/w4_largeapp_jit_bench";
   bool skip_native_slow = false;
 
   for (int i = 1; i < argc; ++i) {
     if (std::strcmp(argv[i], "--variant") == 0 && i + 1 < argc) variant = argv[++i];
     else if (std::strcmp(argv[i], "--out") == 0 && i + 1 < argc) out_path = argv[++i];
     else if (std::strcmp(argv[i], "--wt") == 0 && i + 1 < argc) wt_root = argv[++i];
+    else if (std::strcmp(argv[i], "--frozen-4isa-dir") == 0 && i + 1 < argc) frozen_4isa_dir = argv[++i];
+    else if (std::strcmp(argv[i], "--largeapp-dir") == 0 && i + 1 < argc) largeapp_dir = argv[++i];
+    else if (std::strcmp(argv[i], "--allow-missing-probes") == 0) g_allow_missing_probes = true;
     else if (std::strcmp(argv[i], "--skip-native") == 0) skip_native_slow = true;
   }
 
@@ -2085,26 +2183,36 @@ int main(int argc, char** argv) {
   if (!skip_native_slow) {
     std::printf("=== [1] Canonical Native RV64 Baselines on W4 v3.1 (%s) ===\n", variant.c_str());
     RunNativeElfBench("coremark_1_0_rv64", wt_root + "/tests/benchmarks/elf/coremark_perf_rva23.elf",
-                      0xE9F5E7141FD78E3AULL, true, true, false, 600000ULL);
+                      "tests/benchmarks/elf/coremark_perf_rva23.elf",
+                      0xE9F5E7141FD78E3AULL, true, true, false, NativeTelemKind::kSinglePass, 600000ULL);
     RunNativeElfBench("dhrystone_2_2_rv64", wt_root + "/tests/benchmarks/elf/dhrystone_rva23.elf",
-                      0x6B705F33111484FFULL, true, false, true, 400000ULL);
-    RunNativeElfBench("suite1_S_rv64", "/tmp/w4_largeapp_jit_bench/suite1_bins/rv64_large_app_S.elf",
-                      0x97373AB45A6B4D2FULL, true, false, false, 2000000ULL);
-    RunNativeElfBench("suite1_M_rv64", "/tmp/w4_largeapp_jit_bench/suite1_bins/rv64_large_app_M.elf",
-                      0x231429314E93F66CULL, true, false, false, 3000000ULL);
-    RunNativeElfBench("suite1_L_rv64", "/tmp/w4_largeapp_jit_bench/suite1_bins/rv64_large_app_L.elf",
-                      0xECCA3668FD5A6C7DULL, true, false, false, 4000000ULL);
-    RunNativeElfBench("suite2_interp_rv64", "/tmp/w4_largeapp_jit_bench/suite2_bins/rv64_nested_interp.elf",
-                      0x2E2B2FAC3EE19F87ULL, true, false, false, 3000000ULL);
-    RunNativeElfBench("suite2_jit_rv64", "/tmp/w4_largeapp_jit_bench/suite2_bins/rv64_nested_jit.elf",
-                      0x2E2B2FAC3EE19F87ULL, true, false, false, 3000000ULL);
+                      "tests/benchmarks/elf/dhrystone_rva23.elf",
+                      0x6B705F33111484FFULL, true, false, true, NativeTelemKind::kSinglePass, 400000ULL);
+    RunNativeElfBench("suite1_S_rv64", largeapp_dir + "/suite1_bins/rv64_large_app_S.elf",
+                      "<W4_LARGEAPP_DIR>/suite1_bins/rv64_large_app_S.elf",
+                      0x97373AB45A6B4D2FULL, true, false, false, NativeTelemKind::kSuite1TwoPass, 2000000ULL);
+    RunNativeElfBench("suite1_M_rv64", largeapp_dir + "/suite1_bins/rv64_large_app_M.elf",
+                      "<W4_LARGEAPP_DIR>/suite1_bins/rv64_large_app_M.elf",
+                      0x231429314E93F66CULL, true, false, false, NativeTelemKind::kSuite1TwoPass, 3000000ULL);
+    RunNativeElfBench("suite1_L_rv64", largeapp_dir + "/suite1_bins/rv64_large_app_L.elf",
+                      "<W4_LARGEAPP_DIR>/suite1_bins/rv64_large_app_L.elf",
+                      0xECCA3668FD5A6C7DULL, true, false, false, NativeTelemKind::kSuite1TwoPass, 4000000ULL);
+    RunNativeElfBench("suite2_interp_rv64", largeapp_dir + "/suite2_bins/rv64_nested_interp.elf",
+                      "<W4_LARGEAPP_DIR>/suite2_bins/rv64_nested_interp.elf",
+                      0x2E2B2FAC3EE19F87ULL, true, false, false, NativeTelemKind::kSuite2Timing, 3000000ULL);
+    RunNativeElfBench("suite2_jit_rv64", largeapp_dir + "/suite2_bins/rv64_nested_jit.elf",
+                      "<W4_LARGEAPP_DIR>/suite2_bins/rv64_nested_jit.elf",
+                      0x2E2B2FAC3EE19F87ULL, true, false, false, NativeTelemKind::kSuite2Timing, 3000000ULL);
   }
 
   // 2. Empirical Unmodified Frozen v2.7 Binary Trap-Boundary Probes
   std::printf("=== [2] Empirical Frozen v2.7 Binary Trap Probes on u_v31_fe ===\n");
-  ProbeFrozenBinary("a64_coremark",   PACK_V3_ID_AARCH64_V3, "/tmp/w4_4isa_build/a64/a64_coremark.bin",     "C1+C2");
-  ProbeFrozenBinary("x64_coremark",   PACK_V3_ID_X86_64_V3,  "/tmp/w4_4isa_build/x64/x64_coremark.bin",     "C1+C2+C3");
-  ProbeFrozenBinary("t2_m0_coremark", PACK_V3_ID_THUMB2_V3,  "/tmp/w4_4isa_build/t2_m0/t2_m0_coremark.bin", "C2");
+  ProbeFrozenBinary("a64_coremark",   PACK_V3_ID_AARCH64_V3, frozen_4isa_dir + "/a64/a64_coremark.bin",
+                    "<W4_FROZEN_4ISA_DIR>/a64/a64_coremark.bin",     "C1+C2");
+  ProbeFrozenBinary("x64_coremark",   PACK_V3_ID_X86_64_V3,  frozen_4isa_dir + "/x64/x64_coremark.bin",
+                    "<W4_FROZEN_4ISA_DIR>/x64/x64_coremark.bin",     "C1+C2+C3");
+  ProbeFrozenBinary("t2_m0_coremark", PACK_V3_ID_THUMB2_V3,  frozen_4isa_dir + "/t2_m0/t2_m0_coremark.bin",
+                    "<W4_FROZEN_4ISA_DIR>/t2_m0/t2_m0_coremark.bin", "C2");
 
   // 3. All 4 Tier-1 Pack v3 Live Benchmarks + Suite 1 (19/52/96 KiB) + Suite 2 (SMC32)
   RunTier1_AArch64();

@@ -23,14 +23,16 @@ directly from disk against the exact frozen RTL capabilities of `u_v31_fe`:
 
 from __future__ import annotations
 
+import argparse
 import json
+import os
 import struct
 import sys
 from pathlib import Path
 from typing import Any, Dict, List
 
 
-def audit_a64_bin(path: Path) -> Dict[str, Any]:
+def audit_a64_bin(path: Path, display_path: str) -> Dict[str, Any]:
     data = path.read_bytes()
     n = len(data) // 4
     insns = struct.unpack(f"<{n}I", data[: n * 4])
@@ -61,7 +63,7 @@ def audit_a64_bin(path: Path) -> Dict[str, Any]:
         if (w & 0xFF000010) == 0x54000000:
             bcond_cnt += 1
     return {
-        "path": str(path),
+        "path": display_path,
         "bytes": len(data),
         "insns": n,
         "distinct_byte3_opcodes": len(distinct_b3),
@@ -76,7 +78,7 @@ def audit_a64_bin(path: Path) -> Dict[str, Any]:
     }
 
 
-def audit_x64_bin(path: Path) -> Dict[str, Any]:
+def audit_x64_bin(path: Path, display_path: str) -> Dict[str, Any]:
     data = path.read_bytes()
     n = len(data)
     rex_bytes = sum(1 for b in data if 0x40 <= b <= 0x4F)
@@ -84,7 +86,7 @@ def audit_x64_bin(path: Path) -> Dict[str, Any]:
     pfx66_bytes = sum(1 for b in data if b == 0x66)
     distinct_bytes = len(set(data))
     return {
-        "path": str(path),
+        "path": display_path,
         "bytes": n,
         "distinct_byte_values": distinct_bytes,
         "rex_prefix_byte_density_pct": round(100.0 * rex_bytes / max(n, 1), 2),
@@ -95,7 +97,7 @@ def audit_x64_bin(path: Path) -> Dict[str, Any]:
     }
 
 
-def audit_t2_bin(path: Path) -> Dict[str, Any]:
+def audit_t2_bin(path: Path, display_path: str) -> Dict[str, Any]:
     data = path.read_bytes()
     n = len(data) // 2
     hws = struct.unpack(f"<{n}H", data[: n * 2])
@@ -106,7 +108,7 @@ def audit_t2_bin(path: Path) -> Dict[str, Any]:
     hi_reg_44 = sum(1 for h in hws if (h & 0xFC00) == 0x4400)
     alu_40 = sum(1 for h in hws if (h & 0xFC00) == 0x4000)
     return {
-        "path": str(path),
+        "path": display_path,
         "bytes": len(data),
         "halfwords": n,
         "distinct_byte1_opcodes": len(distinct_b1),
@@ -120,7 +122,7 @@ def audit_t2_bin(path: Path) -> Dict[str, Any]:
     }
 
 
-def audit_wasm_bin(path: Path) -> Dict[str, Any]:
+def audit_wasm_bin(path: Path, display_path: str) -> Dict[str, Any]:
     data = path.read_bytes()
     has_magic = data[:4] == b"\x00asm"
     # Parse Wasm sections to find Code section (id=10)
@@ -154,7 +156,7 @@ def audit_wasm_bin(path: Path) -> Dict[str, Any]:
                 s2 += 7
         pos += sec_len
     return {
-        "path": str(path),
+        "path": display_path,
         "bytes": len(data),
         "valid_wasm_magic": has_magic,
         "code_section_bytes": code_bytes,
@@ -166,34 +168,66 @@ def audit_wasm_bin(path: Path) -> Dict[str, Any]:
 
 def main() -> int:
     wt = Path(__file__).resolve().parent.parent.parent
+    ap = argparse.ArgumentParser(description="Audit frozen v2.7 binaries against u_v31_fe limits.")
+    ap.add_argument(
+        "--frozen-4isa-dir",
+        type=Path,
+        default=Path(os.environ.get("W4_FROZEN_4ISA_DIR", "/tmp/w4_4isa_build")),
+        help="Directory holding frozen 4-ISA binaries (env: W4_FROZEN_4ISA_DIR)",
+    )
+    ap.add_argument(
+        "--largeapp-dir",
+        type=Path,
+        default=Path(os.environ.get("W4_LARGEAPP_DIR", "/tmp/w4_largeapp_jit_bench")),
+        help="Directory holding frozen Suite 1/2 binaries (env: W4_LARGEAPP_DIR)",
+    )
+    ap.add_argument(
+        "--out",
+        type=Path,
+        default=Path(__file__).resolve().parent / "frozen_binary_audit.json",
+        help="Output JSON path",
+    )
+    ap.add_argument(
+        "--allow-missing",
+        action="store_true",
+        help="Allow missing external binaries instead of failing loud",
+    )
+    args = ap.parse_args()
+    f4 = args.frozen_4isa_dir
+    la = args.largeapp_dir
+
     targets = {
-        "a64_coremark": ("a64", Path("/tmp/w4_4isa_build/a64/a64_coremark.bin")),
-        "a64_dhrystone": ("a64", Path("/tmp/w4_4isa_build/a64/a64_dhrystone.bin")),
-        "x64_coremark": ("x64", Path("/tmp/w4_4isa_build/x64/x64_coremark.bin")),
-        "x64_dhrystone": ("x64", Path("/tmp/w4_4isa_build/x64/x64_dhrystone.bin")),
-        "t2_m0_coremark": ("t2", Path("/tmp/w4_4isa_build/t2_m0/t2_m0_coremark.bin")),
-        "t2_m0_dhrystone": ("t2", Path("/tmp/w4_4isa_build/t2_m0/t2_m0_dhrystone.bin")),
-        "coremark_w3c": ("wasm", wt / "tests/benchmarks/wasm/coremark_w3c.wasm"),
-        "dhrystone_w3c": ("wasm", wt / "tests/benchmarks/wasm/dhrystone_w3c.wasm"),
-        "coremark_as": ("wasm", Path("/tmp/w4_4isa_build/coremark_as.wasm")),
-        "dhrystone_as": ("wasm", Path("/tmp/w4_4isa_build/dhrystone_as.wasm")),
-        "coremark_py": ("wasm", Path("/tmp/w4_4isa_build/coremark_py.wasm")),
-        "dhrystone_py": ("wasm", Path("/tmp/w4_4isa_build/dhrystone_py.wasm")),
-        "suite1_a64_S": ("a64", Path("/tmp/w4_largeapp_jit_bench/suite1_bins/a64_large_app_S.bin")),
-        "suite1_a64_M": ("a64", Path("/tmp/w4_largeapp_jit_bench/suite1_bins/a64_large_app_M.bin")),
-        "suite1_a64_L": ("a64", Path("/tmp/w4_largeapp_jit_bench/suite1_bins/a64_large_app_L.bin")),
-        "suite1_x64_S": ("x64", Path("/tmp/w4_largeapp_jit_bench/suite1_bins/x64_large_app_S.bin")),
-        "suite1_x64_M": ("x64", Path("/tmp/w4_largeapp_jit_bench/suite1_bins/x64_large_app_M.bin")),
-        "suite1_x64_L": ("x64", Path("/tmp/w4_largeapp_jit_bench/suite1_bins/x64_large_app_L.bin")),
-        "suite2_a64_interp": ("a64", Path("/tmp/w4_largeapp_jit_bench/suite2_bins/a64_nested_interp.bin")),
-        "suite2_a64_jit": ("a64", Path("/tmp/w4_largeapp_jit_bench/suite2_bins/a64_nested_jit.bin")),
-        "suite2_x64_interp": ("x64", Path("/tmp/w4_largeapp_jit_bench/suite2_bins/x64_nested_interp.bin")),
-        "suite2_x64_jit": ("x64", Path("/tmp/w4_largeapp_jit_bench/suite2_bins/x64_nested_jit.bin")),
+        "a64_coremark": ("a64", f4 / "a64/a64_coremark.bin", "<W4_FROZEN_4ISA_DIR>/a64/a64_coremark.bin"),
+        "a64_dhrystone": ("a64", f4 / "a64/a64_dhrystone.bin", "<W4_FROZEN_4ISA_DIR>/a64/a64_dhrystone.bin"),
+        "x64_coremark": ("x64", f4 / "x64/x64_coremark.bin", "<W4_FROZEN_4ISA_DIR>/x64/x64_coremark.bin"),
+        "x64_dhrystone": ("x64", f4 / "x64/x64_dhrystone.bin", "<W4_FROZEN_4ISA_DIR>/x64/x64_dhrystone.bin"),
+        "t2_m0_coremark": ("t2", f4 / "t2_m0/t2_m0_coremark.bin", "<W4_FROZEN_4ISA_DIR>/t2_m0/t2_m0_coremark.bin"),
+        "t2_m0_dhrystone": ("t2", f4 / "t2_m0/t2_m0_dhrystone.bin", "<W4_FROZEN_4ISA_DIR>/t2_m0/t2_m0_dhrystone.bin"),
+        "coremark_w3c": ("wasm", wt / "tests/benchmarks/wasm/coremark_w3c.wasm", "tests/benchmarks/wasm/coremark_w3c.wasm"),
+        "dhrystone_w3c": ("wasm", wt / "tests/benchmarks/wasm/dhrystone_w3c.wasm", "tests/benchmarks/wasm/dhrystone_w3c.wasm"),
+        "coremark_as": ("wasm", f4 / "coremark_as.wasm", "<W4_FROZEN_4ISA_DIR>/coremark_as.wasm"),
+        "dhrystone_as": ("wasm", f4 / "dhrystone_as.wasm", "<W4_FROZEN_4ISA_DIR>/dhrystone_as.wasm"),
+        "coremark_py": ("wasm", f4 / "coremark_py.wasm", "<W4_FROZEN_4ISA_DIR>/coremark_py.wasm"),
+        "dhrystone_py": ("wasm", f4 / "dhrystone_py.wasm", "<W4_FROZEN_4ISA_DIR>/dhrystone_py.wasm"),
+        "suite1_a64_S": ("a64", la / "suite1_bins/a64_large_app_S.bin", "<W4_LARGEAPP_DIR>/suite1_bins/a64_large_app_S.bin"),
+        "suite1_a64_M": ("a64", la / "suite1_bins/a64_large_app_M.bin", "<W4_LARGEAPP_DIR>/suite1_bins/a64_large_app_M.bin"),
+        "suite1_a64_L": ("a64", la / "suite1_bins/a64_large_app_L.bin", "<W4_LARGEAPP_DIR>/suite1_bins/a64_large_app_L.bin"),
+        "suite1_x64_S": ("x64", la / "suite1_bins/x64_large_app_S.bin", "<W4_LARGEAPP_DIR>/suite1_bins/x64_large_app_S.bin"),
+        "suite1_x64_M": ("x64", la / "suite1_bins/x64_large_app_M.bin", "<W4_LARGEAPP_DIR>/suite1_bins/x64_large_app_M.bin"),
+        "suite1_x64_L": ("x64", la / "suite1_bins/x64_large_app_L.bin", "<W4_LARGEAPP_DIR>/suite1_bins/x64_large_app_L.bin"),
+        "suite2_a64_interp": ("a64", la / "suite2_bins/a64_nested_interp.bin", "<W4_LARGEAPP_DIR>/suite2_bins/a64_nested_interp.bin"),
+        "suite2_a64_jit": ("a64", la / "suite2_bins/a64_nested_jit.bin", "<W4_LARGEAPP_DIR>/suite2_bins/a64_nested_jit.bin"),
+        "suite2_x64_interp": ("x64", la / "suite2_bins/x64_nested_interp.bin", "<W4_LARGEAPP_DIR>/suite2_bins/x64_nested_interp.bin"),
+        "suite2_x64_jit": ("x64", la / "suite2_bins/x64_nested_jit.bin", "<W4_LARGEAPP_DIR>/suite2_bins/x64_nested_jit.bin"),
     }
 
     report: Dict[str, Any] = {
         "schema": "w4_v31_frozen_binary_audit_v1",
         "rtl_commit": "6ac4598d",
+        "external_sources": {
+            "W4_FROZEN_4ISA_DIR": "External frozen v2.7 4-ISA CoreMark/Dhrystone/Wasm build directory (default /tmp/w4_4isa_build)",
+            "W4_LARGEAPP_DIR": "External frozen v2.7 Suite 1/2 build directory (default /tmp/w4_largeapp_jit_bench)",
+        },
         "constraints": {
             "C1": "d1_d2_pipe.sv:1301-1340 -- No Register-Remap LUT: base_mode=0 drops guest reg 0 onto hardwired-zero x0; base_mode=2 (e0..e15) drops bit 4 so guest regs >=16 (X16..X30, SP=31) alias e0..e15.",
             "C2": "d1_d2_pipe.sv:53-54,439-464 -- CAM_ENTRIES=16, FMT_ENTRIES=4, single 8b primary key, contiguous imm widths {4,8,12,16,20,24,26,32} only (blocks AArch64 split-imm ADRP/19b/7b, x86-64 ModRM/REX, Thumb-2 32b BL/PUSH-POP/PC+4).",
@@ -204,27 +238,37 @@ def main() -> int:
         "binaries": {},
     }
 
-    for key, (kind, p) in targets.items():
+    missing: List[str] = []
+    for key, (kind, p, display_p) in targets.items():
         if not p.exists():
-            report["binaries"][key] = {"path": str(p), "present": False}
+            missing.append(f"{key} ({p})")
+            report["binaries"][key] = {"path": display_p, "present": False}
             continue
         if kind == "a64":
-            info = audit_a64_bin(p)
+            info = audit_a64_bin(p, display_p)
         elif kind == "x64":
-            info = audit_x64_bin(p)
+            info = audit_x64_bin(p, display_p)
         elif kind == "t2":
-            info = audit_t2_bin(p)
+            info = audit_t2_bin(p, display_p)
         else:
-            info = audit_wasm_bin(p)
+            info = audit_wasm_bin(p, display_p)
         info["present"] = True
         report["binaries"][key] = info
 
-    out_path = Path(__file__).resolve().parent / "frozen_binary_audit.json"
+    if missing and not args.allow_missing:
+        print(
+            f"ERROR: {len(missing)} required frozen binaries missing (pass --allow-missing to override): "
+            + ", ".join(missing[:5]),
+            file=sys.stderr,
+        )
+        return 1
+
     txt = json.dumps(report, indent=2) + "\n"
     assert "\u00b7" not in txt
-    out_path.write_text(txt, encoding="utf-8")
+    assert "/Users/" not in txt and ".gemini/antigravity/brain" not in txt
+    args.out.write_text(txt, encoding="utf-8")
     present = sum(1 for v in report["binaries"].values() if v.get("present"))
-    print(f"Audited {present}/{len(targets)} frozen v2.7 binaries -> {out_path}")
+    print(f"Audited {present}/{len(targets)} frozen v2.7 binaries -> {args.out}")
     return 0
 
 

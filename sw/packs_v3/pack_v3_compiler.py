@@ -64,6 +64,19 @@ V31_CMD_BP_FLUSH = 8
 V31_CMD_SRAT_RULE_WE = 9
 V31_CMD_SMT_CTRL = 10
 V31_CMD_SRAT_RST = 11
+V31_VALID_CMDS = frozenset({
+    V31_CMD_BP_LUT_WE,
+    V31_CMD_SLOT_CFG_WE,
+    V31_CMD_L1_CFG_WE,
+    V31_CMD_L1_CFG_CLEAR,
+    V31_CMD_CAM_CFG_WE,
+    V31_CMD_TPL_CFG_WE,
+    V31_CMD_FMT_CFG_WE,
+    V31_CMD_BP_FLUSH,
+    V31_CMD_SRAT_RULE_WE,
+    V31_CMD_SMT_CTRL,
+    V31_CMD_SRAT_RST,
+})
 
 # Symbolic lookup tables (matching `mosaic_pkg.sv` & `mosaic_chimera_uop_bridge.sv`)
 CLS_MAP = {
@@ -230,7 +243,10 @@ def encode_tpl(spec: Dict[str, Any]) -> int:
     aux_hi2 = int(spec.get("aux_hi2", 0))
     fix_a = int(spec.get("fix_a", 0))
     fix_b = int(spec.get("fix_b", 0))
-    fix_imm8 = int(spec.get("fix_imm8", 0)) & 0xFF
+    raw_fix_imm8 = int(spec.get("fix_imm8", 0))
+    if not (-128 <= raw_fix_imm8 <= 255):
+        raise ValueError(f"tpl.fix_imm8={raw_fix_imm8} out of range [-128..255]")
+    fix_imm8 = raw_fix_imm8 & 0xFF
     msz_or_pc = int(spec.get("msz_or_pc", spec.get("msz", 0)))
     flag0 = 1 if spec.get("flag0", False) else 0
 
@@ -539,8 +555,12 @@ def compile_pack(defn: Dict[str, Any]) -> Tuple[bytes, Dict[str, Any]]:
             raise ValueError(f"[{name}] duplicate CAM idx {idx}")
         cam_seen.add(idx)
 
-        mask = _int_auto(ent["mask"]) & 0xFFFFFFFF
-        match = _int_auto(ent["match"]) & 0xFFFFFFFF
+        mask = _int_auto(ent["mask"])
+        match = _int_auto(ent["match"])
+        if not (0 <= mask <= 0xFFFFFFFF):
+            raise ValueError(f"[{name}] CAM[{idx}] mask 0x{mask:X} out of uint32 range")
+        if not (0 <= match <= 0xFFFFFFFF):
+            raise ValueError(f"[{name}] CAM[{idx}] match 0x{match:X} out of uint32 range")
         if (match & ~mask) != 0:
             raise ValueError(
                 f"[{name}] CAM[{idx}] match 0x{match:08X} has 1-bits outside mask 0x{mask:08X}"
@@ -619,17 +639,27 @@ def compile_pack(defn: Dict[str, Any]) -> Tuple[bytes, Dict[str, Any]]:
         if idx in hook_seen:
             raise ValueError(f"[{name}] duplicate hook idx {idx}")
         hook_seen.add(idx)
-        mask = _int_auto(hspec["mask"]) & 0xFFFFFFFF
-        match = _int_auto(hspec["match"]) & 0xFFFFFFFF
+        mask = _int_auto(hspec["mask"])
+        match = _int_auto(hspec["match"])
+        if not (0 <= mask <= 0xFFFFFFFF):
+            raise ValueError(f"[{name}] hook[{idx}] mask 0x{mask:X} out of uint32 range")
+        if not (0 <= match <= 0xFFFFFFFF):
+            raise ValueError(f"[{name}] hook[{idx}] match 0x{match:X} out of uint32 range")
         if (match & ~mask) != 0:
             raise ValueError(f"[{name}] hook[{idx}] match has bits outside mask")
         tgt_slot = int(hspec.get("target_slot", 1))
+        if not (0 <= tgt_slot <= 3):
+            raise ValueError(f"[{name}] hook[{idx}] target_slot={tgt_slot} out of range [0..3]")
         tag = _int_auto(hspec.get("tag", 0))
+        if not (0 <= tag <= 0x3FF):
+            raise ValueError(f"[{name}] hook[{idx}] tag={tag} out of range [0..1023]")
         allow_u = 1 if hspec.get("allow_u", True) else 0
         allow_s = 1 if hspec.get("allow_s", False) else 0
         en = 1 if hspec.get("en", True) else 0
         lock = 1 if hspec.get("lock", True) else 0
         target_pc = _int_auto(hspec.get("target_pc", 0))
+        if not (0 <= target_pc <= 0xFFFFFFFFFFFFFFFF):
+            raise ValueError(f"[{name}] hook[{idx}] target_pc out of uint64 range")
         mask_match = mask | (match << 32)
         ctrl = (
             (idx & 0xF)
@@ -793,6 +823,8 @@ def verify_p3bin(blob: bytes, expected_name: str = "") -> Tuple[bool, str]:
         cmd64, d0_64 = struct.unpack_from("<QQ", blob, off)
         off += 16
         op = cmd64 & 0xF
+        if op not in V31_VALID_CMDS:
+            return False, f"unknown V31_CMD opcode {op}"
         if op == V31_CMD_BP_LUT_WE:
             addr = (cmd64 >> 4) & 0xFF
             if addr in seen_bp:
@@ -1033,11 +1065,19 @@ def main() -> int:
     # Sort deterministically by pack_id
     compiled.sort(key=lambda x: x[0]["pack_id"])
 
+    repo_root = Path(__file__).resolve().parent.parent.parent
+
+    def _portable_path(p: Path) -> str:
+        try:
+            return str(p.resolve().relative_to(repo_root.resolve()))
+        except ValueError:
+            return p.name
+
     # Emit .p3bin binaries
     for meta, blob in compiled:
         p3_path = args.out_dir / f"{meta['name']}.p3bin"
         p3_path.write_bytes(blob)
-        meta["p3bin_path"] = str(p3_path.relative_to(Path(__file__).resolve().parent.parent.parent))
+        meta["p3bin_path"] = _portable_path(p3_path)
 
     # Emit C header bundle
     header_path = args.out_dir / "packs_v3_bundle.h"
@@ -1052,7 +1092,7 @@ def main() -> int:
         "pack_count": len(compiled),
         "tier1_count": sum(1 for m, _ in compiled if m["tier"] == 1),
         "tier2_count": sum(1 for m, _ in compiled if m["tier"] == 2),
-        "bundle_header": str(header_path.relative_to(Path(__file__).resolve().parent.parent.parent)),
+        "bundle_header": _portable_path(header_path),
         "packs": [
             {k: v for k, v in m.items() if not k.endswith("_u32")}
             for m, _ in compiled
