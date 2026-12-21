@@ -1057,14 +1057,16 @@ module mosaic_dispatch #(
     logic [DSP_PAY_W-1:0]    pay;
   } disp_ent_t;
 
-  // Dedicated slim entry for agu_ent_q (ordinary loads/stores only: ~141b vs 680b!).
+  // Dedicated slim entry for agu_ent_q (ordinary loads/stores only: 33b signed imm
+  // preserves all signed 32b and unsigned 32b offsets without truncation across agu0/1/2).
+  localparam int unsigned DSP_AGU_IMM_W = (DSP_XLEN > 33) ? 33 : DSP_XLEN;
   typedef struct packed {
-    logic [DSP_ID_HI_W-1:0]  id_hi;
-    logic                    is_store;
-    logic                    fp_dst_fp;
-    logic [1:0]              mem_size;
-    logic                    mem_signed;
-    logic [15:0]             imm16;
+    logic [DSP_ID_HI_W-1:0]   id_hi;
+    logic                     is_store;
+    logic                     fp_dst_fp;
+    logic [1:0]               mem_size;
+    logic                     mem_signed;
+    logic [DSP_AGU_IMM_W-1:0] imm_agu;
     logic [DSP_TAG_W-1:0]    dst_tag;
     logic [DSP_IGEN_W-1:0]   dst_gen;
     logic                    dst_x0;
@@ -1267,6 +1269,13 @@ module mosaic_dispatch #(
     endcase
   endfunction
 
+  function automatic logic [DSP_XLEN-1:0] agu_imm_sext(input logic [DSP_AGU_IMM_W-1:0] v);
+    logic [DSP_XLEN-1:0] res;
+    res = {DSP_XLEN{v[DSP_AGU_IMM_W-1]}};
+    res[DSP_AGU_IMM_W-1:0] = v;
+    agu_imm_sext = res;
+  endfunction
+
   function automatic agu_ent_t ent_to_agu(input disp_ent_t e);
     agu_ent_t a;
     disp_scalar_pay_t sc;
@@ -1276,7 +1285,7 @@ module mosaic_dispatch #(
     a.fp_dst_fp       = sc.fp_dst_fp;
     a.mem_size        = sc.class_aux[11:10];
     a.mem_signed      = sc.class_aux[9];
-    a.imm16           = sc.imm[15:0];
+    a.imm_agu         = sc.imm[DSP_AGU_IMM_W-1:0];
     a.dst_tag         = e.dst_tag;
     a.dst_gen         = e.dst_gen;
     a.dst_x0          = e.dst_x0;
@@ -5884,7 +5893,7 @@ module mosaic_dispatch #(
 
     if (agu0_mem_offer) begin
       sel_m_v       = agu0_ent_c;
-      sel_imm_v     = {{(DSP_XLEN-16){agu0_ent_c.imm16[15]}}, agu0_ent_c.imm16};
+      sel_imm_v     = agu_imm_sext(agu0_ent_c.imm_agu);
       sel_mem_sz2_v = 1'b0;
       sel_is_amo_v  = 1'b0;
       sel_amo_op_v  = mosaic_pkg::amo_op_e'(0);
@@ -6038,7 +6047,7 @@ module mosaic_dispatch #(
 
     if (agu1_mem2_offer) begin
       sel2_m_v      = agu1_ent_c;
-      sel2_imm_v    = {{(DSP_XLEN-16){agu1_ent_c.imm16[15]}}, agu1_ent_c.imm16};
+      sel2_imm_v    = agu_imm_sext(agu1_ent_c.imm_agu);
       raw2_s1_v     = agu_h_s1_val_c[1];
       raw2_s2_v     = agu_h_s2_val_c[1];
       raw2_s3_v     = agu_h_s3_val_c[1];
@@ -6145,7 +6154,7 @@ module mosaic_dispatch #(
 
     if (agu2_mem3_offer) begin
       sel3_m_v      = agu2_ent_c;
-      sel3_imm_v    = {{(DSP_XLEN-16){agu2_ent_c.imm16[15]}}, agu2_ent_c.imm16};
+      sel3_imm_v    = agu_imm_sext(agu2_ent_c.imm_agu);
       raw3_s1_v     = agu_h_s1_val_c[2];
       raw3_s2_v     = agu_h_s2_val_c[2];
       raw3_s3_v     = agu_h_s3_val_c[2];

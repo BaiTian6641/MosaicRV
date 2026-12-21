@@ -32314,14 +32314,17 @@ module mosaic_core #(
       assign agu2_lm_en_c   = rob_agu_linmem_q[agu2_ridx_c] && csr_scfg_chimera[0] &&
                               (cvm_active_lm_guard_w || chimera_inj_en_i) && !disp_mem3_size[2];
 
-      // In live CVM mode, mosaic_chimera_emitter already folded linmem_base into disp_mem_imm;
-      // subtract linmem_base so mosaic_csa_agu performs exact 66b I08 wrap-safe check on guest_off
-      // and folds linmem_base in parallel without double-adding.
-      assign agu0_disp_c    = (agu0_lm_en_c && cvm_active_c && !chimera_inj_en_i)
+      // In legacy PVM FE mode (`LEGACY_PVM_FE_EN && !CHIMERA_V31_FE_EN`), mosaic_chimera_emitter
+      // already folded linmem_base into disp_mem_imm; subtract linmem_base there so mosaic_csa_agu
+      // performs exact 66b I08 wrap-safe check on guest_off without double-adding.
+      // In W4 v3.1 FE mode (`CHIMERA_V31_FE_EN`) and external injection (`chimera_inj_en_i`),
+      // disp_mem*_imm already carries the raw guest offset (zero pre-fold / zero subtract).
+      localparam bit AGU_UNFOLD_LINMEM_BASE = ENABLE_CHIMERA_VM_FETCH && LEGACY_PVM_FE_EN && !CHIMERA_V31_FE_EN;
+      assign agu0_disp_c    = (AGU_UNFOLD_LINMEM_BASE && agu0_lm_en_c && cvm_active_c && !chimera_inj_en_i)
                             ? (disp_mem_imm  - csr_slinmem_base) : disp_mem_imm;
-      assign agu1_disp_c    = (agu1_lm_en_c && cvm_active_c && !chimera_inj_en_i)
+      assign agu1_disp_c    = (AGU_UNFOLD_LINMEM_BASE && agu1_lm_en_c && cvm_active_c && !chimera_inj_en_i)
                             ? (disp_mem2_imm - csr_slinmem_base) : disp_mem2_imm;
-      assign agu2_disp_c    = (agu2_lm_en_c && cvm_active_c && !chimera_inj_en_i)
+      assign agu2_disp_c    = (AGU_UNFOLD_LINMEM_BASE && agu2_lm_en_c && cvm_active_c && !chimera_inj_en_i)
                             ? (disp_mem3_imm - csr_slinmem_base) : disp_mem3_imm;
 
       assign agu0_bytes_c   = disp_mem_size[2]  ? 5'd1 : (5'd1 << disp_mem_size[1:0]);
@@ -33532,10 +33535,10 @@ module mosaic_core #(
       uc_rob_va_mem[disp_mem_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] <= disp_mem_base_pm + disp_mem_imm_pm;
     end
     if (CORE_QMAP_EN && CORE_DUAL_MEM && disp_mem2_valid && disp_mem2_ready && !disp_mem2_is_store) begin
-      uc_rob_va_mem[disp_mem2_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] <= disp_mem2_base + disp_mem2_imm;
+      uc_rob_va_mem[disp_mem2_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] <= disp_mem2_base_pm + disp_mem2_imm_pm;
     end
     if (CORE_QMAP_EN && CORE_LSU_2L1S && disp_mem3_valid && disp_mem3_ready && !disp_mem3_is_store) begin
-      uc_rob_va_mem[disp_mem3_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] <= disp_mem3_base + disp_mem3_imm;
+      uc_rob_va_mem[disp_mem3_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W]] <= disp_mem3_base_pm + disp_mem3_imm_pm;
     end
   end
 
@@ -35217,10 +35220,10 @@ module mosaic_core #(
   assign uc_disp_mem_va_c    = disp_mem_base_pm + disp_mem_imm_pm;
   assign uc_disp_mem_ridx_c  = disp_mem_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W];
   assign uc_disp_mem_rgen_c  = disp_mem_id[CORE_UOP_W +: CORE_RGEN_W];
-  assign uc_disp_mem2_va_c   = disp_mem2_base + disp_mem2_imm;
+  assign uc_disp_mem2_va_c   = disp_mem2_base_pm + disp_mem2_imm_pm;
   assign uc_disp_mem2_ridx_c = disp_mem2_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W];
   assign uc_disp_mem2_rgen_c = disp_mem2_id[CORE_UOP_W +: CORE_RGEN_W];
-  assign uc_disp_mem3_va_c   = disp_mem3_base + disp_mem3_imm;
+  assign uc_disp_mem3_va_c   = disp_mem3_base_pm + disp_mem3_imm_pm;
   assign uc_disp_mem3_ridx_c = disp_mem3_id[CORE_UOP_W + CORE_RGEN_W +: CORE_IDX_W];
   assign uc_disp_mem3_rgen_c = disp_mem3_id[CORE_UOP_W +: CORE_RGEN_W];
   assign uc_tok_attach_ridx_c = (uc_tok_attach_sel_c == 2'd2) ? uc_disp_mem3_ridx_c
@@ -45006,8 +45009,10 @@ module mosaic_core #(
                 // PC-relative branch / JAL: pass absolute target so bridge computes tgt - pc
                 imm64_v = pc_v + {{32{u_v[95]}}, u_v[95:64]};
               end else if (is_linmem_v) begin
-                // I08 linear-memory sandbox: fold linmem_base for UOC & CSA AGU parity
-                imm64_v = csr_slinmem_base + {32'd0, u_v[95:64]};
+                // I08 linear-memory sandbox: carry raw zero-extended 32-bit unsigned guest offset;
+                // u_v31_uoc caches offset only (zero stale base) and mosaic_csa_agu enforces exact
+                // 66-bit unsigned I08 bounds + folds live csr_slinmem_base in parallel.
+                imm64_v = {32'd0, u_v[95:64]};
               end else begin
                 imm64_v = {{32{u_v[95]}}, u_v[95:64]};
               end
@@ -45118,16 +45123,16 @@ module mosaic_core #(
           .en_i                      (v31_uoc_en_c),
           .stack_rat_en_i            (v31_srat_en_c),
           .exec_perm_ok_i            (v31_auth_v_q),
-          .linmem_guard_en_i         (csr_scfg_chimera[0]),
+          .linmem_guard_en_i         (1'b0),
           .mode_key_i                (v31_mode_key_c),
           .vmid_i                    (csr_hgatp[57:44]),
           .asid_i                    (csr_v_xl ? csr_vsatp[59:44] : csr_satp[59:44]),
           .pack_hash_i               (v31_pack_hash_q),
           .decode_epoch_i            (v31_bp_active_epoch_w),
-          .code_gen_i                ({13'd0, v31_cfg_slot_id_c}),
+          .code_gen_i                ({12'd0, csr_scfg_chimera[0], v31_cfg_slot_id_c}),
           .ztso_en_i                 (ztso_en_c || v31_ztso_guest_en_c),
           .linmem_en_i               (csr_scfg_chimera[0]),
-          .linmem_base_i             (csr_slinmem_base),
+          .linmem_base_i             (64'd0),
           .linmem_limit_i            (csr_slinmem_limit),
           .inv_all_i                 (v31_tlb_or_all_inv_c || v31_cmd_bp_flush_c || v31_tbl_mutated_c || v31_slot_switch_c),
           .coh_inv_valid_i           (v31_smc_store_hit_c),
