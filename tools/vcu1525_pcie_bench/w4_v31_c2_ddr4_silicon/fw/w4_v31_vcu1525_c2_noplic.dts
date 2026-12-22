@@ -1,0 +1,76 @@
+/dts-v1/;
+
+/ {
+	#address-cells = <2>;
+	#size-cells = <2>;
+	compatible = "mosaic,w4-vcu1525-ddr4", "mosaic,w4-cluster";
+	model = "MosaicRV W4-Chimera-MPU v3.1 on Xilinx VCU1525 (C2 4GiB DDR4)";
+
+	chosen {
+		stdout-path = "/soc/serial@10000000:115200n8";
+		bootargs = "console=ttyS0,115200 earlycon=sbi rdinit=/init";
+	};
+
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0x0 0x80000000 0x1 0x00000000>;
+	};
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		timebase-frequency = <10000000>;
+
+		cpu0: cpu@0 {
+			device_type = "cpu";
+			reg = <0>;
+			status = "okay";
+			compatible = "mosaic,w4-chimera-mpu", "riscv";
+			riscv,isa = "rv64imafdcv_zicbom_zicboz_zicntr_zicsr_zifencei_zihpm_zba_zbb_zbs_zacas_zabha_zalasr_svpbmt_svadu_sstc_sscofpmf";
+			riscv,cbom-block-size = <64>;
+			riscv,cboz-block-size = <64>;
+			mmu-type = "riscv,sv48";
+			clock-frequency = <50000000>;
+
+			cpu0_intc: interrupt-controller {
+				#interrupt-cells = <1>;
+				interrupt-controller;
+				compatible = "riscv,cpu-intc";
+			};
+		};
+	};
+
+	soc {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		compatible = "simple-bus";
+		ranges;
+
+		clint@2000000 {
+			compatible = "riscv,clint0";
+			reg = <0x0 0x02000000 0x0 0x00010000>;
+			interrupts-extended = <&cpu0_intc 3 &cpu0_intc 7>;
+		};
+
+		plic0: plic@c000000 {
+			status = "disabled";
+			#interrupt-cells = <1>;
+			#address-cells = <0>;
+			compatible = "mosaic,plic-1.0", "riscv,plic0";
+			interrupt-controller;
+			reg = <0x0 0x0C000000 0x0 0x04000000>;
+			riscv,ndev = <16>;
+			interrupts-extended = <&cpu0_intc 11 &cpu0_intc 9>;
+		};
+
+		serial@10000000 {
+			compatible = "ns16550a";
+			reg = <0x0 0x10000000 0x0 0x00001000>;
+			reg-shift = <2>;
+			reg-io-width = <4>;
+			clock-frequency = <50000000>;
+			interrupt-parent = <&plic0>;
+			interrupts = <1>;
+		};
+	};
+};

@@ -9,8 +9,8 @@ This guide provides reproducible, single-command workflows for all mandatory RTL
 Set the official ICsprout55 hard SRAM macro directory (`SRAM`) once in your shell for all `H1` (`USE_ICS55_HARD_SRAM=1`) gates:
 
 ```bash
-export SRAM=/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros
-export YOSYS_SLANG_SO=/Users/flare/mosaic-ref/eda/yosys-slang/build/slang.so
+export SRAM=/path/to/pdk/ics55_ecos_sram/macros
+export YOSYS_SLANG_SO=/path/to/yosys-slang/build/slang.so
 ```
 
 ### Gate 1: R01 Zero-Hardcoded-Guest-Opcodes & Typography Hygiene
@@ -116,6 +116,25 @@ Every VCU1525 bitstream MUST enforce hardware thermal safety using UltraScale+ *
 - **VCU1525 Non-ECC UDIMM Byte-Swap Law (Silicon-Proven):** Because VCU1525 uses 72-bit RDIMM sockets with PCB byte-lane swapping, the unpopulated ECC byte on a 64-bit Non-ECC UDIMM maps to `C2 Byte 3 (A27/A28)` while `part0_pins.xml` `Byte 8 (dq[64..71])` is a real populated data byte, and `C2 Bank 48 Byte 1` exhibits a deterministic board-side write-leveling defect.
 - **Golden Verified `C2` DDR4 Profile:** Bank 47 (`Ctrl + 300 MHz clk F32/E32`) + Bank 46 (`4` healthy populated `x8` bytes `[C2 B6, B7, B4, B8]` + `reset_n=D36`) configured in `ddr4:2.2` as `Components` / `MT40A1G8WE-075E` (`32-bit`, `AxiAddressWidth=32` = exact `4 GiB`, `AxiDataWidth=256`, `tCK=833 ps` = `2400 MT/s`, `CL=17`, `CWL=12`, `DM_NO_DBI`). Verified live on silicon (`CAL PASS`, `WNS = +0.479 ns`, `10/10` 4 GiB anti-aliasing, `256/256` walking-1/0, `16/16` sub-BL8 `DM_n` masking, `31.9-32.1 C`, `1.41%` LUTs, `3.567 W`).
 
+### Live VCU1525 (`xcvu9p_0`) Real-Silicon Signoff (`W4_VU9P_4W` @ `6.25 MHz`)
+Full verbatim receipts are archived in [results/signoff/vcu1525_w4_v31_real_silicon_signoff.md](../results/signoff/vcu1525_w4_v31_real_silicon_signoff.md) (JSON: [vcu1525_w4_v31_real_silicon_signoff.json](../results/signoff/vcu1525_w4_v31_real_silicon_signoff.json)), and the complete text-only bring-up kit is tracked in [tools/vcu1525_pcie_bench/w4_v31_c2_ddr4_silicon/README.md](../tools/vcu1525_pcie_bench/w4_v31_c2_ddr4_silicon/README.md):
+
+- **Honest VU9P Capacity Disclosure:** Full `W4_STD_PROD` (`2` clusters, `32 KiB` L1, `16 KiB` Tile-L0, `HIER_MMU_V31_EN=1`) measured `1,642,521` LUTs (`138.93%`) post-synth and `1,569,448` LUTs (`132.75%`) post-opt, physically exceeding a single VU9P die (`1,182,240` LUTs). The distinct-identity 4-wide VU9P profile **`W4_VU9P_4W`** (`PRODUCT_ID = 0x57344D50`, `GEOM = 0x80A04413`, `W4_CFG_HASH = 0x1B1F5FBA237D471A`, zero edits to canonical `rtl/`) preserves 100% of W4 Chimera-Omni v3.1 ISA and programmable-frontend semantics while trimming backend FPGA structures (`1` cluster, `IQ=8`, `ALU=2`, `LSU=1`, `16 KiB` L1).
+- **Routed Timing, Area, Power & Safety (`Vivado 2026.2`, `xcvu9p-fsgd2104-2L-e`):** `WNS = +0.007 ns` (`0 / 719,291`), `WHS = +0.010 ns` (`0 / 718,781`), `WPWS = +0.039 ns` (`0 / 270,719`), **`934,802 / 1,182,240` LUTs (`79.07%`; Chimera-Omni v3.1 FE = `57,358` LUTs `4.85%`)**, `253,228` FFs (`10.71%`, `0` latches), `207.5` BRAM36 (`9.61%`), `8` DSP48E2, **`3.772 W`**, `0` DRC errors, `SYSMONE4` `OVERTEMPSHUTDOWN = ENABLE` (`95/70/85 C`, live `OT_CFG_RO = 0xB00ABC93`, live die temp `31.80 - 32.60 C`).
+- **Live Silicon Execution (`5/5` ELFs PASS, `0` AXI errors across `8,459` DDR4 reads / `1,802` DDR4 writes):**
+  1. `w4_smoke_silicon.elf`: `W4_V31_SILICON_OK`, `tohost = 1` (`5,249` cyc), `SUM = 0x55d580`.
+  2. `dhrystone_rva23.elf`: bit-exact `sig1 = 0x6B705F33111484FF`, `cold_ins = 109,820`, `cold_cyc = 128,518` (`0.8857 DMIPS/MHz`, `0.8545` IPC).
+  3. `coremark_perf_rva23.elf`: bit-exact `sig1 = 0xE9F5E7141FD78E3A`, `cold_ins = 307,435`, `cold_cyc = 285,935` (`3.4973 CM/MHz`, `1.0752` IPC).
+  4. `w4_v31_pack_v3_silicon.elf`: **`18/18 PASS`** (`HDR = 0x5734503353494C31`), 100% bit-exact digests & retired instruction counts including `16 KiB` Millicode ROM (`0xDFC73E92`) `FSIN`/`FPATAN` `0 ULP` and `46a84965` back-to-back I08 fix.
+  5. `w4_opensbi_smode_noplic.elf`: upstream **OpenSBI v1.8.1** (`SBI 3.0`, `rv64imafdcvh`, `16` PMP) M->S handoff (`0x8020_0000`) + SBI `Base`/`DBCN` ECALLs (`sig0 = 0x3000000`, `sig1 = 0x100010008`, `uart_len = 2,698 B`, `W4_V31_OPENSBI_SMODE_HANDOFF_OK`).
+
+```bash
+# Reproducible W4_VU9P_4W synthesis, 6.25 MHz implementation & live 5-ELF JTAG test
+vivado -mode batch -nojournal -source tools/vcu1525_pcie_bench/w4_v31_c2_ddr4_silicon/vivado/build_vcu1525_w4_v31_vu9p4w.tcl
+vivado -mode batch -nojournal -source tools/vcu1525_pcie_bench/w4_v31_c2_ddr4_silicon/vivado/impl_vu9p4w_6p25mhz.tcl
+vivado -mode batch -nojournal -source tools/vcu1525_pcie_bench/w4_v31_c2_ddr4_silicon/vivado/run_vcu1525_silicon_tests.tcl
+```
+
 ### Reusable VCU1525 Verification Platform (`tools/vcu1525_pcie_bench/`)
 
 > **Note:** Stage 1 W1.5 Lake Wingra harness builds require W1.5 MCU RTL from the frozen `origin/feat/w15-v5.6-uoc-snoop` branch (not duplicated on `release/w4-v3.1-unified`). Run either from a W1.5 worktree or override `W15_DIR` explicitly as shown below.
@@ -130,7 +149,7 @@ make -C tools/vcu1525_pcie_bench \
 make -C tools/vcu1525_pcie_bench \
   W15_DIR=/path/to/wt_w15_v56/products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench remote-bitstream
 make -C tools/vcu1525_pcie_bench remote-program
-python3 tools/vcu1525_pcie_bench/host/vcu1525_ctl.py --transport jtag --ssh-host baitian6641@192.168.8.235 info
+python3 tools/vcu1525_pcie_bench/host/vcu1525_ctl.py --transport jtag --ssh-host <user>@<fpga-host> info
 ```
 
 ---

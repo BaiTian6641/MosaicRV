@@ -1,0 +1,96 @@
+{
+  "cl_profile": "W4_F2_BRINGUP",
+  "cl_profile_id": 1,
+  "cl_profile_tag_hex": "0x46324255",
+  "sku_enum_name": "SKU_130NM",
+  "sku_enum_val": 3,
+  "base_hw_cfg_hash64_hex": "0x96f6b9e8ae7c5784",
+  "cl_hw_cfg_hash64_hex": "0x1b1f5fba237d471a",
+  "hw_cfg_hash64_hex": "0x1b1f5fba237d471a",
+  "feature_flags": {
+    "br_ckpts": 4,
+    "vec_compact_pipe128": 1,
+    "generate_unconv": 0,
+    "fe_lbuf_lines": 4,
+    "lb_depth": 16,
+    "bpu_upd_n": 16,
+    "fe_pf_n": 16,
+    "core_num_threads": 1,
+    "enable_pg16k": 1,
+    "pmm_pmlen16_en": 1,
+    "enable_chimera_vm_fetch": 1,
+    "ztso_snoop_en": 1,
+    "enable_w22_csrs": 1,
+    "enable_aux6_rename": 1,
+    "sync_pred_sram": 1
+  },
+  "geometry": {
+    "schema_version": 1,
+    "profile": "p3",
+    "source": "Explicit AWS EC2 F2 VU47P Bring-Up Profile (CL_PROFILE=W4_F2_BRINGUP, CL_PROFILE_ID=1, distinct identity from full W4_STD_PROD; full RV64GCV+Sv48+16KB+OpenSBI/Linux+Wasm+Chimera)",
+    "frontend": {
+      "fetch_outstanding": 4,
+      "btb_entries": 128,
+      "bpu_entries": 1024,
+      "ras_entries": 16,
+      "decode_width": 4,
+      "idec_queue_entries": 8,
+      "target_quantum": 32
+    },
+    "rename": {
+      "rename_width": 4,
+      "dispatch_width": 4
+    },
+    "rob": {
+      "entries": 128,
+      "commit_width": 4,
+      "max_uops_per_macro": 8
+    },
+    "int_prf": {
+      "entries": 160,
+      "banks": 2,
+      "ports_per_bank": 1
+    },
+    "fabric": {
+      "clusters": 1,
+      "iq_entries_per_cluster": 8,
+      "alu_per_cluster": 2,
+      "mul_div_units": 1,
+      "fp_units": 1,
+      "vec_units": 1,
+      "result_fifo_per_cluster": 2,
+      "remote_link_latency": 2
+    },
+    "lsu": {
+      "units": 1,
+      "lq_entries": 8,
+      "sq_entries": 8
+    },
+    "caches": {
+      "line_bytes": 64,
+      "l1i_sets": 64,
+      "l1i_ways": 4,
+      "l1d_sets": 64,
+      "l1d_ways": 4,
+      "mshrs": 2
+    },
+    "vector": {
+      "vlen": 128,
+      "elen": 64,
+      "lanes": 1,
+      "vrf_banks": 32,
+      "vrf_bank_bytes": 16,
+      "lane_groups_small": 2,
+      "lane_groups_medium": 4,
+      "lane_groups_large": 8,
+      "max_eu64_per_group": 16
+    },
+    "pmp": {
+      "entries": 16,
+      "granularity_bytes": 4
+    }
+  },
+  "distinct_from_w4_std_prod": true,
+  "w4_std_prod_hw_cfg_hash64_hex": "0x75b80555d788dd1f",
+  "cfg_sha256": "444d3f4a86ea4cbf51cb70c0bd9e478cd7ef592d7502487b951bbe082dd6eec2"
+}
