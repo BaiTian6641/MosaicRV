@@ -1,0 +1,26 @@
+{
+  "clock_hz": 60000000,
+  "clkdiv": 15.0,
+  "max_pad_skew_ns": 5.0,
+  "assertions": [
+    {
+      "name": "I2C Fast-Mode 400 kHz START hold time t_HD;STA >= 600 ns (4 ticks = 1000 ns)",
+      "program": "i2c_master_stretch",
+      "from": "do_start",
+      "to": "chk_stop_flag",
+      "allow_sync_wait": true,
+      "exact_ticks": 9,
+      "min_ns": 2200.0
+    },
+    {
+      "name": "I2C Fast-Mode 400 kHz 8-bit write loop @ 10 ticks/bit (1 + 8*10 = 81 ticks = 20.25 us)",
+      "program": "i2c_master_stretch",
+      "from": "wr_byte_entry",
+      "to": "wr_ack_phase",
+      "allow_sync_wait": true,
+      "exact_ticks": 81,
+      "min_ns": 20200.0,
+      "max_ns": 20300.0
+    }
+  ]
+}

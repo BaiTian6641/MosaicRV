@@ -35,6 +35,7 @@ module mcu_csr_pmu_trap #(
     input  logic                    irq_msip_i,
     input  logic                    irq_mtip_i,
     input  logic                    irq_meip_i,
+    input  logic                    irq_seip_i        = 1'b0,
     input  logic [63:0]             mtime_i,
 
     output logic                    irq_pending_o,
@@ -365,8 +366,11 @@ module mcu_csr_pmu_trap #(
                                  mstatus_q[19:18], 3'd0, mstatus_q[14:13], 2'd0,
                                  mstatus_q[10:9], mstatus_q[8], 2'd0, mstatus_q[5],
                                  3'd0, mstatus_q[1], 1'b0};
+  // RISC-V Priv Spec 3.1.9: mip.SEIP reads (sw_seip_q | ext_irq_seip_i);
+  // CSRRS/CSRRC on mip operates on the software-writable seip_q latch, NOT the external pin!
+  wire        seip_eff_c      = seip_q | irq_seip_i;
   wire [63:0] mip64_c         = MMU_EN
-                              ? {52'd0, irq_meip_i, 1'b0, seip_q, 1'b0,
+                              ? {52'd0, irq_meip_i, 1'b0, seip_eff_c, 1'b0,
                                  irq_mtip_i, 1'b0, stip_q, 1'b0,
                                  irq_msip_i, 1'b0, ssip_q, 1'b0}
                               : {52'd0, irq_meip_i, 3'd0, irq_mtip_i, 3'd0, irq_msip_i, 3'd0};
@@ -441,9 +445,9 @@ module mcu_csr_pmu_trap #(
         CSR_INSTRET:
           csr_legal_o = !(MMU_EN && (((eff_priv_c == PRIV_S) && !mcounteren_q[2]) ||
                                      ((eff_priv_c == PRIV_U) && (!mcounteren_q[2] || !scounteren_q[2]))));
-        CSR_MSTATUS, CSR_MISA, CSR_MIE, CSR_MTVEC, CSR_MSCRATCH, CSR_MEPC,
+        CSR_MSTATUS, CSR_MISA, CSR_MIE, CSR_MTVEC, CSR_MCOUNTINHIBIT, CSR_MSCRATCH, CSR_MEPC,
         CSR_MCAUSE, CSR_MTVAL, CSR_MIP, CSR_MCYCLE, CSR_MINSTRET,
-        CSR_MVENDORID, CSR_MARCHID, CSR_MIMPID, CSR_MHARTID,
+        CSR_MVENDORID, CSR_MARCHID, CSR_MIMPID, CSR_MHARTID, CSR_MCONFIGPTR,
         CSR_CHIM_MODE, CSR_CHIM_XCMD, CSR_CHIM_CFG_ADDR, CSR_CHIM_CFG_DATA,
         CSR_CHIM_LINMEM_BASE, CSR_CHIM_LINMEM_LIM, CSR_CHIM_WDT_QUOTA,
         CSR_CHIM_STATUS, CSR_CHIM_LOCAL_IDX, CSR_CHIM_LOCAL_DATA,
@@ -461,9 +465,15 @@ module mcu_csr_pmu_trap #(
         CSR_MMU_PMU_WALKS64, CSR_MMU_PMU_FAULT64,
         CSR_CHIM_PATCH_STAT:
           csr_legal_o = 1'b1;
-        CSR_CHIM_U_VM_CTX, CSR_CHIM_U_HELPER_BASE,
-        CSR_CHIM_U_IC_FILL, CSR_CHIM_U_IC_INV:
-          csr_legal_o = CHIMERA_V32_NANO_EN;
+        CSR_CHIM_U_VM_CTX, CSR_CHIM_U_IC_FILL, CSR_CHIM_U_IC_INV:
+          // [P2-CORE-UCSR-SANDBOX]: Deny untrusted U-mode writes while inside an active guest container!
+          csr_legal_o = CHIMERA_V32_NANO_EN &&
+                        !(MMU_EN && (eff_priv_c == PRIV_U) && csr_writes_i && (chim_mode_key_q != 8'd0));
+        CSR_CHIM_U_HELPER_BASE:
+          // [P2-CORE-UCSR-SANDBOX]: Deny U-mode helper retargeting during active guest mode OR when M-mode lock bit [26] is set!
+          csr_legal_o = CHIMERA_V32_NANO_EN &&
+                        !(MMU_EN && (eff_priv_c == PRIV_U) && csr_writes_i &&
+                          ((chim_mode_key_q != 8'd0) || chim_cfg_lock_q[0]));
         default:
           csr_legal_o = 1'b0;
       endcase
@@ -511,6 +521,7 @@ module mcu_csr_pmu_trap #(
         CSR_MTVEC:           csr_rdata_o = mtvec_q;
         CSR_MCOUNTEREN:      csr_rdata_o = MMU_EN ? mcounteren_q : 64'd0;
         CSR_MENVCFG:         csr_rdata_o = MMU_EN ? menvcfg_q    : 64'd0;
+        CSR_MCOUNTINHIBIT:   csr_rdata_o = 64'd0;
         CSR_MSCRATCH:        csr_rdata_o = mscratch_q;
         CSR_MEPC:            csr_rdata_o = mepc_q;
         CSR_MCAUSE:          csr_rdata_o = mcause_q;
@@ -525,6 +536,7 @@ module mcu_csr_pmu_trap #(
         CSR_MARCHID:         csr_rdata_o = 64'h0000_0000_0000_0004; // v4
         CSR_MIMPID:          csr_rdata_o = 64'h0000_0000_4E41_4E34; // "NAN4"
         CSR_MHARTID:         csr_rdata_o = 64'd0;
+        CSR_MCONFIGPTR:      csr_rdata_o = 64'd0;
 
         CSR_CHIM_MODE:       csr_rdata_o = CHIMERA_V32_NANO_EN
                                          ? {v32_mode_hi_q[47:33], chim_bailout_active_q,
@@ -613,6 +625,14 @@ module mcu_csr_pmu_trap #(
     endcase
   end
 
+  // Exact Priv Spec 3.1.9 next software SEIP latch value (independent of external irq_seip_i pin!)
+  wire        csr_op_b9_c      = csr_imm_form_i ? 1'b0 : csr_rs1_val_i[9];
+  wire        seip_next_c      = (csr_op_i == mosaic_pkg::CSR_RW) ? csr_op_b9_c
+                               : (csr_op_i == mosaic_pkg::CSR_RS) ? (seip_q |  csr_op_b9_c)
+                               : (csr_op_i == mosaic_pkg::CSR_RC) ? (seip_q & ~csr_op_b9_c)
+                                                                  : seip_q;
+  wire        mepc_allow_odd_c = CHIMERA_V32_NANO_EN && ((chim_mode_key_q != 8'd0) || (chim_saved_mode_q != 8'd0));
+
   assign pmp_csr_we_o = !trap_req_i.valid && !mret_en_i && !(MMU_EN && sret_en_i) &&
                         csr_wr_en_i && csr_legal_o && is_pmp_csr_c;
   wire satp_mode_ok_c = (csr_wdata_o[63:60] == 4'd0) || (csr_wdata_o[63:60] == 4'd8);
@@ -645,7 +665,7 @@ module mcu_csr_pmu_trap #(
       mcause_q <= trap_req_i.cause;
       mtval_q  <= trap_req_i.tval;
     end else if (csr_wr_ok_c) begin
-      if (csr_addr_i == CSR_MEPC)   mepc_q   <= csr_wdata_o;
+      if (csr_addr_i == CSR_MEPC)   mepc_q   <= {csr_wdata_o[63:1], mepc_allow_odd_c ? csr_wdata_o[0] : 1'b0};
       if (csr_addr_i == CSR_MCAUSE) mcause_q <= csr_wdata_o;
       if (csr_addr_i == CSR_MTVAL)  mtval_q  <= csr_wdata_o;
     end
@@ -826,8 +846,14 @@ module mcu_csr_pmu_trap #(
         vxsat_q  <= vxsat_q  | vpu_vxsat_i;
         vstart_q <= 7'd0;
       end
-      if (fp_dirty_i && mstatus_fs_on_c) mstatus_q[14:13] <= 2'b11;
-      if ((vs_dirty_i || vpu_ops_inc_i || vset_we_i) && mstatus_vs_on_c) mstatus_q[10:9] <= 2'b11;
+      // [P0-CORE-VFP-FS]: Dirty mstatus.FS on scalar FP OR vector FP modifying fflags!
+      if ((fp_dirty_i || (vpu_flags_we_i && (vpu_fflags_i != 5'd0))) && mstatus_fs_on_c)
+        mstatus_q[14:13] <= 2'b11;
+      // [P1-CORE-VS-DIRTY]: Decouple mstatus.VS dirty from vpu_ops_inc_i so vector stores (vse*/vs1r.v)
+      // and vmv.x.s do NOT spuriously dirty VS when vstart == 0!
+      if ((vs_dirty_i || vset_we_i || (vstart_clr_i && (vstart_q != 7'd0)) ||
+           (vpu_flags_we_i && (vpu_vxsat_i || (vstart_q != 7'd0)))) && mstatus_vs_on_c)
+        mstatus_q[10:9] <= 2'b11;
       if (vset_we_i) begin
 `ifdef GOWIN_FPGA_FIT
         vtype_vill_q <= vset_vtype_i[63];
@@ -1024,7 +1050,7 @@ module mcu_csr_pmu_trap #(
           CSR_MENVCFG:    if (MMU_EN) menvcfg_q    <= csr_wdata_o & 64'h4000_0000_0000_0001;
 `ifndef GOWIN_FPGA_FIT
           CSR_MSCRATCH:   mscratch_q   <= csr_wdata_o;
-          CSR_MEPC:       mepc_q       <= csr_wdata_o;
+          CSR_MEPC:       mepc_q       <= {csr_wdata_o[63:1], mepc_allow_odd_c ? csr_wdata_o[0] : 1'b0};
           CSR_MCAUSE:     mcause_q     <= csr_wdata_o;
           CSR_MTVAL:      mtval_q      <= csr_wdata_o;
 `endif
@@ -1032,7 +1058,7 @@ module mcu_csr_pmu_trap #(
             if (MMU_EN) begin
               ssip_q <= csr_wdata_o[1];
               stip_q <= csr_wdata_o[5];
-              seip_q <= csr_wdata_o[9];
+              seip_q <= seip_next_c;
             end
           end
 

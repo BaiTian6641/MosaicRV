@@ -1,0 +1,25 @@
+{
+  "clock_hz": 60000000,
+  "clkdiv": 2.5,
+  "max_pad_skew_ns": 2.5,
+  "assertions": [
+    {
+      "name": "ARM SWD 8-bit Request Header @ 6.000 MHz (1 + 8*4 = 33 ticks = 1375.00 ns, 0 jitter)",
+      "program": "swd_dp_idcode",
+      "from": "swd_hdr_start",
+      "to": "swd_trn_to_rx",
+      "exact_ticks": 33,
+      "min_ns": 1370.0,
+      "max_ns": 1380.0
+    },
+    {
+      "name": "ARM SWD 32-bit DPIDR Read Loop @ 6.000 MHz (1 + 32*4 = 129 ticks = 5375.00 ns, 0 jitter)",
+      "program": "swd_dp_idcode",
+      "from": "swd_rdata_start",
+      "to": "swd_rdata_done",
+      "exact_ticks": 129,
+      "min_ns": 5370.0,
+      "max_ns": 5380.0
+    }
+  ]
+}

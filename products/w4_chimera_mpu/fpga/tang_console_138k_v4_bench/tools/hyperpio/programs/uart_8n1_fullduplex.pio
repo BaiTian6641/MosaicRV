@@ -1,0 +1,42 @@
+; SPDX-License-Identifier: Apache-2.0
+; uart_8n1_fullduplex.pio - Concurrent Full-Duplex UART 8N1 TX (SM0) + 8x-Oversampled RX (SM1)
+;
+; Nominal Rates @ 60.000 MHz:
+;   - 3.000 Mbps   : DIV = 2.500   (8 ticks/bit = 20 clks/bit)
+;   - 115.200 kbps : DIV = 65.104  (16.8 fractional divider = 0x00411B)
+; Overclock Rate @ 120.000 MHz:
+;   - 6.000 Mbps   : DIV = 2.500
+
+.program uart_tx
+.origin 0
+.side_set 1 opt
+.wrap_target
+tx_idle:
+    pull block          side 1 [7]  ; Hold TX high (Stop/Idle = 1), block until byte available
+tx_start:
+    set pins, 0                [6]  ; Start bit = 0 (7 ticks + 1 loop setup tick = 8 exact ticks)
+    loop 8
+tx_bit_body:
+        out pins, 1            [7]  ; 8 exact ticks/bit, LSB-first, 0-cycle hardware loop-back
+    endloop
+tx_stop_anchor:
+    jmp tx_idle         side 1 [7]  ; Guaranteed >= 8-tick Stop bit = 1 even on back-to-back bytes
+.wrap
+
+.program uart_rx
+.origin 8
+.wrap_target
+rx_wait_start:
+    wait 0 pin 0               [2]  ; Start edge detected -> advance 3 ticks to mid-Start-bit
+    jmp pin, rx_wait_start     [6]  ; False-start glitch filter; if low, advance 7 ticks
+rx_loop_setup:
+    loop 7                          ; +1 tick -> samples Bit 0 at tick 11 (1.375 UI = dead center!)
+rx_bit_body:
+        in pins, 1             [7]  ; Sample Bits 0..6 at exact 8.000-tick intervals
+    endloop
+rx_last_bit:
+    in pins, 1                 [6]  ; Sample Bit 7 (7 ticks)
+    push noblock                    ; 8th tick: push received byte (bits [31:24] with in_right=1)
+rx_resync_stop:
+    wait 1 pin 0                    ; Re-synchronize on Stop bit high (absorbs +-4% baud drift!)
+.wrap

@@ -65,6 +65,7 @@ package mcu_core_pkg;
   localparam logic [11:0] CSR_MTVEC            = 12'h305;
   localparam logic [11:0] CSR_MCOUNTEREN       = 12'h306;
   localparam logic [11:0] CSR_MENVCFG          = 12'h30A;
+  localparam logic [11:0] CSR_MCOUNTINHIBIT    = 12'h320;
   localparam logic [11:0] CSR_MSCRATCH         = 12'h340;
   localparam logic [11:0] CSR_MEPC             = 12'h341;
   localparam logic [11:0] CSR_MCAUSE           = 12'h342;
@@ -85,6 +86,7 @@ package mcu_core_pkg;
   localparam logic [11:0] CSR_MARCHID          = 12'hF12;
   localparam logic [11:0] CSR_MIMPID           = 12'hF13;
   localparam logic [11:0] CSR_MHARTID          = 12'hF14;
+  localparam logic [11:0] CSR_MCONFIGPTR       = 12'hF15;
 
   // Custom M-mode Chimera-Nano Container Supervisor CSRs (0x7C0..0x7DE)
   localparam logic [11:0] CSR_CHIM_MODE        = 12'h7C0;
@@ -843,9 +845,12 @@ package mcu_core_pkg;
               default: ;
             endcase
           end
-          7'b0000101: begin // Zbb min/minu/max/maxu
+          7'b0000101: begin // Zbb min/minu/max/maxu + Zbc clmul/clmulr/clmulh
             use_rs2_v = 1'b1;
             case (f3_v)
+              3'b001: begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_ADD;  end // Zbc clmul (routed via ext_op_i=0)
+              3'b010: begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_ADD;  end // Zbc clmulr (routed via ext_op_i=2)
+              3'b011: begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_ADD;  end // Zbc clmulh (routed via ext_op_i=1)
               3'b100: begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_MIN;  end
               3'b101: begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_MINU; end
               3'b110: begin ok_v = 1'b1; aop_v = mosaic_pkg::ALU_MAX;  end
@@ -966,6 +971,22 @@ package mcu_core_pkg;
     end
     apply_rvb_zicond_dec = c;
   endfunction
+
+  // Decode native RV64 Zbc carry-less multiply (`clmul`/`clmulr`/`clmulh`) for canonical
+  // `mosaic_alu` (`ENABLE_ZBC=1`): returns {valid, ext_op[4:0]} matching EXT_CLMUL/CLMULH/CLMULR.
+  /* verilator lint_off UNUSEDSIGNAL */
+  function automatic logic [5:0] decode_zbc_ext(input logic [31:0] insn, input logic insn16);
+    if (!insn16 && (insn[6:0] == mosaic_pkg::OP_MUL_DIV) && (insn[31:25] == 7'b0000101)) begin
+      case (insn[14:12])
+        3'b001:  return {1'b1, 5'd0}; // EXT_CLMUL
+        3'b011:  return {1'b1, 5'd1}; // EXT_CLMULH
+        3'b010:  return {1'b1, 5'd2}; // EXT_CLMULR
+        default: return 6'd0;
+      endcase
+    end
+    return 6'd0;
+  endfunction
+  /* verilator lint_on UNUSEDSIGNAL */
 
   function automatic logic [9:0] pre_extract_rs1_rs2(input logic [24:0] w25);
     logic [4:0]  r1, r2;

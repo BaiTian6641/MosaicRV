@@ -1,0 +1,25 @@
+{
+  "clock_hz": 60000000,
+  "clkdiv": 2.5,
+  "max_pad_skew_ns": 2.0,
+  "assertions": [
+    {
+      "name": "UART TX 3.0 Mbps Start+8Data frame duration (9 bits = 72 ticks = 3000.00 ns)",
+      "program": "uart_tx",
+      "from": "tx_start",
+      "to": "tx_stop_anchor",
+      "exact_ticks": 72,
+      "min_ns": 2995.0,
+      "max_ns": 3005.0
+    },
+    {
+      "name": "UART RX 8x-oversampled 8-bit capture window (1 loop + 8*8 = 65 exact ticks)",
+      "program": "uart_rx",
+      "from": "rx_loop_setup",
+      "to": "rx_resync_stop",
+      "exact_ticks": 65,
+      "min_ns": 2705.0,
+      "max_ns": 2712.0
+    }
+  ]
+}

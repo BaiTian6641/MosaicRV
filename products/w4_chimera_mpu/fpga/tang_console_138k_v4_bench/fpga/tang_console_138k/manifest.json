@@ -1,0 +1,42 @@
+{
+  "board": "Sipeed Tang Console 138K",
+  "part": "GW5AST-LV138PG484AC1/I0",
+  "family": "GW5AST-138B",
+  "toolchain": "Gowin EDA V1.9.11.03 / Yosys synth_gowin -family gw5a",
+  "soc_release": "Lake Wingra v5.8",
+  "top_module": "tang_console_138k_v4_gowin_top",
+  "soc_module": "tang_console_138k_soc_top",
+  "sys_clk_hz": 10000000,
+  "usb_clk_hz": 48076923,
+  "ddr3_rate_mts": 625,
+  "files": {
+    "gowin_project": "tang_console_138k_demo.gprj",
+    "rtl_manifest": "rtl/rtl_sources.f",
+    "constraints_cst": "constraints/tang_console_138k_v3_ddr3.cst",
+    "constraints_sdc": "constraints/tang_console_138k_demo.sdc",
+    "device_tree": "fpga/tang_console_138k/w15_v58_tang138k_linux_rt.dts",
+    "yosys_check": "fpga/tang_console_138k/synth_gowin_check.ys"
+  },
+  "mmio_map": {
+    "clint": "0x02000000",
+    "plic": "0x0C000000",
+    "legacy_console": "0x10000000",
+    "ns16550a": "0x10001000",
+    "st7735s_lcd": "0x10010000",
+    "gpio": "0x10020000",
+    "ws2812": "0x10030000",
+    "spi_flash": "0x10040000",
+    "soc_pmu": "0x10050000",
+    "hyperpio": "0x10060000"
+  },
+  "plic_irqs": {
+    "1": "ns16550a_uart",
+    "2": "hyperpio_irq0",
+    "3": "hyperpio_irq1",
+    "4": "st7735s_lcd_dma",
+    "5": "usb_cdc_rx",
+    "6": "gpio_buttons",
+    "7": "m3_ext_write_dma",
+    "8": "axi4_smarthub_wdt"
+  }
+}

@@ -472,7 +472,7 @@ module mcu_id_rf_stage #(
     id_to_ex_o.mem_signed    = id_p0_fp_fast_c ? 1'b0                 : np_dec_ext_c.mem_signed;
     id_to_ex_o.imm           = id_p0_fp_fast_c ? np_fp_dec_c.imm
                              : ((id_from_guest_q && id_sb_q.imm_override) ? id_sb_q.imm_val : np_dec_ext_c.imm);
-    id_to_ex_o.br_tgt        = (id_from_guest_q && id_sb_q.g_br_chk) ? {32'd0, id_sb_q.g_br_tgt} : (id_pc_q + np_dec_ext_c.imm);
+    id_to_ex_o.br_tgt        = (id_from_guest_q && id_sb_q.g_br_chk) ? id_sb_q.imm_val : (id_pc_q + np_dec_ext_c.imm);
 
     // Canonical W1.5 Sidecar Pipe-1 Payload (Host Bank-0 + Guest Banks 1..15 + Disaggregated Scalar FP!)
     id_to_ex_o.p1_valid       = p0_go_v && (id_p1_act_c || id_p1_fp_act_c);
@@ -541,8 +541,13 @@ module mcu_id_rf_stage #(
     id_to_ex_o.linmem_idx_p1  = id_from_guest_q && id_sb_q.linmem_idx_p1;
     id_to_ex_o.linmem_idx_sh  = id_sb_q.linmem_idx_sh;
     id_to_ex_o.linmem_off     = chim_linmem_base32_i + id_sb_q.imm_val[31:0];
-    id_to_ex_o.alu_ext_v      = id_from_guest_q && id_sb_q.alu_ext_v;
-    id_to_ex_o.alu_ext_op     = id_sb_q.alu_ext_op;
+    // [P1-CORE-ZBC-MISMATCH]: Native Zbc carry-less multiply (`clmul`/`clmulh`/`clmulr`) routes through u_shared_alu ext!
+    begin
+      logic [5:0] zbc_p0_v;
+      zbc_p0_v              = (!id_from_guest_q && !id_p0_fp_fast_c) ? decode_zbc_ext(id_ir_q, id_is_rvc_q) : 6'd0;
+      id_to_ex_o.alu_ext_v  = id_from_guest_q ? id_sb_q.alu_ext_v  : zbc_p0_v[5];
+      id_to_ex_o.alu_ext_op = id_from_guest_q ? id_sb_q.alu_ext_op : zbc_p0_v[4:0];
+    end
     id_to_ex_o.alu_cin        = id_sb_q.alu_cin;
     id_to_ex_o.wr_nzcv        = id_from_guest_q ? id_sb_q.wr_nzcv : 3'd0;
     id_to_ex_o.guest_commit   = id_from_guest_q && id_sb_q.guest_commit;
@@ -988,12 +993,13 @@ module mcu_id_rf_stage #(
     vs2_v = cur_ir_i[24:20];
 
     if (!cur_is_rvc_i && ((opc_v == mosaic_pkg::OP_LOAD_FP) || (opc_v == mosaic_pkg::OP_STORE_FP))) begin
-      // [A0-P1-06]: Gate strictly on mew==0, nf==0, and supported unit/whole/strided lumop/sumop!
+      // [A0-P1-06] / v5.8: Gate strictly on mew==0, nf==0, and supported unit/whole/strided lumop/sumop (incl. vl1r.v & vs1r.v)!
       if (((f3_v == 3'b000) || (f3_v == 3'b101) || (f3_v == 3'b110) || (f3_v == 3'b111)) &&
           ((mop_v == 2'b00) || (mop_v == 2'b10)) &&
           !cur_ir_i[28] && (cur_ir_i[31:29] == 3'b000) &&
           ((mop_v == 2'b10) || (cur_ir_i[24:20] == 5'b00000) ||
-           ((opc_v == mosaic_pkg::OP_LOAD_FP) && (cur_ir_i[24:20] == 5'b01000) && cur_ir_i[25]))) begin
+           ((cur_ir_i[24:20] == 5'b01000) && cur_ir_i[25] &&
+            ((opc_v == mosaic_pkg::OP_LOAD_FP) || (f3_v == 3'b000))))) begin
         rvv_dec_o.is_ldst      = 1'b1;
         rvv_dec_o.ldst_we      = (opc_v == mosaic_pkg::OP_STORE_FP);
         rvv_dec_o.ldst_strided = (mop_v == 2'b10);
@@ -1101,6 +1107,12 @@ module mcu_id_rf_stage #(
           6'b101011: begin rvv_dec_o.is_op = 1'b1; rvv_dec_o.op = 6'd40; rvv_dec_o.need_src3 = 1'b1; end
           6'b101101: begin rvv_dec_o.is_op = 1'b1; rvv_dec_o.op = 6'd37; rvv_dec_o.need_src3 = 1'b1; end
           6'b101111: begin rvv_dec_o.is_op = 1'b1; rvv_dec_o.op = 6'd38; rvv_dec_o.need_src3 = 1'b1; end
+          6'b111100: begin rvv_dec_o.is_op = 1'b1; rvv_dec_o.op = 6'd41; rvv_dec_o.need_src3 = 1'b1; end // vwmaccu.{vv,vx}
+          6'b111101: begin rvv_dec_o.is_op = 1'b1; rvv_dec_o.op = 6'd42; rvv_dec_o.need_src3 = 1'b1; end // vwmacc.{vv,vx}
+          6'b111111: begin rvv_dec_o.is_op = 1'b1; rvv_dec_o.op = 6'd43; rvv_dec_o.need_src3 = 1'b1; end // vwmaccsu.{vv,vx}
+          6'b111110: if (f3_v == 3'b110) begin
+            rvv_dec_o.is_op = 1'b1; rvv_dec_o.op = 6'd44; rvv_dec_o.need_src3 = 1'b1; // vwmaccus.vx
+          end
           default: ;
         endcase
       end else if ((f3_v == 3'b001) || (f3_v == 3'b101)) begin
@@ -1116,6 +1128,9 @@ module mcu_id_rf_stage #(
           6'b001000: begin rvv_dec_o.is_op = 1'b1; rvv_dec_o.op = 6'd9;  end // vfsgnj
           6'b001001: begin rvv_dec_o.is_op = 1'b1; rvv_dec_o.op = 6'd10; end // vfsgnjn
           6'b001010: begin rvv_dec_o.is_op = 1'b1; rvv_dec_o.op = 6'd11; end // vfsgnjx
+          6'b010111: if ((f3_v == 3'b101) && !rvv_dec_o.mask_en && (vs2_v == 5'd0)) begin
+            rvv_dec_o.is_op = 1'b1; rvv_dec_o.op = 6'd26; rvv_dec_o.need_vs1 = 1'b0; // vfmv.v.f
+          end
           6'b011000: begin rvv_dec_o.is_op = 1'b1; rvv_dec_o.op = 6'd12; rvv_dec_o.need_src3 = 1'b1; end // vmfeq
           6'b011001: begin rvv_dec_o.is_op = 1'b1; rvv_dec_o.op = 6'd15; rvv_dec_o.need_src3 = 1'b1; end // vmfle
           6'b011011: begin rvv_dec_o.is_op = 1'b1; rvv_dec_o.op = 6'd14; rvv_dec_o.need_src3 = 1'b1; end // vmflt
@@ -1267,7 +1282,7 @@ module mcu_id_rf_stage #(
                           id_pred_q.valid, id_pred_q.is_cond, id_pred_q.is_call, id_pred_q.is_ret,
                           np_dec_ext_c, np_dec_raw_w, p1_dec_ext_c,
                           np_fp_dec_c, p1_fp_dec_c, id_guest_alu_byp_ok_c, id_guest_st_dat_only_c,
-                          mem_fwd_data_i, mem_ld_hi0_i};
+                          id_sb_q.g_br_tgt, mem_fwd_data_i, mem_ld_hi0_i};
   /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule : mcu_id_rf_stage

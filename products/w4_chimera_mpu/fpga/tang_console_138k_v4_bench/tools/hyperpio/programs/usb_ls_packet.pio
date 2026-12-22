@@ -1,0 +1,116 @@
+; SPDX-License-Identifier: Apache-2.0
+; usb_ls_packet.pio - 1.500 Mbps USB 2.0 Low-Speed Packet TX (SM0) & Packet RX (SM1)
+;
+; Both `usb_ls_tx` (39 words @ 0..38) and `usb_ls_rx` (24 words @ 40..63) co-reside
+; concurrently inside the single 64x24b shared IMEM (`63 / 64` words, zero overlap)!
+;
+; SM0 (`usb_ls_tx`): `DIV = 5.0` -> `8` ticks/bit = `40.000` clks/bit = `1.500 Mbps`
+;   Command Word 0: `{PID[7:0], SYNC[7:0] (0x80), payload_bits[15:0]}`
+;   Followed by `ceil(payload_bits / 32)` 32-bit little-endian payload words (0 words if handshake).
+; SM1 (`usb_ls_rx`): `DIV = 4.0` -> `10` ticks/bit = `40.000` clks/bit = `1.500 Mbps`
+
+.program usb_ls_tx
+.origin 0
+.wrap_target
+tx_idle:
+    set pindirs, 0                  ; Release D-/D+ to Hi-Z pull-ups while idle
+    set pins, 1                     ; Idle Low-Speed J (D-=1, D+=0, re-seeds nrzi_tx=1)
+    pull block                      ; Block until next packet command word arrives
+    out z, 16                       ; Z = payload_bits (0 for ACK/NAK); OSR holds {PID, SYNC} (osrc=16)
+    set pindirs, 3                  ; Drive D-/D+ starting cleanly at J
+tx_sync_pid:
+    loop 15                         ; Bits 0..14 of {PID, SYNC=0x80} @ 8 exact ticks/bit
+tx_sync_bit:
+        out pins, 1            [7]  ; Drives hardware Diff-NRZI
+    endloop
+    out pins, 1                     ; Bit 15 (PID MSB) Tick 0: drive final PID bit (osrc reaches 32!)
+    mov x, z                        ; Tick 1: X = payload_bits
+    jmp xz, tx_handshake_tail       ; Tick 2: if payload_bits == 0 (ACK/NAK), emit SE0 after 8 ticks
+    sub z, 1                   [1]  ; Ticks 3,4: Z = payload_bits - 1 (bits sent before final bit)
+    crc init                        ; Tick 5: initialize Hardware CRC-16-USB = 0xFFFF
+    set y, 5                        ; Tick 6: init 6-ones counter Y = 5 (underflows on 6th '1')
+    call tx_send_bits               ; Tick 7: transmit Payload Bits 0..(N-2) @ 8.000/16.000 ticks!
+
+; --- Final Payload Bit (N-1) with Delay-Stealing to latch Hardware CRC-16-USB ---
+tx_pay_last:
+    out x, 1                        ; Tick 0: Shift final payload bit & final CRC-16-USB step
+    jmp xz, tx_last_zero            ; Tick 1
+    jmp ydec, tx_latch_crc     [1]  ; Ticks 2,3: 1st..5th '1' -> latch CRC in Ticks 4..7!
+    nop                        [5]  ; Ticks 4..7 + Stuffed '0' Ticks 0,1 -> toggle at Stuffed Tick 2!
+tx_last_zero:
+    set pins, 4                     ; Tick 2 (or Stuffed Tick 2): Toggle Diff-NRZI (no CRC step!)
+    set y, 5                        ; Tick 3 (or Stuffed Tick 3): Reset 6-ones counter Y = 5
+tx_latch_crc:
+    crc read x                      ; Tick 4: X = inverted 16-bit CRC-16-USB
+    mov osr, x                      ; Tick 5: Load 16-bit CRC into OSR (osrc = 0)
+    set z, 16                       ; Tick 6: 16 CRC bits
+tx_call_crc:
+    call tx_send_bits               ; Tick 7: transmit 16-bit CRC-16-USB w/ continuous bit-stuffing!
+tx_eop_se0:
+    set pins, 0                [15] ; USB-LS EOP: 2.000 UI (16 ticks = 1.333 us) of SE0 (00)
+tx_eop_j:
+    set pins, 1                [7]  ; 1.000 UI (8 ticks) of driven J (01) + wraps to tx_idle Hi-Z!
+.wrap
+
+tx_handshake_tail:
+    nop                        [3]  ; Finish ticks 3..6 of PID bit 15
+    jmp tx_eop_se0                  ; Tick 7 -> exact 8 ticks into SE0!
+
+; --- Shared Zero-Bubble Bit-Stuffing Subroutine (`Z` bits @ 8.000 ticks or 16.000 ticks stuffed) ---
+tx_send_bits:
+    out x, 1                        ; Tick 0: Autopulls payload (when osrc==32) & steps CRC-16-USB!
+    jmp xz, tx_bit_zero             ; Tick 1
+    jmp ydec, tx_bit_tail      [1]  ; Ticks 2,3 (1st..5th '1'): Y-- -> tx_bit_tail at Tick 4
+    nop                        [5]  ; Ticks 4..7 + Stuffed '0' Ticks 0,1 -> toggle at Stuffed Tick 2!
+tx_bit_zero:
+    set pins, 4                     ; Tick 2 (or Stuffed Tick 2): Toggle Diff-NRZI!
+    set y, 5                        ; Tick 3 (or Stuffed Tick 3): Reset Y = 5
+tx_bit_tail:
+    sub z, 1                        ; Tick 4: decrement remaining bit counter Z
+    mov x, z                        ; Tick 5: X = remaining bits
+tx_loop_chk:
+    jmp xnz, tx_more_bits           ; Tick 6: if Z > 0, continue loop
+    ret                             ; Tick 7 (final bit, Z == 0): zero-bubble return at Tick 8!
+tx_more_bits:
+    jmp tx_send_bits                ; Tick 7 (Z > 0): next bit starts at exact Tick 8!
+
+; ---------------------------------------------------------------------------
+; Concurrent USB-LS Packet Receiver (SM1, DIV = 4.0 -> 10 ticks/bit = 40 clks/bit)
+;   - Co-resides @ 40..63 (24 words; total IMEM = 39 + 24 = 63 / 64 words!)
+; ---------------------------------------------------------------------------
+.program usb_ls_rx
+.origin 40
+.wrap_target
+rx_idle:
+    set pins, 1                     ; Re-arm nrzi_rx = 1 (LS J) while pindirs = 0 (Hi-Z)
+    wait 1 pin 0                    ; Ensure bus is in J idle (D- = 1)
+    wait 0 pin 0               [3]  ; Detect SYNC first K edge (D- -> 0), center at mid-bit Tick 4!
+    loop 15                         ; Sample Bits 0..14 of {PID, SYNC} @ 10 ticks/bit
+rx_sync_loop:
+        in pins, 1             [9]  ; Autopushes SYNC byte (0x80) after bit 7!
+    endloop
+    in pins, 1                 [5]  ; Sample PID MSB (Bit 15), autopushes PID byte! (6 ticks)
+    crc init                        ; Tick 6: Reset CRC-16-USB = 0xFFFF after PID
+    set y, 6                        ; Tick 7: Init 6-ones destuff counter Y = 6
+    set z, 0                   [1]  ; Ticks 8,9: After SYNC+PID (even toggles from K), prev_dm Z = 0!
+rx_bit_loop:
+    mov x, pins                     ; Tick 0: Sample {D+, D-} (`in_count = 2`)
+    jmp xz, rx_saw_se0              ; Tick 1: `{D+, D-} == 2'b00` -> SE0 End-of-Packet!
+rx_non_se0:
+    jmp yz, rx_strip_stuff          ; Tick 2: Y == 0 -> strip mandatory stuffed '0' bit!
+    in pins, 1                      ; Tick 3: Hardware Diff-NRZI decode + autopush + CRC-16-USB!
+    and x, 1                        ; Tick 4: X = cur_dm
+    xor x, x, z                     ; Tick 5: X = cur_dm ^ prev_dm (0 = bit '1', 1 = bit '0')
+    jmp xnz, rx_bit_zero            ; Tick 6: X != 0 -> bit == '0'
+    sub y, 1                   [1]  ; Ticks 7,8 (bit == '1'): decrement Y
+    jmp rx_bit_loop                 ; Tick 9 (10 exact ticks!)
+rx_strip_stuff:
+    set pins, 4                [3]  ; Ticks 3..6: Toggle nrzi_rx without shifting ISR or stepping CRC!
+rx_bit_zero:
+    xor z, 1                        ; Tick 7: Flip prev_dm Z
+    set y, 6                        ; Tick 8: Reset ones counter Y = 6
+    jmp rx_bit_loop                 ; Tick 9 (10 exact ticks!)
+rx_saw_se0:
+    crc read isr                    ; Latch final Hardware CRC-16-USB residue (`0xB001` = pass!)
+    push noblock                    ; Push residue word to RX FIFO!
+.wrap

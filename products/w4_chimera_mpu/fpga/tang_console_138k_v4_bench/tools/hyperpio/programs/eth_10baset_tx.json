@@ -1,0 +1,42 @@
+{
+  "clock_hz": 60000000,
+  "clkdiv": 1.0,
+  "max_pad_skew_ns": 1.5,
+  "assertions": [
+    {
+      "name": "10BASE-T 64-bit Preamble+SFD + CRC-init + Payload-loop entry (1 + 64*6 = 385 clks)",
+      "program": "eth_10baset_tx",
+      "from": "eth_pre_start",
+      "to": "eth_pay_bit",
+      "loopr_counts": { "9": 479 },
+      "exact_ticks": 385
+    },
+    {
+      "name": "10BASE-T Delay-Stealing Payload->FCS Transition Bit (exact 6.000 clks = 100.00 ns, 0 jitter)",
+      "program": "eth_10baset_tx",
+      "from": "eth_pay_last",
+      "to": "eth_fcs_bit0",
+      "exact_ticks": 6,
+      "min_ns": 98.0,
+      "max_ns": 102.0
+    },
+    {
+      "name": "10BASE-T 32-bit Hardware FCS Duration (32 * 6 = 192 exact clks = 3200.00 ns, 0 jitter)",
+      "program": "eth_10baset_tx",
+      "from": "eth_fcs_bit0",
+      "to": "eth_tp_idl",
+      "exact_ticks": 192,
+      "min_ns": 3198.0,
+      "max_ns": 3202.0
+    },
+    {
+      "name": "10BASE-T Clause 14 Normal Link Pulse width (6 clks = 100.00 ns)",
+      "program": "eth_10baset_tx",
+      "from": "eth_nlp",
+      "to": "eth_nlp_done",
+      "exact_ticks": 6,
+      "min_ns": 98.0,
+      "max_ns": 102.0
+    }
+  ]
+}

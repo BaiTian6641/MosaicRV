@@ -1,0 +1,1236 @@
+{
+  "schema": "mosaicrv.lake_wingra_v58.dual_formal_receipt.v1",
+  "overall_pass": true,
+  "summary": {
+    "lean4_theorems_verified": 51,
+    "lean4_zero_sorry": true,
+    "lean4_zero_mathlib": true,
+    "lean4_axioms_union": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "lean4_pure_kernel_theorems": 1,
+    "sby_v58_tasks_passed": 29,
+    "sby_v58_tasks_total": 29,
+    "sby_v58_mutants_killed": 13,
+    "sby_regression_tasks_passed": 71,
+    "sby_regression_tasks_total": 71,
+    "sby_grand_total_passed": 100,
+    "sby_grand_total_tasks": 100,
+    "r01_clean": true,
+    "yosys_zero_latch_zero_divmod": true,
+    "hygiene_clean": true
+  },
+  "layer1_lean4": {
+    "lean_version": "Lean (version 4.19.0, arm64-apple-darwin23.6.0, commit 6caaee842e94, Release)",
+    "zero_mathlib": true,
+    "zero_sorry": true,
+    "zero_u00b7": true,
+    "theorem_count": 51,
+    "allowed_axioms": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "axioms_union": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "forbidden_axioms": [],
+    "pure_kernel_zero_axiom_theorems": 1,
+    "files_sha256": {
+      "LakeWingraV58/AxiomAudit.lean": "a94d01a55142fc7d30dff82cddd027701f5c18b7d4a9e8b75d9d48eb0b5e77ca",
+      "LakeWingraV58/ChimeraRtAndStack.lean": "198eca2c82007526af27d083ad776550e66548d7a872c2cfe72f2ac59f35c931",
+      "LakeWingraV58/HyperPioRtContract.lean": "919cfa3e77cc1bc820a22f6627953a9be40ef737999daae289850e42032cfbd4",
+      "LakeWingraV58/SandboxI08Sv39.lean": "5b8aa7f7a4b458a37eff399cff388cfeaaf9de9df53dd007528fda621cb2d2d0"
+    },
+    "theorems": {
+      "LakeWingraV58.ChimeraRtAndStack.mod_add_ne_self": [
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.ChimeraRtAndStack.regWindowPrefix_length": [
+        "propext"
+      ],
+      "LakeWingraV58.ChimeraRtAndStack.regWindow_length": [
+        "propext"
+      ],
+      "LakeWingraV58.ChimeraRtAndStack.regWindowPrefix_congr": [
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.ChimeraRtAndStack.regWindowPrefix_cons_shift": [
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.ChimeraRtAndStack.spill_conserves_arch_stack": [
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.ChimeraRtAndStack.fill_conserves_arch_stack": [
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.ChimeraRtAndStack.flush_steps_conserves_arch_stack": [
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.ChimeraRtAndStack.push_refines_spec": [
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.ChimeraRtAndStack.pop_refines_spec": [
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.ChimeraRtAndStack.push_auto_refines_spec": [
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.ChimeraRtAndStack.regWindowPrefix_getElem": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.ChimeraRtAndStack.uoc_tos_relative_resolution_exact": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.ChimeraRtAndStack.uoc_tos_hdr_ok_bounds": [
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.ChimeraRtAndStack.stack_trace_refinement": [
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.ChimeraRtAndStack.take_succ_eq_append": [
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.ChimeraRtAndStack.execPrefix_succ": [
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.ChimeraRtAndStack.upcInv_init": [
+        "propext"
+      ],
+      "LakeWingraV58.ChimeraRtAndStack.upcInv_step": [
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.ChimeraRtAndStack.upc_preempt_resume_exact_once": [
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.ChimeraRtAndStack.upc_preempt_resume_exact_once_hw8": [
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.ChimeraRtAndStack.wcet_preempt_le_8": [
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.ChimeraRtAndStack.wcet_hook_inline_1_cycle": [],
+      "LakeWingraV58.ChimeraRtAndStack.wcet_preempt_vpu_non_aborting": [
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.HyperPioRtContract.open_drain_zero_contention": [
+        "propext"
+      ],
+      "LakeWingraV58.HyperPioRtContract.reset_clamps_all_pins_tristate": [
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.HyperPioRtContract.sticky_w1c_no_lost_irq_edge": [
+        "propext"
+      ],
+      "LakeWingraV58.HyperPioRtContract.plicScan_spec": [
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.HyperPioRtContract.plic_claim_priority_and_tiebreak": [
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.HyperPioRtContract.plic_claim_starvation_free_highest_prio": [
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.HyperPioRtContract.plic_atomic_claim_isolation": [
+        "propext"
+      ],
+      "LakeWingraV58.HyperPioRtContract.plic_context_isolation": [
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.HyperPioRtContract.hyperpio_plic_core_e2e_rt_bound": [
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.HyperPioRtContract.hyperpio_usb_e2e_framing_exact": [
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.HyperPioRtContract.manchester_frame_dc_balanced_and_exact": [
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.HyperPioRtContract.clkdiv_n_steps_bounded": [
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.HyperPioRtContract.crc_stream_append_hom": [
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.HyperPioRtContract.hyperpio_crc_golden_vectors_pure_kernel": [
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.SandboxI08Sv39.i08_66bit_no_signed_overflow": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.SandboxI08Sv39.i08_v32_linmem_oob_iff_spec": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.SandboxI08Sv39.i08_zero_wraparound_bypass_unsigned": [
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.SandboxI08Sv39.i08_zero_underflow_bypass_signed_ebpf": [
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.SandboxI08Sv39.i08_parameterized_width_general": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.SandboxI08Sv39.sp_spill_fill_65bit_exact": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ],
+      "LakeWingraV58.SandboxI08Sv39.sv39_invalid_pte_rejects": [
+        "propext"
+      ],
+      "LakeWingraV58.SandboxI08Sv39.sv39_u_mode_isolation": [
+        "propext"
+      ],
+      "LakeWingraV58.SandboxI08Sv39.sv39_s_mode_smep_and_sum": [
+        "propext"
+      ],
+      "LakeWingraV58.SandboxI08Sv39.sv39_permission_monotonicity": [
+        "propext"
+      ],
+      "LakeWingraV58.SandboxI08Sv39.pmp_default_deny_su": [
+        "propext"
+      ],
+      "LakeWingraV58.SandboxI08Sv39.pmp_first_match_locked_enforces_all_privs": [
+        "propext"
+      ],
+      "LakeWingraV58.SandboxI08Sv39.p0_core_01_composed_sandbox_safety": [
+        "Classical.choice",
+        "Quot.sound",
+        "propext"
+      ]
+    },
+    "elapsed_s": 1.19,
+    "rc": 0,
+    "stdout": "PASS: Lean 4 Axiom Audit (Lean (version 4.19.0, arm64-apple-darwin23.6.0, commit 6caaee842e94, Release)) -- 51/51 theorems verified, 0 sorry, 0 U+00B7, axioms_union=['Classical.choice', 'Quot.sound', 'propext'], pure_kernel_theorems=1"
+  },
+  "layer2a_sby_v58": [
+    {
+      "sby_file": "verify/formal_w15_v58/hyperpio_wb_bridge_v58.sby",
+      "rc": 0,
+      "pass": true,
+      "elapsed_s": 0.0,
+      "task_count": 7,
+      "tasks": [
+        {
+          "task": "prove_bridge",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "k-induction-unbounded",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "bmc_bridge",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "bmc",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "cover_bridge",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "cover",
+          "covers_reached": 5,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "mutant_wb_ack_no_cyc_gate",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "mutant_od_drive_high",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "mutant_w1c_beats_set",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "mutant_abort_hang",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        }
+      ]
+    },
+    {
+      "sby_file": "verify/formal_w15_v58/w15_clint_plic_rt_v58.sby",
+      "rc": 0,
+      "pass": true,
+      "elapsed_s": 0.0,
+      "task_count": 6,
+      "tasks": [
+        {
+          "task": "prove_clint_plic",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "k-induction-unbounded",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "cover_clint_plic",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "cover",
+          "covers_reached": 5,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "mutant_clint_stale_mtip",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "mutant_clint_msip_alias",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "mutant_plic_tiebreak_hi_id",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "mutant_plic_lose_repend",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        }
+      ]
+    },
+    {
+      "sby_file": "verify/formal_w15_v58/w15_vpu_linux_chimera_iso_v58.sby",
+      "rc": 0,
+      "pass": true,
+      "elapsed_s": 0.0,
+      "task_count": 11,
+      "tasks": [
+        {
+          "task": "prove_csr_linux_iso",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "k-induction-unbounded",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "cover_csr_linux_iso",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "cover",
+          "covers_reached": 5,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "prove_vpu_fp64_trap",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "k-induction-unbounded",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "cover_vpu_fp64_trap",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "cover",
+          "covers_reached": 2,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "prove_nano_fp64_zero",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "bmc",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "cover_nano_fp64_zero",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "cover",
+          "covers_reached": 3,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "mutant_csr_vs_off_allow",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "mutant_csr_umode_bypass",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "mutant_csr_ucsr_sandbox_drop",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "mutant_vpu_allow_fp64",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "mutant_nano_allow_fp64",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        }
+      ]
+    },
+    {
+      "sby_file": "verify/formal_w15_v58/hyperpio_vendored_4invariants.sby",
+      "rc": 0,
+      "pass": true,
+      "elapsed_s": 0.0,
+      "task_count": 5,
+      "tasks": [
+        {
+          "task": "pin_conflict_arb",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "k-induction-unbounded",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "reset_x_clean",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "k-induction-unbounded",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "sm_slot_isolation",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "bmc",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "sm_slot_isolation_cover",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "cover",
+          "covers_reached": 1,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "wb_csr_bridge_proto",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "k-induction-unbounded",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        }
+      ]
+    }
+  ],
+  "layer2b_sby_regression": [
+    {
+      "sby_file": "verify/formal_w15_a0/asic_hybrid_rf_a0.sby",
+      "rc": 0,
+      "pass": true,
+      "elapsed_s": 0.0,
+      "task_count": 9,
+      "tasks": [
+        {
+          "task": "prove_npipe_fwd",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "k-induction-unbounded",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "bmc_ctrl_victim",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "bmc",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "bmc_x_immunity",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "bmc",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "cover",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "cover",
+          "covers_reached": 5,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "mutant_no_flush_scrub",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "mutant_no_victim",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "mutant_stale_victim_w0",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "mutant_fwd_prio",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "mutant_no_ex_hold",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        }
+      ]
+    },
+    {
+      "sby_file": "verify/formal_w15_a0/axi4_smarthub_a0.sby",
+      "rc": 0,
+      "pass": true,
+      "elapsed_s": 0.0,
+      "task_count": 5,
+      "tasks": [
+        {
+          "task": "bmc",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "bmc",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "cover",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "cover",
+          "covers_reached": 5,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "mutant_early_rlast_s2",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "mutant_no_rd_quarantine",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "mutant_quarantine_hang",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        }
+      ]
+    },
+    {
+      "sby_file": "verify/formal_w15_a0/i08_sandbox_agu_a0.sby",
+      "rc": 0,
+      "pass": true,
+      "elapsed_s": 0.0,
+      "task_count": 5,
+      "tasks": [
+        {
+          "task": "prove",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "k-induction-unbounded",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "cover",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "cover",
+          "covers_reached": 7,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "mutant_64b_wrap",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "mutant_inverted_cap_oob",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "mutant_pp_no_underflow",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        }
+      ]
+    },
+    {
+      "sby_file": "verify/formal_w15_a0/mcu_amo_alu_a0.sby",
+      "rc": 0,
+      "pass": true,
+      "elapsed_s": 0.0,
+      "task_count": 4,
+      "tasks": [
+        {
+          "task": "prove",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "k-induction-unbounded",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "cover",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "cover",
+          "covers_reached": 5,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "mutant_signed_ovf",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "mutant_cas_writes_on_fail",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        }
+      ]
+    },
+    {
+      "sby_file": "verify/formal_w15_a0/mcu_muldiv_karatsuba_a0.sby",
+      "rc": 0,
+      "pass": true,
+      "elapsed_s": 0.0,
+      "task_count": 12,
+      "tasks": [
+        {
+          "task": "prove",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "k-induction-unbounded",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "prove_div_step",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "k-induction-unbounded",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "cover",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "cover",
+          "covers_reached": 5,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "bmc_div_corners_w",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "bmc",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "bmc_div_corners_64",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "bmc",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "bmc_div_euclid_w",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "bmc",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "bmc_div_euclid_64",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "bmc",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "cover_div",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "cover",
+          "covers_reached": 5,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "mutant_sign_bug",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "mutant_recomb_bug",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "mutant_div0_bug",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "mutant_div_ignore_w",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        }
+      ]
+    },
+    {
+      "sby_file": "verify/formal_w15_a0/tang_l2_flush_a0.sby",
+      "rc": 0,
+      "pass": true,
+      "elapsed_s": 0.0,
+      "task_count": 6,
+      "tasks": [
+        {
+          "task": "bmc_ctrl",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "bmc",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "bmc_data",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "bmc",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "cover",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "cover",
+          "covers_reached": 5,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "mutant_drop_flush",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "mutant_stale_pf",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "mutant_stale_pf_wr_race",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        }
+      ]
+    },
+    {
+      "sby_file": "verify/formal_w15_mmu_a0/w15_mmu_a0.sby",
+      "rc": 0,
+      "pass": true,
+      "elapsed_s": 0.0,
+      "task_count": 9,
+      "tasks": [
+        {
+          "task": "bmc_mmu",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "bmc",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "prove_mmu",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "k-induction-unbounded",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "cover_mmu",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "cover",
+          "covers_reached": 6,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "mutant_sfence_noop",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "mutant_fence_wrong_addr",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "mutant_cancel_ignored",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "mutant_satp_no_flush",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "mutant_store_ignores_dirty",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "mutant_noncanon_hit",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "mutant-killed",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        }
+      ]
+    },
+    {
+      "sby_file": "verify/formal_w15_mmu_a0/w15_mmu_wrap_a0.sby",
+      "rc": 0,
+      "pass": true,
+      "elapsed_s": 0.0,
+      "task_count": 3,
+      "tasks": [
+        {
+          "task": "bmc_wrap",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "bmc",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "prove_wrap",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "k-induction-unbounded",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "cover_wrap",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "cover",
+          "covers_reached": 6,
+          "status": "DONE (PASS, rc=0)"
+        }
+      ]
+    },
+    {
+      "sby_file": "verify/formal_v56_snoop/v56_l0_snoop.sby",
+      "rc": 0,
+      "pass": true,
+      "elapsed_s": 0.0,
+      "task_count": 5,
+      "tasks": [
+        {
+          "task": "l0_bmc",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "bmc",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "l0_cover",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "cover",
+          "covers_reached": 3,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "l0_mut_no_guard",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "unknown",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "l0_mut_no_snoop_path",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "unknown",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "l0_mut_upd_wins_snoop",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "unknown",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        }
+      ]
+    },
+    {
+      "sby_file": "verify/formal_v56_snoop/v56_l1d_snoop.sby",
+      "rc": 0,
+      "pass": true,
+      "elapsed_s": 0.0,
+      "task_count": 6,
+      "tasks": [
+        {
+          "task": "l1d_bmc",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "bmc",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "l1d_fill_race_bmc",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "bmc",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "l1d_cover",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "cover",
+          "covers_reached": 4,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "l1d_mut_snoop_off",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "unknown",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "l1d_mut_no_fill_squash",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "unknown",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        },
+        {
+          "task": "l1d_mut_no_snoop_path",
+          "outcome": "FAIL",
+          "rc": 0,
+          "kind": "unknown",
+          "covers_reached": 0,
+          "status": "DONE (FAIL, rc=0)"
+        }
+      ]
+    },
+    {
+      "sby_file": "verify/formal_w15_v57_nano/w15_nano_v32_wrap.sby",
+      "rc": 0,
+      "pass": true,
+      "elapsed_s": 0.0,
+      "task_count": 7,
+      "tasks": [
+        {
+          "task": "prove_i08_signed_unsigned",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "bmc",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "cover_i08_signed_unsigned",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "cover",
+          "covers_reached": 6,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "prove_fp64_e8e9_all_uops",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "bmc",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "cover_fp64_e8e9_all_uops",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "cover",
+          "covers_reached": 5,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "prove_warm_clk_and_pmu",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "k-induction-unbounded",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "bmc_wrap_live_e2e",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "bmc",
+          "covers_reached": 0,
+          "status": "DONE (PASS, rc=0)"
+        },
+        {
+          "task": "cover_wrap_live_e2e",
+          "outcome": "PASS",
+          "rc": 0,
+          "kind": "cover",
+          "covers_reached": 5,
+          "status": "DONE (PASS, rc=0)"
+        }
+      ]
+    }
+  ],
+  "governance_r01": {
+    "pass": true,
+    "chimera_r01_rc": 0,
+    "chimera_r01_out": "R01 CHECK PASS: 66 Chimera RTL files clean",
+    "local_rtl_scanned": 82,
+    "local_rtl_hits": 0,
+    "elapsed_s": 2.28
+  },
+  "governance_yosys": {
+    "pass": true,
+    "rc": 0,
+    "top": "tang_console_138k_soc_top",
+    "zero_latches_and_divmod": true,
+    "elapsed_s": 11.76,
+    "stderr": ""
+  },
+  "governance_hygiene": {
+    "pass": true,
+    "files_checked": 20,
+    "middot_violations": [],
+    "path_leak_violations": []
+  },
+  "sha256_inputs": {
+    "rtl/periph/hyperpio/tang_hyperpio_wb_bridge.sv": "dcda1c6c8b6a66e599eb539ed4dc39133bbf00e21546cc94fcf21fdedc30373a",
+    "rtl/periph/hyperpio/pio_core.sv": "3d12950e27027b267ac6a4b64bdc5bd610bddffca0b81e6a5a5b3fb6d08c0804",
+    "rtl/periph/hyperpio/pio_sm.sv": "72e5ff2ac6b09d3d89741c29144f05c7f342b693f33de709ddd771c4edc672d6",
+    "rtl/linux_soc/w15_clint.sv": "e4be369ffa5a10f42ff31ccc6deed83643bff1dda5f7a5291fb408c95ef399bd",
+    "rtl/linux_soc/w15_plic.sv": "f74f003df29cf1e2ba9f119ff22eabee14ff213323010aaeeb214aebccb4c8ae",
+    "rtl/linux_soc/w15_ns16550_wb.sv": "d5f2bac6b523352a144309ce80c845bb87ed48e7a5249de0a804aacbb905ec6f",
+    "rtl/mcu_core/mcu_csr_pmu_trap.sv": "8aadae237a8bfb39d0055a70ae9bc46ab00edc7b1579b980d299a02a433c2b4b",
+    "rtl/mcu_core/mcu_vpu_128.sv": "ea7429ae75463db88c2dfc143049894e7095e65c061406fa0d4baf7aa6c67d5e",
+    "rtl/mcu_core/mcu_chimera_v32_nano_wrap.sv": "5cb9d486fde77ca35cf1d7902052da50b7a964dfbdf502ac9b51be10ce5a2d27",
+    "rtl/soc/tang_console_138k_soc_top.sv": "4a4a4ab38dcda033496876d6d1adcf41107fe0f2936efbdf28a232ddaac5f1e2",
+    "verify/formal_w15_v58/hyperpio_wb_bridge_v58.sby": "c023cc8a71eb13b9fcf4bb4f4326dcfdfa70d467f3b8798cb3c563a4ce746c74",
+    "verify/formal_w15_v58/hyperpio_wb_bridge_v58_formal.sv": "8c882f198bae118d7caef3a708a229e05746fbc208c80817e06a47da507f1e81",
+    "verify/formal_w15_v58/w15_clint_plic_rt_v58.sby": "54f29c1e5e02d758edadfd198798d3b2d81595eceff3c973a5cd2cbf6a584e0d",
+    "verify/formal_w15_v58/w15_clint_plic_rt_v58_formal.sv": "e213b5e553b8657e7c1b9dda83d61f3ce57b0a23668796ad5fb26b773f66779e",
+    "verify/formal_w15_v58/w15_vpu_linux_chimera_iso_v58.sby": "a3ab14b04cd008a7c26e8ec3ec97c188aa2a8b56c4b0563afd8a9b7cdcadc83a",
+    "verify/formal_w15_v58/w15_vpu_linux_chimera_iso_v58.sv": "55b3fd0db79c31baa979c06f0a89d6f4eba7da19221314cbe358fe0b147de89d",
+    "verify/formal_w15_v58/hyperpio_vendored_4invariants.sby": "15c2b28a59d42f36db26f941726c86e2f2cef8a0df7d9e7c325e9b3ed55a74c0",
+    "verify/formal_w15_v58/hyperpio_vendored_invariants_formal.sv": "454d06189f9ce46650ce48a9c45bca260b2ce898ba718f74161f483a4b8249a9",
+    "formal/lake_wingra_v58_lean/LakeWingraV58/AxiomAudit.lean": "a94d01a55142fc7d30dff82cddd027701f5c18b7d4a9e8b75d9d48eb0b5e77ca",
+    "formal/lake_wingra_v58_lean/LakeWingraV58/ChimeraRtAndStack.lean": "198eca2c82007526af27d083ad776550e66548d7a872c2cfe72f2ac59f35c931",
+    "formal/lake_wingra_v58_lean/LakeWingraV58/HyperPioRtContract.lean": "919cfa3e77cc1bc820a22f6627953a9be40ef737999daae289850e42032cfbd4",
+    "formal/lake_wingra_v58_lean/LakeWingraV58/SandboxI08Sv39.lean": "5b8aa7f7a4b458a37eff399cff388cfeaaf9de9df53dd007528fda621cb2d2d0"
+  }
+}

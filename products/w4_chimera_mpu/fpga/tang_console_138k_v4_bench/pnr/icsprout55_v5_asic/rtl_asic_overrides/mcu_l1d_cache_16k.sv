@@ -561,7 +561,8 @@ module mcu_l1d_cache_16k #(
                   st_q <= ST_WR_UPD;
                 end
               end else if (s_arvalid_i && !ar_wr_haz_c) begin
-                rd_addr_q       <= {s_araddr_i[63:3], 3'b000};
+                // Preserve byte-offset araddr[2:0] on bypass/MMIO reads (NS16550A / HyperPIO / PLIC)
+                rd_addr_q       <= ar_cache_go_c ? {s_araddr_i[63:3], 3'b000} : s_araddr_i;
                 rd_flushed_q    <= flush_i;
                 rd_spec_way_q   <= ar_mru_way_c;
                 miss_err_q      <= 1'b0;

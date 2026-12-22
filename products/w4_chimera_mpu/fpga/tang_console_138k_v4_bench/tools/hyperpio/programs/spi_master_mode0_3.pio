@@ -1,0 +1,46 @@
+; SPDX-License-Identifier: Apache-2.0
+; spi_master_mode0_3.pio - 15.000 MHz Full-Duplex SPI Master (Mode 0 & Mode 3 @ 60 MHz, 30 MHz @ 120 MHz)
+;
+; Pin Assignment:
+;   - out_base  = 10 (`uo_out[5]` = SPI_MOSI, 1 bit, MSB-first `out_right=0`, `autopull=1`)
+;   - side_base = 11 (`uo_out[6]` = SPI_SCK,  1 bit mandatory side-set)
+;   - in_base   = 13 (`ui_in[5]`  = SPI_MISO, 1 bit, MSB-first `in_right=0`,  `autopush=1`)
+;   - set_base  = 2  (`uio[2]`    = SPI_CS_N, 1 bit active-low chip select)
+;
+; Host Protocol:
+;   Push `(total_bits)` into TX FIFO first (e.g., 256 for a 32-byte flash transaction), followed
+;   by big-endian 32-bit TX payload words; pop 32-bit RX words from RX FIFO.
+
+.program spi_master_m0
+.origin 0
+.side_set 1
+.wrap_target
+m0_idle:
+    out x, 32           side 0      ; Autopull transaction bit count into X (leaves OSR empty!)
+m0_cs_assert:
+    set pins, 0         side 0 [1]  ; Assert CS_N = 0, setup 2 clks
+    loop x              side 0
+m0_bit_head:
+        out pins, 1     side 0 [1]  ; 2 clks: SCK=0, drive MOSI (0-overhead autopull on word boundary!)
+        in  pins, 1     side 1 [1]  ; 2 clks: SCK=1 rising edge, sample MISO (0-overhead autopush!)
+    endloop
+m0_cs_deassert:
+    set pins, 1         side 0 [1]  ; Deassert CS_N = 1, SCK=0
+.wrap
+
+.program spi_master_m3
+.origin 16
+.side_set 1
+.wrap_target
+m3_idle:
+    out x, 32           side 1      ; Mode 3 idle SCK=1, autopull bit count into X (leaves OSR empty!)
+m3_cs_assert:
+    set pins, 0         side 1 [1]  ; Assert CS_N = 0 while SCK=1
+    loop x              side 1
+m3_bit_head:
+        out pins, 1     side 0 [1]  ; 2 clks: falling SCK=0 edge launches MOSI
+        in  pins, 1     side 1 [1]  ; 2 clks: rising SCK=1 edge samples MISO
+    endloop
+m3_cs_deassert:
+    set pins, 1         side 1 [1]  ; Deassert CS_N = 1 while SCK=1
+.wrap

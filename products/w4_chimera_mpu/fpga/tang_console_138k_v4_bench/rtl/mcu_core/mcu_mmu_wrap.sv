@@ -450,15 +450,19 @@ module mcu_mmu_wrap #(
       logic [31:0] tlb_leaf_ctr_w, tlb_fault_ctr_w, tlb_ad_fault_ctr_w, tlb_walk_cancel_ctr_w;
       /* verilator lint_on UNUSEDSIGNAL */
 
-      // Latch request on ARB_IDLE -> ARB_D / ARB_I (zero combinational loop with tlb_req_ready_w!)
-      wire d_can_start_c = (arb_st_q == ARB_IDLE) && d_req_valid_i && !d_bare_c && !d_cancel_i;
-      wire i_can_start_c = (arb_st_q == ARB_IDLE) && !d_can_start_c && i_req_valid_i && !i_bare_c && !uitlb_hit_c && !i_cancel_i;
+      // Opt-C: Zero-bubble direct `u_tlb` launch from ARB_IDLE (0 combinational loop since
+      // `mosaic_tlb.xl_req_ready_o` depends strictly on registered `state_q == ST_IDLE`!).
+      wire d_can_start_c  = (arb_st_q == ARB_IDLE) && d_req_valid_i && !d_bare_c && !d_cancel_i;
+      wire i_can_start_c  = (arb_st_q == ARB_IDLE) && !d_can_start_c && i_req_valid_i && !i_bare_c && !uitlb_hit_c && !i_cancel_i;
+      wire arb_direct_d_c = d_can_start_c && !sfence_valid_i && !satp_write_i;
+      wire arb_direct_i_c = i_can_start_c && !sfence_valid_i && !satp_write_i;
 
-      assign tlb_req_valid_c = ((arb_st_q == ARB_D) && !arb_req_sent_q && !d_cancel_i) ||
+      assign tlb_req_valid_c = arb_direct_d_c || arb_direct_i_c ||
+                               ((arb_st_q == ARB_D) && !arb_req_sent_q && !d_cancel_i) ||
                                ((arb_st_q == ARB_I) && !arb_req_sent_q && !i_cancel_i);
-      assign tlb_va_c        = arb_va_q;
-      assign tlb_kind_c      = arb_kind_q;
-      assign tlb_priv_c      = arb_priv_q;
+      assign tlb_va_c        = arb_direct_d_c ? d_va_i    : (arb_direct_i_c ? i_va_i     : arb_va_q);
+      assign tlb_kind_c      = arb_direct_d_c ? d_kind_i  : (arb_direct_i_c ? KIND_FETCH : arb_kind_q);
+      assign tlb_priv_c      = arb_direct_d_c ? d_priv_i  : (arb_direct_i_c ? priv_i     : arb_priv_q);
       assign tlb_cancel_c    = ((arb_st_q == ARB_D) && d_cancel_i) ||
                                ((arb_st_q == ARB_I) && i_cancel_i);
 
@@ -997,19 +1001,21 @@ module mcu_mmu_wrap #(
             ARB_IDLE: begin
               arb_req_sent_q <= 1'b0;
               if (d_can_start_c) begin
-                arb_st_q     <= ARB_D;
-                arb_va_q     <= d_va_i;
-                arb_kind_q   <= d_kind_i;
-                arb_is_amo_q <= d_is_amo_i;
-                arb_bytes_q  <= d_bytes_i;
-                arb_priv_q   <= d_priv_i;
+                arb_st_q       <= ARB_D;
+                arb_va_q       <= d_va_i;
+                arb_kind_q     <= d_kind_i;
+                arb_is_amo_q   <= d_is_amo_i;
+                arb_bytes_q    <= d_bytes_i;
+                arb_priv_q     <= d_priv_i;
+                arb_req_sent_q <= arb_direct_d_c && tlb_req_ready_w;
               end else if (i_can_start_c) begin
-                arb_st_q     <= ARB_I;
-                arb_va_q     <= i_va_i;
-                arb_kind_q   <= KIND_FETCH;
-                arb_is_amo_q <= 1'b0;
-                arb_bytes_q  <= i_bytes_i;
-                arb_priv_q   <= priv_i;
+                arb_st_q       <= ARB_I;
+                arb_va_q       <= i_va_i;
+                arb_kind_q     <= KIND_FETCH;
+                arb_is_amo_q   <= 1'b0;
+                arb_bytes_q    <= i_bytes_i;
+                arb_priv_q     <= priv_i;
+                arb_req_sent_q <= arb_direct_i_c && tlb_req_ready_w;
               end
             end
 

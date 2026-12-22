@@ -278,7 +278,7 @@ module mcu_ex_stage #(
   wire [63:0] shared_alu_a_c  = ld_byp_alu_a_c ? mem_ld_fin_i : pre_alu_a_c;
   wire [63:0] shared_alu_b_c  = ld_byp_alu_b_c ? mem_ld_fin_i : pre_alu_b_c;
   wire [5:0]  shared_alu_op_c = in_npipe_i ? 6'(ex_q.alu_op) : 6'(slow_dec_i.alu_op);
-  wire        shared_ext_v_c  = in_npipe_i ? (ex_q.from_guest && ex_q.alu_ext_v) : slow_alu_ext_v_i;
+  wire        shared_ext_v_c  = in_npipe_i ? ex_q.alu_ext_v : slow_alu_ext_v_i;
   wire [4:0]  shared_ext_op_c = in_npipe_i ? ex_q.alu_ext_op : slow_alu_ext_op_i;
   wire        shared_cin_c    = in_npipe_i ? ex_q.alu_cin    : slow_alu_cin_i;
 
@@ -289,7 +289,7 @@ module mcu_ex_stage #(
 
   mosaic_alu #(
       .XLEN             (64),
-      .ENABLE_ZBC       (1'b0),
+      .ENABLE_ZBC       (1'b1),
       .ENABLE_ZBKB      (1'b0),
       .ENABLE_ZBKX      (1'b0),
       .ENABLE_FLAG_TAPS (1'b1)
@@ -713,11 +713,12 @@ module mcu_ex_stage #(
 
   // Guest EX-Stage Conditional & Direct/Indirect Branch Resolution (zero bubbles on hit, registered redirect on miss!)
 `ifdef GOWIN_FPGA_FIT
-  // GW5AST-138B FPGA-Fit: Compact non-speculative guest branch redirect (reuses shared br_taken_w & np_raw_agu_c!)
+  // GW5AST-138B FPGA-Fit: Compact guest branch resolution supporting static BTFNT/JAL prediction!
   wire        g_ex_br_fire_c       = np_ex_guest_alu_c && ex_q.g_br_chk;
   wire        g_ex_actual_taken_c  = ex_q.is_jal || ex_q.is_jalr || br_taken_w;
   wire [63:0] g_ex_tgt_c           = ex_q.is_jalr ? {np_raw_agu_c[63:1], 1'b0} : ex_q.br_tgt;
-  wire        g_ex_mispred_c       = g_ex_actual_taken_c;
+  wire [63:0] g_ex_actual_next_c   = g_ex_actual_taken_c ? g_ex_tgt_c : ex_q.next_pc;
+  wire        g_ex_mispred_c       = (g_ex_actual_taken_c != ex_q.pred_taken);
   wire        g_ex_squash_c        = g_ex_br_fire_c &&  g_ex_mispred_c;
   wire        g_ex_br_ok_c         = g_ex_br_fire_c && !g_ex_mispred_c;
   wire        ex_p1_guard_ok_c     = 1'b0;
@@ -746,7 +747,7 @@ module mcu_ex_stage #(
       if (g_ex_squash_c) begin
         g_ex_redir_q       <= 1'b1;
         g_ex_redir_taken_q <= g_ex_actual_taken_c;
-        g_ex_redir_tgt_q   <= g_ex_tgt_c;
+        g_ex_redir_tgt_q   <= g_ex_actual_next_c;
       end else begin
         g_ex_redir_q       <= 1'b0;
       end

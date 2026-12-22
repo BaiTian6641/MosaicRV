@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: Apache-2.0
+// ============================================================================
+// w15_v58_linux_rt.dts -- Authoritative OpenSBI / Linux 6.x / RT-Linux
+// (`PREEMPT_RT`) Device Tree Source for MosaicRV Lake Wingra v5.8 SoC
+// (VCU1525 xcvu9p C2 DDR4 target, 50 MHz default sys_clk).
+//
+// ISA Honesty Contract:
+//   * RV64IMACBF + Zicsr/Zifencei + Zba/Zbb/Zbc/Zbs + Zicond + Zve64f/Zve32f/Zvl128b
+//     + Sv39 + Svpbmt (strictly NO FP64 D extension; FP64_INSNS == 0; MISA.D=0,
+//     MISA.V=0 per RVV 1.0 Section 18.2).
+// ============================================================================
+
+/dts-v1/;
+
+/ {
+	#address-cells = <2>;
+	#size-cells = <2>;
+	compatible = "mosaicrv,lake-wingra-v58-vcu1525", "mosaicrv,lake-wingra-v58-soc";
+	model = "MosaicRV Lake Wingra v5.8 Edge-IoT & Linux-RT SoC (Xilinx VCU1525)";
+
+	aliases {
+		serial0 = &uart0;
+	};
+
+	chosen {
+		bootargs = "console=ttyS0,115200n8 earlycon=uart8250,mmio32,0x10001000,115200n8 preempt=full";
+		stdout-path = "serial0:115200n8";
+	};
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		timebase-frequency = <50000000>;
+
+		cpu0: cpu@0 {
+			device_type = "cpu";
+			reg = <0>;
+			status = "okay";
+			compatible = "mosaicrv,lake-wingra-v58", "riscv";
+			mmu-type = "riscv,sv39";
+			riscv,isa = "rv64imacbf_zicsr_zifencei_zba_zbb_zbc_zbs_zicond_zve64f_zve32f_zvl128b_svpbmt";
+			riscv,isa-base = "rv64i";
+			riscv,isa-extensions = "i", "m", "a", "f", "c",
+					       "zicsr", "zifencei",
+					       "zba", "zbb", "zbc", "zbs", "zicond",
+					       "zve32x", "zve32f", "zve64x", "zve64f",
+					       "zvl32b", "zvl64b", "zvl128b",
+					       "svpbmt";
+			clock-frequency = <50000000>;
+			i-cache-size = <32768>;
+			i-cache-block-size = <32>;
+			d-cache-size = <16384>;
+			d-cache-block-size = <32>;
+
+			cpu0_intc: interrupt-controller {
+				#interrupt-cells = <1>;
+				interrupt-controller;
+				compatible = "riscv,cpu-intc";
+			};
+		};
+	};
+
+	/* SLV0 Main RAM Aperture: 1 GiB directly mapped in SoC (backed by VCU1525 C2 4 GiB @ 2400 MT/s DDR4) */
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0x0 0x40000000 0x0 0x40000000>;
+	};
+
+	soc {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		compatible = "simple-bus";
+		ranges;
+
+		clint0: clint@2000000 {
+			compatible = "sifive,clint0", "riscv,clint0";
+			reg = <0x0 0x02000000 0x0 0x00010000>;
+			interrupts-extended = <&cpu0_intc 3>, <&cpu0_intc 7>;
+		};
+
+		plic0: interrupt-controller@c000000 {
+			compatible = "sifive,plic-1.0.0", "riscv,plic0";
+			#interrupt-cells = <1>;
+			#address-cells = <0>;
+			interrupt-controller;
+			reg = <0x0 0x0c000000 0x0 0x00400000>;
+			riscv,ndev = <15>;
+			interrupts-extended = <&cpu0_intc 11>, <&cpu0_intc 9>;
+		};
+
+		/* Legacy MosaicRV 64-bit UART + USB-CDC Console Tee */
+		legacy_console0: console@10000000 {
+			compatible = "mosaicrv,tang-uart-console";
+			reg = <0x0 0x10000000 0x0 0x00000100>;
+			status = "okay";
+		};
+
+		/* OpenSBI / Linux Standard NS16550A mmio32 Serial (shared TX/RX FIFOs with legacy_console0) */
+		uart0: serial@10001000 {
+			compatible = "ns16550a";
+			reg = <0x0 0x10001000 0x0 0x00001000>;
+			reg-shift = <2>;
+			reg-io-width = <4>;
+			clock-frequency = <50000000>;
+			current-speed = <115200>;
+			interrupt-parent = <&plic0>;
+			interrupts = <1>;
+			status = "okay";
+		};
+
+		lcd0: st7735s-dma@10010000 {
+			compatible = "mosaicrv,st7735s-spi-dma";
+			reg = <0x0 0x10010000 0x0 0x00000100>;
+			interrupt-parent = <&plic0>;
+			interrupts = <4>;
+			status = "okay";
+		};
+
+		gpio0: gpio@10020000 {
+			compatible = "mosaicrv,tang-gpio-btn-led";
+			reg = <0x0 0x10020000 0x0 0x00000100>;
+			interrupt-parent = <&plic0>;
+			interrupts = <6>;
+			status = "okay";
+		};
+
+		ws2812_0: ws2812@10030000 {
+			compatible = "mosaicrv,tang-ws2812";
+			reg = <0x0 0x10030000 0x0 0x00000100>;
+			status = "okay";
+		};
+
+		spi_flash0: spi-flash@10040000 {
+			compatible = "mosaicrv,tang-spi-flash";
+			reg = <0x0 0x10040000 0x0 0x00000100>;
+			status = "okay";
+		};
+
+		soc_pmu0: pmu@10050000 {
+			compatible = "mosaicrv,lake-wingra-pmu";
+			reg = <0x0 0x10050000 0x0 0x00001000>;
+			interrupt-parent = <&plic0>;
+			interrupts = <7>, <8>, <9>;
+			interrupt-names = "ext-dma", "hub-wdt", "sysmon-thermal";
+			status = "okay";
+		};
+
+		/* HyperPIO v2.1 Multi-SM Cycle-Accurate Programmable I/O Peripheral */
+		hyperpio0: hyperpio@10060000 {
+			compatible = "mosaicrv,hyperpio-v2.1";
+			reg = <0x0 0x10060000 0x0 0x00001000>;
+			interrupt-parent = <&plic0>;
+			interrupts = <2>, <3>;
+			interrupt-names = "irq0", "irq1";
+			mosaicrv,num-sm = <3>;
+			mosaicrv,imem-words = <64>;
+			mosaicrv,dmem-words = <256>;
+			mosaicrv,fifo-depth = <4>;
+			mosaicrv,pio-pins = <16>;
+			status = "okay";
+		};
+	};
+};

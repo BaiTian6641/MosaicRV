@@ -79,6 +79,7 @@ module mcu_vpu_128 #(
     input  logic [5:0]   req_op_i,
     input  logic [1:0]   req_form_i,       // 0:VV, 1:VX, 2:VI
     input  logic [2:0]   req_vsew_i,       // 0:8b, 1:16b, 2:32b, 3:64b
+    input  logic [2:0]   req_vlmul_i        = 3'd0, // vtype[2:0] (fractional bit[2]=1 for widening EMUL<=1)
     /* verilator lint_off UNUSEDSIGNAL */
     input  logic         req_vta_i,
     input  logic         req_vma_i,
@@ -114,6 +115,7 @@ module mcu_vpu_128 #(
     output logic [127:0] ext_vrf_rdata_o,
     output logic [127:0] v0_mask_o,
     output logic [15:0]  vrf_init_lo16_o,
+
     // [A0-P1-01]: Zero-overhead MBIST collar for 32x128b VRF ECOS SRAM
     input  logic         mbist_en_i         = 1'b0,
     input  logic         mbist_we_i         = 1'b0,
@@ -156,6 +158,10 @@ module mcu_vpu_128 #(
   localparam logic [5:0] VOP_NMSAC     = 6'd38;
   localparam logic [5:0] VOP_MADD      = 6'd39;
   localparam logic [5:0] VOP_NMSUB     = 6'd40;
+  localparam logic [5:0] VOP_WMACCU    = 6'd41; // vwmaccu.{vv,vx}  (U * U -> 2*SEW)
+  localparam logic [5:0] VOP_WMACC     = 6'd42; // vwmacc.{vv,vx}   (S * S -> 2*SEW)
+  localparam logic [5:0] VOP_WMACCSU   = 6'd43; // vwmaccsu.{vv,vx} (S(vs1) * U(vs2) -> 2*SEW)
+  localparam logic [5:0] VOP_WMACCUS   = 6'd44; // vwmaccus.vx      (U(rs1) * S(vs2) -> 2*SEW)
   localparam logic [5:0] VOP_BITSELECT = 6'd47;
   localparam logic [5:0] VOP_SWIZZLE   = 6'd48;
   localparam logic [5:0] VOP_ABS       = 6'd50;
@@ -194,6 +200,7 @@ module mcu_vpu_128 #(
   localparam logic [5:0] VFOP_NMADD    = 6'd23;
   localparam logic [5:0] VFOP_MSUB     = 6'd24;
   localparam logic [5:0] VFOP_NMSUB    = 6'd25;
+  localparam logic [5:0] VFOP_FMV      = 6'd26; // vfmv.v.f (FP scalar splat; traps on SEW=64)
 
   // [A0-P1-01]: Zero-Dark-Silicon Root Clock Gate for VPU/FPU (`mstatus.FS == Off && mstatus.VS == Off`)
   // Live gated `vpu_fp_clk_w` exercised in ALL RTL sims & ASIC synthesis (with DFT `dft_scan_en_i` bypass)!
@@ -390,7 +397,11 @@ module mcu_vpu_128 #(
   logic [127:0]       mul_q64_acc_q;
 
   function automatic logic is_mul_op(input logic [5:0] op);
-    is_mul_op = (op >= VOP_MUL) && (op <= VOP_NMSUB);
+    is_mul_op = (op >= VOP_MUL) && (op <= VOP_WMACCUS);
+  endfunction
+
+  function automatic logic is_wide_mul_op(input logic [5:0] op);
+    is_wide_mul_op = (op >= VOP_WMACCU) && (op <= VOP_WMACCUS);
   endfunction
 
   function automatic logic is_shift_op(input logic [5:0] op);
@@ -410,7 +421,7 @@ module mcu_vpu_128 #(
   endfunction
 
   function automatic logic is_fp_supported_op(input logic [5:0] op);
-    is_fp_supported_op = (op <= VFOP_NMSUB);
+    is_fp_supported_op = (op <= VFOP_FMV);
   endfunction
 
   // Explicit 16:1 byte mux (ZERO $mul, ZERO $shiftx!)
@@ -473,7 +484,63 @@ module mcu_vpu_128 #(
 
   logic [31:0]  alu_vs2_w_c, alu_opb_w_c, alu_vs1_w_c, alu_src3_w_c;
   logic [3:0]   alu_v0_w_c;
+`ifdef GOWIN_FPGA_FIT
+  // Shared 128->64->32b operand word extractor across mutually-exclusive VPU states
+  // (ALU, SHIFT, PERM, MUL1, AUX/RED/EXTRACT, FP_STREAM, FP_DS_ISSUE) -> eliminates 12x 128b muxes!
+  logic        sh_h64_sel_c, sh_w32_sel_c;
+  logic [63:0] sh_vs2_h64_c, sh_vs1_h64_c, sh_src3_h64_c;
+  logic [31:0] sh_vs2_w32_c, sh_vs1_w32_c, sh_src3_w32_c;
+
+  always_comb begin : comb_shared_op_sel
+    unique case (vst_q)
+      VST_FP_STREAM, VST_FP_DS_ISSUE: begin
+        sh_h64_sel_c = (r_fp_fmt_q == FP_FMT_S) ? fp_lane_q[1] : fp_lane_q[2];
+        sh_w32_sel_c = (r_fp_fmt_q == FP_FMT_S) ? fp_lane_q[0] : fp_lane_q[1];
+      end
+      VST_EX_MUL1: begin
+        sh_h64_sel_c = is_wide_mul_op(r_op_q) ? 1'b0
+                     : ((r_sew_q == 2'd3) ? mul_beat_q[2]
+                     : ((r_sew_q == 2'd1) ? mul_beat_q[0] : mul_beat_q[1]));
+        sh_w32_sel_c = mul_beat_q[0];
+      end
+      VST_EX_PERM: begin
+        sh_h64_sel_c = ex_beat_q[3];
+        sh_w32_sel_c = ex_beat_q[2];
+      end
+      VST_EX_AUX: begin
+        if (r_aux_class_q == 3'd6) begin
+          sh_h64_sel_c = (r_sew_q == 2'd0) ? r_scalar_q[3]
+                       : ((r_sew_q == 2'd1) ? r_scalar_q[2]
+                       : ((r_sew_q == 2'd2) ? r_scalar_q[1] : r_scalar_q[0]));
+          sh_w32_sel_c = (r_sew_q == 2'd0) ? r_scalar_q[2]
+                       : ((r_sew_q == 2'd1) ? r_scalar_q[1] : r_scalar_q[0]);
+        end else if ((r_aux_class_q == 3'd2) && (r_sew_q == 2'd3)) begin
+          sh_h64_sel_c = ex_beat_q[0];
+          sh_w32_sel_c = ex_beat_q[0];
+        end else begin
+          sh_h64_sel_c = ex_beat_q[1];
+          sh_w32_sel_c = ex_beat_q[0];
+        end
+      end
+      default: begin
+        sh_h64_sel_c = ex_beat_q[1];
+        sh_w32_sel_c = ex_beat_q[0];
+      end
+    endcase
+    sh_vs2_h64_c  = sh_h64_sel_c ? op_vs2_q[127:64]  : op_vs2_q[63:0];
+    sh_vs1_h64_c  = sh_h64_sel_c ? op_vs1_q[127:64]  : op_vs1_q[63:0];
+    sh_src3_h64_c = sh_h64_sel_c ? op_src3_q[127:64] : op_src3_q[63:0];
+    sh_vs2_w32_c  = sh_w32_sel_c ? sh_vs2_h64_c[63:32]  : sh_vs2_h64_c[31:0];
+    sh_vs1_w32_c  = sh_w32_sel_c ? sh_vs1_h64_c[63:32]  : sh_vs1_h64_c[31:0];
+    sh_src3_w32_c = sh_w32_sel_c ? sh_src3_h64_c[63:32] : sh_src3_h64_c[31:0];
+  end
+`endif
   always_comb begin : comb_alu_word_sel
+`ifdef GOWIN_FPGA_FIT
+    alu_vs2_w_c  = sh_vs2_w32_c;
+    alu_vs1_w_c  = sh_vs1_w32_c;
+    alu_src3_w_c = sh_src3_w32_c;
+`else
     unique case (ex_beat_q[1:0])
       2'd0: begin
         alu_vs2_w_c  = op_vs2_q[31:0];
@@ -492,6 +559,7 @@ module mcu_vpu_128 #(
         alu_vs1_w_c  = op_vs1_q[127:96]; alu_src3_w_c = op_src3_q[127:96];
       end
     endcase
+`endif
     alu_opb_w_c = (r_form_q == 2'd0) ? alu_vs1_w_c
                 : (ex_beat_q[0] ? sca_splat64_c[63:32] : sca_splat64_c[31:0]);
 
@@ -574,40 +642,37 @@ module mcu_vpu_128 #(
 
   logic [3:0] lane_eq_c, lane_ltu_c, lane_lts_c, lane_cmp_c;
   always_comb begin : comb_lane_cmp
-    logic [3:0] bzero_v;
-    logic       ovf_v;
-    ovf_v      = 1'b0;
+    logic [3:0] bzero_v, bovf_v;
     lane_eq_c  = 4'd0;
     lane_ltu_c = 4'd0;
     lane_lts_c = 4'd0;
     lane_cmp_c = 4'd0;
-    for (int i = 0; i < 4; i = i + 1) bzero_v[i] = (seg_sum_c[i*8 +: 8] == 8'd0);
+    for (int i = 0; i < 4; i = i + 1) begin
+      bzero_v[i] = (seg_sum_c[i*8 +: 8] == 8'd0);
+      bovf_v[i]  = (seg_a_msb_c[i] != seg_b_msb_c[i]) && (seg_s_msb_c[i] != seg_a_msb_c[i]);
+    end
     seg_eq32_c = &bzero_v;
 
     unique case (r_sew_q)
       2'd0: for (int i = 0; i < 4; i++) begin
-        ovf_v         = (seg_a_msb_c[i] != seg_b_msb_c[i]) && (seg_s_msb_c[i] != seg_a_msb_c[i]);
         lane_eq_c[i]  = bzero_v[i];
         lane_ltu_c[i] = ~seg_cout_c[i];
-        lane_lts_c[i] = seg_s_msb_c[i] ^ ovf_v;
+        lane_lts_c[i] = seg_s_msb_c[i] ^ bovf_v[i];
       end
       2'd1: for (int i = 0; i < 2; i++) begin
-        ovf_v         = (seg_a_msb_c[i*2+1] != seg_b_msb_c[i*2+1]) && (seg_s_msb_c[i*2+1] != seg_a_msb_c[i*2+1]);
         lane_eq_c[i]  = &bzero_v[i*2 +: 2];
         lane_ltu_c[i] = ~seg_cout_c[i*2+1];
-        lane_lts_c[i] = seg_s_msb_c[i*2+1] ^ ovf_v;
+        lane_lts_c[i] = seg_s_msb_c[i*2+1] ^ bovf_v[i*2+1];
       end
       2'd2: begin
-        ovf_v         = (seg_a_msb_c[3] != seg_b_msb_c[3]) && (seg_s_msb_c[3] != seg_a_msb_c[3]);
         lane_eq_c[0]  = seg_eq32_c;
         lane_ltu_c[0] = ~seg_cout_c[3];
-        lane_lts_c[0] = seg_s_msb_c[3] ^ ovf_v;
+        lane_lts_c[0] = seg_s_msb_c[3] ^ bovf_v[3];
       end
       default: begin // SEW=64 high beat combines saved low-word equality & carry-in
-        ovf_v         = (seg_a_msb_c[3] != seg_b_msb_c[3]) && (seg_s_msb_c[3] != seg_a_msb_c[3]);
         lane_eq_c[0]  = seg_eq64_q & seg_eq32_c;
         lane_ltu_c[0] = ~seg_cout_c[3];
-        lane_lts_c[0] = seg_s_msb_c[3] ^ ovf_v;
+        lane_lts_c[0] = seg_s_msb_c[3] ^ bovf_v[3];
       end
     endcase
 
@@ -723,12 +788,21 @@ module mcu_vpu_128 #(
 
     is_left_v  = (r_op_q == VOP_SLL);
     is_arith_v = (r_op_q == VOP_SRA);
+    cur32      = 32'd0;
 
+`ifdef GOWIN_FPGA_FIT
+    el_lo    = sh_vs2_h64_c[31:0];
+    el_hi    = sh_vs2_h64_c[63:32];
+    r_lo     = bitrev32_by_sew(el_lo, 2'd3);
+    r_hi     = bitrev32_by_sew(el_hi, 2'd3);
+    sh6_v    = (r_form_q == 2'd0) ? sh_vs1_h64_c[5:0] : r_scalar_q[5:0];
+`else
     el_lo    = ex_beat_q[1] ? op_vs2_q[95:64]  : op_vs2_q[31:0];
     el_hi    = ex_beat_q[1] ? op_vs2_q[127:96] : op_vs2_q[63:32];
     r_lo     = bitrev32_by_sew(el_lo, 2'd3);
     r_hi     = bitrev32_by_sew(el_hi, 2'd3);
     sh6_v    = (r_form_q == 2'd0) ? (ex_beat_q[1] ? op_vs1_q[69:64] : op_vs1_q[5:0]) : r_scalar_q[5:0];
+`endif
     fill64_v = is_arith_v & el_hi[31];
 
     if (r_sew_q == 2'd3) begin
@@ -843,7 +917,13 @@ module mcu_vpu_128 #(
   // =========================================================================
   logic [7:0] perm8_vec_c;
   always_comb begin : comb_perm_xbar
+`ifdef GOWIN_FPGA_FIT
+    /* verilator lint_off UNUSEDSIGNAL */
     logic [63:0] shamt, vs1_w64;
+    /* verilator lint_on UNUSEDSIGNAL */
+`else
+    logic [63:0] shamt, vs1_w64;
+`endif
     logic [31:0] vs1_w32;
     logic [15:0] vs1_w16;
     logic [7:0]  sw_i, src3_b8;
@@ -854,8 +934,9 @@ module mcu_vpu_128 #(
     logic [4:0]  elem_v, off_v, gi_v;
     logic [2:0]  sub_v;
     logic        active_v, gi_ovf;
-    logic [3:0]  se, de, px_idx_v;
-    logic        px_zero_v, px_keep_v, px_sca_v;
+    logic [3:0]  px_elem_v, px_idx_v;
+    logic        px_zero_v, px_keep_v, px_sca_v, px_pack_v;
+    logic        hi32_nz_v, hi16_nz_v, hi8_nz_v;
 
     shamt      = (r_form_q == 2'd2) ? {59'd0, r_scalar_q[4:0]} : r_scalar_q;
     sh_ovf     = (shamt[63:5] != 59'd0);
@@ -867,19 +948,33 @@ module mcu_vpu_128 #(
       default: nelems = 5'd2;
     endcase
 
-    by_v    = ex_beat_q;
-    src3_b8 = byte_mux16(op_src3_q, by_v);
-    vs1_w64 = ex_beat_q[3] ? op_vs1_q[127:64] : op_vs1_q[63:0];
-    vs1_w32 = ex_beat_q[2] ? vs1_w64[63:32]   : vs1_w64[31:0];
-    vs1_w16 = ex_beat_q[1] ? vs1_w32[31:16]   : vs1_w32[15:0];
-    sw_i    = ex_beat_q[0] ? vs1_w16[15:8]    : vs1_w16[7:0];
+    by_v      = ex_beat_q;
+`ifdef GOWIN_FPGA_FIT
+    unique case (ex_beat_q[1:0])
+      2'd0:    src3_b8 = sh_src3_w32_c[7:0];
+      2'd1:    src3_b8 = sh_src3_w32_c[15:8];
+      2'd2:    src3_b8 = sh_src3_w32_c[23:16];
+      default: src3_b8 = sh_src3_w32_c[31:24];
+    endcase
+    vs1_w64   = sh_vs1_h64_c;
+    vs1_w32   = sh_vs1_w32_c;
+`else
+    src3_b8   = byte_mux16(op_src3_q, by_v);
+    vs1_w64   = ex_beat_q[3] ? op_vs1_q[127:64] : op_vs1_q[63:0];
+    vs1_w32   = ex_beat_q[2] ? vs1_w64[63:32]   : vs1_w64[31:0];
+`endif
+    vs1_w16   = ex_beat_q[1] ? vs1_w32[31:16]   : vs1_w32[15:0];
+    sw_i      = ex_beat_q[0] ? vs1_w16[15:8]    : vs1_w16[7:0];
+    hi32_nz_v = |vs1_w64[63:32];
+    hi16_nz_v = |vs1_w32[31:16];
+    hi8_nz_v  = |vs1_w16[15:8];
 
     off_v     = 5'd0;
-    se        = 4'd0;
-    de        = 4'd0;
     gi_v      = sh_clamped;
     gi_ovf    = 1'b0;
+    px_elem_v = 4'd0;
     px_idx_v  = by_v;
+    px_pack_v = 1'b0;
     px_zero_v = 1'b0;
     px_keep_v = 1'b0;
     px_sca_v  = 1'b0;
@@ -891,8 +986,8 @@ module mcu_vpu_128 #(
       default: begin elem_v = {4'b0, by_v[3]};   sub_v = by_v[2:0];         end
     endcase
 
-    active_v = ({3'd0, elem_v} >= {1'b0, r_vstart_q}) &&
-               ({3'd0, elem_v} < r_vl_q) &&
+    active_v = (r_vstart_q[6:4] == 3'd0) && (elem_v[3:0] >= r_vstart_q[3:0]) &&
+               ((r_vl_q[7:4] != 4'd0) || (elem_v[3:0] < r_vl_q[3:0])) &&
                (!r_mask_en_q || v0_shadow_q[{3'd0, elem_v[3:0]}]);
 
     if (r_aux_class_q == 3'd0) begin
@@ -907,13 +1002,8 @@ module mcu_vpu_128 #(
       end else if (elem_v < off_v) begin
         px_keep_v = 1'b1;
       end else begin
-        se = elem_v[3:0] - off_v[3:0];
-        unique case (r_sew_q)
-          2'd0:    px_idx_v = se;
-          2'd1:    px_idx_v = {se[2:0], sub_v[0]};
-          2'd2:    px_idx_v = {se[1:0], sub_v[1:0]};
-          default: px_idx_v = {se[0],   sub_v[2:0]};
-        endcase
+        px_elem_v = elem_v[3:0] - off_v[3:0];
+        px_pack_v = 1'b1;
       end
     end else if (r_aux_class_q == 3'd4) begin
       off_v = (r_aux_sub_q == 3'd1) ? 5'd1 : sh_clamped;
@@ -924,21 +1014,16 @@ module mcu_vpu_128 #(
       end else if ((elem_v + off_v) >= nelems) begin
         px_zero_v = 1'b1;
       end else begin
-        de = elem_v[3:0] + off_v[3:0];
-        unique case (r_sew_q)
-          2'd0:    px_idx_v = de;
-          2'd1:    px_idx_v = {de[2:0], sub_v[0]};
-          2'd2:    px_idx_v = {de[1:0], sub_v[1:0]};
-          default: px_idx_v = {de[0],   sub_v[2:0]};
-        endcase
+        px_elem_v = elem_v[3:0] + off_v[3:0];
+        px_pack_v = 1'b1;
       end
     end else if (r_aux_class_q == 3'd5) begin
       if (r_aux_sub_q == 3'd0) begin
         unique case (r_sew_q)
-          2'd0:    begin gi_ovf = (sw_i[7:4] != 4'd0);      gi_v = {1'b0, sw_i[3:0]};    end
-          2'd1:    begin gi_ovf = (vs1_w16[15:3] != 13'd0); gi_v = {2'd0, vs1_w16[2:0]}; end
-          2'd2:    begin gi_ovf = (vs1_w32[31:2] != 30'd0); gi_v = {3'd0, vs1_w32[1:0]}; end
-          default: begin gi_ovf = (vs1_w64[63:1] != 63'd0); gi_v = {4'd0, vs1_w64[0]};   end
+          2'd0:    begin gi_ovf = (sw_i[7:4] != 4'd0);                                 gi_v = {1'b0, sw_i[3:0]};    end
+          2'd1:    begin gi_ovf = hi8_nz_v || (vs1_w16[7:3] != 5'd0);                  gi_v = {2'd0, vs1_w16[2:0]}; end
+          2'd2:    begin gi_ovf = hi16_nz_v || hi8_nz_v || (vs1_w32[7:2] != 6'd0);     gi_v = {3'd0, vs1_w32[1:0]}; end
+          default: begin gi_ovf = hi32_nz_v || hi16_nz_v || hi8_nz_v || (|vs1_w64[7:1]); gi_v = {4'd0, vs1_w64[0]}; end
         endcase
       end
       if (!active_v) begin
@@ -946,15 +1031,20 @@ module mcu_vpu_128 #(
       end else if (gi_ovf || (gi_v >= nelems)) begin
         px_zero_v = 1'b1;
       end else begin
-        unique case (r_sew_q)
-          2'd0:    px_idx_v = gi_v[3:0];
-          2'd1:    px_idx_v = {gi_v[2:0], sub_v[0]};
-          2'd2:    px_idx_v = {gi_v[1:0], sub_v[1:0]};
-          default: px_idx_v = {gi_v[0],   sub_v[2:0]};
-        endcase
+        px_elem_v = gi_v[3:0];
+        px_pack_v = 1'b1;
       end
     end else begin
       if (elem_v[3:0] == r_vs1_q[3:0]) px_sca_v = 1'b1;
+    end
+
+    if (px_pack_v) begin
+      unique case (r_sew_q)
+        2'd0:    px_idx_v = px_elem_v;
+        2'd1:    px_idx_v = {px_elem_v[2:0], sub_v[0]};
+        2'd2:    px_idx_v = {px_elem_v[1:0], sub_v[1:0]};
+        default: px_idx_v = {px_elem_v[0],   sub_v[2:0]};
+      endcase
     end
 
     if (px_keep_v)      perm8_vec_c = src3_b8;
@@ -967,16 +1057,24 @@ module mcu_vpu_128 #(
   // 6. Compact 3-Stage Pipelined 4x (17x17 -> 34b) Shared Hard-DSP Multiplier
   //    Shared between Integer Mul/MAC & IEEE-754 FP32/FP16/BF16 24x24 Mantissa!
   // =========================================================================
-  logic         mul_a_sgn_c, mul_b_sgn_c, mul_is_high_c, mul_is_mac_c, mul_is_neg_c, mul_madd_c;
+  logic         mul_a_sgn_c, mul_b_sgn_c, mul_is_high_c, mul_is_mac_c, mul_is_neg_c, mul_madd_c, mul_is_wide_c;
+`ifdef GOWIN_FPGA_FIT
+  logic [127:0] mul_addend_c;
+`else
   logic [127:0] mul_src_a_c, mul_addend_c;
+`endif
 
-  assign mul_a_sgn_c   = (r_op_q == VOP_MULH) || (r_op_q == VOP_MULHSU);
-  assign mul_b_sgn_c   = (r_op_q == VOP_MULH);
+  assign mul_is_wide_c = !r_is_fp_q && (r_aux_class_q == 3'd0) && is_wide_mul_op(r_op_q);
+  assign mul_a_sgn_c   = (r_op_q == VOP_MULH) || (r_op_q == VOP_MULHSU) ||
+                         (r_op_q == VOP_WMACC) || (r_op_q == VOP_WMACCUS);
+  assign mul_b_sgn_c   = (r_op_q == VOP_MULH) || (r_op_q == VOP_WMACC) || (r_op_q == VOP_WMACCSU);
   assign mul_is_high_c = (r_op_q == VOP_MULH) || (r_op_q == VOP_MULHU) || (r_op_q == VOP_MULHSU);
-  assign mul_is_mac_c  = (r_op_q == VOP_MACC) || (r_op_q == VOP_NMSAC) || (r_op_q == VOP_MADD) || (r_op_q == VOP_NMSUB);
+  assign mul_is_mac_c  = (r_op_q == VOP_MACC) || (r_op_q == VOP_NMSAC) || (r_op_q == VOP_MADD) || (r_op_q == VOP_NMSUB) || mul_is_wide_c;
   assign mul_is_neg_c  = (r_op_q == VOP_NMSAC) || (r_op_q == VOP_NMSUB);
   assign mul_madd_c    = (r_op_q == VOP_MADD)  || (r_op_q == VOP_NMSUB);
+`ifndef GOWIN_FPGA_FIT
   assign mul_src_a_c   = mul_madd_c ? op_src3_q : op_vs2_q;
+`endif
   assign mul_addend_c  = mul_madd_c ? op_vs2_q  : op_src3_q;
 
   logic signed [16:0] mul_ma_c [0:3];
@@ -996,14 +1094,21 @@ module mcu_vpu_128 #(
       mul_mb_c[k] = 17'sd0;
     end
 
-    w64_a = ((r_sew_q == 2'd3) ? mul_beat_q[2] : ((r_sew_q == 2'd1) ? mul_beat_q[0] : mul_beat_q[1]))
+`ifdef GOWIN_FPGA_FIT
+    w64_a = mul_madd_c ? sh_src3_h64_c : sh_vs2_h64_c;
+    w64_b = (r_form_q != 2'd0) ? sca_splat64_c : sh_vs1_h64_c;
+    w32_a = mul_madd_c ? sh_src3_w32_c : sh_vs2_w32_c;
+    w32_b = (r_form_q != 2'd0) ? (mul_beat_q[0] ? sca_splat64_c[63:32] : sca_splat64_c[31:0]) : sh_vs1_w32_c;
+`else
+    w64_a = (!mul_is_wide_c && ((r_sew_q == 2'd3) ? mul_beat_q[2] : ((r_sew_q == 2'd1) ? mul_beat_q[0] : mul_beat_q[1])))
           ? mul_src_a_c[127:64] : mul_src_a_c[63:0];
     w64_b = (r_form_q != 2'd0)
           ? sca_splat64_c
-          : (((r_sew_q == 2'd3) ? mul_beat_q[2] : ((r_sew_q == 2'd1) ? mul_beat_q[0] : mul_beat_q[1]))
+          : ((!mul_is_wide_c && ((r_sew_q == 2'd3) ? mul_beat_q[2] : ((r_sew_q == 2'd1) ? mul_beat_q[0] : mul_beat_q[1])))
              ? op_vs1_q[127:64] : op_vs1_q[63:0]);
     w32_a = mul_beat_q[0] ? w64_a[63:32] : w64_a[31:0];
     w32_b = mul_beat_q[0] ? w64_b[63:32] : w64_b[31:0];
+`endif
 
     unique case (mul_beat_q[1:0])
       2'd0:    begin qa = w64_a[31:0];  qb = w64_b[31:0];  qas = 1'b0;        qbs = 1'b0;        end
@@ -1021,12 +1126,21 @@ module mcu_vpu_128 #(
           mul_mb_c[k] = $signed({{9{mul_b_sgn_c & b8[7]}}, b8});
         end
       end
-      2'd1: begin // 4x i16 lanes per beat (2 beats total)
-        for (int k = 0; k < 4; k = k + 1) begin
-          a16 = w64_a[k*16 +: 16];
-          b16 = w64_b[k*16 +: 16];
-          mul_ma_c[k] = $signed({mul_a_sgn_c & a16[15], a16});
-          mul_mb_c[k] = $signed({mul_b_sgn_c & b16[15], b16});
+      2'd1: begin // 4x i16 lanes per beat (single-width) or 2x i16->i32 lanes per beat (widening)
+        if (mul_is_wide_c) begin
+          for (int k = 0; k < 2; k = k + 1) begin
+            a16 = w32_a[k*16 +: 16];
+            b16 = w32_b[k*16 +: 16];
+            mul_ma_c[k] = $signed({mul_a_sgn_c & a16[15], a16});
+            mul_mb_c[k] = $signed({mul_b_sgn_c & b16[15], b16});
+          end
+        end else begin
+          for (int k = 0; k < 4; k = k + 1) begin
+            a16 = w64_a[k*16 +: 16];
+            b16 = w64_b[k*16 +: 16];
+            mul_ma_c[k] = $signed({mul_a_sgn_c & a16[15], a16});
+            mul_mb_c[k] = $signed({mul_b_sgn_c & b16[15], b16});
+          end
         end
       end
       2'd2: begin // 1x full (33x33) i32 lane per beat (4 beats total)
@@ -1086,7 +1200,16 @@ module mcu_vpu_128 #(
                    : {q64_sum96_v, mul_q64_acc_q[31:0]};
 
     mul_m3_we16_c = 8'd0;
-    unique case (r_sew_q)
+    if (mul_is_wide_c) begin
+      mac_a64_v     = add64_v;
+      mac_hi64_v    = 64'd0;
+      mul_m3_we16_c = mul_v3_q ? (mul_beat3_q[0] ? 8'hF0 : 8'h0F) : 8'h00;
+      unique case (r_sew_q)
+        2'd0:    mac_b64_v = {mul_pp2_q[3][15:0], mul_pp2_q[2][15:0], mul_pp2_q[1][15:0], mul_pp2_q[0][15:0]};
+        2'd1:    mac_b64_v = {mul_pp2_q[1][31:0], mul_pp2_q[0][31:0]};
+        default: mac_b64_v = mul_u_66_q[63:0];
+      endcase
+    end else unique case (r_sew_q)
       2'd0: begin
         mac_a64_v  = {32'd0, add32_v};
         mac_b64_v  = {32'd0, mul_pp2_q[3][7:0],  mul_pp2_q[2][7:0],  mul_pp2_q[1][7:0],  mul_pp2_q[0][7:0]};
@@ -1129,15 +1252,17 @@ module mcu_vpu_128 #(
       end
     endcase
 
-    // ONE unified 64-bit byte-segmented add/sub across all SEW=8/16/32/64!
+    // ONE unified 64-bit byte-segmented add/sub across all SEW=8/16/32/64 & widening 2*SEW!
     c_in_v = mul_is_neg_c;
     for (int k = 0; k < 8; k = k + 1) begin
-      logic seg_brk_v;
+      logic [1:0] eff_sew_v;
+      logic       seg_brk_v;
       logic [7:0] mb_k;
+      eff_sew_v = mul_is_wide_c ? (r_sew_q + 2'd1) : r_sew_q;
       seg_brk_v = (k == 0) ||
-                  (r_sew_q == 2'd0) ||
-                  ((r_sew_q == 2'd1) && ((k & 1) == 0)) ||
-                  ((r_sew_q == 2'd2) && ((k & 3) == 0));
+                  (eff_sew_v == 2'd0) ||
+                  ((eff_sew_v == 2'd1) && ((k & 1) == 0)) ||
+                  ((eff_sew_v == 2'd2) && ((k & 3) == 0));
       mb_k    = mul_is_neg_c ? ~mac_b64_v[k*8 +: 8] : mac_b64_v[k*8 +: 8];
       b_sum_v = {1'b0, mac_a64_v[k*8 +: 8]} + {1'b0, mb_k} + {8'd0, (seg_brk_v ? mul_is_neg_c : c_in_v)};
       mac_sum64_v[k*8 +: 8] = b_sum_v[7:0];
@@ -1145,7 +1270,7 @@ module mcu_vpu_128 #(
     end
 
     mac_res64_v  = mul_is_high_c ? mac_hi64_v : (mul_is_mac_c ? mac_sum64_v : mac_b64_v);
-    mul_m3_w64_c = r_sew_q[0] ? mac_res64_v : {mac_res64_v[31:0], mac_res64_v[31:0]};
+    mul_m3_w64_c = (r_sew_q[0] || mul_is_wide_c) ? mac_res64_v : {mac_res64_v[31:0], mac_res64_v[31:0]};
   end
 
   // =========================================================================
@@ -1160,16 +1285,30 @@ module mcu_vpu_128 #(
   always_comb begin : comb_aux_vpu
     logic [127:0] res_v;
     logic [63:0]  sca_v;
+`ifdef GOWIN_FPGA_FIT
+    /* verilator lint_off UNUSEDSIGNAL */
     logic [3:0]   lidx;
+    /* verilator lint_on UNUSEDSIGNAL */
+`else
+    logic [3:0]   lidx;
+`endif
     logic [7:0]   b8;
     logic [15:0]  h16;
     logic [31:0]  w32;
     logic [63:0]  d64;
     logic [9:0]   r8_v;
     logic [16:0]  r16_v;
+`ifdef GOWIN_FPGA_FIT
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic         h64_sel, h32_sel, h16_sel;
+    /* verilator lint_on UNUSEDSIGNAL */
+`else
+    logic         h64_sel, h32_sel, h16_sel;
+`endif
 
     b8   = 8'd0;  h16 = 16'd0; w32 = 32'd0; d64 = 64'd0;
     r8_v = 10'd0; r16_v = 17'd0;
+    h64_sel = 1'b0; h32_sel = 1'b0; h16_sel = 1'b0;
 
     res_v         = op_src3_q;
     sca_v         = 64'd0;
@@ -1182,45 +1321,46 @@ module mcu_vpu_128 #(
     unique case (r_sew_q)
       2'd0: begin
         for (int i = 0; i < 4; i++) begin
-          logic [3:0] eidx;
-          eidx = {ex_beat_q[1:0], i[1:0]};
-          if (({4'd0, eidx} < r_vl_q) && (!r_mask_en_q || v0_shadow_q[{3'd0, eidx}]))
+          if (((r_vl_q[7:4] != 4'd0) || ({ex_beat_q[1:0], i[1:0]} < r_vl_q[3:0])) &&
+              (!r_mask_en_q || v0_shadow_q[{3'd0, ex_beat_q[1:0], i[1:0]}]))
             r8_v = r8_v + {2'd0, alu_vs2_w_c[i*8 +: 8]};
         end
         red_beat_add_c = {54'd0, r8_v};
       end
       2'd1: begin
         for (int i = 0; i < 2; i++) begin
-          logic [2:0] eidx;
-          eidx = {ex_beat_q[1:0], i[0]};
-          if (({5'd0, eidx} < r_vl_q) && (!r_mask_en_q || v0_shadow_q[{4'd0, eidx}]))
+          if (((r_vl_q[7:4] != 4'd0) || ({1'b0, ex_beat_q[1:0], i[0]} < r_vl_q[3:0])) &&
+              (!r_mask_en_q || v0_shadow_q[{4'd0, ex_beat_q[1:0], i[0]}]))
             r16_v = r16_v + {1'b0, alu_vs2_w_c[i*16 +: 16]};
         end
         red_beat_add_c = {47'd0, r16_v};
       end
       2'd2: begin
-        if (({6'd0, ex_beat_q[1:0]} < r_vl_q) && (!r_mask_en_q || v0_shadow_q[{5'd0, ex_beat_q[1:0]}]))
+        if (((r_vl_q[7:4] != 4'd0) || ({2'd0, ex_beat_q[1:0]} < r_vl_q[3:0])) &&
+            (!r_mask_en_q || v0_shadow_q[{5'd0, ex_beat_q[1:0]}]))
           red_beat_add_c = {32'd0, alu_vs2_w_c};
       end
       default: begin
-        if (!ex_beat_q[1] && ({7'd0, ex_beat_q[0]} < r_vl_q) && (!r_mask_en_q || v0_shadow_q[{6'd0, ex_beat_q[0]}]))
+        if (!ex_beat_q[1] && ((r_vl_q[7:4] != 4'd0) || ({3'd0, ex_beat_q[0]} < r_vl_q[3:0])) &&
+            (!r_mask_en_q || v0_shadow_q[{6'd0, ex_beat_q[0]}]))
+`ifdef GOWIN_FPGA_FIT
+          red_beat_add_c = sh_vs2_h64_c;
+`else
           red_beat_add_c = ex_beat_q[0] ? op_vs2_q[127:64] : op_vs2_q[63:0];
+`endif
       end
     endcase
 
-    unique case (r_aux_class_q)
+    if (r_is_fp_q && (r_op_q == VFOP_FMV)) begin
+      res_v = (r_fp_fmt_q == FP_FMT_S) ? {4{r_scalar_q[31:0]}} : {8{r_scalar_q[15:0]}};
+    end else unique case (r_aux_class_q)
       3'd1: begin // VMV / SPLAT (tail/vstart merge reuses shared `VST_MERGE`!)
         unique case (r_aux_sub_q)
           3'd0: begin // vmv.v.v / vmv1r.v
             res_v = op_vs1_q;
           end
-          3'd1, 3'd2: begin // vmv.v.x / vmv.v.i / splat
-            unique case (r_sew_q)
-              2'd0: res_v = {16{r_scalar_q[7:0]}};
-              2'd1: res_v = {8{r_scalar_q[15:0]}};
-              2'd2: res_v = {4{r_scalar_q[31:0]}};
-              default: res_v = {2{r_scalar_q}};
-            endcase
+          3'd1, 3'd2: begin // vmv.v.x / vmv.v.i / splat (reuses comb_sca_splat64 -> -192 LUTs!)
+            res_v = {sca_splat64_c, sca_splat64_c};
           end
           3'd3: begin // vmv.x.s
             aux_has_sca_c = 1'b1;
@@ -1247,9 +1387,15 @@ module mcu_vpu_128 #(
       end
 
       3'd6: begin // LANE_EXTRACT (nested 2:1 mux tree, zero $mul/$shiftx!)
-        logic        h64_sel, h32_sel, h16_sel;
         aux_has_sca_c = 1'b1;
         aux_wr_vec_c  = 1'b0;
+`ifdef GOWIN_FPGA_FIT
+        h16_sel = (r_sew_q == 2'd0) ? lidx[1] : lidx[0];
+        d64     = sh_vs2_h64_c;
+        w32     = sh_vs2_w32_c;
+        h16     = h16_sel ? w32[31:16] : w32[15:0];
+        b8      = lidx[0] ? h16[15:8]  : h16[7:0];
+`else
         h64_sel = (r_sew_q == 2'd0) ? lidx[3] : ((r_sew_q == 2'd1) ? lidx[2] : ((r_sew_q == 2'd2) ? lidx[1] : lidx[0]));
         h32_sel = (r_sew_q == 2'd0) ? lidx[2] : ((r_sew_q == 2'd1) ? lidx[1] : lidx[0]);
         h16_sel = (r_sew_q == 2'd0) ? lidx[1] : lidx[0];
@@ -1257,6 +1403,7 @@ module mcu_vpu_128 #(
         w32     = h32_sel ? d64[63:32]       : d64[31:0];
         h16     = h16_sel ? w32[31:16]       : w32[15:0];
         b8      = lidx[0] ? h16[15:8]        : h16[7:0];
+`endif
         unique case (r_sew_q)
           2'd0:    sca_v = r_form_q[0] ? {{56{b8[7]}},   b8}  : {56'd0, b8};
           2'd1:    sca_v = r_form_q[0] ? {{48{h16[15]}}, h16} : {48'd0, h16};
@@ -1357,13 +1504,29 @@ module mcu_vpu_128 #(
   logic [4:0]  vec_fop_c;
 
   always_comb begin : comb_vec_fp_route
+`ifndef GOWIN_FPGA_FIT
     logic [63:0] vs2_p, vs1_p, vd_p;
+`endif
     logic [31:0] vs2_e, vs1_e, vd_e;
     logic [31:0] vs2_o, vs1_o, vd_o;
     logic [31:0] vs2_d, vs1_d, sca_el;
 
     sca_el = (r_fp_fmt_q == FP_FMT_S) ? r_scalar_q[31:0] : {16'd0, r_scalar_q[15:0]};
 
+`ifdef GOWIN_FPGA_FIT
+    vs2_e = (r_fp_fmt_q == FP_FMT_S) ? sh_vs2_w32_c
+          : {16'd0, fp_lane_q[0] ? sh_vs2_w32_c[31:16]  : sh_vs2_w32_c[15:0]};
+    vs1_e = (r_form_q == 2'd1) ? sca_el
+          : ((r_fp_fmt_q == FP_FMT_S) ? sh_vs1_w32_c
+                                      : {16'd0, fp_lane_q[0] ? sh_vs1_w32_c[31:16] : sh_vs1_w32_c[15:0]});
+    vd_e  = (r_fp_fmt_q == FP_FMT_S) ? sh_src3_w32_c
+          : {16'd0, fp_lane_q[0] ? sh_src3_w32_c[31:16] : sh_src3_w32_c[15:0]};
+    vs2_o = 32'd0;
+    vs1_o = 32'd0;
+    vd_o  = 32'd0;
+    vs2_d = vs2_e;
+    vs1_d = vs1_e;
+`else
     vs2_p = fp_pair_extract(op_vs2_q,  fp_pair_beat_c, r_fp_fmt_q);
     vs1_p = fp_pair_extract(op_vs1_q,  fp_pair_beat_c, r_fp_fmt_q);
     vd_p  = fp_pair_extract(op_src3_q, fp_pair_beat_c, r_fp_fmt_q);
@@ -1378,6 +1541,7 @@ module mcu_vpu_128 #(
 
     vs2_d = fp_lane_q[0] ? vs2_o : vs2_e;
     vs1_d = fp_lane_q[0] ? vs1_o : vs1_e;
+`endif
 
     vec_fop_c = vfop_to_fop(r_op_q);
 
@@ -1436,6 +1600,19 @@ module mcu_vpu_128 #(
 
   always_comb begin : comb_disagg_mux
     if (vec_fp_active_c) begin
+`ifdef GOWIN_FPGA_FIT
+      l0_req_v_c    = (vst_q == VST_FP_STREAM) && fp_act_ds_c;
+      l0_req_op_c   = vec_fop_c;
+      l0_req_sfmt_c = r_fp_fmt_q;
+      l0_req_dfmt_c = r_fp_fmt_q;
+      l0_req_rm_c   = r_frm_q;
+      l0_req_a_c    = vec_l0_a_c;
+      l0_req_b_c    = vec_l0_b_c;
+      l0_req_c_c    = vec_l0_c_c;
+      l0_req_tag_c  = {1'b1, fp_lane_q, 12'd0};
+
+      l1_req_v_c    = 1'b0;
+`else
       l0_req_v_c    = (vst_q == VST_FP_STREAM) && fp_act_even_c;
       l0_req_op_c   = vec_fop_c;
       l0_req_sfmt_c = r_fp_fmt_q;
@@ -1447,6 +1624,7 @@ module mcu_vpu_128 #(
       l0_req_tag_c  = {1'b1, fp_lane_even_c, 12'd0};
 
       l1_req_v_c    = (vst_q == VST_FP_STREAM) && fp_act_odd_c;
+`endif
       l1_req_op_c   = vec_fop_c;
       l1_req_sfmt_c = r_fp_fmt_q;
       l1_req_dfmt_c = r_fp_fmt_q;
@@ -1526,6 +1704,18 @@ module mcu_vpu_128 #(
       .busy_o           (l0_busy_w)
   );
 
+`ifdef GOWIN_FPGA_FIT
+  assign l1_rsp_valid_w = 1'b0;
+  assign l1_rsp_data_w  = 64'd0;
+  assign l1_rsp_flags_w = 5'd0;
+  assign l1_rsp_tag_w   = 16'd0;
+  assign l1_busy_w      = 1'b0;
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire unused_fp_l1_w = |{sca_s1_squash_i, fp_last_beat_c, fp_act_even_c, fp_act_odd_c,
+                          l1_req_v_c, l1_req_op_c, l1_req_sfmt_c, l1_req_dfmt_c, l1_req_rm_c,
+                          l1_req_a_c, l1_req_b_c, l1_req_c_c, l1_req_tag_c};
+  /* verilator lint_on UNUSEDSIGNAL */
+`else
   mcu_fp_lane #(
       .HAS_SCALAR_CVT (1'b0),
       .TAG_W          (16)
@@ -1552,6 +1742,7 @@ module mcu_vpu_128 #(
       .rsp_tag_o        (l1_rsp_tag_w),
       .busy_o           (l1_busy_w)
   );
+`endif
 
   mcu_fp_divsqrt #(
       .TAG_W (16)
@@ -1623,17 +1814,22 @@ module mcu_vpu_128 #(
   wire          elem_mask_gate_c = r_mask_en_q && (r_is_fp_q || ((r_op_q != VOP_MERGE) && (r_aux_class_q != 3'd1)));
   always_comb begin : comb_rvv_merge
     logic [15:0] act16_v, be16_v, m16_v;
-    logic        bypass_v;
-    bypass_v = r_is_packed128_q || (r_op_q == VOP_SWIZZLE) ||
-               (r_aux_class_q == 3'd3) || (r_aux_class_q == 3'd4) ||
-               (r_aux_class_q == 3'd5) || (r_aux_class_q == 3'd7);
+    logic        bypass_v, vs_lt16_v, vl_ge16_v;
+    bypass_v  = r_is_packed128_q || (r_op_q == VOP_SWIZZLE) ||
+                (r_aux_class_q == 3'd3) || (r_aux_class_q == 3'd4) ||
+                (r_aux_class_q == 3'd5) || (r_aux_class_q == 3'd7);
+    vs_lt16_v = (r_vstart_q[6:4] == 3'd0);
+    vl_ge16_v = (r_vl_q[7:4] != 4'd0);
     for (int i = 0; i < 16; i = i + 1) begin
-      act16_v[i] = (8'(i) >= {1'b0, r_vstart_q}) && (8'(i) < r_vl_q) &&
+      act16_v[i] = vs_lt16_v && (4'(i) >= r_vstart_q[3:0]) &&
+                   (vl_ge16_v || (4'(i) < r_vl_q[3:0])) &&
                    (!elem_mask_gate_c || v0_shadow_q[i]);
       m16_v[i]   = act16_v[i] ? raw_mask_q[i] : op_src3_q[i];
     end
     for (int b = 0; b < 16; b = b + 1) begin
-      unique case (r_sew_q)
+      logic [1:0] eff_merge_sew_v;
+      eff_merge_sew_v = mul_is_wide_c ? (r_sew_q + 2'd1) : r_sew_q;
+      unique case (eff_merge_sew_v)
         2'd0:    be16_v[b] = act16_v[b];
         2'd1:    be16_v[b] = act16_v[b >> 1];
         2'd2:    be16_v[b] = act16_v[b >> 2];
@@ -1653,10 +1849,13 @@ module mcu_vpu_128 #(
   // Seamless Scalar <-> Vector mode switch: drain in-flight scalar FP pipe before starting Vector op!
   assign req_ready_o = (vst_q == VST_IDLE) && !fp_pipe_busy_o;
 
-  wire req_fp_illegal_c = req_is_fp_i &&
-                          ((req_fp_fmt_i == FP_FMT_D) || (req_vsew_i == 3'd0) ||
-                           (req_vsew_i > 3'd3) || (req_frm_i >= 3'd5) ||
-                           !is_fp_supported_op(req_op_i));
+  wire req_is_wide_c      = !req_is_fp_i && (req_aux_class_i == 3'd0) && is_wide_mul_op(req_op_i);
+  wire req_wide_illegal_c = req_is_wide_c && ((req_vsew_i > 3'd2) || !req_vlmul_i[2]);
+  wire req_fp_illegal_c   = req_is_fp_i &&
+                            ((req_fp_fmt_i == FP_FMT_D) || (req_vsew_i == 3'd0) ||
+                             (req_vsew_i > 3'd3) || (req_frm_i >= 3'd5) ||
+                             !is_fp_supported_op(req_op_i));
+  wire req_any_illegal_c  = req_fp_illegal_c || req_wide_illegal_c || (req_vsew_i > 3'd3);
 
   function automatic vst_t next_exec_state(
       input logic       is_fp,
@@ -1664,7 +1863,7 @@ module mcu_vpu_128 #(
       input logic [5:0] op
   );
     if (is_fp)
-      next_exec_state = is_fp_divsqrt_op(op) ? VST_FP_DS_ISSUE : VST_FP_STREAM;
+      next_exec_state = (op == VFOP_FMV) ? VST_EX_AUX : (is_fp_divsqrt_op(op) ? VST_FP_DS_ISSUE : VST_FP_STREAM);
     else if ((aux_cls == 3'd3) || (aux_cls == 3'd4) || (aux_cls == 3'd5) || (aux_cls == 3'd7))
       next_exec_state = VST_EX_PERM;
     else if (aux_cls != 3'd0)
@@ -1679,14 +1878,53 @@ module mcu_vpu_128 #(
       next_exec_state = VST_EX_ALU;
   endfunction
 
-  function automatic logic [2:0] mul_beats_for_sew(input logic [1:0] sew);
-    unique case (sew)
-      2'd0:    mul_beats_for_sew = 3'd3; // 4x i8/beat  -> 4 beats
-      2'd1:    mul_beats_for_sew = 3'd1; // 4x i16/beat -> 2 beats
-      2'd2:    mul_beats_for_sew = 3'd3; // 1x i32/beat -> 4 beats
-      default: mul_beats_for_sew = 3'd7; // 1x quad/beat -> 8 beats (2x i64)
-    endcase
+  // Opt-B2: Exact vl-bounded beat counts for MUL/MAC/WMACC & 32b ALU/SHIFT!
+  function automatic logic [2:0] mul_beats_for_req(
+      input logic [1:0] sew,
+      input logic       is_wide,
+      input logic [7:0] vl,
+      input logic       is_p128
+  );
+    if (is_wide) begin
+      unique case (sew)
+        2'd0:    mul_beats_for_req = (vl <= 8'd4) ? 3'd0 : 3'd1; // 4x (8->16)/beat
+        2'd1:    mul_beats_for_req = (vl <= 8'd2) ? 3'd0 : 3'd1; // 2x (16->32)/beat
+        default: mul_beats_for_req = (vl <= 8'd1) ? 3'd0 : 3'd1; // 1x (32->64)/beat
+      endcase
+    end else if (is_p128) begin
+      unique case (sew)
+        2'd0:    mul_beats_for_req = 3'd3;
+        2'd1:    mul_beats_for_req = 3'd1;
+        2'd2:    mul_beats_for_req = 3'd3;
+        default: mul_beats_for_req = 3'd7;
+      endcase
+    end else begin
+      unique case (sew)
+        2'd0:    mul_beats_for_req = (vl <= 8'd4) ? 3'd0 : (vl <= 8'd8) ? 3'd1 : (vl <= 8'd12) ? 3'd2 : 3'd3;
+        2'd1:    mul_beats_for_req = (vl <= 8'd4) ? 3'd0 : 3'd1;
+        2'd2:    mul_beats_for_req = (vl <= 8'd1) ? 3'd0 : (vl <= 8'd2) ? 3'd1 : (vl <= 8'd3)  ? 3'd2 : 3'd3;
+        default: mul_beats_for_req = (vl <= 8'd1) ? 3'd3 : 3'd7;
+      endcase
+    end
   endfunction
+
+  logic [1:0] ex_last_beat2_c;
+  always_comb begin : comb_ex_last_beat2
+    logic [3:0] last_el_v;
+    last_el_v = (r_vl_q == 8'd0) ? 4'd0 : (r_vl_q[3:0] - 4'd1);
+    if (r_is_packed128_q || (r_op_q == VOP_BITMASK)) begin
+      ex_last_beat2_c = 2'd3;
+    end else if (r_vl_q == 8'd0) begin
+      ex_last_beat2_c = 2'd0;
+    end else begin
+      unique case (r_sew_q)
+        2'd0:    ex_last_beat2_c = (r_vl_q >= 8'd16) ? 2'd3 : last_el_v[3:2];
+        2'd1:    ex_last_beat2_c = (r_vl_q >= 8'd8)  ? 2'd3 : last_el_v[2:1];
+        2'd2:    ex_last_beat2_c = (r_vl_q >= 8'd4)  ? 2'd3 : last_el_v[1:0];
+        default: ex_last_beat2_c = (r_vl_q >= 8'd2)  ? 2'd3 : {last_el_v[0], 1'b1};
+      endcase
+    end
+  end
 
   always_comb begin : comb_int_vrf_ctrl
     int_vrf_re_c    = 1'b0;
@@ -1697,7 +1935,7 @@ module mcu_vpu_128 #(
 
     unique case (vst_q)
       VST_IDLE: begin
-        if (req_valid_i && !req_fp_illegal_c && (req_vsew_i <= 3'd3)) begin
+        if (req_valid_i && !req_any_illegal_c) begin
           int_vrf_re_c    = 1'b1;
           int_vrf_raddr_c = req_vs2_i;
         end
@@ -1715,6 +1953,14 @@ module mcu_vpu_128 #(
         if (r_need_src3_q) begin
           int_vrf_re_c    = 1'b1;
           int_vrf_raddr_c = r_vsrc3_q;
+        end
+      end
+      VST_MERGE: begin
+        // Write merged_vec_c directly into VRF (removes 128b merged_vec_c mux on raw_vec_q -> -256 LUTs!)
+        if (raw_wr_vec_q) begin
+          int_vrf_we_c    = 1'b1;
+          int_vrf_waddr_c = r_vd_q;
+          int_vrf_wdata_c = merged_vec_c;
         end
       end
       VST_WB: begin
@@ -1735,6 +1981,14 @@ module mcu_vpu_128 #(
   logic [1:0]  raw_full_src_c; // 0: 64b partial bus, 1: aux_vec_res_c, 2: merged_vec_c, 3: red4 res_r
 
   always_comb begin : comb_raw_vec_wr
+`ifdef GOWIN_FPGA_FIT
+    logic        l0_vec_wr_v, alu_fix_mm_v, alu_fix_cmp_v;
+    logic [31:0] alu_lo32_v;
+    raw_w64_c        = 64'd0;
+    raw_we16_c       = 8'd0;
+    raw_full_src_c   = 2'd0;
+    l0_vec_wr_v      = l0_rsp_valid_w && l0_rsp_tag_w[15] && !raw_is_mask_q;
+`else
     logic        l0_vec_wr_v, l1_vec_wr_v, alu_fix_mm_v, alu_fix_cmp_v;
     logic [31:0] alu_lo32_v;
     raw_w64_c        = 64'd0;
@@ -1742,18 +1996,42 @@ module mcu_vpu_128 #(
     raw_full_src_c   = 2'd0;
     l0_vec_wr_v      = l0_rsp_valid_w && l0_rsp_tag_w[15] && !raw_is_mask_q;
     l1_vec_wr_v      = l1_rsp_valid_w && l1_rsp_tag_w[15] && !raw_is_mask_q;
+`endif
     alu_fix_mm_v     = (r_sew_q == 2'd3) && ex_beat_q[0] &&
                        ((r_op_q == VOP_MINU) || (r_op_q == VOP_MIN) ||
                         (r_op_q == VOP_MAXU) || (r_op_q == VOP_MAX));
     alu_fix_cmp_v    = (r_sew_q == 2'd3) && ex_beat_q[0] && r_is_cmp_q;
+`ifdef GOWIN_FPGA_FIT
+    alu_lo32_v       = alu_fix_mm_v
+                     ? (alu_pick_a0_c ? sh_vs2_h64_c[31:0]
+                                      : ((r_form_q == 2'd0) ? sh_vs1_h64_c[31:0] : sca_splat64_c[31:0]))
+                     : alu32_vec_c;
+`else
     alu_lo32_v       = alu_fix_mm_v
                      ? (alu_pick_a0_c ? (ex_beat_q[1] ? op_vs2_q[95:64] : op_vs2_q[31:0])
                                       : ((r_form_q == 2'd0) ? (ex_beat_q[1] ? op_vs1_q[95:64] : op_vs1_q[31:0])
                                                             : sca_splat64_c[31:0]))
                      : alu32_vec_c;
+`endif
 
     unique case (vst_q)
       VST_FP_STREAM, VST_FP_DRAIN: begin
+`ifdef GOWIN_FPGA_FIT
+        if (r_fp_fmt_q == FP_FMT_S) begin
+          raw_w64_c = {l0_rsp_data_w[31:0], l0_rsp_data_w[31:0]};
+          if (l0_vec_wr_v) begin
+            unique case (l0_rsp_tag_w[13:12])
+              2'd0:    raw_we16_c = 8'h03;
+              2'd1:    raw_we16_c = 8'h0C;
+              2'd2:    raw_we16_c = 8'h30;
+              default: raw_we16_c = 8'hC0;
+            endcase
+          end
+        end else begin
+          raw_w64_c = {4{l0_rsp_data_w[15:0]}};
+          if (l0_vec_wr_v) raw_we16_c = 8'h01 << l0_rsp_tag_w[14:12];
+        end
+`else
         if (r_fp_fmt_q == FP_FMT_S) begin
           raw_w64_c = {l1_rsp_data_w[31:0], l0_rsp_data_w[31:0]};
           if (l0_vec_wr_v) raw_we16_c = raw_we16_c | (l0_rsp_tag_w[13] ? 8'h30 : 8'h03);
@@ -1778,6 +2056,7 @@ module mcu_vpu_128 #(
             endcase
           end
         end
+`endif
       end
 
       VST_FP_DS_WAIT: begin
@@ -1828,15 +2107,11 @@ module mcu_vpu_128 #(
       end
 
       VST_EX_AUX: begin
-        if (r_aux_class_q == 3'd1) raw_full_src_c = 2'd1;
+        if ((r_aux_class_q == 3'd1) || (r_is_fp_q && (r_op_q == VFOP_FMV))) raw_full_src_c = 2'd1;
       end
 
       VST_EX_RED4: begin
         raw_full_src_c = 2'd3;
-      end
-
-      VST_MERGE: begin
-        raw_full_src_c = 2'd2;
       end
 
       default: ;
@@ -1847,9 +2122,7 @@ module mcu_vpu_128 #(
   // unified `raw_vec_q` doubles as WB staging register -> deletes redundant 128b `wb_vec_q`!)
   always_ff @(posedge clk_i) begin : ff_vpu_datapath
     logic [127:0] full128_v;
-    full128_v = (raw_full_src_c == 2'd1) ? aux_vec_res_c
-              : (raw_full_src_c == 2'd2) ? merged_vec_c
-                                         : op_src3_q;
+    full128_v = (raw_full_src_c == 2'd1) ? aux_vec_res_c : op_src3_q;
     if ((raw_full_src_c == 2'd3) && (r_vl_q != 8'd0)) begin
       unique case (r_sew_q)
         2'd0:    full128_v[7:0]  = red_p0_q[7:0];
@@ -1884,41 +2157,40 @@ module mcu_vpu_128 #(
       end
     end
 
-    unique case (vst_q)
-      VST_IDLE: begin
-        if (req_valid_i && !req_fp_illegal_c && (req_vsew_i <= 3'd3) &&
-            !req_is_fp_i && (req_aux_class_i == 3'd1) &&
-            ((req_aux_sub_i == 3'd1) || (req_aux_sub_i == 3'd2)) &&
-            !req_need_src3_i && (req_is_packed128_i || (req_vstart_i == 7'd0))) begin
-          op_vs2_q  <= 128'd0;
-          op_vs1_q  <= 128'd0;
-          op_src3_q <= 128'd0;
-        end
-      end
-      VST_RD_VS2: begin
-        op_vs2_q <= vrf_rd_valid_q ? vrf_rdata_q : 128'd0;
-        if (!r_need_vs1_q) begin
-          op_vs1_q <= 128'd0;
-          if (!r_need_src3_q) op_src3_q <= 128'd0;
-        end
-      end
-      VST_RD_VS1: begin
-        op_vs1_q <= vrf_rd_valid_q ? vrf_rdata_q : 128'd0;
-        if (!r_need_src3_q) op_src3_q <= 128'd0;
-      end
-      VST_RD_SRC3: begin
-        op_src3_q <= vrf_rd_valid_q ? vrf_rdata_q : 128'd0;
-      end
-      VST_EX_PERM: begin
-        if (!ex_beat_q[0]) perm_lo_q <= perm8_vec_c;
-      end
-      VST_EX_AUX: begin
-        if (r_aux_class_q == 3'd2) begin
-          red_p0_q <= ((ex_beat_q[1:0] == 2'd0) ? op_vs1_q[63:0] : red_p0_q) + red_beat_add_c;
-        end
-      end
-      default: ;
-    endcase
+    // Clean flat operand register loads (cuts 3x 128-bit nested FSM mux trees -> -380 LUTs!)
+    if ((vst_q == VST_RD_VS2) ||
+        ((vst_q == VST_IDLE) && req_valid_i && !req_any_illegal_c &&
+         ((!req_is_fp_i && (req_aux_class_i == 3'd1) && ((req_aux_sub_i == 3'd1) || (req_aux_sub_i == 3'd2))) ||
+          (req_is_fp_i && (req_op_i == VFOP_FMV))) &&
+         !req_need_src3_i && (req_is_packed128_i || (req_vstart_i == 7'd0)))) begin
+      op_vs2_q <= ((vst_q == VST_RD_VS2) && vrf_rd_valid_q) ? vrf_rdata_q : 128'd0;
+    end
+    if ((vst_q == VST_RD_VS1) ||
+        ((vst_q == VST_RD_VS2) && !r_need_vs1_q) ||
+        ((vst_q == VST_IDLE) && req_valid_i && !req_any_illegal_c &&
+         ((!req_is_fp_i && (req_aux_class_i == 3'd1) && ((req_aux_sub_i == 3'd1) || (req_aux_sub_i == 3'd2))) ||
+          (req_is_fp_i && (req_op_i == VFOP_FMV))) &&
+         !req_need_src3_i && (req_is_packed128_i || (req_vstart_i == 7'd0)))) begin
+      op_vs1_q <= ((vst_q == VST_RD_VS1) && vrf_rd_valid_q) ? vrf_rdata_q : 128'd0;
+    end
+    if ((vst_q == VST_RD_SRC3) ||
+        ((vst_q == VST_RD_VS1) && !r_need_src3_q) ||
+        ((vst_q == VST_RD_VS2) && !r_need_vs1_q && !r_need_src3_q) ||
+        ((vst_q == VST_IDLE) && req_valid_i && !req_any_illegal_c &&
+         ((!req_is_fp_i && (req_aux_class_i == 3'd1) && ((req_aux_sub_i == 3'd1) || (req_aux_sub_i == 3'd2))) ||
+          (req_is_fp_i && (req_op_i == VFOP_FMV))) &&
+         !req_need_src3_i && (req_is_packed128_i || (req_vstart_i == 7'd0)))) begin
+      op_src3_q <= ((vst_q == VST_RD_SRC3) && vrf_rd_valid_q) ? vrf_rdata_q : 128'd0;
+    end
+    if ((vst_q == VST_IDLE) && req_valid_i) begin
+      r_scalar_q <= req_scalar_i;
+    end
+    if ((vst_q == VST_EX_PERM) && !ex_beat_q[0]) begin
+      perm_lo_q <= perm8_vec_c;
+    end
+    if ((vst_q == VST_EX_AUX) && (r_aux_class_q == 3'd2)) begin
+      red_p0_q <= ((ex_beat_q[1:0] == 2'd0) ? op_vs1_q[63:0] : red_p0_q) + red_beat_add_c;
+    end
   end
 
   always_ff @(posedge clk_i) begin : ff_vpu_fsm
@@ -1945,7 +2217,6 @@ module mcu_vpu_128 #(
       r_vsrc3_q        <= 5'd0;
       r_need_vs1_q     <= 1'b0;
       r_need_src3_q    <= 1'b0;
-      r_scalar_q       <= 64'd0;
       raw_mask_q       <= 16'd0;
       raw_is_mask_q    <= 1'b0;
       raw_has_sca_q    <= 1'b0;
@@ -1980,12 +2251,16 @@ module mcu_vpu_128 #(
                          (l1_v_hit ? l1_rsp_flags_w : 5'd0);
         end
         if (l0_v_hit && raw_is_mask_q) begin
+`ifdef GOWIN_FPGA_FIT
+          raw_mask_q[{1'b0, l0_rsp_tag_w[14:12]}] <= l0_rsp_data_w[0];
+`else
           unique case (l0_rsp_tag_w[14:12])
             3'd0:    raw_mask_q[0] <= l0_rsp_data_w[0];
             3'd2:    raw_mask_q[2] <= l0_rsp_data_w[0];
             3'd4:    raw_mask_q[4] <= l0_rsp_data_w[0];
             default: raw_mask_q[6] <= l0_rsp_data_w[0];
           endcase
+`endif
         end
         if (l1_v_hit && raw_is_mask_q) begin
           unique case (l1_rsp_tag_w[14:12])
@@ -2025,9 +2300,8 @@ module mcu_vpu_128 #(
             r_vsrc3_q        <= req_vsrc3_i;
             r_need_vs1_q     <= req_need_vs1_i;
             r_need_src3_q    <= req_need_src3_i;
-            r_scalar_q       <= req_scalar_i;
             mul_beat_q       <= 3'd0;
-            mul_last_q       <= mul_beats_for_sew(req_vsew_i[1:0]);
+            mul_last_q       <= mul_beats_for_req(req_vsew_i[1:0], req_is_wide_c, req_vl_i, req_is_packed128_i);
             mul_v2_q         <= 1'b0;
             mul_v3_q         <= 1'b0;
             wb_fflags_q      <= 5'd0;
@@ -2042,14 +2316,14 @@ module mcu_vpu_128 #(
               raw_sca_q     <= 64'd0;
               raw_wr_vec_q  <= 1'b1;
             end
-            if (req_fp_illegal_c || (req_vsew_i > 3'd3)) begin
+            if (req_any_illegal_c) begin
               wb_vec_en_q     <= 1'b0;
               wb_has_scalar_q <= 1'b0;
               wb_illegal_q    <= 1'b1;
               wb_fp64_trap_q  <= req_is_fp_i && (req_fp_fmt_i == FP_FMT_D);
               vst_q           <= VST_WB;
-            end else if (!req_is_fp_i && (req_aux_class_i == 3'd1) &&
-                         ((req_aux_sub_i == 3'd1) || (req_aux_sub_i == 3'd2)) &&
+            end else if (((!req_is_fp_i && (req_aux_class_i == 3'd1) && ((req_aux_sub_i == 3'd1) || (req_aux_sub_i == 3'd2))) ||
+                          (req_is_fp_i && (req_op_i == VFOP_FMV))) &&
                          !req_need_src3_i && (req_is_packed128_i || (req_vstart_i == 7'd0))) begin
               vst_q     <= VST_EX_AUX;
             end else begin
@@ -2128,7 +2402,7 @@ module mcu_vpu_128 #(
           raw_mask_q <= next_mask_v;
           raw_sca_q  <= {48'd0, next_bm_v};
 
-          if (ex_beat_q[1:0] == 2'd3) begin
+          if (ex_beat_q[1:0] == ex_last_beat2_c) begin
             ex_beat_q <= 4'd0;
             vst_q     <= VST_MERGE;
           end else begin
@@ -2144,7 +2418,7 @@ module mcu_vpu_128 #(
             raw_sca_q     <= 64'd0;
             raw_wr_vec_q  <= 1'b1;
           end
-          if (ex_beat_q[1:0] == 2'd3) begin
+          if (ex_beat_q[1:0] == ex_last_beat2_c) begin
             ex_beat_q <= 4'd0;
             vst_q     <= VST_MERGE;
           end else begin
@@ -2205,7 +2479,8 @@ module mcu_vpu_128 #(
             end else begin
               ex_beat_q <= ex_beat_q + 4'd1;
             end
-          end else if ((r_aux_class_q == 3'd1) && (r_aux_sub_q <= 3'd2)) begin
+          end else if (((r_aux_class_q == 3'd1) && (r_aux_sub_q <= 3'd2)) ||
+                       (r_is_fp_q && (r_op_q == VFOP_FMV))) begin
             raw_mask_q    <= 16'd0;
             raw_is_mask_q <= 1'b0;
             raw_has_sca_q <= 1'b0;
@@ -2233,11 +2508,19 @@ module mcu_vpu_128 #(
 
         // ---- Dual-Lane Vector FP Lockstep Streaming (2 elems/cyc!) ----
         VST_FP_STREAM: begin
+`ifdef GOWIN_FPGA_FIT
+          if (fp_lane_q == fp_last_lane_c) begin
+            vst_q <= VST_FP_DRAIN;
+          end else begin
+            fp_lane_q <= fp_lane_q + 3'd1;
+          end
+`else
           if (fp_beat_q == fp_last_beat_c) begin
             vst_q <= VST_FP_DRAIN;
           end else begin
             fp_beat_q <= fp_beat_q + 2'd1;
           end
+`endif
         end
 
         VST_FP_DRAIN: begin
@@ -2272,12 +2555,8 @@ module mcu_vpu_128 #(
         end
 
         VST_MERGE: begin
-          wb_vec_en_q     <= raw_wr_vec_q;
-          wb_scalar_q     <= raw_sca_q;
-          wb_has_scalar_q <= raw_has_sca_q;
-          wb_illegal_q    <= 1'b0;
-          wb_fp64_trap_q  <= 1'b0;
-          vst_q           <= VST_WB;
+          // Opt-B1: VRF write already occurs directly in VST_MERGE; complete immediately without dead VST_WB cycle!
+          vst_q <= VST_IDLE;
         end
 
         VST_WB: begin
@@ -2289,13 +2568,18 @@ module mcu_vpu_128 #(
     end
   end
 
-  assign rsp_valid_o      = (vst_q == VST_WB);
-  assign rsp_illegal_o    = wb_illegal_q;
-  assign rsp_fp64_trap_o  = wb_fp64_trap_q;
-  assign rsp_has_scalar_o = wb_has_scalar_q;
-  assign rsp_scalar_o     = wb_scalar_q;
+  wire rsp_from_merge_c   = (vst_q == VST_MERGE);
+  assign rsp_valid_o      = (vst_q == VST_WB) || rsp_from_merge_c;
+  assign rsp_illegal_o    = rsp_from_merge_c ? 1'b0          : wb_illegal_q;
+  assign rsp_fp64_trap_o  = rsp_from_merge_c ? 1'b0          : wb_fp64_trap_q;
+  assign rsp_has_scalar_o = rsp_from_merge_c ? raw_has_sca_q : wb_has_scalar_q;
+  assign rsp_scalar_o     = rsp_from_merge_c ? raw_sca_q     : wb_scalar_q;
   assign rsp_fflags_o     = wb_fflags_q;
   assign rsp_vxsat_o      = 1'b0;
+
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire unused_vpu_vlmul_w = &{1'b0, req_vlmul_i[1:0]};
+  /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule : mcu_vpu_128
 

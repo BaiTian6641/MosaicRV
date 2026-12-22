@@ -65,6 +65,17 @@
         <File path="rtl/soc/tang_spi_flash.sv" type="file.verilog" enable="1"/>
         <File path="rtl/soc/tang_usb_cdc_soft.sv" type="file.verilog" enable="1"/>
         <File path="rtl/soc/tang_uart_console.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/periph/hyperpio/bus_pkg.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/periph/hyperpio/tech_cdc_sync.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/periph/hyperpio/tech_icg.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/periph/hyperpio/tech_sram_sp_portable.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/periph/hyperpio/pio_fifo.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/periph/hyperpio/pio_sm.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/periph/hyperpio/pio_core.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/periph/hyperpio/tang_hyperpio_wb_bridge.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/linux_soc/w15_clint.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/linux_soc/w15_plic.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/linux_soc/w15_ns16550_wb.sv" type="file.verilog" enable="1"/>
         <File path="rtl/soc/tang_console_138k_soc_top.sv" type="file.verilog" enable="1"/>
         <File path="rtl/soc/tang_console_138k_v4_gowin_top.sv" type="file.verilog" enable="1"/>
         <File path="constraints/tang_console_138k_v3_ddr3.cst" type="file.cst" enable="1"/>
@@ -72,7 +83,7 @@
     </FileList>
     <OptionList>
         <Option type="disable_insert_pad" value="0"/>
-        <Option type="include_path" value="config;../../../../rtl/common;../../../../rtl/core;rtl;rtl/chimera_v32;rtl/mcu_core;rtl/mem;rtl/soc"/>
+        <Option type="include_path" value="config;../../../../rtl/common;../../../../rtl/core;rtl;rtl/chimera_v32;rtl/mcu_core;rtl/mem;rtl/soc;rtl/periph/hyperpio;rtl/linux_soc"/>
         <Option type="looplimit" value="2000"/>
         <Option type="output_file" value="tang_console_138k_v4"/>
         <Option type="top_module" value="tang_console_138k_v4_gowin_top"/>

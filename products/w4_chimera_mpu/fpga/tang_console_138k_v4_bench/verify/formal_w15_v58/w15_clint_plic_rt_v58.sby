@@ -1,0 +1,75 @@
+[tasks]
+prove_clint_plic
+cover_clint_plic
+mutant_clint_stale_mtip
+mutant_clint_msip_alias
+mutant_plic_tiebreak_hi_id
+mutant_plic_lose_repend
+
+[options]
+prove_clint_plic: mode prove
+prove_clint_plic: depth 8
+prove_clint_plic: expect pass
+
+cover_clint_plic: mode cover
+cover_clint_plic: depth 14
+cover_clint_plic: expect pass
+
+mutant_clint_stale_mtip: mode bmc
+mutant_clint_stale_mtip: depth 8
+mutant_clint_stale_mtip: expect fail
+
+mutant_clint_msip_alias: mode bmc
+mutant_clint_msip_alias: depth 8
+mutant_clint_msip_alias: expect fail
+
+mutant_plic_tiebreak_hi_id: mode bmc
+mutant_plic_tiebreak_hi_id: depth 10
+mutant_plic_tiebreak_hi_id: expect fail
+
+mutant_plic_lose_repend: mode bmc
+mutant_plic_lose_repend: depth 12
+mutant_plic_lose_repend: expect fail
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+--pycode-begin--
+import os
+from pathlib import Path
+
+env_so = os.environ.get("YOSYS_SLANG_SO", "")
+candidates = [
+    Path(env_so) if env_so else None,
+    Path.home() / "mosaic-ref/eda/yosys-slang/build/slang.so",
+    Path("/opt/homebrew/share/yosys/plugins/slang.so"),
+    Path("/usr/local/share/yosys/plugins/slang.so"),
+]
+slang_so = next((str(p) for p in candidates if p is not None and p.is_file()), None)
+if slang_so is None:
+    raise RuntimeError("Could not find yosys-slang plugin (slang.so)")
+output(f"plugin -i {slang_so}")
+--pycode-end--
+
+# Negative-control real-RTL mutants (injected ONLY into SBY staged copies; assert old in s!)
+mutant_clint_stale_mtip: !python3 -c "from pathlib import Path; p=Path('w15_clint.sv'); s=p.read_text(); old='mtip_q     <= (mtime_d >= mtimecmp_d);'; assert old in s; p.write_text(s.replace(old, 'mtip_q     <= (mtime_q >= mtimecmp_q);', 1))"
+mutant_clint_msip_alias: !python3 -c "from pathlib import Path; p=Path('w15_clint.sv'); s=p.read_text(); old='if (eff_sel_c[0]) begin\n          msip_d = eff_dat_c[0];'; assert old in s; p.write_text(s.replace(old, 'if (1\'b1) begin\n          msip_d = eff_dat_c[0];', 1))"
+mutant_plic_tiebreak_hi_id: !python3 -c "from pathlib import Path; p=Path('w15_plic.sv'); s=p.read_text(); old='(prio_q[id] > ctx0_best_prio_c)'; assert old in s; p.write_text(s.replace(old, '(prio_q[id] >= ctx0_best_prio_c)', 1))"
+mutant_plic_lose_repend: !python3 -c "from pathlib import Path; p=Path('w15_plic.sv'); s=p.read_text(); old='(!claimed_next_c[id] && irq_src_i[id])'; assert old in s; p.write_text(s.replace(old, '(!claimed_q[id] && irq_src_i[id])', 1))"
+
+prove_clint_plic: read_slang --std 1800-2017 --single-unit --top w15_clint_plic_rt_v58_formal -DFORMAL w15_clint.sv w15_plic.sv w15_clint_plic_rt_v58_formal.sv
+cover_clint_plic: read_slang --std 1800-2017 --single-unit --top w15_clint_plic_rt_v58_formal -DFORMAL -DFORMAL_COVER w15_clint.sv w15_plic.sv w15_clint_plic_rt_v58_formal.sv
+mutant_clint_stale_mtip: read_slang --std 1800-2017 --single-unit --top w15_clint_plic_rt_v58_formal -DFORMAL w15_clint.sv w15_plic.sv w15_clint_plic_rt_v58_formal.sv
+mutant_clint_msip_alias: read_slang --std 1800-2017 --single-unit --top w15_clint_plic_rt_v58_formal -DFORMAL w15_clint.sv w15_plic.sv w15_clint_plic_rt_v58_formal.sv
+mutant_plic_tiebreak_hi_id: read_slang --std 1800-2017 --single-unit --top w15_clint_plic_rt_v58_formal -DFORMAL w15_clint.sv w15_plic.sv w15_clint_plic_rt_v58_formal.sv
+mutant_plic_lose_repend: read_slang --std 1800-2017 --single-unit --top w15_clint_plic_rt_v58_formal -DFORMAL w15_clint.sv w15_plic.sv w15_clint_plic_rt_v58_formal.sv
+
+prep -flatten -top w15_clint_plic_rt_v58_formal
+memory_map
+opt -fast
+
+[files]
+rtl/linux_soc/w15_clint.sv
+rtl/linux_soc/w15_plic.sv
+verify/formal_w15_v58/w15_clint_plic_rt_v58_formal.sv

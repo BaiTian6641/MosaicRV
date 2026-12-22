@@ -1,0 +1,25 @@
+{
+  "clock_hz": 60000000,
+  "clkdiv": 1.0,
+  "max_pad_skew_ns": 1.5,
+  "assertions": [
+    {
+      "name": "SPI Mode 0 32-bit burst @ 15.0 MHz (2 CS + 1 loop + 32*4 = 131 exact clks)",
+      "program": "spi_master_m0",
+      "from": "m0_cs_assert",
+      "to": "m0_cs_deassert",
+      "loopr_counts": { "2": 32 },
+      "exact_ticks": 131,
+      "min_ns": 2180.0,
+      "max_ns": 2186.0
+    },
+    {
+      "name": "SPI Mode 3 32-bit burst @ 15.0 MHz (131 exact clks, 0 jitter)",
+      "program": "spi_master_m3",
+      "from": "m3_cs_assert",
+      "to": "m3_cs_deassert",
+      "loopr_counts": { "2": 32 },
+      "exact_ticks": 131
+    }
+  ]
+}

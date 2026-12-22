@@ -192,6 +192,8 @@ module tang_axi4_smart_hub #(
 
     // ----------------------------------------------------------------- SLV3: Low-Speed MMIO Sub-Bridge (WB)
     output logic         mmio_req_active_o,
+    output logic         mmio_busy_o,
+    output logic [3:0]   mmio_busy_slv_o,
     output logic         mmio_we_o,
     output logic [63:0]  mmio_adr_o,
     output logic [63:0]  mmio_dat_o,
@@ -200,6 +202,7 @@ module tang_axi4_smart_hub #(
     output logic         spi_mmio_req_o,
 
     input  logic         fl_stall_i,
+    input  logic         hpio_stall_i   = 1'b0,
     input  logic         clint_ack_i,                                 input logic [63:0] clint_dat_i,
     input  logic         con_ack_i,     input logic        con_err_i, input logic [63:0] con_dat_i,
     input  logic         lcd_ack_i,     input logic        lcd_err_i, input logic [63:0] lcd_dat_i,
@@ -207,6 +210,9 @@ module tang_axi4_smart_hub #(
     input  logic         ws_ack_i,      input logic        ws_err_i,  input logic [63:0] ws_dat_i,
     input  logic         fl_ack_i,      input logic        fl_err_i,  input logic [63:0] fl_dat_i,
     input  logic         l0_mmio_ack_i,                               input logic [63:0] l0_mmio_dat_i,
+    input  logic         plic_ack_i     = 1'b0,                       input logic [63:0] plic_dat_i     = 64'd0,
+    input  logic         u16550_ack_i   = 1'b0,                       input logic [63:0] u16550_dat_i   = 64'd0,
+    input  logic         hpio_ack_i     = 1'b0, input logic hpio_err_i = 1'b0, input logic [63:0] hpio_dat_i = 64'd0,
 
     // ----------------------------------------------------------------- Smart Hub Telemetry & Watchdog
     output logic [63:0]  perf_txn_cnt_o,
@@ -230,15 +236,18 @@ module tang_axi4_smart_hub #(
   localparam logic [3:0] QOS_CPU_DEMAND  = 4'd10;
   localparam logic [3:0] QOS_CPU_STB_WR  = 4'd6;
 
-  // Low-Speed MMIO Sub-Slave IDs (matches tang_console_138k_soc_top!)
-  localparam logic [3:0] MMIO_NONE    = 4'd0;
-  localparam logic [3:0] MMIO_CLINT   = 4'd3;
-  localparam logic [3:0] MMIO_CONSOLE = 4'd4;
-  localparam logic [3:0] MMIO_LCD     = 4'd5;
-  localparam logic [3:0] MMIO_GPIO    = 4'd6;
-  localparam logic [3:0] MMIO_WS2812  = 4'd7;
-  localparam logic [3:0] MMIO_FLASH   = 4'd8;
-  localparam logic [3:0] MMIO_L0      = 4'd9;
+  // Low-Speed MMIO Sub-Slave IDs (matches tang_console_138k_soc_top & tang_wb_interconnect!)
+  localparam logic [3:0] MMIO_NONE      = 4'd0;
+  localparam logic [3:0] MMIO_CLINT     = 4'd3;
+  localparam logic [3:0] MMIO_CONSOLE   = 4'd4;
+  localparam logic [3:0] MMIO_LCD       = 4'd5;
+  localparam logic [3:0] MMIO_GPIO      = 4'd6;
+  localparam logic [3:0] MMIO_WS2812    = 4'd7;
+  localparam logic [3:0] MMIO_FLASH     = 4'd8;
+  localparam logic [3:0] MMIO_L0        = 4'd9;
+  localparam logic [3:0] MMIO_PLIC      = 4'd11;
+  localparam logic [3:0] MMIO_UART16550 = 4'd12;
+  localparam logic [3:0] MMIO_HYPERPIO  = 4'd13;
 
   wire rst_ni = !rst_i;
 
@@ -249,12 +258,15 @@ module tang_axi4_smart_hub #(
   function automatic logic [3:0] decode_mmio_sub(input logic [63:0] a);
     if (a[63:32] != 32'd0)                     return MMIO_NONE;
     if (a[31:16] == 16'h0200)                  return MMIO_CLINT;
+    if (a[31:22] == 10'b0000_1100_00)          return MMIO_PLIC;      // 0x0C00_0000..0x0C3F_FFFF (4 MiB PLIC v1.0)
     if (a[31:8]  == 24'h1000_00)               return MMIO_CONSOLE;
+    if (a[31:12] == 20'h10001)                 return MMIO_UART16550; // 0x1000_1000..0x1000_1FFF (NS16550A mmio32)
     if (a[31:8]  == 24'h1001_00)               return MMIO_LCD;
     if (a[31:8]  == 24'h1002_00)               return MMIO_GPIO;
     if (a[31:8]  == 24'h1003_00)               return MMIO_WS2812;
     if (a[31:8]  == 24'h1004_00)               return MMIO_FLASH;
-    if (a[31:8]  == 24'h1005_00)               return MMIO_L0;
+    if (a[31:12] == 20'h10050)                 return MMIO_L0;        // 0x1005_0000..0x1005_0FFF (PMUs + SYSMON)
+    if (a[31:12] == 20'h10060)                 return MMIO_HYPERPIO;  // 0x1006_0000..0x1006_0FFF (HyperPIO v2.1)
     return MMIO_NONE;
   endfunction
 
@@ -1312,11 +1324,13 @@ module tang_axi4_smart_hub #(
 
   wire [3:0] s3_rd_sub_c   = decode_mmio_sub(so_araddr[3]);
   wire [3:0] s3_wr_sub_c   = decode_mmio_sub(so_awaddr[3]);
-  wire       s3_rd_wait_fl = (s3_rd_sub_c == MMIO_FLASH) && fl_stall_i;
-  wire       s3_wr_wait_fl = (s3_wr_sub_c == MMIO_FLASH) && fl_stall_i;
+  wire       s3_rd_wait_slv = ((s3_rd_sub_c == MMIO_FLASH)    && fl_stall_i) ||
+                              ((s3_rd_sub_c == MMIO_HYPERPIO) && hpio_stall_i);
+  wire       s3_wr_wait_slv = ((s3_wr_sub_c == MMIO_FLASH)    && fl_stall_i) ||
+                              ((s3_wr_sub_c == MMIO_HYPERPIO) && hpio_stall_i);
 
-  wire s3_rd_go_c = !s3_busy_q && so_arvalid[3] && !s3_rd_wait_fl;
-  wire s3_wr_go_c = !s3_busy_q && !so_arvalid[3] && so_awvalid[3] && so_wvalid[3] && !s3_wr_wait_fl;
+  wire s3_rd_go_c = !s3_busy_q && so_arvalid[3] && !s3_rd_wait_slv;
+  wire s3_wr_go_c = !s3_busy_q && !so_arvalid[3] && so_awvalid[3] && so_wvalid[3] && !s3_wr_wait_slv;
 
   // Signal SPI Flash MMIO request immediately to abort background XIP prefetch cleanly!
   assign spi_mmio_req_o = (!s3_busy_q && so_arvalid[3] && (s3_rd_sub_c == MMIO_FLASH)) ||
@@ -1327,6 +1341,8 @@ module tang_axi4_smart_hub #(
   assign si_wready[3]      = s3_wr_go_c;
 
   assign mmio_req_active_o = s3_rd_go_c || s3_wr_go_c;
+  assign mmio_busy_o       = s3_busy_q;
+  assign mmio_busy_slv_o   = s3_sub_q;
   assign mmio_we_o         = s3_wr_go_c;
   assign mmio_adr_o        = s3_rd_go_c ? so_araddr[3] : so_awaddr[3];
   assign mmio_dat_o        = so_wdata[3];
@@ -1340,14 +1356,17 @@ module tang_axi4_smart_hub #(
     s3_err_c = 1'b0;
     s3_dat_c = 64'd0;
     unique case (s3_sub_q)
-      MMIO_CLINT:   begin s3_ack_c = clint_ack_i;   s3_dat_c = clint_dat_i; end
-      MMIO_CONSOLE: begin s3_ack_c = con_ack_i;     s3_err_c = con_err_i;   s3_dat_c = con_dat_i; end
-      MMIO_LCD:     begin s3_ack_c = lcd_ack_i;     s3_err_c = lcd_err_i;   s3_dat_c = lcd_dat_i; end
-      MMIO_GPIO:    begin s3_ack_c = gpio_ack_i;    s3_err_c = gpio_err_i;  s3_dat_c = gpio_dat_i; end
-      MMIO_WS2812:  begin s3_ack_c = ws_ack_i;      s3_err_c = ws_err_i;    s3_dat_c = ws_dat_i; end
-      MMIO_FLASH:   begin s3_ack_c = fl_ack_i;      s3_err_c = fl_err_i;    s3_dat_c = fl_dat_i; end
-      MMIO_L0:      begin s3_ack_c = l0_mmio_ack_i; s3_dat_c = l0_mmio_dat_i; end
-      default:      begin s3_ack_c = 1'b1;          s3_err_c = 1'b1; end
+      MMIO_CLINT:     begin s3_ack_c = clint_ack_i;   s3_dat_c = clint_dat_i;   end
+      MMIO_CONSOLE:   begin s3_ack_c = con_ack_i;     s3_err_c = con_err_i;     s3_dat_c = con_dat_i;     end
+      MMIO_LCD:       begin s3_ack_c = lcd_ack_i;     s3_err_c = lcd_err_i;     s3_dat_c = lcd_dat_i;     end
+      MMIO_GPIO:      begin s3_ack_c = gpio_ack_i;    s3_err_c = gpio_err_i;    s3_dat_c = gpio_dat_i;    end
+      MMIO_WS2812:    begin s3_ack_c = ws_ack_i;      s3_err_c = ws_err_i;      s3_dat_c = ws_dat_i;      end
+      MMIO_FLASH:     begin s3_ack_c = fl_ack_i;      s3_err_c = fl_err_i;      s3_dat_c = fl_dat_i;      end
+      MMIO_L0:        begin s3_ack_c = l0_mmio_ack_i; s3_dat_c = l0_mmio_dat_i; end
+      MMIO_PLIC:      begin s3_ack_c = plic_ack_i;    s3_dat_c = plic_dat_i;    end
+      MMIO_UART16550: begin s3_ack_c = u16550_ack_i;  s3_dat_c = u16550_dat_i;  end
+      MMIO_HYPERPIO:  begin s3_ack_c = hpio_ack_i;    s3_err_c = hpio_err_i;    s3_dat_c = hpio_dat_i;    end
+      default:        begin s3_ack_c = 1'b1;          s3_err_c = 1'b1;          end
     endcase
   end
 

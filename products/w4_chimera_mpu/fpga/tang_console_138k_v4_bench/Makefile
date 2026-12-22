@@ -22,7 +22,7 @@ RISCV_SIZE   ?= riscv64-elf-size
 BUILD_JOBS   ?= 8
 SIM_BAUD_DIV ?= 16
 
-INC_FLAGS    := -Iconfig -I$(COMM_RTL_DIR) -I$(CORE_RTL_DIR) -Irtl -Irtl/chimera_v32 -Irtl/mcu_core -Irtl/mem -Irtl/soc
+INC_FLAGS    := -Iconfig -I$(COMM_RTL_DIR) -I$(CORE_RTL_DIR) -Irtl -Irtl/chimera_v32 -Irtl/mcu_core -Irtl/mem -Irtl/soc -Irtl/periph/hyperpio -Irtl/linux_soc
 
 CHIMERA_V32_RTL := rtl/chimera_v32/mosaic_chimera_v32_pkg.sv \
                    rtl/chimera_v32/mosaic_slot0_hook_cam_v32.sv \
@@ -320,7 +320,10 @@ lint:
 	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -DSIM_EXT_USB_CLK \
 	  -GMMU_EN=0 -GPMP_EN=0 -GL1D_CACHE_EN=0 \
 	  $(INC_FLAGS) --top-module tang_console_138k_soc_top $(CANON_RTL) $(DEMO_RTL)
-	@echo "PASS: Verilator -Wall lint clean across all 5 v5.5 SoC configs (0 warnings, 0 errors)."
+	$(VERILATOR) --lint-only -Wall -Wno-DECLFILENAME -DGOWIN_FPGA_FIT -DSIM_EXT_USB_CLK \
+	  -GUSE_ONCHIP_MAIN_SRAM=0 -GFPGA_PSRAM_ON_OCSRAM=1 -GMMU_EN=1 -GPMP_EN=1 -GL1D_CACHE_EN=1 \
+	  $(INC_FLAGS) --top-module tang_console_138k_soc_top $(CANON_RTL) $(DEMO_RTL)
+	@echo "PASS: Verilator -Wall lint clean across all 6 v5.8 SoC configs (0 warnings, 0 errors)."
 
 sim-build: fw
 	@mkdir -p $(BUILD_DIR)/sim

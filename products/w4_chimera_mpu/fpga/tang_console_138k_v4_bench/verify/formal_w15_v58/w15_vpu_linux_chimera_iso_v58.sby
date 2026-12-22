@@ -1,0 +1,134 @@
+[tasks]
+prove_csr_linux_iso
+cover_csr_linux_iso
+prove_vpu_fp64_trap
+cover_vpu_fp64_trap
+prove_nano_fp64_zero
+cover_nano_fp64_zero
+mutant_csr_vs_off_allow
+mutant_csr_umode_bypass
+mutant_csr_ucsr_sandbox_drop
+mutant_vpu_allow_fp64
+mutant_nano_allow_fp64
+
+[options]
+prove_csr_linux_iso: mode prove
+prove_csr_linux_iso: depth 4
+prove_csr_linux_iso: expect pass
+
+cover_csr_linux_iso: mode cover
+cover_csr_linux_iso: depth 6
+cover_csr_linux_iso: expect pass
+
+prove_vpu_fp64_trap: mode prove
+prove_vpu_fp64_trap: depth 3
+prove_vpu_fp64_trap: expect pass
+
+cover_vpu_fp64_trap: mode cover
+cover_vpu_fp64_trap: depth 4
+cover_vpu_fp64_trap: expect pass
+
+prove_nano_fp64_zero: mode bmc
+prove_nano_fp64_zero: depth 1
+prove_nano_fp64_zero: expect pass
+
+cover_nano_fp64_zero: mode cover
+cover_nano_fp64_zero: depth 1
+cover_nano_fp64_zero: expect pass
+
+mutant_csr_vs_off_allow: mode bmc
+mutant_csr_vs_off_allow: depth 4
+mutant_csr_vs_off_allow: expect fail
+
+mutant_csr_umode_bypass: mode bmc
+mutant_csr_umode_bypass: depth 4
+mutant_csr_umode_bypass: expect fail
+
+mutant_csr_ucsr_sandbox_drop: mode bmc
+mutant_csr_ucsr_sandbox_drop: depth 6
+mutant_csr_ucsr_sandbox_drop: expect fail
+
+mutant_vpu_allow_fp64: mode bmc
+mutant_vpu_allow_fp64: depth 4
+mutant_vpu_allow_fp64: expect fail
+
+mutant_nano_allow_fp64: mode bmc
+mutant_nano_allow_fp64: depth 1
+mutant_nano_allow_fp64: expect fail
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+--pycode-begin--
+import os
+from pathlib import Path
+
+env_so = os.environ.get("YOSYS_SLANG_SO", "")
+candidates = [
+    Path(env_so) if env_so else None,
+    Path.home() / "mosaic-ref/eda/yosys-slang/build/slang.so",
+    Path("/opt/homebrew/share/yosys/plugins/slang.so"),
+    Path("/usr/local/share/yosys/plugins/slang.so"),
+]
+slang_so = next((str(p) for p in candidates if p is not None and p.is_file()), None)
+if slang_so is None:
+    raise RuntimeError("Could not find yosys-slang plugin (slang.so)")
+output(f"plugin -i {slang_so}")
+--pycode-end--
+
+# Negative-control mutants applied strictly to SBY's staged copies (never touching tracked RTL!)
+mutant_csr_vs_off_allow: !python3 -c "from pathlib import Path; p=Path('mcu_csr_pmu_trap.sv'); s=p.read_text(); old='CSR_VSTART, CSR_VXSAT, CSR_VXRM, CSR_VCSR, CSR_VL, CSR_VTYPE, CSR_VLENB:\n          csr_legal_o = mstatus_vs_on_c;'; assert old in s; p.write_text(s.replace(old, 'CSR_VSTART, CSR_VXSAT, CSR_VXRM, CSR_VCSR, CSR_VL, CSR_VTYPE, CSR_VLENB:\n          csr_legal_o = 1\'b1;', 1))"
+mutant_csr_umode_bypass: !python3 -c "from pathlib import Path; p=Path('mcu_csr_pmu_trap.sv'); s=p.read_text(); old='priv_ok_v   = !MMU_EN || (eff_priv_c >= csr_addr_i[9:8]);'; assert old in s; p.write_text(s.replace(old, 'priv_ok_v   = 1\'b1;', 1))"
+mutant_csr_ucsr_sandbox_drop: !python3 -c "from pathlib import Path; p=Path('mcu_csr_pmu_trap.sv'); s=p.read_text(); old='!(MMU_EN && (eff_priv_c == PRIV_U) && csr_writes_i && (chim_mode_key_q != 8\'d0));'; assert old in s; p.write_text(s.replace(old, '1\'b1;', 1))"
+mutant_vpu_allow_fp64: !python3 -c "from pathlib import Path; p=Path('mcu_vpu_128.sv'); s=p.read_text(); old='((req_fp_fmt_i == FP_FMT_D) || (req_vsew_i == 3\'d0) ||'; assert old in s; p.write_text(s.replace(old, '(1\'b0 || (req_vsew_i == 3\'d0) ||', 1))"
+mutant_nano_allow_fp64: !python3 -c "from pathlib import Path; p=Path('mcu_chimera_v32_nano_wrap.sv'); s=p.read_text(); old='if (is_fp64_req_v || ((cls_v == V32_CLS_FP) && (msz_subop_v[0] == 1\'b0))) begin'; assert old in s; p.write_text(s.replace(old, 'if (1\'b0) begin', 1))"
+
+prove_csr_linux_iso: read_slang --std 1800-2017 --single-unit --top formal_v58_csr_linux_iso -DFORMAL -DV58_ISO_CSR mosaic_pkg.sv mcu_core_pkg.sv mcu_csr_pmu_trap.sv w15_vpu_linux_chimera_iso_v58.sv
+cover_csr_linux_iso: read_slang --std 1800-2017 --single-unit --top formal_v58_csr_linux_iso -DFORMAL -DFORMAL_COVER -DV58_ISO_CSR mosaic_pkg.sv mcu_core_pkg.sv mcu_csr_pmu_trap.sv w15_vpu_linux_chimera_iso_v58.sv
+mutant_csr_vs_off_allow: read_slang --std 1800-2017 --single-unit --top formal_v58_csr_linux_iso -DFORMAL -DV58_ISO_CSR mosaic_pkg.sv mcu_core_pkg.sv mcu_csr_pmu_trap.sv w15_vpu_linux_chimera_iso_v58.sv
+mutant_csr_umode_bypass: read_slang --std 1800-2017 --single-unit --top formal_v58_csr_linux_iso -DFORMAL -DV58_ISO_CSR mosaic_pkg.sv mcu_core_pkg.sv mcu_csr_pmu_trap.sv w15_vpu_linux_chimera_iso_v58.sv
+mutant_csr_ucsr_sandbox_drop: read_slang --std 1800-2017 --single-unit --top formal_v58_csr_linux_iso -DFORMAL -DV58_ISO_CSR mosaic_pkg.sv mcu_core_pkg.sv mcu_csr_pmu_trap.sv w15_vpu_linux_chimera_iso_v58.sv
+
+prove_vpu_fp64_trap: read_slang --std 1800-2017 --single-unit --top formal_v58_vpu_fp64_trap -DFORMAL -DGOWIN_FPGA_FIT -DV58_ISO_VPU mosaic_icg.sv mosaic_pkg.sv mcu_core_pkg.sv mcu_fp_lane.sv mcu_fp_divsqrt.sv mcu_vpu_128.sv w15_vpu_linux_chimera_iso_v58.sv
+cover_vpu_fp64_trap: read_slang --std 1800-2017 --single-unit --top formal_v58_vpu_fp64_trap -DFORMAL -DFORMAL_COVER -DGOWIN_FPGA_FIT -DV58_ISO_VPU mosaic_icg.sv mosaic_pkg.sv mcu_core_pkg.sv mcu_fp_lane.sv mcu_fp_divsqrt.sv mcu_vpu_128.sv w15_vpu_linux_chimera_iso_v58.sv
+mutant_vpu_allow_fp64: read_slang --std 1800-2017 --single-unit --top formal_v58_vpu_fp64_trap -DFORMAL -DGOWIN_FPGA_FIT -DV58_ISO_VPU mosaic_icg.sv mosaic_pkg.sv mcu_core_pkg.sv mcu_fp_lane.sv mcu_fp_divsqrt.sv mcu_vpu_128.sv w15_vpu_linux_chimera_iso_v58.sv
+
+prove_nano_fp64_zero: read_slang --std 1800-2017 --single-unit --top formal_v58_nano_fp64_zero -DFORMAL -DV58_ISO_NANO mosaic_icg.sv mosaic_chimera_v32_pkg.sv mosaic_chimera_v32_fe_top_anyseq.sv mcu_chimera_v32_nano_wrap.sv w15_vpu_linux_chimera_iso_v58.sv
+prove_nano_fp64_zero: hierarchy -top formal_v58_nano_fp64_zero
+prove_nano_fp64_zero: setundef -undriven -anyseq
+cover_nano_fp64_zero: read_slang --std 1800-2017 --single-unit --top formal_v58_nano_fp64_zero -DFORMAL -DFORMAL_COVER -DV58_ISO_NANO mosaic_icg.sv mosaic_chimera_v32_pkg.sv mosaic_chimera_v32_fe_top_anyseq.sv mcu_chimera_v32_nano_wrap.sv w15_vpu_linux_chimera_iso_v58.sv
+cover_nano_fp64_zero: hierarchy -top formal_v58_nano_fp64_zero
+cover_nano_fp64_zero: setundef -undriven -anyseq
+mutant_nano_allow_fp64: read_slang --std 1800-2017 --single-unit --top formal_v58_nano_fp64_zero -DFORMAL -DV58_ISO_NANO mosaic_icg.sv mosaic_chimera_v32_pkg.sv mosaic_chimera_v32_fe_top_anyseq.sv mcu_chimera_v32_nano_wrap.sv w15_vpu_linux_chimera_iso_v58.sv
+mutant_nano_allow_fp64: hierarchy -top formal_v58_nano_fp64_zero
+mutant_nano_allow_fp64: setundef -undriven -anyseq
+
+prove_csr_linux_iso: prep -flatten -top formal_v58_csr_linux_iso
+cover_csr_linux_iso: prep -flatten -top formal_v58_csr_linux_iso
+mutant_csr_vs_off_allow: prep -flatten -top formal_v58_csr_linux_iso
+mutant_csr_umode_bypass: prep -flatten -top formal_v58_csr_linux_iso
+mutant_csr_ucsr_sandbox_drop: prep -flatten -top formal_v58_csr_linux_iso
+
+prove_vpu_fp64_trap: prep -flatten -top formal_v58_vpu_fp64_trap
+cover_vpu_fp64_trap: prep -flatten -top formal_v58_vpu_fp64_trap
+mutant_vpu_allow_fp64: prep -flatten -top formal_v58_vpu_fp64_trap
+
+prove_nano_fp64_zero: prep -flatten -top formal_v58_nano_fp64_zero
+cover_nano_fp64_zero: prep -flatten -top formal_v58_nano_fp64_zero
+mutant_nano_allow_fp64: prep -flatten -top formal_v58_nano_fp64_zero
+
+opt -fast
+
+[files]
+../../../../rtl/common/mosaic_icg.sv
+../../../../rtl/core/mosaic_pkg.sv
+rtl/chimera_v32/mosaic_chimera_v32_pkg.sv
+rtl/mcu_core/mcu_core_pkg.sv
+rtl/mcu_core/mcu_fp_lane.sv
+rtl/mcu_core/mcu_fp_divsqrt.sv
+rtl/mcu_core/mcu_vpu_128.sv
+rtl/mcu_core/mcu_csr_pmu_trap.sv
+rtl/mcu_core/mcu_chimera_v32_nano_wrap.sv
+verify/formal_w15_v57_nano/mosaic_chimera_v32_fe_top_anyseq.sv
+verify/formal_w15_v58/w15_vpu_linux_chimera_iso_v58.sv

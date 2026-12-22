@@ -1,0 +1,52 @@
+{
+  "clock_hz": 60000000,
+  "clkdiv": 5.0,
+  "max_pad_skew_ns": 3.5,
+  "assertions": [
+    {
+      "name": "USB-LS TX Shared Bit-Stuffing Subroutine Loop Iteration (1 call + 2 bits w/ zero-bubble RET = 17..33 exact ticks)",
+      "program": "usb_ls_tx",
+      "from": "tx_call_crc",
+      "to": "tx_eop_se0",
+      "djnz_counts": { "tx_loop_chk": 1 },
+      "min_ticks": 17,
+      "max_ticks": 33
+    },
+    {
+      "name": "USB-LS TX Shared Bit-Stuffing Single Bit Call+RET (1 call + 1 bit = 9 unstuffed / 17 stuffed ticks)",
+      "program": "usb_ls_tx",
+      "from": "tx_call_crc",
+      "to": "tx_eop_se0",
+      "djnz_counts": { "tx_loop_chk": 0 },
+      "min_ticks": 9,
+      "max_ticks": 17
+    },
+    {
+      "name": "USB-LS TX Payload->CRC Transition Bit (8 exact ticks unstuffed, 16 exact ticks stuffed)",
+      "program": "usb_ls_tx",
+      "from": "tx_pay_last",
+      "to": "tx_send_bits",
+      "min_ticks": 8,
+      "max_ticks": 16
+    },
+    {
+      "name": "USB-LS TX EOP SE0 Width (16 ticks = 2.000 UI = 1333.33 ns)",
+      "program": "usb_ls_tx",
+      "from": "tx_eop_se0",
+      "to": "tx_eop_j",
+      "exact_ticks": 16,
+      "min_ns": 1325.0,
+      "max_ns": 1342.0
+    },
+    {
+      "name": "USB-LS RX Bit-Destuffing + Diff-NRZI + CRC-16 Active Branches (exact 8 + 2 = 10.000 ticks @ DIV=4.0, 0 jitter across '0', '1', and stuffed '0'!)",
+      "program": "usb_ls_rx",
+      "clkdiv": 4.0,
+      "from": "rx_non_se0",
+      "to": "rx_bit_loop",
+      "exact_ticks": 8,
+      "min_ns": 529.0,
+      "max_ns": 538.0
+    }
+  ]
+}

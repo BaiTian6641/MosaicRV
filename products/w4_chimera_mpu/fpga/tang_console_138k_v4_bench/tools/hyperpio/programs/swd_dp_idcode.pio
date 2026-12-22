@@ -1,0 +1,80 @@
+; SPDX-License-Identifier: Apache-2.0
+; swd_dp_idcode.pio - ARM CoreSight SWD Master ("Unplanned Post-Design Protocol" Generality Proof)
+;
+; Performs complete bidirectional SWD `Read DPIDR` (Header `0xA5` LSB-first), 1-bit Hi-Z turnaround,
+; 3-bit target `ACK` capture & validation, 32-bit `RDATA` capture, 1-bit target parity capture,
+; single-cycle Hardware Even-Parity verification (`bitop x, isr, parity`), trailing turnaround,
+; and pushes `RDATA` + `{30'd0, parity_err, ack_ok}` to RX FIFO!
+;
+; Clocking & Pins (`60.000 MHz`, `DIV = 2.5` -> `4` ticks/bit = `10` clks/bit = `6.000 MHz` SWCLK):
+;   - `uio[3]`    = `SWDIO` (`out_base=3, out_count=1, set_base=3, set_count=1, in_base=3, in_count=1`)
+;   - `uo_out[6]` = `SWCLK` (`pio_o[11]`, `side_base=11, side_count=1` mandatory side-set)
+;   - `shift`: `out_right=1` (LSB-first), `in_right=1` (LSB-first), `autopull=0, autopush=0`
+
+.program swd_dp_idcode
+.origin 0
+.side_set 1
+.wrap_target
+swd_idle:
+    pull block          side 0      ; Pull 8-bit SWD request byte (e.g. 0xA5 for Read DPIDR)
+    set pindirs, 1      side 0      ; Drive SWDIO output
+; --- 1. Transmit 8-bit SWD Request Packet @ 4 ticks/bit (6.000 MHz SWCLK) ---
+swd_hdr_start:
+    loop 8              side 0
+swd_hdr_bit:
+        out pins, 1     side 0 [1]  ; 2 ticks: SWCLK=0, launch SWDIO
+        nop             side 1 [1]  ; 2 ticks: SWCLK=1 rising edge sampled by target
+    endloop
+; --- 2. Host -> Target 1-bit Turnaround (Trn) ---
+swd_trn_to_rx:
+    set pindirs, 0      side 0 [1]  ; Release SWDIO to Hi-Z!
+    mov isr, null       side 1 [1]  ; Complete Trn clock pulse & clear ISR
+; --- 3. Read 3-bit Target ACK (OK = 3'b001 -> shifted right into ISR[31:29] -> shr 29 = 1) ---
+    loop 3              side 0
+swd_ack_bit:
+        nop             side 0 [1]
+        in pins, 1      side 1 [1]  ; Sample ACK bit on rising/high SWCLK
+    endloop
+    mov y, isr          side 0      ; Save raw shifted ACK
+    shr y, 29           side 0      ; Right-justify 3-bit ACK into Y[2:0]
+    set x, 1            side 0      ; Expected SWD_ACK_OK = 3'b001
+    jmp xney, swd_fault side 0      ; Abort cleanly if target returned WAIT/FAULT!
+; --- 4. Read 32-bit DPIDR RDATA (`0x2BA01477`) ---
+    mov isr, null       side 0
+swd_rdata_start:
+    loop 32             side 0
+swd_rdata_bit:
+        nop             side 0 [1]
+        in pins, 1      side 1 [1]  ; Sample 32 data bits LSB-first into ISR
+    endloop
+; --- 5. Read 1-bit Target Parity & Verify via 1-Cycle Hardware `BITOP parity`! ---
+swd_rdata_done:
+    bitop x, isr, parity side 0     ; X = hardware even parity of all 32 RDATA bits in 1 tick!
+    push noblock        side 0      ; Push 32-bit RDATA (`0x2BA01477`) to RX FIFO (clears ISR=0)
+    in pins, 1          side 1 [1]  ; Clock & sample target's 33rd parity bit into ISR[31]
+    mov y, isr          side 0
+    shr y, 31           side 0      ; Y = target parity bit (0 or 1)
+    xor x, x, y         side 0      ; X = 0 if parity matches, 1 if parity error!
+    shl x, 1            side 0
+    or  x, 1            side 0      ; Status word = `{parity_err, ack_ok=1}` (`0x01` = clean OK!)
+    jmp swd_trn_to_tx   side 0
+
+swd_fault:
+    mov isr, null       side 0
+    push noblock        side 0      ; Push 0x00000000 placeholder RDATA on ACK fault
+    set x, 0            side 0      ; Status word = `0x00` (ack_ok = 0)
+
+; --- 6. Target -> Host Turnaround + 8 Idle Trailing Clocks (ARM ADI v5 spec) ---
+swd_trn_to_tx:
+    nop                 side 0 [1]
+    nop                 side 1 [1]
+    set pins, 0         side 0
+    set pindirs, 1      side 0
+    loop 8              side 0
+swd_trail_clk:
+        nop             side 0 [1]
+        nop             side 1 [1]
+    endloop
+    mov isr, x          side 0
+    push noblock        side 0      ; Push status word (`0x00000001` = OK + valid parity!)
+.wrap

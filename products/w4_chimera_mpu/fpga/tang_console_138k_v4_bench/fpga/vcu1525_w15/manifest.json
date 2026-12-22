@@ -1,0 +1,55 @@
+{
+  "board": "Xilinx VCU1525",
+  "part": "xcvu9p-fsgd2104-2L-e",
+  "jtag_idcode": "0x14B31093",
+  "soc_release": "Lake Wingra v5.8",
+  "top_module": "top_vcu1525_w15_v58",
+  "sys_clk_hz": 50000000,
+  "pcie_link": "Gen3 x4",
+  "ddr4": {
+    "slot": "C2",
+    "slr": "SLR1",
+    "banks": ["Bank 47 (Ctrl + 300 MHz clk F32/E32)", "Bank 46 (4x8b healthy data bytes [C2 B6, B7, B4, B8] + reset_n=D36)"],
+    "ip": "ddr4:2.2",
+    "memory_part": "MT40A1G8WE-075E",
+    "data_width_bits": 32,
+    "axi_addr_width_bits": 32,
+    "axi_data_width_bits": 256,
+    "capacity_gib": 4,
+    "rate_mts": 2400,
+    "tck_ps": 833,
+    "cl": 17,
+    "cwl": 12,
+    "dm_mode": "DM_NO_DBI"
+  },
+  "thermal_safety": {
+    "primitive": "SYSMONE4",
+    "ot_upper_c": 95,
+    "ot_lower_c": 70,
+    "soft_cutoff_c": 85,
+    "bitstream_overtempshutdown": "ENABLE",
+    "plic_thermal_irq_id": 9,
+    "mmio_telem0_addr": "0x10050100",
+    "mmio_status_addr": "0x10050108",
+    "sync_reset_delay_cycles": 8
+  },
+  "files": {
+    "top_rtl": "fpga/vcu1525_w15/top_vcu1525_w15_v58.sv",
+    "constraints": "fpga/vcu1525_w15/vcu1525_w15_v58.xdc",
+    "build_tcl": "fpga/vcu1525_w15/build_vcu1525_w15_v58.tcl",
+    "device_tree": "fpga/vcu1525_w15/w15_v58_linux_rt.dts",
+    "rtl_manifest": "rtl/rtl_sources.f"
+  },
+  "mmio_map": {
+    "clint": "0x02000000",
+    "plic": "0x0C000000",
+    "legacy_console": "0x10000000",
+    "ns16550a": "0x10001000",
+    "st7735s_lcd": "0x10010000",
+    "gpio": "0x10020000",
+    "ws2812": "0x10030000",
+    "spi_flash": "0x10040000",
+    "soc_pmu": "0x10050000",
+    "hyperpio": "0x10060000"
+  }
+}

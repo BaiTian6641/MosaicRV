@@ -469,4 +469,68 @@ static inline uint64_t zacas_amocas_d(volatile uint64_t *ptr, uint64_t exp, uint
     return rd;
 }
 
+// ============================================================================
+// 6. Lake Wingra v5.8 Linux-RT / PLIC / NS16550A / HyperPIO / SYSMON / Zbc
+// ============================================================================
+#define REG8(addr)          (*(volatile uint8_t  *)(uintptr_t)(addr))
+#define REG32(addr)         (*(volatile uint32_t *)(uintptr_t)(addr))
+
+#define PLIC_BASE_ADDR      0x0C000000ULL
+#define PLIC_PRIO(id)       REG32(PLIC_BASE_ADDR + ((uint64_t)(id) << 2))
+#define PLIC_PENDING        REG32(PLIC_BASE_ADDR + 0x001000ULL)
+#define PLIC_ENABLE_M       REG32(PLIC_BASE_ADDR + 0x002000ULL)
+#define PLIC_ENABLE_S       REG32(PLIC_BASE_ADDR + 0x002080ULL)
+#define PLIC_THRESH_M       REG32(PLIC_BASE_ADDR + 0x200000ULL)
+#define PLIC_CLAIM_M        REG32(PLIC_BASE_ADDR + 0x200004ULL)
+#define PLIC_THRESH_S       REG32(PLIC_BASE_ADDR + 0x201000ULL)
+#define PLIC_CLAIM_S        REG32(PLIC_BASE_ADDR + 0x201004ULL)
+
+#define PLIC_IRQ_NS16550A   1U
+#define PLIC_IRQ_HYPERPIO0  2U
+#define PLIC_IRQ_HYPERPIO1  3U
+#define PLIC_IRQ_LCD_DMA    4U
+#define PLIC_IRQ_USB_RX     5U
+#define PLIC_IRQ_GPIO_BTN   6U
+#define PLIC_IRQ_EXT_DMA    7U
+#define PLIC_IRQ_HUB_WDT    8U
+#define PLIC_IRQ_SYSMON     9U
+
+#define NS16550_BASE_ADDR   0x10001000ULL
+#define NS16550_RBR_THR     REG8(NS16550_BASE_ADDR + 0U)
+#define NS16550_IER         REG8(NS16550_BASE_ADDR + 1U)
+#define NS16550_IIR_FCR     REG8(NS16550_BASE_ADDR + 2U)
+#define NS16550_LCR         REG8(NS16550_BASE_ADDR + 3U)
+#define NS16550_MCR         REG8(NS16550_BASE_ADDR + 4U)
+#define NS16550_LSR         REG8(NS16550_BASE_ADDR + 5U)
+#define NS16550_MSR         REG8(NS16550_BASE_ADDR + 6U)
+#define NS16550_SCR         REG8(NS16550_BASE_ADDR + 7U)
+
+#define HYPERPIO_BASE_ADDR  0x10060000ULL
+#define HYPERPIO_BR_CTRL    REG32(HYPERPIO_BASE_ADDR + 0xF00ULL)
+#define HYPERPIO_BR_STATUS  REG32(HYPERPIO_BASE_ADDR + 0xF04ULL)
+#define HYPERPIO_BR_IRQ_ST  REG32(HYPERPIO_BASE_ADDR + 0xF08ULL)
+#define HYPERPIO_BR_IRQ_EN  REG32(HYPERPIO_BASE_ADDR + 0xF0CULL)
+#define HYPERPIO_BR_BUILD   REG32(HYPERPIO_BASE_ADDR + 0xF10ULL)
+
+#define SYSMON_TELEM_RAW    REG64(0x10050100ULL) // {vccbram[11:0], vccaux[11:0], vccint[11:0], temp[11:0]}
+#define SYSMON_THERM_TRIP   REG64(0x10050108ULL) // bit[0] sticky thermal-trip guard
+
+static inline uint64_t zbc_clmul(uint64_t a, uint64_t b) {
+    uint64_t r;
+    __asm__ volatile(".insn r 0x33, 1, 0x05, %0, %1, %2" : "=r"(r) : "r"(a), "r"(b));
+    return r;
+}
+
+static inline uint64_t zbc_clmulh(uint64_t a, uint64_t b) {
+    uint64_t r;
+    __asm__ volatile(".insn r 0x33, 3, 0x05, %0, %1, %2" : "=r"(r) : "r"(a), "r"(b));
+    return r;
+}
+
+static inline uint64_t zbc_clmulr(uint64_t a, uint64_t b) {
+    uint64_t r;
+    __asm__ volatile(".insn r 0x33, 2, 0x05, %0, %1, %2" : "=r"(r) : "r"(a), "r"(b));
+    return r;
+}
+
 #endif // SOC_REGS_H_

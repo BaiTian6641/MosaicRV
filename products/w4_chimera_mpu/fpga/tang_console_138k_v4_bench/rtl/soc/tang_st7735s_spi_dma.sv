@@ -77,7 +77,8 @@ module tang_st7735s_spi_dma #(
     output logic        lcd_rst_no,
     output logic        lcd_dc_o,
     output logic        lcd_sda_o,
-    output logic        lcd_cs_no
+    output logic        lcd_cs_no,
+    output logic        dma_done_irq_o
 );
 
   // Control registers
@@ -115,6 +116,7 @@ module tang_st7735s_spi_dma #(
 
   logic [15:0] dma_frames_done_q;
   logic [31:0] dma_bytes_sent_q;
+  logic        dma_done_irq_q;
 
   logic        wb_ack_q;
   logic [63:0] wb_dat_q;
@@ -138,8 +140,9 @@ module tang_st7735s_spi_dma #(
   assign lcd_sck_o  = sck_q;
   assign lcd_rst_no = lcd_rst_n_q;
   assign lcd_dc_o   = dma_active_q ? 1'b1 : dc_active_q;
-  assign lcd_sda_o  = shift_q[7];
-  assign lcd_cs_no  = dma_active_q ? 1'b0 : cs_n_active_q;
+  assign lcd_sda_o      = shift_q[7];
+  assign lcd_cs_no      = dma_active_q ? 1'b0 : cs_n_active_q;
+  assign dma_done_irq_o = dma_done_irq_q;
 
   // Helper: select byte from 64-bit little-endian RGB565 word with optional 16-bit byte swap
   function automatic logic [7:0] pick_dma_byte(
@@ -238,13 +241,15 @@ module tang_st7735s_spi_dma #(
 
       dma_frames_done_q  <= 16'd0;
       dma_bytes_sent_q   <= 32'd0;
+      dma_done_irq_q     <= 1'b0;
 
       wb_ack_q           <= 1'b0;
 `ifndef GOWIN_FPGA_FIT
       wb_dat_q           <= 64'd0;
 `endif
     end else begin
-      wb_ack_q <= wb_req_c;
+      wb_ack_q       <= wb_req_c;
+      dma_done_irq_q <= 1'b0;
 
       // ------------------------------------------------ SPI Shift Engine
       if (spi_busy_q) begin
@@ -330,6 +335,7 @@ module tang_st7735s_spi_dma #(
           buf_valid_q       <= 1'b0;
           pref_valid_q      <= 1'b0;
           dma_frames_done_q <= dma_frames_done_q + 16'd1;
+          dma_done_irq_q    <= 1'b1;
         end
       end
 

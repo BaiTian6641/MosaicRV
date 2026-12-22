@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# synth_gowin_check.ys -- Local Yosys + slang GW5A feasibility & hygiene check
+# for Lake Wingra v5.8 HyperPIO + Linux-RT peripheral subsystem.
+#
+# Run from products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench:
+#   yosys -s fpga/tang_console_138k/synth_gowin_check.ys
+
+read_slang --single-unit --std 1800-2017 --top tang_hyperpio_wb_bridge \
+  rtl/periph/hyperpio/bus_pkg.sv \
+  rtl/periph/hyperpio/tech_cdc_sync.sv \
+  rtl/periph/hyperpio/tech_icg.sv \
+  rtl/periph/hyperpio/tech_sram_sp_portable.sv \
+  rtl/periph/hyperpio/pio_fifo.sv \
+  rtl/periph/hyperpio/pio_sm.sv \
+  rtl/periph/hyperpio/pio_core.sv \
+  rtl/periph/hyperpio/tang_hyperpio_wb_bridge.sv
+
+hierarchy -check -top tang_hyperpio_wb_bridge
+proc
+opt_clean
+select -assert-none t:$dlatch t:$dlatchsr t:$div t:$mod
+synth_gowin -family gw5a -top tang_hyperpio_wb_bridge -noalu
+stat

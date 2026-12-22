@@ -63,7 +63,19 @@ module tang_uart_console #(
     input  logic [6:0]  usb_dev_addr_i,
     input  logic [7:0]  usb_enum_cnt_i,
     input  logic [7:0]  usb_sof_cnt_i,
-    input  logic [7:0]  usb_crc_err_cnt_i
+    input  logic [7:0]  usb_crc_err_cnt_i,
+
+    // Optional NS16550A Shared-FIFO Bridge Sideband (default idle for standalone TBs)
+    input  logic        ext_tx_push_i  = 1'b0,
+    input  logic [7:0]  ext_tx_data_i  = 8'd0,
+    input  logic        ext_rx_pop_i   = 1'b0,
+    input  logic        ext_tx_clr_i   = 1'b0,
+    input  logic        ext_rx_clr_i   = 1'b0,
+    output logic [7:0]  ext_rx_data_o,
+    output logic        ext_rx_empty_o,
+    output logic        ext_tx_full_o,
+    output logic        ext_tx_empty_o,
+    output logic        ext_tx_busy_o
 );
 
   localparam int unsigned RAW_BAUD_DIV =
@@ -150,6 +162,12 @@ module tang_uart_console #(
   assign usb_tx_valid_o = !usbtx_empty_c && usb_configured_i;
   assign usb_tx_data_o  = usbtx_fifo_q[usbtx_rd_q];
 
+  assign ext_rx_data_o  = rx_empty_c ? 8'd0 : rx_fifo_q[rx_rd_q];
+  assign ext_rx_empty_o = rx_empty_c;
+  assign ext_tx_full_o  = utx_full_c;
+  assign ext_tx_empty_o = utx_empty_c;
+  assign ext_tx_busy_o  = tx_busy_q;
+
   logic [15:0] baud_last_c, baud_half_c;
   assign baud_last_c = (baud_div_q > 16'd1) ? (baud_div_q - 16'd1) : 16'd1;
   assign baud_half_c = (baud_div_q > 16'd3) ? ({1'b0, baud_div_q[15:1]} - 16'd1) : 16'd1;
@@ -159,17 +177,21 @@ module tang_uart_console #(
   logic uart_rx_done_c, usb_rx_take_c, rx_push_c, rx_pop_c;
   logic [7:0] rx_push_byte_c;
 
-  assign utx_push_c     = tx_push_q && !utx_full_c;
-  assign utx_pop_c      = !tx_busy_q && !utx_empty_c;
-  assign usbtx_push_c   = tx_push_q && usb_configured_i && !usbtx_full_c;
-  assign usbtx_pop_c    = usb_tx_valid_o && usb_tx_ready_i;
+  wire       any_tx_push_c = tx_push_q || ext_tx_push_i;
+  wire [7:0] any_tx_dat_c  = ext_tx_push_i ? ext_tx_data_i : tx_push_dat_q;
+
+  assign utx_push_c     = any_tx_push_c && !utx_full_c && !ext_tx_clr_i;
+  assign utx_pop_c      = !tx_busy_q && !utx_empty_c && !ext_tx_clr_i;
+  assign usbtx_push_c   = any_tx_push_c && usb_configured_i && !usbtx_full_c && !ext_tx_clr_i;
+  assign usbtx_pop_c    = usb_tx_valid_o && usb_tx_ready_i && !ext_tx_clr_i;
 
   assign uart_rx_done_c = (rx_state_q == RX_STOP) && (rx_baud_cnt_q == 16'd0) && rx_sync_q[1];
   assign usb_rx_take_c  = usb_rx_valid_i && !uart_rx_done_c && !rx_full_c;
   assign usb_rx_ready_o = usb_rx_take_c;
-  assign rx_push_c      = (uart_rx_done_c && !rx_full_c) || usb_rx_take_c;
+  assign rx_push_c      = ((uart_rx_done_c && !rx_full_c) || usb_rx_take_c) && !ext_rx_clr_i;
   assign rx_push_byte_c = uart_rx_done_c ? rx_shift_q : usb_rx_data_i;
-  assign rx_pop_c       = wb_req_q && !wb_we_q && (wb_reg_q == 3'd1) && !rx_empty_c;
+  assign rx_pop_c       = ((wb_req_q && !wb_we_q && (wb_reg_q == 3'd1)) || ext_rx_pop_i) &&
+                          !rx_empty_c && !ext_rx_clr_i;
 
   always_ff @(posedge clk_i) begin : ff_console
     if (rst_i) begin
@@ -264,26 +286,34 @@ module tang_uart_console #(
         end
       end
 
+      if (ext_tx_push_i) last_tx_q <= ext_tx_data_i;
+
       // UART TX FIFO
-      if (utx_push_c) begin
-        utx_fifo_q[utx_wr_q] <= tx_push_dat_q;
-        utx_wr_q             <= utx_wr_q + 4'd1;
+      if (ext_tx_clr_i) begin
+        utx_wr_q  <= 4'd0;
+        utx_rd_q  <= 4'd0;
+        utx_cnt_q <= 5'd0;
+      end else begin
+        if (utx_push_c) begin
+          utx_fifo_q[utx_wr_q] <= any_tx_dat_c;
+          utx_wr_q             <= utx_wr_q + 4'd1;
+        end
+        if (utx_pop_c) utx_rd_q <= utx_rd_q + 4'd1;
+        case ({utx_push_c, utx_pop_c})
+          2'b10:   utx_cnt_q <= utx_cnt_q + 5'd1;
+          2'b01:   utx_cnt_q <= utx_cnt_q - 5'd1;
+          default: utx_cnt_q <= utx_cnt_q;
+        endcase
       end
-      if (utx_pop_c) utx_rd_q <= utx_rd_q + 4'd1;
-      case ({utx_push_c, utx_pop_c})
-        2'b10:   utx_cnt_q <= utx_cnt_q + 5'd1;
-        2'b01:   utx_cnt_q <= utx_cnt_q - 5'd1;
-        default: utx_cnt_q <= utx_cnt_q;
-      endcase
 
       // USB TX Tee FIFO
-      if (!usb_configured_i) begin
+      if (!usb_configured_i || ext_tx_clr_i) begin
         usbtx_wr_q  <= 6'd0;
         usbtx_rd_q  <= 6'd0;
         usbtx_cnt_q <= 7'd0;
       end else begin
         if (usbtx_push_c) begin
-          usbtx_fifo_q[usbtx_wr_q] <= tx_push_dat_q;
+          usbtx_fifo_q[usbtx_wr_q] <= any_tx_dat_c;
           usbtx_wr_q               <= usbtx_wr_q + 6'd1;
         end
         if (usbtx_pop_c) usbtx_rd_q <= usbtx_rd_q + 6'd1;
@@ -314,17 +344,23 @@ module tang_uart_console #(
       end
 
       // Unified RX FIFO
-      if (rx_push_c) begin
-        rx_fifo_q[rx_wr_q] <= rx_push_byte_c;
-        rx_wr_q            <= rx_wr_q + 7'd1;
+      if (ext_rx_clr_i) begin
+        rx_wr_q  <= 7'd0;
+        rx_rd_q  <= 7'd0;
+        rx_cnt_q <= 8'd0;
+      end else begin
+        if (rx_push_c) begin
+          rx_fifo_q[rx_wr_q] <= rx_push_byte_c;
+          rx_wr_q            <= rx_wr_q + 7'd1;
+        end
+        if (usb_rx_take_c) usb_rx_total_q <= usb_rx_total_q + 8'd1;
+        if (rx_pop_c) rx_rd_q <= rx_rd_q + 7'd1;
+        case ({rx_push_c, rx_pop_c})
+          2'b10:   rx_cnt_q <= rx_cnt_q + 8'd1;
+          2'b01:   rx_cnt_q <= rx_cnt_q - 8'd1;
+          default: rx_cnt_q <= rx_cnt_q;
+        endcase
       end
-      if (usb_rx_take_c) usb_rx_total_q <= usb_rx_total_q + 8'd1;
-      if (rx_pop_c) rx_rd_q <= rx_rd_q + 7'd1;
-      case ({rx_push_c, rx_pop_c})
-        2'b10:   rx_cnt_q <= rx_cnt_q + 8'd1;
-        2'b01:   rx_cnt_q <= rx_cnt_q - 8'd1;
-        default: rx_cnt_q <= rx_cnt_q;
-      endcase
 
       // UART RX FSM
       unique case (rx_state_q)

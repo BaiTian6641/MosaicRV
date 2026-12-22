@@ -1,0 +1,93 @@
+; SPDX-License-Identifier: Apache-2.0
+; i2c_master_stretch.pio - True Open-Drain I2C Master (400 kHz Fast-Mode / 1 MHz Fm+)
+;                          with Target Clock-Stretching (`wait 1 gpio 1`) & NACK Detection
+;
+; Electrical Setup:
+;   - `uio[0]` = SDA (`out_base=0, out_count=1, set_base=0, set_count=1, in_base=0, jmp_pin=0`)
+;   - `uio[1]` = SCL (`side_base=1, side_count=1 opt`)
+;   - `A_OPEN_DRAIN` (`0x058`) = `0x03` (`uio[1:0]` hardware open-drain: `lvl=0` pulls low, `lvl=1` Hi-Z)
+;   - `DIV = 15.0` -> `4.000 MHz` SM tick (`10` ticks/bit = `400.0 kHz` Fast-Mode; `DIV = 6.0` -> `1.000 MHz` Fm+)
+;
+; 16-bit TX FIFO Command Word Format (out_right=0 MSB-first, pull_thresh=16):
+;   Bit [15] : GEN_START (1 = emit START / Repeated-START condition before byte)
+;   Bit [14] : GEN_STOP  (1 = emit STOP condition after byte)
+;   Bit [13] : IS_READ   (1 = read 8 bits from target + drive ACK/NACK; 0 = write 8 bits + sample target ACK)
+;   Bit [12] : RD_NACK   (when IS_READ=1: 0 = Master drives ACK, 1 = Master drives NACK)
+;   Bits[11:8]: Reserved (0)
+;   Bits[7:0] : TX_BYTE  (or 0xFF during IS_READ=1 so SDA stays released!)
+;
+; RX FIFO Response Word (pushed after every command):
+;   `{23'd0, nack_rx_flag, rx_byte[7:0]}`
+
+.program i2c_master_stretch
+.origin 0
+.side_set 1 opt
+.wrap_target
+cmd_fetch:
+    pull block                      ; Fetch next 16-bit I2C phase command
+    out x, 1                        ; Bit 15: GEN_START
+    jmp xz, chk_stop_flag
+do_start:
+    set pins, 1         side 1 [2]  ; Ensure SDA=1, SCL=1 setup (bus free / Sr setup)
+    wait 1 gpio 1                   ; Honor clock-stretching before START
+    set pins, 0         side 1 [2]  ; START: SDA falls while SCL=1 (`t_HD;STA` = 3 ticks)
+    set pins, 0         side 0 [1]  ; Pull SCL=0
+chk_stop_flag:
+    out y, 1                        ; Bit 14: GEN_STOP (saved in Y across byte transfer!)
+    out x, 1                        ; Bit 13: IS_READ
+    jmp xnz, rd_byte_entry
+    out null, 5                     ; Discard RD_NACK + reserved [11:8], leaving TX_BYTE[7:0] at MSB!
+    jmp wr_byte_entry
+; --- Read 8 bits from target (SDA released = 1, clock-stretch aware) ---
+rd_byte_entry:
+    out x, 1                        ; Bit 12: RD_NACK (saved in X: 0=ACK, 1=NACK)
+    out null, 4                     ; Discard reserved bits [11:8]
+    set pins, 1         side 0 [1]
+    loop 8
+rd_bit_head:
+        nop             side 0 [2]  ; SCL low half-period
+        nop             side 1 [1]  ; Release SCL high
+        wait 1 gpio 1               ; Wait if target stretches SCL low!
+        in pins, 1             [2]  ; Sample SDA while SCL high (`in_right=0` MSB-first)
+    endloop
+    mov pins, x         side 0 [2]  ; Drive Master ACK (X=0) or NACK (X=1) onto SDA while SCL=0
+    nop                 side 1 [1]  ; Release SCL high for 9th clock
+    wait 1 gpio 1                   ; Honor clock-stretching on ACK/NACK clock
+    set x, 0                   [2]  ; Report nack_flag=0 on master read
+    jmp finish_byte     side 0 [1]
+
+; --- Write 8 bits to target + sample target ACK/NACK ---
+wr_byte_entry:
+    loop 8
+wr_bit_head:
+        out pins, 1     side 0 [3]  ; Drive SDA bit while SCL=0 (`4` ticks low)
+        nop             side 1 [1]  ; Release SCL=1
+        wait 1 gpio 1               ; Wait if target stretches SCL low mid-byte!
+        nop                    [2]  ; Hold SCL=1 (`4` ticks high when unstretched -> `10` ticks/bit!)
+    endloop
+wr_ack_phase:
+    set pins, 1         side 0 [2]  ; Release SDA=1 while SCL=0 for target ACK
+    nop                 side 1 [1]  ; Release SCL=1 for 9th ACK clock
+    wait 1 gpio 1                   ; Wait if target stretches SCL before ACK!
+    set x, 0                        ; Default ACK (nack=0)
+    jmp pin, wr_saw_nack            ; Sample SDA (`jmp_pin=0`): high = NACK!
+    jmp wr_push_status         [1]
+wr_saw_nack:
+    set x, 1                   [1]  ; Target NACKed!
+wr_push_status:
+    mov isr, x          side 0      ; For write phase, push `{31'd0, nack_flag}` (shift left 8 on read vs write)
+    in null, 8                      ; Align nack_flag into bit [8], low byte = 0x00!
+    jmp check_do_stop
+
+finish_byte:
+    ; ISR currently holds `{24'd0, rx_byte[7:0]}`
+    nop                 side 0
+check_do_stop:
+    push noblock        side 0      ; Deliver `{nack_flag, rx_byte}` to host RX FIFO
+    jmp yz, cmd_fetch               ; If GEN_STOP == 0, keep bus active for next byte / Sr
+do_stop:
+    set pins, 0         side 0 [2]  ; Drive SDA=0 while SCL=0
+    set pins, 0         side 1 [1]  ; Release SCL=1
+    wait 1 gpio 1                   ; Honor clock-stretching before STOP
+    set pins, 1         side 1 [3]  ; STOP: SDA rises while SCL=1 (`t_SU;STO` + `t_BUF`)
+.wrap

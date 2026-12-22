@@ -1,0 +1,74 @@
+; SPDX-License-Identifier: Apache-2.0
+; eth_10baset_tx.pio - 10.000 Mbps IEEE 802.3 10BASE-T Differential Manchester Frame Transmitter
+;                      + Hardware Inline CRC-32-IEEE FCS + TP_IDL + Normal Link Pulse (NLP)
+;
+; Clocking & Hardware Setup (`60.000 MHz`, `DIV = 1.0` -> `6.000` clks/bit = `100.000 ns` UI):
+;   - `out_base = 8, out_count = 2` (`uo_out[3]` = TD+, `uo_out[4]` = TD-)
+;   - `set_base = 8, set_count = 2`, `in_base = 8, in_count = 2`
+;   - `A_LOOPBACK[9:8] = 2'b11` (0-cycle internal pad feedback for `mov pins, ~pins` mid-bit edge!)
+;   - `v2_cfg`: `line_mode = 2` (Diff Spatial `{v[0], ~v[0]}`), `crc_poly = 4` (`CRC-32-IEEE`),
+;               `crc_auto_out = 1`, `crc_init = 0xFFFFFFFF`, `crc_xorout = 0xFFFFFFFF`
+;   - `shift`:  `out_right = 1` (LSB-first IEEE 802.3 bit order), `autopull = 1, pull_thresh = 32`
+;
+; Host TX FIFO Stream:
+;   - Word 0 = `0`            -> Emits a 100 ns IEEE 802.3 Clause 14 Normal Link Pulse (`NLP`)
+;   - Word 0 = `pay_bits - 1` -> Emits 64b Preamble+SFD (Words 1..2: `0x55555555`, `0xD5555555`),
+;                                `pay_bits` Payload bits (Words 3..K), 32b Hardware `CRC-32` FCS,
+;                                and 267 ns `TP_IDL` End-of-Frame pulse!
+
+.program eth_10baset_tx
+.origin 0
+.wrap_target
+eth_idle:
+    set pins, 0                     ; Differential silence (TD+=0, TD-=0)
+    out x, 32                       ; Autopulls command word (blocks cleanly when TX FIFO empty!)
+    jmp xz, eth_nlp                 ; X == 0 -> emit 100 ns Normal Link Pulse
+
+; --- 1. 64-bit Preamble (7x 0x55) + SFD (0xD5), exact 3+3 = 6.000 clks/bit ---
+eth_pre_start:
+    loop 63
+eth_pre_bit:
+        out pins, 1            [2]  ; Clks 0,1,2 (50.0 ns): Half-Bit 0, autopulls Preamble/SFD words
+        mov pins, ~pins        [2]  ; Clks 3,4,5 (50.0 ns): Half-Bit 1 mid-bit Manchester edge!
+    endloop
+; 64th bit (SFD MSB '1') with Delay-Stealing into Payload loop (still exact 3 + 3 = 6 clks!):
+eth_sfd_last:
+    out pins, 1                [2]  ; Clks 0,1,2 (50.0 ns): SFD bit 63 Half-Bit 0 (OSR now empty!)
+    mov pins, ~pins                 ; Clk 3: SFD bit 63 Half-Bit 1 mid-bit edge!
+    crc init                        ; Clk 4: Reset CRC-32-IEEE = 0xFFFFFFFF right before Payload!
+    loop x                          ; Clk 5: Enter zero-overhead (pay_bits - 1) loop (0 ns phase slip!)
+
+; --- 2. Payload Bits 0..(N-2): 2-instruction zero-overhead LOOPR, 3 + 3 = 6.000 clks/bit ---
+eth_pay_bit:
+        out pins, 1            [2]  ; Clks 0,1,2: Half-Bit 0 + 0-cycle autopull + inline CRC-32!
+        mov pins, ~pins        [2]  ; Clks 3,4,5: Half-Bit 1 + 0-cycle hardware loop-back!
+    endloop
+
+; --- 3. Final Payload Bit (N-1) with Delay-Stealing into 32-bit FCS (exact 3 + 3 = 6.000 clks!) ---
+eth_pay_last:
+    out pins, 1                [2]  ; Clks 0,1,2: Final payload bit Half-Bit 0 & final CRC-32 step!
+    mov pins, ~pins                 ; Clk 3: Final payload bit Half-Bit 1 mid-bit edge!
+    crc read y                      ; Clk 4: Latch inverted 32-bit IEEE 802.3 FCS into Y!
+    mov osr, y                      ; Clk 5: Load 32-bit FCS into OSR (resets osrc=0, 0 ns slip!)
+
+; --- 4. 32-bit IEEE 802.3 FCS (Bits 0..31), exact 3 + 3 = 6.000 clks/bit ---
+eth_fcs_bit0:
+    out pins, 1                [2]  ; Clks 0,1,2: FCS Bit 0 Half-Bit 0
+    mov pins, ~pins            [1]  ; Clks 3,4:   FCS Bit 0 Half-Bit 1
+    loop 31                         ; Clk 5:      Enter 31-bit loop for FCS Bits 1..31!
+eth_fcs_loop:
+        out pins, 1            [2]  ; Clks 0,1,2: FCS Half-Bit 0 (leaves osrc=32 empty after Bit 31!)
+        mov pins, ~pins        [2]  ; Clks 3,4,5: FCS Half-Bit 1
+    endloop
+
+; --- 5. IEEE 802.3 Clause 14 TP_IDL (positive TD+ idle >= 250 ns = 16 clks incl. 1-clk jmp) ---
+eth_tp_idl:
+    set pins, 1                [14] ; 15 clks + 1 clk jmp = 16 exact clks (266.7 ns) TP_IDL!
+    jmp eth_idle
+
+; --- Normal Link Pulse (NLP: 100 ns = 6 clks positive pulse) ---
+eth_nlp:
+    set pins, 1                [5]  ; 6 clks = 100.0 ns NLP pulse
+eth_nlp_done:
+    set pins, 0
+.wrap

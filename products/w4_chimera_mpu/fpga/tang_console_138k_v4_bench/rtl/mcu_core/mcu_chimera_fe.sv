@@ -473,7 +473,9 @@ module mcu_chimera_fe #(
   logic             wrap_ext_reg_blk_w;
   logic             wrap_pack_ready_w;
   logic             wrap_hook_seq_act_w;
+  /* verilator lint_off UNUSEDSIGNAL */
   logic             wrap_hook_preempt_ack_w;
+  /* verilator lint_on UNUSEDSIGNAL */
   logic             wrap_safepoint_fire_w;
   logic [3:0]       wrap_tos_depth_w;
   logic [31:0]      wrap_pmu_uoc_hits_w;
@@ -535,6 +537,14 @@ module mcu_chimera_fe #(
   // Pipeline-only flush (preserves warm ASID/pack-tagged Nano UOC entries;
   // guest_enter_i clears any stale XIP_SBUF/D0-D2/elastic-Q uops while
   // wrap_ustate_we_c preserves architectural USTATE incl. predicated-block state!)
+  logic fe_pred_flush_q;
+  logic g_br_pred_valid_c;
+  logic [63:0] g_br_pred_next_q;
+  logic [22:0] arch_ustate23_q;
+  logic        tos_sf_pair_q;
+  logic        mid_guest_insn_q;
+  logic [0:0]  accept_cnt_c;
+  logic        lat_is_ic_c;
   wire fe_flush_c = guest_enter_i || fence_i_flush_i || chim_guest_flush_i || fe_pipe_abort_i ||
                     g_ex_redir_i || wrap_uoc_inv_w || smc_code_hit_c ||
                     v32_bail_fire_c || v32_hook_irq_take_i || v32_hook_fault_i;
@@ -570,8 +580,13 @@ module mcu_chimera_fe #(
   wire       uoc0_need_sub_c  = uoc0_is_dyn_c || uoc0_is_slow_c;
 
   wire in_stream_c      = (g_sub_st_q == GSUB_STREAM);
-  wire g_can_issue_c    = guest_active_i && !guest_enter_i && in_stream_c && !fe_flush_c && !g_ex_squash_i &&
-                          !g_br_inflight_q && !irq_take_i && !wdt_exp_i && !wrap_safepoint_fire_w;
+  wire g_base_issue_c   = guest_active_i && !guest_enter_i && in_stream_c && !fe_flush_c && !g_ex_squash_i &&
+                          !g_br_inflight_q && !wdt_exp_i && !wrap_safepoint_fire_w;
+  wire g_can_issue_c    = g_base_issue_c && !irq_take_i;
+  // [P0-CORE-FE-IRQ-PAIR-AND-ARCHPC]: On irq_take_i, atomically finish any already-started
+  // ToS spill/fill SD/LD + ADDI sp pair (`tos_sf_pair_q`) or multi-uop fast guest insn (`mid_guest_insn_q`)!
+  wire g_irq_cont_ok_c  = g_base_issue_c && irq_take_i && (tos_sf_pair_q || mid_guest_insn_q) &&
+                          wrap_out_valid_w[0] && !out0_need_sub_c && !out0_is_tos_sf_c;
 
   // Gate Nano SKU UOC lookup strictly when UOC hit will be consumed immediately
   // (idle XIP_SBUF/D2/elastic-Q, Pipe-0 ready, live MMU/PMP X=1 verified!)
@@ -632,13 +647,45 @@ module mcu_chimera_fe #(
       g_hi_err_v_q         <= 1'b0;
       g_hi_err_cause_q     <= 4'd1;
       g_hi_err_tval_q      <= 64'd0;
+      g_br_pred_next_q     <= 64'd0;
+      fe_pred_flush_q      <= 1'b0;
+      arch_ustate23_q      <= 23'd0;
+      tos_sf_pair_q        <= 1'b0;
+      mid_guest_insn_q     <= 1'b0;
     end else begin
       wrap_pipe_idle_q <= !wrap_pipe_busy_w && (wrap_xip_bytes_w == 5'd0) && !xip_fill_fire_c;
+      fe_pred_flush_q  <= g_br_pred_valid_c && !uoc_emit_fire_c;
+
+      if (!guest_active_i || fe_flush_c || (!wrap_pipe_busy_w && !wrap_out_valid_w[0])) begin
+        tos_sf_pair_q <= 1'b0;
+      end else if (in_stream_c && accept_cnt_c) begin
+        tos_sf_pair_q <= out0_is_tos_sf_c;
+      end
+
+      if (!guest_active_i || fe_flush_c || (!wrap_pipe_busy_w && !wrap_out_valid_w[0])) begin
+        mid_guest_insn_q <= 1'b0;
+      end else if (in_stream_c && wrap_out_valid_w[0] && out0_need_sub_c) begin
+        mid_guest_insn_q <= 1'b0;
+      end else if (in_stream_c && accept_cnt_c && !out0_is_tos_sf_c && !tos_sf_pair_q) begin
+        mid_guest_insn_q <= !wrap_out_mlast_w[0];
+      end
+
+      if (v32_ustate_we_i) begin
+        arch_ustate23_q <= v32_ustate_wdata_i[26:4];
+      end else if (v32_resume_enter_i) begin
+        arch_ustate23_q <= {wrap_ustate_raw_w[26], 4'd0, 3'd0, wrap_ustate_raw_w[18:4]};
+      end else if (guest_active_i && (!wrap_out_valid_w[0] || accept_cnt_c)) begin
+        arch_ustate23_q <= wrap_ustate_raw_w[26:4];
+      end
 
       if (!guest_active_i || guest_enter_i || g_ex_redir_i || fe_flush_c || g_ex_br_ok_i) begin
         g_br_inflight_q <= 1'b0;
       end else if (fe_pipe_valid_o && fe_pipe_ready_i && fe_pipe_sb_o.g_br_chk) begin
-        g_br_inflight_q <= 1'b1;
+        g_br_inflight_q  <= 1'b1;
+        g_br_pred_next_q <= fe_pipe_sb_o.g_br_pred_tkn
+                          ? fe_pipe_sb_o.imm_val
+                          : {((fe_pipe_sb_o.g_br_next_pc < fe_pipe_pc_o[31:0]) ? (fe_pipe_pc_o[63:32] + 32'd1) : fe_pipe_pc_o[63:32]),
+                             fe_pipe_sb_o.g_br_next_pc};
       end
 
       if (guest_enter_i) begin
@@ -654,7 +701,21 @@ module mcu_chimera_fe #(
       end else if (fe_flush_c) begin
         g_ibuf_refill_pend_q <= 1'b0;
         g_hi_err_v_q         <= 1'b0;
-      end else if (uoc_emit_fire_c || uoc_sub_fire_c) begin
+      end else if (g_br_pred_valid_c) begin
+        // Opt-A: Static BTFNT backward-branch + direct JAL prediction -> immediate target redirect!
+        g_fetch_pc_q         <= fe_pipe_sb_o.imm_val;
+        g_arch_pc_q          <= !fe_pipe_sb_o.g_br_chk
+                              ? fe_pipe_sb_o.imm_val : fe_pipe_pc_o;
+        g_ibuf_refill_pend_q <= 1'b0;
+        g_hi_err_v_q         <= 1'b0;
+      end else if (uoc_emit_fire_c) begin
+        g_fetch_pc_q         <= g_fetch_pc_q + glen_bytes64(wrap_uoc_glen_w);
+        // Non-branch fast-path UOC uop commits via NPIPE -> exact post-drain resume PC is pc + glen!
+        g_arch_pc_q          <= uoc0_is_br_c
+                              ? g_fetch_pc_q
+                              : (g_fetch_pc_q + glen_bytes64(wrap_uoc_glen_w));
+        g_ibuf_refill_pend_q <= 1'b0;
+      end else if (uoc_sub_fire_c) begin
         g_fetch_pc_q         <= g_fetch_pc_q + glen_bytes64(wrap_uoc_glen_w);
         g_arch_pc_q          <= g_fetch_pc_q;
         g_ibuf_refill_pend_q <= 1'b0;
@@ -680,10 +741,24 @@ module mcu_chimera_fe #(
         g_ibuf_refill_pend_q <= 1'b0;
       end
 
-      if (guest_active_i && in_stream_c && wrap_out_valid_w[0] &&
-          ((!out0_need_sub_c && fe_pipe_ready_i && !g_br_inflight_q && !uoc_raw_hit_c) ||
-           ( out0_need_sub_c && !g_br_inflight_q && !uoc_raw_hit_c))) begin
-        g_arch_pc_q <= wrap_out_pc_w[0];
+      if (guest_active_i && g_ex_br_ok_i && g_br_inflight_q) begin
+        // Advance architectural PC to exact resolved branch target/next_pc on correct prediction
+        g_arch_pc_q <= g_br_pred_next_q;
+      end else if ((g_can_issue_c || g_irq_cont_ok_c) && wrap_out_valid_w[0] && !g_br_pred_valid_c && !uoc_raw_hit_c) begin
+        if (!out0_need_sub_c && fe_pipe_ready_i) begin
+          // Final uop of non-branch guest instruction commits via NPIPE -> exact post-drain resume PC!
+          g_arch_pc_q <= (!out0_is_br_c && !out0_is_tos_sf_c && !tos_sf_pair_q && wrap_out_mlast_w[0])
+                       ? (wrap_out_pc_w[0] + glen_bytes64(wrap_out_uop_w[0][57:54]))
+                       : wrap_out_pc_w[0];
+        end else if (g_can_issue_c && out0_need_sub_c) begin
+          g_arch_pc_q <= wrap_out_pc_w[0];
+        end
+      end else if (guest_active_i &&
+                   (((g_sub_st_q == GSUB_SLOW_WAIT) && backend_done_i && !backend_err_i && !bail_sp_drain_q) ||
+                    ((g_sub_st_q == GSUB_DYN_EXEC) && wrap_dyn_rsp_v_w && !(lat_is_ic_c && wrap_dyn_ic_hit_w)) ||
+                    ((g_sub_st_q == GSUB_IC_PROP_WAIT) && backend_done_i && !backend_err_i)) &&
+                   lat_mlast_q) begin
+        g_arch_pc_q <= lat_pc_q + glen_bytes64(lat_uop_q[57:54]);
       end
     end
   end
@@ -807,8 +882,10 @@ module mcu_chimera_fe #(
   end
 
   // Architectural CSR_CHIM_USTATE (0x7C7) overlay with exact retired hook upc[3:0]
+  // and exact architectural (non-speculative) ToS/predicate snapshot arch_ustate23_q!
   always_comb begin : comb_ustate_export
-    v32_ustate_o = wrap_ustate_raw_w;
+    v32_ustate_o       = wrap_ustate_raw_w;
+    v32_ustate_o[26:4] = arch_ustate23_q;
     if (hk_seq_busy_q) begin
       v32_ustate_o[3:0] = hk_next_upc_q;
       v32_ustate_o[27]  = 1'b1;
@@ -853,7 +930,7 @@ module mcu_chimera_fe #(
   wire [63:0] lat_imm64_c      = {{32{lat_uop_q[96]}}, lat_uop_q[95:64]};
   wire        lat_is_ic_ld_c   = lat_is_dyn_q && (lat_dyn_op_c == V32_DYN_IC_PROBE_LD);
   wire        lat_is_ic_st_c   = lat_is_dyn_q && (lat_dyn_op_c == V32_DYN_IC_PROBE_ST);
-  wire        lat_is_ic_c      = lat_is_ic_ld_c || lat_is_ic_st_c;
+  assign      lat_is_ic_c      = lat_is_ic_ld_c || lat_is_ic_st_c;
 
   // Mux u_dyn_engine between native CHIMERA.RESUME (CORE_EXEC) and guest dynamic uops!
   always_comb begin : comb_dyn_req
@@ -1251,7 +1328,7 @@ module mcu_chimera_fe #(
                                   ? v32_ustate_wdata_i
                                   : v32_resume_enter_i
                                     ? {wrap_ustate_raw_w[63:26], 4'd0, 3'd0, wrap_ustate_raw_w[18:0]}
-                                    : wrap_ustate_raw_w;
+                                    : {wrap_ustate_raw_w[63:27], arch_ustate23_q, wrap_ustate_raw_w[3:0]};
 
   // Keep u_microstate.guest_sp_q continuously synchronized with live Bank-0 guest_sp_reg
   // on guest entry, CHIMERA.RESUME, or whenever ToS is empty & idle!
@@ -1259,11 +1336,11 @@ module mcu_chimera_fe #(
                            (guest_active_i && in_stream_c && np_pipe_empty_i &&
                             !wrap_pipe_busy_w && (wrap_tos_depth_w == 4'd0));
 
-  logic [0:0] accept_cnt_c;
   assign accept_cnt_c = guest_active_i
                       ? (in_stream_c
-                          ? (g_can_issue_c && fe_pipe_ready_i && !uoc_raw_hit_c &&
-                             wrap_out_valid_w[0] && !out0_need_sub_c)
+                          ? (fe_pipe_ready_i &&
+                             ((g_can_issue_c && !uoc_raw_hit_c && wrap_out_valid_w[0] && !out0_need_sub_c) ||
+                              g_irq_cont_ok_c))
                           : sub_pop_q_c)
                       : (hk_skip_uop_c || (!hk_skid_v_q && hk_seq_busy_q && wrap_out_valid_w[0]));
 
@@ -1295,7 +1372,7 @@ module mcu_chimera_fe #(
       .clk_i                 (clk_i),
       .rst_i                 (rst_i),
       .dft_scan_en_i         (dft_scan_en_i),
-      .flush_i               (fe_flush_c),
+      .flush_i               (fe_flush_c || fe_pred_flush_q),
       .smc_inv_valid_i       (uoc_hard_inv_c),
       .priv_cur_i            (v32_priv_cur_i),
       .asid_i                (v32_asid_i),
@@ -1470,14 +1547,16 @@ module mcu_chimera_fe #(
   // 7. Bank-0 Shared Pipeline Emission (with Full 64b Guest Branch Support!)
   // =========================================================================
   // Keep CORE_NPIPE active during GSUB_STREAM, GSUB_DRAIN, and GSUB_TRAP_WAIT
-  // so in-flight fast uops drain and write back cleanly before slow/dyn/trap!
+  // (including while draining already-issued uops on irq_take_i so MEM/WB never
+  // freeze with np_pipe_empty_i==0; g_can_issue_c halts new issue immediately!)
   assign in_guest_pipe_o  = guest_active_i &&
                             ((g_sub_st_q == GSUB_STREAM) ||
                              (g_sub_st_q == GSUB_DRAIN)  ||
                              (g_sub_st_q == GSUB_TRAP_WAIT)) &&
-                            !irq_take_i && !wdt_exp_i;
-  assign fe_pipe_valid_o  = g_can_issue_c &&
-                            (uoc_emit_fire_c || (wrap_out_valid_w[0] && !out0_need_sub_c && !uoc_raw_hit_c));
+                            !wdt_exp_i && (!irq_take_i || !np_pipe_empty_i || tos_sf_pair_q || mid_guest_insn_q);
+  assign fe_pipe_valid_o  = (g_can_issue_c &&
+                             (uoc_emit_fire_c || (wrap_out_valid_w[0] && !out0_need_sub_c && !uoc_raw_hit_c))) ||
+                            g_irq_cont_ok_c;
   assign fe_pipe_pc_o     = uoc_emit_fire_c ? g_fetch_pc_q      : wrap_out_pc_w[0];
   assign fe_pipe_insn32_o = uoc_emit_fire_c ? wrap_uoc_insn32_w : wrap_out_insn32_w[0];
 
@@ -1493,7 +1572,12 @@ module mcu_chimera_fe #(
     logic [3:0]   act_glen_v;
     logic [31:0]  act_next_pc32_v;
     logic         act_is_br_v;
+    logic         act_is_jal_v;
     logic         act_is_jalr_v;
+    logic         act_is_cond_br_v;
+    logic         act_is_uoc_jal0_v;
+    logic [63:0]  act_tgt64_v;
+    logic         act_pred_tkn_v;
     logic         act_alu_imm_ov_v;
     logic         act_mem_imm_ov_v;
 
@@ -1508,8 +1592,14 @@ module mcu_chimera_fe #(
     act_glen_v       = uoc_emit_fire_c ? wrap_uoc_glen_w       : wrap_out_uop_w[0][57:54];
     act_next_pc32_v  = act_pc_v[31:0] + {27'd0, (act_glen_v == 4'd0) ? 5'd16 : {1'b0, act_glen_v}};
 
-    act_is_br_v      = uoc_emit_fire_c ? uoc0_is_br_c : out0_is_br_c;
-    act_is_jalr_v    = act_is_br_v && (act_op_v == 6'd5);
+    act_is_br_v       = uoc_emit_fire_c ? uoc0_is_br_c : out0_is_br_c;
+    act_is_jal_v      = act_is_br_v && (act_op_v == 6'd4);
+    act_is_jalr_v     = act_is_br_v && (act_op_v == 6'd5);
+    act_is_cond_br_v  = act_is_br_v && !act_is_jal_v && !act_is_jalr_v;
+    act_is_uoc_jal0_v = uoc_emit_fire_c && act_is_jal_v && (wrap_uoc_insn32_w[11:7] == 5'd0);
+    act_tgt64_v       = reconstruct_br_tgt64(act_pc_v, act_imm32_v, act_imm_b32_v);
+    // Opt-A: Static BTFNT (backward conditional branch predicted taken) + direct JAL always taken!
+    act_pred_tkn_v    = act_is_jal_v || (act_is_cond_br_v && (act_tgt64_v < act_pc_v));
 
     act_alu_imm_ov_v = (act_cls_v == V32_CLS_ALU) && act_use_imm_v &&
                        (act_op_v != 6'd57) && (act_op_v != 6'd56) && (act_op_v != 6'd49);
@@ -1522,17 +1612,18 @@ module mcu_chimera_fe #(
     fe_pipe_sb_o.rd_bank       = uoc_emit_fire_c ? wrap_uoc_rd_bank_w : wrap_out_rd_bank_w[0];
     fe_pipe_sb_o.guest_commit  = uoc_emit_fire_c ? 1'b1               : wrap_out_mlast_w[0];
     fe_pipe_sb_o.is_linmem     = act_is_linmem_v;
-    fe_pipe_sb_o.g_br_chk      = act_is_br_v;
+    fe_pipe_sb_o.g_br_chk      = act_is_br_v && !act_is_uoc_jal0_v;
     fe_pipe_sb_o.g_br_kind     = GBR_CMP;
-    fe_pipe_sb_o.g_br_pred_tkn = 1'b0;
+    fe_pipe_sb_o.g_br_pred_tkn = act_pred_tkn_v && !act_is_uoc_jal0_v;
     fe_pipe_sb_o.g_br_tgt      = act_imm32_v;
     fe_pipe_sb_o.g_br_next_pc  = act_next_pc32_v;
     // For BR COND/JAL: imm_override=0 (u_br_cmp compares rs1 vs rs2!), imm_val carries 64b absolute target!
     // For JALR: imm_override=1, imm_val carries signed 64b offset for rs1 + imm!
     fe_pipe_sb_o.imm_override  = act_is_linmem_v || act_alu_imm_ov_v || act_mem_imm_ov_v || act_is_jalr_v;
     fe_pipe_sb_o.imm_val       = (act_is_br_v && !act_is_jalr_v)
-                               ? reconstruct_br_tgt64(act_pc_v, act_imm32_v, act_imm_b32_v)
+                               ? act_tgt64_v
                                : {{32{act_imm_b32_v}}, act_imm32_v};
+    g_br_pred_valid_c          = fe_pipe_valid_o && fe_pipe_ready_i && act_pred_tkn_v;
   end
 
   // Pipe-1 tied off on Nano v3.2 so every guest uop traverses Pipe-0's 66-bit I08 guard
@@ -1587,7 +1678,7 @@ module mcu_chimera_fe #(
       g_trap_req_q <= '0;
     end else begin
       g_trap_req_q <= '0;
-      if (irq_take_i && (np_pipe_empty_i || wrap_hook_preempt_ack_w || wrap_safepoint_fire_w)) begin
+      if (irq_take_i && np_pipe_empty_i && !tos_sf_pair_q && !mid_guest_insn_q && (g_sub_st_q == GSUB_STREAM)) begin
         g_trap_req_q.valid           <= 1'b1;
         g_trap_req_q.epc             <= g_arch_pc_q;
         g_trap_req_q.cause           <= irq_cause_i;

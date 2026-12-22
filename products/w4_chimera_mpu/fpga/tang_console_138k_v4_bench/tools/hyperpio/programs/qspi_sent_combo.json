@@ -1,0 +1,25 @@
+{
+  "clock_hz": 60000000,
+  "clkdiv": 1.0,
+  "max_pad_skew_ns": 1.0,
+  "assertions": [
+    {
+      "name": "Quad-SPI 16-Nibble (64-bit) Burst @ 30 MHz SCK / 120 Mbps (1 + 16*2 = 33 clks = 550.00 ns)",
+      "program": "qspi_burst_tx",
+      "from": "qspi_start",
+      "to": "qspi_done",
+      "loopr_counts": { "1": 16 },
+      "exact_ticks": 33,
+      "min_ns": 548.0,
+      "max_ns": 552.0
+    },
+    {
+      "name": "SAE J2716 SENT Calibration/Sync Pulse Exact 56 Ticks (@ 3.0 us tick -> DIV=180)",
+      "program": "sent_j2716_tx",
+      "clkdiv": 180.0,
+      "from": "sent_sync_pulse",
+      "to": "sent_nibble_body",
+      "exact_ticks": 56
+    }
+  ]
+}

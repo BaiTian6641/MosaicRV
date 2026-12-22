@@ -276,15 +276,23 @@ module mcu_lsu_1p5 #(
   function automatic logic is_xip_or_bram_addr(input logic [63:0] a);
     return (a[63:32] == 32'd0) && ((a[31:24] == 8'h20) || (a[31:14] == 18'h20000));
   endfunction
-  // [A0-P1-03] / v5.5: Writable SoC target pre-check for atomic 2-beat unaligned split stores.
+  // [P1-CORE-MMIO-1P0]: Physical MMIO window (`0x0000_0000..0x1FFF_FFFF`: CLINT/PLIC/UART/NS16550A/HyperPIO)
+  // MUST bypass L1D & Tile-L0 and preserve sub-word `araddr[2:0]` on non-split reads!
+  function automatic logic is_pa_mmio_region(input logic [63:0] a);
+    return (a[63:32] == 32'd0) && (a[31:29] == 3'd0);
+  endfunction
+  // [A0-P1-03] / v5.5 / v5.8: Writable SoC target pre-check for atomic 2-beat unaligned split stores.
   // Excludes read-only XIP/BootROM and unmapped holes; works on independently translated Sv39 PAs.
   function automatic logic is_pa_wr_ok(input logic [63:0] a);
     if (a[63:32] != 32'd0)                                                 return 1'b0;
     if (a[31:30] == 2'b01)                                                 return 1'b1; // Main SRAM / DDR3
     if (a[31:24] == 8'h30)                                                 return 1'b1; // 16 MiB QSPI PSRAM
     if ((a[31:14] == 18'h20000) && (a[13:12] != 2'b00))                    return 1'b1; // 12 KiB BRAM_RAM
-    if (a[31:16] == 16'h0200)                                              return 1'b1; // CLINT
-    if ((a[31:20] == 12'h100) && (a[15:8] == 8'h00) && (a[19:16] <= 4'd5)) return 1'b1; // MMIO slaves
+    if (a[31:16] == 16'h0200)                                              return 1'b1; // CLINT (0x0200_0000..0x0200_FFFF)
+    if (a[31:22] == 10'b0000_1100_00)                                      return 1'b1; // PLIC  (0x0C00_0000..0x0C3F_FFFF)
+    if ((a[31:20] == 12'h100) && (a[19:12] <= 8'h01))                      return 1'b1; // UART0 + NS16550A (0x1000_0000..0x1000_1FFF)
+    if ((a[31:20] == 12'h100) && (a[15:8] == 8'h00) && (a[19:16] <= 4'd5)) return 1'b1; // Legacy MMIO slaves
+    if (a[31:12] == 20'h10060)                                             return 1'b1; // HyperPIO (0x1006_0000..0x1006_0FFF)
     return 1'b0;
   endfunction
   /* verilator lint_on UNUSEDSIGNAL */
@@ -551,7 +559,7 @@ module mcu_lsu_1p5 #(
   wire [63:0]  np_eff_pa1_c     = d_sv39_en_c ? np_pa1_c : np_agu_p8_c;
   wire [63:0]  np_eff_pa_c      = np_split_hi_q ? np_eff_pa1_c : np_eff_pa0_c;
   wire [1:0]   np_eff_pbmt_c    = d_sv39_en_c ? (np_split_hi_q ? np_pbmt1_q : (np_udtlb_ok_c ? dmmu_udtlb_pbmt_i : np_pbmt0_q)) : 2'b00;
-  wire         np_mem_cacheable_c = (np_eff_pbmt_c == 2'b00);
+  wire         np_mem_cacheable_c = (np_eff_pbmt_c == 2'b00) && !is_pa_mmio_region(np_eff_pa_c);
 
   assign dmmu_udtlb_hit_inc_o   = np_udtlb_ok_c;
   assign dmmu_udtlb_fault_inc_o = np_udtlb_pmp_err_c;
@@ -1200,10 +1208,11 @@ module mcu_lsu_1p5 #(
   // =========================================================================
   // 5. Primary 1.0-LSU (Unaligned / LR-SC / AMO / VMEM)
   // =========================================================================
-  // [A0-P0-04]: Exact {adr[63:2], is_dword} reservation precision!
+  // [A0-P0-04] & [P0-CORE-SC-FAULT]: Physical-address {pa[63:2], is_dword} reservation + M3 snoop poison!
   logic        rsv_valid_q;
   logic [61:0] rsv_addr_q;
   logic        rsv_is_dword_q;
+  logic        lr_snp_poison_q;
   assign rsv_valid_o    = rsv_valid_q;
   assign rsv_addr_o     = rsv_addr_q;
   assign rsv_is_dword_o = rsv_is_dword_q;
@@ -1372,10 +1381,11 @@ module mcu_lsu_1p5 #(
   wire        lsu_in_vmem_c  = !in_npipe_i && (lsu_st_q == LSU_VMEM_WB) && !dmem_i08_oob_q &&
                                vmem_elem_active_c && !vmem_subhi_q && !(vmem_fast128_q && vmem_idx_q[0]);
   wire        lsu_op_act_c   = lsu_in_dmem_c || lsu_in_amo_c || lsu_in_vmem_c;
+  wire        vmem_fast_2beat_c = vmem_fast128_q && (vmem_cnt_q > 5'd1);
   wire        lsu_need_b1_c  = (lsu_in_dmem_c && dmem_split_q) ||
                                (lsu_in_amo_c  && amo_is_casq_q) ||
-                               (lsu_in_vmem_c && (vmem_fast128_q || vmem_need_hi_c));
-  wire        lsu_bare_2b_c  = (lsu_in_amo_c && amo_is_casq_q) || (lsu_in_vmem_c && vmem_fast128_q);
+                               (lsu_in_vmem_c && (vmem_fast_2beat_c || vmem_need_hi_c));
+  wire        lsu_bare_2b_c  = (lsu_in_amo_c && amo_is_casq_q) || (lsu_in_vmem_c && vmem_fast_2beat_c);
   wire        lsu_bus_idle_c = !lsu_ar_sent_q && !lsu_aw_sent_q && !lsu_w_sent_q;
 
   wire        lsu_xl_need_c  = lsu_op_act_c && d_sv39_en_c && (lsu_xl_st_q != XL_DONE);
@@ -1522,8 +1532,16 @@ module mcu_lsu_1p5 #(
   wire        dmem_split_st_pre_err_c = (lsu_st_q == LSU_DMEM_WB) && !dmem_i08_oob_q && lsu_xl_done_c &&
                                         dmem_we_q && dmem_split_q && !lsu_aw_sent_q && !lsu_w_sent_q && (|dm_sp_bad_c);
 
+  // [P0-CORE-SC-FAULT]: Evaluate LR/SC reservation on translated PA AFTER Sv39 + PMP checks pass!
+  wire [61:0] lsu_pa_w32_c            = {lsu_eff_pa_c[63:3], dmem_adr_q[2]};
+  wire        lsu_snp_hit_cur_c       = snoop_inv_i && (snoop_inv_pa_i[63:5] == lsu_eff_pa_c[63:5]);
+  wire        dmem_sc_rsv_hit_c       = rsv_valid_q && (rsv_addr_q == lsu_pa_w32_c) &&
+                                        (rsv_is_dword_q == (dmem_size_q == 3'b011)) && !lsu_snp_hit_cur_c;
+  wire        dmem_sc_fail_c          = (lsu_st_q == LSU_DMEM_WB) && !dmem_i08_oob_q && lsu_xl_done_c &&
+                                        dmem_is_sc_q && !dmem_sc_rsv_hit_c && !lsu_aw_sent_q && !lsu_w_sent_q;
+
   wire        lsu_wr_need_c = !in_npipe_i && stb_empty_w && !stb_wr_active_q && lsu_xl_done_c && (
-                                ((lsu_st_q == LSU_DMEM_WB) && !dmem_i08_oob_q && dmem_we_q && !dmem_post_stb_c && !dmem_split_st_pre_err_c) ||
+                                ((lsu_st_q == LSU_DMEM_WB) && !dmem_i08_oob_q && dmem_we_q && !dmem_post_stb_c && !dmem_split_st_pre_err_c && !dmem_sc_fail_c) ||
                                 (lsu_st_q == LSU_AMO_WR) ||
                                 ((lsu_st_q == LSU_VMEM_WB) && !dmem_i08_oob_q && vmem_we_q && vmem_elem_active_c)
                               );
@@ -1531,6 +1549,8 @@ module mcu_lsu_1p5 #(
   // ---- AXI4 Read Channel (AR/R): PTW (highest prio, bypasses L1D) > Aux Guest > NPIPE > 1.0-LSU ----
   wire ptw_ar_go_c = ptw_rd_valid_i && !ptw_ar_sent_q && !g_rd_active_q && (g_st_q != G_R) &&
                      !np_mem_ar_sent_q && !lsu_ar_sent_q;
+  wire lsu_rd_cacheable_c = (lsu_st_q != LSU_AMO_RD) && !dmem_is_lr_q &&
+                            (lsu_eff_pbmt_c == 2'b00) && !is_pa_mmio_region(lsu_eff_pa_c);
 
   logic g_ar_sel_c;
   logic g_xl_ar_go_c;
@@ -1550,26 +1570,28 @@ module mcu_lsu_1p5 #(
     end else if (g_rd_active_q) begin
       dmem_arvalid_o      = !g_ar_sent_q;
       dmem_araddr_o       = {g_wb_adr_i[63:3], 3'b000};
-      dmem_ar_cacheable_o = 1'b1;
+      dmem_ar_cacheable_o = !is_pa_mmio_region(g_wb_adr_i);
     end else if ((g_st_q == G_AR) && !np_mem_ar_sent_q && !lsu_ar_sent_q && stb_empty_w && !stb_wr_active_q) begin
       dmem_arvalid_o      = 1'b1;
       dmem_araddr_o       = {g_pa_c[63:3], 3'b000};
-      dmem_ar_cacheable_o = (g_pbmt_q == 2'b00);
+      dmem_ar_cacheable_o = (g_pbmt_q == 2'b00) && !is_pa_mmio_region(g_pa_c);
       g_xl_ar_go_c        = 1'b1;
     end else if (g_st_q == G_R) begin
       dmem_arvalid_o      = 1'b0;
     end else if (np_mem_need_ar_c) begin
       dmem_arvalid_o      = !np_mem_ar_sent_q;
-      dmem_araddr_o       = {np_eff_pa_c[63:3], 3'b000};
+      // Preserve sub-word byte offset araddr[2:0] on non-split MMIO/NC reads (NS16550A / HyperPIO / PLIC)
+      dmem_araddr_o       = (np_mem_cacheable_c || mem_split_c) ? {np_eff_pa_c[63:3], 3'b000} : np_eff_pa_c;
       dmem_ar_cacheable_o = np_mem_cacheable_c;
     end else if (lsu_rd_need_c) begin
       dmem_arvalid_o      = !lsu_ar_sent_q;
-      dmem_araddr_o       = lsu_eff_pa_c;
-      dmem_ar_cacheable_o = (lsu_st_q != LSU_AMO_RD) && !dmem_is_lr_q && (lsu_eff_pbmt_c == 2'b00);
+      dmem_araddr_o       = (!lsu_rd_cacheable_c && (lsu_st_q == LSU_DMEM_WB) && !dmem_split_q && !dmem_hi_beat_q)
+                          ? {lsu_eff_pa_c[63:3], dmem_adr_q[2:0]} : lsu_eff_pa_c;
+      dmem_ar_cacheable_o = lsu_rd_cacheable_c;
     end else if (!d_xl_en_c && g_wb_req_i && !np_mem_ar_sent_q && !lsu_ar_sent_q && stb_empty_w && !stb_wr_active_q) begin
       dmem_arvalid_o      = 1'b1;
       dmem_araddr_o       = {g_wb_adr_i[63:3], 3'b000};
-      dmem_ar_cacheable_o = 1'b1;
+      dmem_ar_cacheable_o = !is_pa_mmio_region(g_wb_adr_i);
       g_ar_sel_c          = 1'b1;
     end
   end
@@ -1701,7 +1723,7 @@ module mcu_lsu_1p5 #(
         !(lsu_xl_rsp_err_c || lsu_bare_pmp_err_c) && !lsu_xl_rsp_ok_c && lsu_xl_done_c &&
         !dmem_post_stb_c && !dmem_we_q && lsu_ar_sent_q && dmem_rvalid_i && !dmem_r_err_c &&
         !dmem_split_q && dmem_is_lr_q) begin
-      rsv_addr_q     <= dmem_adr_q[63:2];
+      rsv_addr_q     <= lsu_pa_w32_c;
       rsv_is_dword_q <= (dmem_size_q == 3'b011);
     end
     if (!amo_casq_wb2_q && (lsu_st_q == LSU_IDLE) && (scalar_req_i.valid || vmem_req_i.valid)) begin
@@ -1879,6 +1901,7 @@ module mcu_lsu_1p5 #(
 `endif
 
       rsv_valid_q        <= 1'b0;
+      lr_snp_poison_q    <= 1'b0;
 `ifndef GOWIN_FPGA_FIT
       rsv_addr_q         <= 62'd0;
       rsv_is_dword_q     <= 1'b0;
@@ -1966,6 +1989,15 @@ module mcu_lsu_1p5 #(
       end
 
       if (rsv_clear_i) rsv_valid_q <= 1'b0;
+      // External M3 Write-DMA snoop invalidates matching 32B-line reservation AND poisons in-flight LR!
+      if (snoop_inv_i) begin
+        if (rsv_valid_q && (snoop_inv_pa_i[63:5] == rsv_addr_q[61:3])) begin
+          rsv_valid_q <= 1'b0;
+        end
+        if ((lsu_st_q == LSU_DMEM_WB) && dmem_is_lr_q) begin
+          lr_snp_poison_q <= 1'b1;
+        end
+      end
 
       // ---- Core-Internal Canonical L0 PMU Wrap Tracking ----
       l0_en_prev_q      <= l0_en_i;
@@ -2448,7 +2480,8 @@ module mcu_lsu_1p5 #(
 `ifndef GOWIN_FPGA_FIT
             amo_operand_q   <= scalar_req_i.amo_operand;
 `endif
-            if (scalar_req_i.we || scalar_req_i.is_amo || scalar_req_i.is_sc) rsv_valid_q <= 1'b0;
+            if ((scalar_req_i.we && !scalar_req_i.is_sc) || scalar_req_i.is_amo) rsv_valid_q <= 1'b0;
+            if (scalar_req_i.is_lr) lr_snp_poison_q <= 1'b0;
             lsu_st_q        <= scalar_req_i.is_amo ? LSU_AMO_RD : LSU_DMEM_WB;
           end else if (vmem_req_i.valid) begin
             dmem_i08_oob_q    <= vmem_req_i.i08_oob;
@@ -2553,9 +2586,9 @@ module mcu_lsu_1p5 #(
                 lsu_rdata_o   <= dmem_zext32_q ? {32'd0, dmem_ext_c[31:0]} : dmem_ext_c;
                 lsu_to_rf_o   <= !((dmem_rd_bank_q[3:1] == 3'd0) && (dmem_rd_q == 5'd0));
                 if (dmem_is_lr_q) begin
-                  rsv_valid_q    <= 1'b1;
+                  rsv_valid_q    <= !(lr_snp_poison_q || lsu_snp_hit_cur_c);
 `ifndef GOWIN_FPGA_FIT
-                  rsv_addr_q     <= dmem_adr_q[63:2];
+                  rsv_addr_q     <= lsu_pa_w32_c;
                   rsv_is_dword_q <= (dmem_size_q == 3'b011);
 `endif
                 end
@@ -2572,6 +2605,16 @@ module mcu_lsu_1p5 #(
             lsu_err_tval_o   <= dm_sp_bad_c[0] ? dmem_adr_q : dmem_adr_p8_c;
             lsu_err_cause_o  <= 4'd7;
             lsu_is_vmem_o    <= 1'b0;
+            lsu_st_q         <= LSU_IDLE;
+          end else if (dmem_sc_fail_c) begin
+            // [P0-CORE-SC-FAULT]: Sv39 + PMP passed, PA reservation missed -> suppress AXI write & return 1!
+            rsv_valid_q      <= 1'b0;
+            lsu_done_o       <= 1'b1;
+            lsu_is_vmem_o    <= 1'b0;
+            lsu_rd_bank_o    <= dmem_rd_bank_q;
+            lsu_rd_o         <= dmem_rd_q;
+            lsu_to_rf_o      <= !((dmem_rd_bank_q[3:1] == 3'd0) && (dmem_rd_q == 5'd0));
+            lsu_rdata_o      <= 64'd1;
             lsu_st_q         <= LSU_IDLE;
           end else begin
             // Write beat (non-posted: MMIO, SC, Svpbmt NC/IO, or unaligned split store)
@@ -2599,12 +2642,13 @@ module mcu_lsu_1p5 #(
                 dmem_split_q   <= 1'b0;
                 dmem_hi_beat_q <= 1'b1;
               end else begin
+                if (dmem_is_sc_q) rsv_valid_q <= 1'b0;
                 lsu_done_o    <= 1'b1;
                 lsu_is_vmem_o <= 1'b0;
                 lsu_rd_bank_o <= dmem_rd_bank_q;
                 lsu_rd_o      <= dmem_rd_q;
                 if (dmem_is_sc_q) begin
-                  lsu_to_rf_o <= (dmem_rd_q != 5'd0);
+                  lsu_to_rf_o <= !((dmem_rd_bank_q[3:1] == 3'd0) && (dmem_rd_q == 5'd0));
                   lsu_rdata_o <= 64'd0;
                 end
                 lsu_st_q <= LSU_IDLE;
@@ -2864,10 +2908,11 @@ module mcu_lsu_1p5 #(
                 lsu_is_vmem_o    <= 1'b1;
                 lsu_st_q         <= LSU_IDLE;
               end else if (vmem_fast128_q) begin
-                if (vmem_idx_q[0]) begin
+                if (vmem_idx_q[0] || (vmem_cnt_q == 5'd1)) begin
                   vmem_vpu_cnt_inc_o <= 1'b1;
 `ifndef GOWIN_FPGA_FIT
-                  vmem_buf_q[127:64] <= dmem_rdata_i;
+                  if (vmem_idx_q[0]) vmem_buf_q[127:64] <= dmem_rdata_i;
+                  else               vmem_buf_q[63:0]   <= dmem_rdata_i;
 `endif
                   vmem_cnt_q         <= 5'd0;
                   lsu_st_q           <= LSU_VMEM_PREP;
@@ -2946,7 +2991,7 @@ module mcu_lsu_1p5 #(
                 lsu_is_vmem_o    <= 1'b1;
                 lsu_st_q         <= LSU_IDLE;
               end else if (vmem_fast128_q) begin
-                if (vmem_idx_q[0]) begin
+                if (vmem_idx_q[0] || (vmem_cnt_q == 5'd1)) begin
                   vmem_vpu_cnt_inc_o <= 1'b1;
                   lsu_done_o         <= 1'b1;
                   lsu_is_vmem_o      <= 1'b1;

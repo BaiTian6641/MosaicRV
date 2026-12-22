@@ -1,0 +1,88 @@
+[tasks]
+prove_bridge
+bmc_bridge
+cover_bridge
+mutant_wb_ack_no_cyc_gate
+mutant_od_drive_high
+mutant_w1c_beats_set
+mutant_abort_hang
+
+[options]
+prove_bridge: mode prove
+prove_bridge: depth 6
+prove_bridge: expect pass
+
+bmc_bridge: mode bmc
+bmc_bridge: depth 16
+bmc_bridge: expect pass
+
+cover_bridge: mode cover
+cover_bridge: depth 18
+cover_bridge: expect pass
+
+mutant_wb_ack_no_cyc_gate: mode bmc
+mutant_wb_ack_no_cyc_gate: depth 10
+mutant_wb_ack_no_cyc_gate: expect fail
+
+mutant_od_drive_high: mode bmc
+mutant_od_drive_high: depth 12
+mutant_od_drive_high: expect fail
+
+mutant_w1c_beats_set: mode bmc
+mutant_w1c_beats_set: depth 12
+mutant_w1c_beats_set: expect fail
+
+mutant_abort_hang: mode bmc
+mutant_abort_hang: depth 10
+mutant_abort_hang: expect fail
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+--pycode-begin--
+import os
+from pathlib import Path
+
+env_so = os.environ.get("YOSYS_SLANG_SO", "")
+candidates = [
+    Path(env_so) if env_so else None,
+    Path.home() / "mosaic-ref/eda/yosys-slang/build/slang.so",
+    Path("/opt/homebrew/share/yosys/plugins/slang.so"),
+    Path("/usr/local/share/yosys/plugins/slang.so"),
+]
+slang_so = next((str(p) for p in candidates if p is not None and p.is_file()), None)
+if slang_so is None:
+    raise RuntimeError("Could not find yosys-slang plugin (slang.so)")
+output(f"plugin -i {slang_so}")
+--pycode-end--
+
+# Negative-control real-RTL mutants (injected ONLY into SBY staged copies; assert old in s!)
+mutant_wb_ack_no_cyc_gate: !python3 -c "from pathlib import Path; p=Path('tang_hyperpio_wb_bridge.sv'); s=p.read_text(); old='assign wb_ack_o   = wb_ack_q && wb_cyc_i;'; assert old in s; p.write_text(s.replace(old, 'assign wb_ack_o   = wb_ack_q;', 1))"
+mutant_od_drive_high: !python3 -c "from pathlib import Path; p=Path('tang_hyperpio_wb_bridge.sv'); s=p.read_text(); old='uio_out_c[p] = 1\'b0;\n        uio_oe_c[p]  = core_pio_oe_w[p] & ~core_pio_o_w[p];'; assert old in s; p.write_text(s.replace(old, 'uio_out_c[p] = core_pio_o_w[p];\n        uio_oe_c[p]  = core_pio_oe_w[p];', 1))"
+mutant_w1c_beats_set: !python3 -c "from pathlib import Path; p=Path('tang_hyperpio_wb_bridge.sv'); s=p.read_text(); old='br_irq_stat_q <= (br_irq_stat_q & ~w1c_clr_c) | irq_ev_c;'; assert old in s; p.write_text(s.replace(old, 'br_irq_stat_q <= (br_irq_stat_q | irq_ev_c) & ~w1c_clr_c;', 1))"
+mutant_abort_hang: !python3 -c "from pathlib import Path; p=Path('tang_hyperpio_wb_bridge.sv'); s=p.read_text(); old='if (!wb_cyc_i) begin\n        // Aborted or completed Wishbone cycle: immediately return to clean IDLE\n        dmem_wait_q <= 1\'b0;'; assert old in s; p.write_text(s.replace(old, 'if (!wb_cyc_i) begin\n        dmem_wait_q <= dmem_wait_q;', 1))"
+
+prove_bridge: read_slang --std 1800-2017 --single-unit --top hyperpio_wb_bridge_v58_formal -DFORMAL -DFORMAL_INDUCT_HELPER bus_pkg.sv tech_cdc_sync.sv tech_icg.sv tech_sram_sp_portable.sv pio_fifo.sv pio_sm.sv pio_core.sv tang_hyperpio_wb_bridge.sv hyperpio_wb_bridge_v58_formal.sv
+bmc_bridge: read_slang --std 1800-2017 --single-unit --top hyperpio_wb_bridge_v58_formal -DFORMAL -DFORMAL_DMEM_EXACT bus_pkg.sv tech_cdc_sync.sv tech_icg.sv tech_sram_sp_portable.sv pio_fifo.sv pio_sm.sv pio_core.sv tang_hyperpio_wb_bridge.sv hyperpio_wb_bridge_v58_formal.sv
+cover_bridge: read_slang --std 1800-2017 --single-unit --top hyperpio_wb_bridge_v58_formal -DFORMAL -DFORMAL_COVER bus_pkg.sv tech_cdc_sync.sv tech_icg.sv tech_sram_sp_portable.sv pio_fifo.sv pio_sm.sv pio_core.sv tang_hyperpio_wb_bridge.sv hyperpio_wb_bridge_v58_formal.sv
+mutant_wb_ack_no_cyc_gate: read_slang --std 1800-2017 --single-unit --top hyperpio_wb_bridge_v58_formal -DFORMAL bus_pkg.sv tech_cdc_sync.sv tech_icg.sv tech_sram_sp_portable.sv pio_fifo.sv pio_sm.sv pio_core.sv tang_hyperpio_wb_bridge.sv hyperpio_wb_bridge_v58_formal.sv
+mutant_od_drive_high: read_slang --std 1800-2017 --single-unit --top hyperpio_wb_bridge_v58_formal -DFORMAL bus_pkg.sv tech_cdc_sync.sv tech_icg.sv tech_sram_sp_portable.sv pio_fifo.sv pio_sm.sv pio_core.sv tang_hyperpio_wb_bridge.sv hyperpio_wb_bridge_v58_formal.sv
+mutant_w1c_beats_set: read_slang --std 1800-2017 --single-unit --top hyperpio_wb_bridge_v58_formal -DFORMAL bus_pkg.sv tech_cdc_sync.sv tech_icg.sv tech_sram_sp_portable.sv pio_fifo.sv pio_sm.sv pio_core.sv tang_hyperpio_wb_bridge.sv hyperpio_wb_bridge_v58_formal.sv
+mutant_abort_hang: read_slang --std 1800-2017 --single-unit --top hyperpio_wb_bridge_v58_formal -DFORMAL bus_pkg.sv tech_cdc_sync.sv tech_icg.sv tech_sram_sp_portable.sv pio_fifo.sv pio_sm.sv pio_core.sv tang_hyperpio_wb_bridge.sv hyperpio_wb_bridge_v58_formal.sv
+
+hierarchy -top hyperpio_wb_bridge_v58_formal
+setundef -undriven -anyseq
+prep -flatten -top hyperpio_wb_bridge_v58_formal
+opt -fast
+
+[files]
+rtl/periph/hyperpio/bus_pkg.sv
+rtl/periph/hyperpio/tech_cdc_sync.sv
+rtl/periph/hyperpio/tech_icg.sv
+rtl/periph/hyperpio/tech_sram_sp_portable.sv
+rtl/periph/hyperpio/pio_fifo.sv
+rtl/periph/hyperpio/pio_sm.sv
+rtl/periph/hyperpio/pio_core.sv
+rtl/periph/hyperpio/tang_hyperpio_wb_bridge.sv
+verify/formal_w15_v58/hyperpio_wb_bridge_v58_formal.sv

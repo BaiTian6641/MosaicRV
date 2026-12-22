@@ -1,0 +1,46 @@
+; SPDX-License-Identifier: Apache-2.0
+; qspi_sent_combo.pio - High-Speed 4-Bit Quad-SPI Burst (`120 Mbps @ 60 MHz`, `240 Mbps @ 120 MHz`)
+;                       + Automotive SAE J2716 SENT Single-Edge Nibble Transmitter
+;
+; Demonstrates FlexIO-class 4-bit parallel shifting at Fclk/2 + dynamic pulse-width encoding.
+
+.program qspi_burst_tx
+.origin 0
+.side_set 1
+.wrap_target
+qspi_idle:
+    out x, 32           side 0      ; Autopull nibble count (e.g. 64 nibbles = 32 bytes)
+qspi_start:
+    loop x              side 0      ; Zero-overhead hardware loop @ 2 clks/nibble = 30 MHz QSPI!
+qspi_nibble:
+        out pins, 4     side 0      ; Clk 0: Drive IO[3:0] (`uio[3:0]`) while SCK=0 (+0-clk autopull!)
+        nop             side 1      ; Clk 1: Rising SCK=1 latches 4 bits in parallel (+0-clk loop!)
+    endloop
+qspi_done:
+    nop                 side 0
+.wrap
+
+.program sent_j2716_tx
+.origin 16
+.wrap_target
+sent_idle:
+    set pins, 1                     ; SENT idle high
+    pull block                      ; Pull packed word: 8 nibbles (Sync indicator or data nibbles)
+; --- SAE J2716 Calibration/Sync Pulse: 56 ticks (5 ticks low + 51 ticks high) ---
+sent_sync_pulse:
+    set pins, 0                [4]  ; Fixed 5 ticks low
+    set pins, 1                [15] ; 16 + 16 + 16 + 3 = 51 ticks high (total 56 exact ticks!)
+    nop                        [15]
+    nop                        [15]
+    loop 8                     [2]  ; +3 ticks -> 56 exact sync ticks, then 8 nibbles!
+sent_nibble_body:
+        out x, 4                    ; Shift 4-bit nibble (0..15)
+        set pins, 0            [3]  ; 4 ticks + 1 `out` = 5 ticks low! (Wait: drive low first!)
+        set pins, 1            [6]  ; Minimum 12 ticks total -> 5 low + (7 + nibble) high!
+sent_var_high:
+        jmp xdec, sent_var_high     ; Variable +0..15 ticks high width encoding!
+    endloop
+sent_frame_end:
+    set pins, 0                [4]  ; Pause/end-of-frame trailing low pulse
+    set pins, 1
+.wrap

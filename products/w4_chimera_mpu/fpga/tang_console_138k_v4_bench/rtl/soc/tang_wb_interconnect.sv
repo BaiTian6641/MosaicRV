@@ -41,6 +41,8 @@ module tang_wb_interconnect (
 
     // Shared Decoded Downstream Slave Bus
     output logic        bus_req_active_o,
+    output logic        bus_busy_o,
+    output logic [3:0]  bus_busy_slv_o,
     output logic        bus_we_o,
     output logic [63:0] bus_adr_o,
     output logic [63:0] bus_dat_o,
@@ -51,6 +53,7 @@ module tang_wb_interconnect (
 
     // Per-Slave Responses
     input  logic        ddr_stall_i,
+    input  logic        hpio_stall_i  = 1'b0,
     input  logic        bram_ack_i,    input logic        bram_err_i,   input logic [63:0] bram_dat_i,
     input  logic        ddr_ack_i,     input logic        ddr_err_i,    input logic [63:0] ddr_dat_i,
     input  logic        clint_ack_i,                                    input logic [63:0] clint_dat_i,
@@ -60,7 +63,10 @@ module tang_wb_interconnect (
     input  logic        ws_ack_i,      input logic        ws_err_i,     input logic [63:0] ws_dat_i,
     input  logic        fl_ack_i,      input logic        fl_err_i,     input logic [63:0] fl_dat_i,
     input  logic        l0_mmio_ack_i,                                  input logic [63:0] l0_mmio_dat_i,
-    input  logic        xip_ack_i,     input logic        xip_err_i,    input logic [63:0] xip_dat_i
+    input  logic        xip_ack_i,     input logic        xip_err_i,    input logic [63:0] xip_dat_i,
+    input  logic        plic_ack_i    = 1'b0,                           input logic [63:0] plic_dat_i    = 64'd0,
+    input  logic        u16550_ack_i  = 1'b0,                           input logic [63:0] u16550_dat_i  = 64'd0,
+    input  logic        hpio_ack_i    = 1'b0, input logic hpio_err_i = 1'b0, input logic [63:0] hpio_dat_i = 64'd0
 );
 
   localparam logic [3:0] SLV_NONE      = 4'd0;
@@ -74,6 +80,9 @@ module tang_wb_interconnect (
   localparam logic [3:0] SLV_FLASH     = 4'd8;
   localparam logic [3:0] SLV_L0        = 4'd9;
   localparam logic [3:0] SLV_FLASH_XIP = 4'd10;
+  localparam logic [3:0] SLV_PLIC      = 4'd11;
+  localparam logic [3:0] SLV_UART16550 = 4'd12;
+  localparam logic [3:0] SLV_HYPERPIO  = 4'd13;
 
   logic        arb_busy_q;
   logic        arb_owner_q; // 0 = CPU, 1 = DMA
@@ -122,6 +131,14 @@ module tang_wb_interconnect (
         slv_sel_o = SLV_BRAM;      // 0x8000_0000..0x8000_3FFF (16 KiB Stage-0 BootROM)
       end else if (bus_adr_o[31:16] == 16'h0200) begin
         slv_sel_o = SLV_CLINT;
+      end else if (bus_adr_o[31:22] == 10'b0000_1100_00) begin
+        slv_sel_o = SLV_PLIC;      // 0x0C00_0000..0x0C3F_FFFF (4 MiB PLIC v1.0)
+      end else if (bus_adr_o[31:12] == 20'h10001) begin
+        slv_sel_o = SLV_UART16550; // 0x1000_1000..0x1000_1FFF (NS16550A mmio32)
+      end else if (bus_adr_o[31:12] == 20'h10050) begin
+        slv_sel_o = SLV_L0;        // 0x1005_0000..0x1005_0FFF (PMUs + SYSMON)
+      end else if (bus_adr_o[31:12] == 20'h10060) begin
+        slv_sel_o = SLV_HYPERPIO;  // 0x1006_0000..0x1006_0FFF (HyperPIO v2.1)
       end else if (bus_mmio_base_c) begin
         case (bus_adr_o[19:16])
           4'h0:    slv_sel_o = SLV_CONSOLE;
@@ -137,23 +154,29 @@ module tang_wb_interconnect (
   end
 
   assign bus_req_active_o = bus_cyc_c && bus_stb_c && !arb_busy_q;
-  assign bus_stall_o      = bus_hi_zero_c && (bus_adr_o[31:30] == 2'b01) && ddr_stall_i;
+  assign bus_busy_o       = arb_busy_q;
+  assign bus_busy_slv_o   = slv_rsp_q;
+  assign bus_stall_o      = (bus_hi_zero_c && (bus_adr_o[31:30] == 2'b01) && ddr_stall_i) ||
+                            (bus_hi_zero_c && (bus_adr_o[31:12] == 20'h10060) && hpio_stall_i);
 
   logic        bus_ack_c, bus_err_c;
   logic [63:0] bus_dat_s2m_c;
 
   always_comb begin : comb_bus_rsp
     unique case (slv_rsp_q)
-      SLV_BRAM:    begin bus_ack_c = bram_ack_i;    bus_err_c = bram_err_i;     bus_dat_s2m_c = bram_dat_i;    end
-      SLV_DDR3:    begin bus_ack_c = ddr_ack_i;     bus_err_c = ddr_err_i;      bus_dat_s2m_c = ddr_dat_i;     end
-      SLV_CLINT:   begin bus_ack_c = clint_ack_i;   bus_err_c = 1'b0;           bus_dat_s2m_c = clint_dat_i;   end
-      SLV_CONSOLE: begin bus_ack_c = con_ack_i;     bus_err_c = con_err_i;      bus_dat_s2m_c = con_dat_i;     end
-      SLV_LCD:     begin bus_ack_c = lcd_ack_i;     bus_err_c = lcd_err_i;      bus_dat_s2m_c = lcd_dat_i;     end
-      SLV_GPIO:    begin bus_ack_c = gpio_ack_i;    bus_err_c = gpio_err_i;     bus_dat_s2m_c = gpio_dat_i;    end
-      SLV_WS2812:  begin bus_ack_c = ws_ack_i;      bus_err_c = ws_err_i;       bus_dat_s2m_c = ws_dat_i;      end
+      SLV_BRAM:      begin bus_ack_c = bram_ack_i;    bus_err_c = bram_err_i;     bus_dat_s2m_c = bram_dat_i;    end
+      SLV_DDR3:      begin bus_ack_c = ddr_ack_i;     bus_err_c = ddr_err_i;      bus_dat_s2m_c = ddr_dat_i;     end
+      SLV_CLINT:     begin bus_ack_c = clint_ack_i;   bus_err_c = 1'b0;           bus_dat_s2m_c = clint_dat_i;   end
+      SLV_CONSOLE:   begin bus_ack_c = con_ack_i;     bus_err_c = con_err_i;      bus_dat_s2m_c = con_dat_i;     end
+      SLV_LCD:       begin bus_ack_c = lcd_ack_i;     bus_err_c = lcd_err_i;      bus_dat_s2m_c = lcd_dat_i;     end
+      SLV_GPIO:      begin bus_ack_c = gpio_ack_i;    bus_err_c = gpio_err_i;     bus_dat_s2m_c = gpio_dat_i;    end
+      SLV_WS2812:    begin bus_ack_c = ws_ack_i;      bus_err_c = ws_err_i;       bus_dat_s2m_c = ws_dat_i;      end
       SLV_FLASH:     begin bus_ack_c = fl_ack_i;      bus_err_c = fl_err_i;       bus_dat_s2m_c = fl_dat_i;      end
       SLV_L0:        begin bus_ack_c = l0_mmio_ack_i; bus_err_c = 1'b0;           bus_dat_s2m_c = l0_mmio_dat_i; end
       SLV_FLASH_XIP: begin bus_ack_c = xip_ack_i;     bus_err_c = xip_err_i;      bus_dat_s2m_c = xip_dat_i;     end
+      SLV_PLIC:      begin bus_ack_c = plic_ack_i;    bus_err_c = 1'b0;           bus_dat_s2m_c = plic_dat_i;    end
+      SLV_UART16550: begin bus_ack_c = u16550_ack_i;  bus_err_c = 1'b0;           bus_dat_s2m_c = u16550_dat_i;  end
+      SLV_HYPERPIO:  begin bus_ack_c = hpio_ack_i;    bus_err_c = hpio_err_i;     bus_dat_s2m_c = hpio_dat_i;    end
       default:       begin bus_ack_c = 1'b0;          bus_err_c = unmapped_err_q; bus_dat_s2m_c = 64'd0;         end
     endcase
   end

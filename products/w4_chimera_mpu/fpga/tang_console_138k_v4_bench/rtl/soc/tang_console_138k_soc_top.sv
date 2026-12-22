@@ -105,7 +105,22 @@ module tang_console_138k_soc_top #(
     output logic        ext_dma_bvalid_o,
     input  logic        ext_dma_bready_i  = 1'b1,
     output logic [1:0]  ext_dma_bresp_o,
-    output logic [63:0] ext_dma_snoop_invs_o
+    output logic [63:0] ext_dma_snoop_invs_o,
+
+    // v5.8 HyperPIO v2.1 Pad Interface & External PLIC Expansion IRQs (IDs 9..15)
+    input  logic [7:0]  hpio_ui_in_i      = 8'd0,
+    output logic [7:0]  hpio_uo_out_o,
+    input  logic [7:0]  hpio_uio_in_i     = 8'd0,
+    output logic [7:0]  hpio_uio_out_o,
+    output logic [7:0]  hpio_uio_oe_o,
+    input  logic [6:0]  soc_ext_irq_i     = 7'd0,
+
+    // v5.8 Optional FPGA SYSMONE4 Live Telemetry Inputs (readable at 0x1005_0100..0x1005_0108)
+    input  logic        sysmon_therm_trip_i  = 1'b0,
+    input  logic [15:0] sysmon_temp_raw_i    = 16'd0,
+    input  logic [15:0] sysmon_vccint_raw_i  = 16'd0,
+    input  logic [15:0] sysmon_vccaux_raw_i  = 16'd0,
+    input  logic [15:0] sysmon_vccbram_raw_i = 16'd0
 `ifdef TANG_DUAL_CS_PSRAM
     ,
     output logic        psram_cs_n
@@ -149,13 +164,16 @@ module tang_console_138k_soc_top #(
 `endif
 );
 
-  localparam logic [3:0] SLV_CLINT   = 4'd3;
-  localparam logic [3:0] SLV_CONSOLE = 4'd4;
-  localparam logic [3:0] SLV_LCD     = 4'd5;
-  localparam logic [3:0] SLV_GPIO    = 4'd6;
-  localparam logic [3:0] SLV_WS2812  = 4'd7;
-  localparam logic [3:0] SLV_FLASH   = 4'd8;
-  localparam logic [3:0] SLV_L0      = 4'd9;
+  localparam logic [3:0] SLV_CLINT     = 4'd3;
+  localparam logic [3:0] SLV_CONSOLE   = 4'd4;
+  localparam logic [3:0] SLV_LCD       = 4'd5;
+  localparam logic [3:0] SLV_GPIO      = 4'd6;
+  localparam logic [3:0] SLV_WS2812    = 4'd7;
+  localparam logic [3:0] SLV_FLASH     = 4'd8;
+  localparam logic [3:0] SLV_L0        = 4'd9;
+  localparam logic [3:0] SLV_PLIC      = 4'd11;
+  localparam logic [3:0] SLV_UART16550 = 4'd12;
+  localparam logic [3:0] SLV_HYPERPIO  = 4'd13;
 
   // =========================================================================
   // 1. Synchronous Power-On Reset + Dual-Button Soft-Reset + USB Clock Sync
@@ -209,8 +227,13 @@ module tang_console_138k_soc_top #(
   // =========================================================================
   // 2. Modular High-IPC MCU Core (`mcu_core_top` + Core-Internal Tile-L0!)
   // =========================================================================
-  logic [63:0] mtime_q, mtimecmp_q;
-  logic        msip_q, irq_mtip_q, gpio_irq_w;
+  logic [63:0] clint_mtime_w;
+  logic        clint_msip_w, clint_mtip_w;
+  logic        plic_meip_w, plic_seip_w;
+  logic        gpio_irq_w, lcd_dma_irq_w, uart16550_irq_w;
+  logic        hpio_irq_w, hpio_irq0_w, hpio_irq1_w;
+  logic [7:0]  hpio_ext_evt_o_w;
+  logic        usb_tx_v_w, usb_tx_r_w, usb_rx_v_w, usb_rx_r_w, usb_cfgd_w;
 
   // M0: CPU I-Side AXI4 Read-Only
   logic        m0_arvalid, m0_arready, m0_rvalid, m0_rready, m0_rlast;
@@ -346,10 +369,11 @@ module tang_console_138k_soc_top #(
       .bram_if_en_o         (cpu_bram_if_en),
       .bram_if_adr_o        (cpu_bram_if_adr),
       .bram_if_dat_i        (cpu_bram_if_dat),
-      .irq_msip_i           (msip_q),
-      .irq_mtip_i           (irq_mtip_q),
-      .irq_meip_i           (gpio_irq_w),
-      .mtime_i              (mtime_q),
+      .irq_msip_i           (clint_msip_w),
+      .irq_mtip_i           (clint_mtip_w),
+      .irq_meip_i           (plic_meip_w),
+      .irq_seip_i           (plic_seip_w),
+      .mtime_i              (clint_mtime_w),
       .chim_guest_active_o  (chim_guest_active_w),
       .chim_native_bypass_o (chim_native_bypass_w),
       .chim_warm_clk_en_o   (chim_warm_clk_en_w),
@@ -411,14 +435,15 @@ module tang_console_138k_soc_top #(
   logic [7:0]   bram_wb_sel;
 
   // S3: Low-Speed MMIO Peripherals (Thin WB)
-  logic         mmio_req_active_w, mmio_we_w, spi_mmio_req_w;
+  logic         mmio_req_active_w, mmio_busy_w, mmio_we_w, spi_mmio_req_w;
   /* verilator lint_off UNUSEDSIGNAL */
   logic [63:0]  mmio_adr_w, mmio_dat_w;
   logic         bram_stall, con_stall, lcd_stall, gpio_stall, ws_stall;
+  logic         clint_stall, clint_err, plic_stall, plic_err, u16550_stall, u16550_err;
   /* verilator lint_on UNUSEDSIGNAL */
   logic [7:0]   mmio_sel_w;
-  logic [3:0]   mmio_slv_sel_w;
-  logic         fl_stall;
+  logic [3:0]   mmio_slv_sel_w, mmio_busy_slv_w;
+  logic         fl_stall, hpio_stall;
 
   logic         clint_ack;           logic [63:0] clint_dat;
   logic         con_ack, con_err;    logic [63:0] con_dat;
@@ -427,6 +452,9 @@ module tang_console_138k_soc_top #(
   logic         ws_ack, ws_err;      logic [63:0] ws_dat;
   logic         fl_ack, fl_err;      logic [63:0] fl_dat;
   logic         l0_mmio_ack;         logic [63:0] l0_mmio_dat;
+  logic         plic_ack;            logic [63:0] plic_dat;
+  logic         u16550_ack;          logic [63:0] u16550_dat;
+  logic         hpio_ack, hpio_err;  logic [63:0] hpio_dat;
 
   tang_axi4_smart_hub #(
 `ifdef GOWIN_FPGA_FIT
@@ -574,6 +602,8 @@ module tang_console_138k_soc_top #(
       .bram_wb_err_i      (bram_err),
       .bram_wb_dat_i      (bram_dat),
       .mmio_req_active_o  (mmio_req_active_w),
+      .mmio_busy_o        (mmio_busy_w),
+      .mmio_busy_slv_o    (mmio_busy_slv_w),
       .mmio_we_o          (mmio_we_w),
       .mmio_adr_o         (mmio_adr_w),
       .mmio_dat_o         (mmio_dat_w),
@@ -581,6 +611,7 @@ module tang_console_138k_soc_top #(
       .mmio_slv_sel_o     (mmio_slv_sel_w),
       .spi_mmio_req_o     (spi_mmio_req_w),
       .fl_stall_i         (fl_stall),
+      .hpio_stall_i       (hpio_stall),
       .clint_ack_i        (clint_ack),                             .clint_dat_i   (clint_dat),
       .con_ack_i          (con_ack),     .con_err_i  (con_err),    .con_dat_i     (con_dat),
       .lcd_ack_i          (lcd_ack),     .lcd_err_i  (lcd_err),    .lcd_dat_i     (lcd_dat),
@@ -588,28 +619,92 @@ module tang_console_138k_soc_top #(
       .ws_ack_i           (ws_ack),      .ws_err_i   (ws_err),     .ws_dat_i      (ws_dat),
       .fl_ack_i           (fl_ack),      .fl_err_i   (fl_err),     .fl_dat_i      (fl_dat),
       .l0_mmio_ack_i      (l0_mmio_ack),                           .l0_mmio_dat_i (l0_mmio_dat),
+      .plic_ack_i         (plic_ack),                              .plic_dat_i    (plic_dat),
+      .u16550_ack_i       (u16550_ack),                            .u16550_dat_i  (u16550_dat),
+      .hpio_ack_i         (hpio_ack),    .hpio_err_i (hpio_err),   .hpio_dat_i    (hpio_dat),
       .perf_txn_cnt_o     (hub_txn_cnt_w),
       .perf_err_cnt_o     (hub_err_cnt_w),
       .timeout_alert_o    (hub_timeout_alert_w)
   );
 
   // =========================================================================
-  // 4. CLINT (`0x0200_0000`) & L0/L2/IC/XIP Control + 64b PMU MMIO (`0x1005_0000`)
+  // 4. Linux-RT CLINT (`0x0200_0000`), PLIC v1.0 (`0x0C00_0000`),
+  //    & L0/L2/IC/XIP Control + 64b PMU MMIO (`0x1005_0000`)
   // =========================================================================
+  wire clint_stb_w  = mmio_req_active_w && (mmio_slv_sel_w == SLV_CLINT);
+  wire clint_cyc_w  = clint_stb_w || (mmio_busy_w && (mmio_busy_slv_w == SLV_CLINT));
+  w15_clint u_clint (
+      .clk_i      (sys_clk),
+      .rst_i      (soc_rst_q),
+      .wb_cyc_i   (clint_cyc_w),
+      .wb_stb_i   (clint_stb_w),
+      .wb_we_i    (mmio_we_w),
+      .wb_adr_i   (mmio_adr_w[15:0]),
+      .wb_dat_i   (mmio_dat_w),
+      .wb_sel_i   (mmio_sel_w),
+      .wb_stall_o (clint_stall),
+      .wb_ack_o   (clint_ack),
+      .wb_err_o   (clint_err),
+      .wb_dat_o   (clint_dat),
+      .mtime_o    (clint_mtime_w),
+      .mtip_o     (clint_mtip_w),
+      .msip_o     (clint_msip_w)
+  );
+
+  // PLIC v1.0 Source ID Mapping (IDs 1..15; ID 0 reserved hardwired 0):
+  //   1: NS16550A UART       2: HyperPIO IRQ0        3: HyperPIO IRQ1
+  //   4: ST7735S LCD DMA     5: USB-CDC RX           6: GPIO Buttons
+  //   7: M3 Ext Write-DMA    8: SmartHub Watchdog    9..15: soc_ext_irq_i
+  wire ext_dma_irq_w = ext_dma_bvalid_o && ext_dma_bready_i;
+  wire [15:1] plic_irq_src_w = {
+      soc_ext_irq_i,
+      hub_timeout_alert_w,
+      ext_dma_irq_w,
+      gpio_irq_w,
+      usb_rx_v_w,
+      lcd_dma_irq_w,
+      hpio_irq1_w,
+      hpio_irq0_w,
+      uart16550_irq_w
+  };
+
+  wire plic_stb_w = mmio_req_active_w && (mmio_slv_sel_w == SLV_PLIC);
+  wire plic_cyc_w = plic_stb_w || (mmio_busy_w && (mmio_busy_slv_w == SLV_PLIC));
+  w15_plic #(
+      .NUM_SRCS (15),
+      .PRIO_W   (3)
+  ) u_plic (
+      .clk_i      (sys_clk),
+      .rst_i      (soc_rst_q),
+      .wb_cyc_i   (plic_cyc_w),
+      .wb_stb_i   (plic_stb_w),
+      .wb_we_i    (mmio_we_w),
+      .wb_adr_i   (mmio_adr_w[21:0]),
+      .wb_dat_i   (mmio_dat_w),
+      .wb_sel_i   (mmio_sel_w),
+      .wb_stall_o (plic_stall),
+      .wb_ack_o   (plic_ack),
+      .wb_err_o   (plic_err),
+      .wb_dat_o   (plic_dat),
+      .irq_src_i  (plic_irq_src_w),
+      .meip_o     (plic_meip_w),
+      .seip_o     (plic_seip_w)
+  );
+
 `ifdef GOWIN_FPGA_FIT
   always_ff @(posedge sys_clk) begin : ff_mmio_dat_fit
-    if (mmio_req_active_w && (mmio_slv_sel_w == SLV_CLINT)) begin
-      if (mmio_we_w)                          clint_dat <= 64'd0;
-      else if (mmio_adr_w[15:3] == 13'h0000)  clint_dat <= {63'd0, msip_q};
-      else if (mmio_adr_w[15:3] == 13'h0800)  clint_dat <= mtimecmp_q;
-      else if (mmio_adr_w[15:3] == 13'h17FF)  clint_dat <= mtime_q;
-      else                                    clint_dat <= 64'd0;
-    end
     if (mmio_req_active_w && (mmio_slv_sel_w == SLV_L0)) begin
       if (mmio_we_w) begin
         l0_mmio_dat <= 64'd0;
-      end else begin
-        unique case (mmio_adr_w[7:0])
+      end else if (mmio_adr_w[11:8] == 4'h1) begin
+        unique case ({mmio_adr_w[7:3], 3'b000})
+          8'h00:   l0_mmio_dat <= {sysmon_vccbram_raw_i, sysmon_vccaux_raw_i,
+                                   sysmon_vccint_raw_i, sysmon_temp_raw_i};
+          8'h08:   l0_mmio_dat <= {63'd0, sysmon_therm_trip_i};
+          default: l0_mmio_dat <= 64'd0;
+        endcase
+      end else if (mmio_adr_w[11:8] == 4'h0) begin
+        unique case ({mmio_adr_w[7:3], 3'b000})
           8'h00:   l0_mmio_dat <= {32'd0, l0_scrub_busy_w, 11'd0,
                                    l0_domain_id_q, 2'd0, ddr_lat_cyc_q, 5'd0, l0_dtcm_en_q, 1'b0, l0_en_q};
           8'h08:   l0_mmio_dat <= l0_pmu_hits_w;
@@ -647,21 +742,15 @@ module tang_console_138k_soc_top #(
           8'hF8:   l0_mmio_dat <= sram_pmu_oob_w;
           default: l0_mmio_dat <= 64'd0;
         endcase
+      end else begin
+        l0_mmio_dat <= 64'd0;
       end
     end
   end
 `endif
 
-  always_ff @(posedge sys_clk) begin : ff_clint_and_l0_mmio
+  always_ff @(posedge sys_clk) begin : ff_l0_mmio
     if (soc_rst_q) begin
-      mtime_q          <= 64'd0;
-      mtimecmp_q       <= 64'hFFFF_FFFF_FFFF_FFFF;
-      msip_q           <= 1'b0;
-      irq_mtip_q       <= 1'b0;
-      clint_ack        <= 1'b0;
-`ifndef GOWIN_FPGA_FIT
-      clint_dat        <= 64'd0;
-`endif
       l0_mmio_ack      <= 1'b0;
 `ifndef GOWIN_FPGA_FIT
       l0_mmio_dat      <= 64'd0;
@@ -680,9 +769,6 @@ module tang_console_138k_soc_top #(
       xip_flush_q       <= 1'b0;
       sram_clear_ctrs_q <= 1'b0;
     end else begin
-      mtime_q           <= mtime_q + 64'd1;
-      irq_mtip_q        <= (mtime_q >= mtimecmp_q);
-      clint_ack         <= 1'b0;
       l0_mmio_ack       <= 1'b0;
       l0_flash_inv_q    <= 1'b0;
       l0_clear_ctrs_q   <= 1'b0;
@@ -692,97 +778,83 @@ module tang_console_138k_soc_top #(
       xip_flush_q       <= 1'b0;
       sram_clear_ctrs_q <= 1'b0;
 
-      if (mmio_req_active_w) begin
-        if (mmio_slv_sel_w == SLV_CLINT) begin
-          clint_ack <= 1'b1;
-          if (mmio_we_w) begin
+      if (mmio_req_active_w && (mmio_slv_sel_w == SLV_L0)) begin
+        l0_mmio_ack <= 1'b1;
+        if (mmio_we_w) begin
 `ifndef GOWIN_FPGA_FIT
-            clint_dat <= 64'd0;
+          l0_mmio_dat <= 64'd0;
 `endif
-            if (mmio_adr_w[15:3] == 13'h0000) begin
-              if (mmio_sel_w[0]) msip_q <= mmio_dat_w[0];
-            end else if (mmio_adr_w[15:3] == 13'h0800) begin
-              for (int b = 0; b < 8; b = b + 1)
-                if (mmio_sel_w[b]) mtimecmp_q[b*8 +: 8] <= mmio_dat_w[b*8 +: 8];
-            end else if (mmio_adr_w[15:3] == 13'h17FF) begin
-              for (int b = 0; b < 8; b = b + 1)
-                if (mmio_sel_w[b]) mtime_q[b*8 +: 8] <= mmio_dat_w[b*8 +: 8];
-            end
-`ifndef GOWIN_FPGA_FIT
-          end else begin
-            if (mmio_adr_w[15:3] == 13'h0000)      clint_dat <= {63'd0, msip_q};
-            else if (mmio_adr_w[15:3] == 13'h0800) clint_dat <= mtimecmp_q;
-            else if (mmio_adr_w[15:3] == 13'h17FF) clint_dat <= mtime_q;
-            else                                   clint_dat <= 64'd0;
-`endif
-          end
-        end else if (mmio_slv_sel_w == SLV_L0) begin
-          l0_mmio_ack <= 1'b1;
-          if (mmio_we_w) begin
-`ifndef GOWIN_FPGA_FIT
-            l0_mmio_dat <= 64'd0;
-`endif
-            if (mmio_adr_w[7:0] == 8'h00) begin
+          if (mmio_adr_w[11:8] == 4'h0) begin
+            if ({mmio_adr_w[7:3], 3'b000} == 8'h00) begin
               l0_en_q         <= mmio_dat_w[0];
               l0_flash_inv_q  <= mmio_dat_w[1] || (mmio_dat_w[19:16] != l0_domain_id_q);
               l0_dtcm_en_q    <= mmio_dat_w[2];
               ddr_lat_cyc_q   <= mmio_dat_w[13:8];
               l0_domain_id_q  <= mmio_dat_w[19:16];
               l0_clear_ctrs_q <= mmio_dat_w[24];
-            end else if (mmio_adr_w[7:0] == 8'h38) begin
+            end else if ({mmio_adr_w[7:3], 3'b000} == 8'h38) begin
               sram_clear_ctrs_q <= mmio_dat_w[0];
-            end else if (mmio_adr_w[7:0] == 8'h40) begin
+            end else if ({mmio_adr_w[7:3], 3'b000} == 8'h40) begin
               l2_en_q           <= mmio_dat_w[0];
               l2_flush_wb_q     <= mmio_dat_w[1];
               l2_lat_cyc_q      <= mmio_dat_w[11:8];
               l2_clear_ctrs_q   <= mmio_dat_w[24];
               sram_clear_ctrs_q <= mmio_dat_w[24];
-            end else if (mmio_adr_w[7:0] == 8'h88) begin
+            end else if ({mmio_adr_w[7:3], 3'b000} == 8'h88) begin
               xip_clear_ctrs_q  <= mmio_dat_w[0];
               xip_flush_q       <= mmio_dat_w[1];
             end
-`ifndef GOWIN_FPGA_FIT
-          end else begin
-            unique case (mmio_adr_w[7:0])
-              8'h00:   l0_mmio_dat <= {32'd0, l0_scrub_busy_w, 11'd0,
-                                       l0_domain_id_q, 2'd0, ddr_lat_cyc_q, 5'd0, l0_dtcm_en_q, 1'b0, l0_en_q};
-              8'h08:   l0_mmio_dat <= l0_pmu_hits_w;
-              8'h10:   l0_mmio_dat <= l0_pmu_misses_w;
-              8'h18:   l0_mmio_dat <= l0_pmu_flash_invs_w;
-              8'h20:   l0_mmio_dat <= l0_pmu_scrubs_w;
-              8'h28:   l0_mmio_dat <= l1d_pmu_hits_w;
-              8'h30:   l0_mmio_dat <= l1d_pmu_misses_w;
-              8'h38:   l0_mmio_dat <= {32'd0, 16'(MAIN_SRAM_KB), 10'd0, xip_flush_busy_w,
-                                       FPGA_PSRAM_ON_OCSRAM, USE_ONCHIP_MAIN_SRAM, L1D_CACHE_EN, PMP_EN, MMU_EN};
-              8'h40:   l0_mmio_dat <= {32'd0, l2_busy_w, ddr_calib_done_w, ddr_is_real_emif_w,
-                                       17'd0, l2_lat_cyc_q, 7'd0, l2_en_q};
-              8'h48:   l0_mmio_dat <= l2_pmu_hits_w;
-              8'h50:   l0_mmio_dat <= l2_pmu_misses_w;
-              8'h58:   l0_mmio_dat <= l2_pmu_wb_w;
-              8'h60:   l0_mmio_dat <= l2_pmu_word_txns_w;
-              8'h68:   l0_mmio_dat <= l2_pmu_ddr_rd_w;
-              8'h70:   l0_mmio_dat <= l2_pmu_ddr_wr_w;
-              8'h78:   l0_mmio_dat <= ic_pmu_hits_w;
-              8'h80:   l0_mmio_dat <= ic_pmu_misses_w;
-              8'h88:   l0_mmio_dat <= xip_pmu_hits_w;
-              8'h90:   l0_mmio_dat <= xip_pmu_misses_w;
-              8'h98:   l0_mmio_dat <= xip_pmu_pref_iss_w;
-              8'hA0:   l0_mmio_dat <= xip_pmu_pref_hits_w;
-              8'hA8:   l0_mmio_dat <= hub_txn_cnt_w;
-              8'hB0:   l0_mmio_dat <= hub_err_cnt_w;
-              8'hB8:   l0_mmio_dat <= {62'd0, xip_flush_busy_w, hub_timeout_alert_w};
-              8'hC0:   l0_mmio_dat <= xip_pmu_psram_wb_w;
-              8'hC8:   l0_mmio_dat <= mmu_pmu_hits_w;
-              8'hD0:   l0_mmio_dat <= mmu_pmu_misses_w;
-              8'hD8:   l0_mmio_dat <= mmu_pmu_walks_w;
-              8'hE0:   l0_mmio_dat <= mmu_pmu_faults_w;
-              8'hE8:   l0_mmio_dat <= sram_pmu_rd_w;
-              8'hF0:   l0_mmio_dat <= sram_pmu_wr_w;
-              8'hF8:   l0_mmio_dat <= sram_pmu_oob_w;
-              default: l0_mmio_dat <= 64'd0;
-            endcase
-`endif
           end
+`ifndef GOWIN_FPGA_FIT
+        end else if (mmio_adr_w[11:8] == 4'h1) begin
+          unique case ({mmio_adr_w[7:3], 3'b000})
+            8'h00:   l0_mmio_dat <= {sysmon_vccbram_raw_i, sysmon_vccaux_raw_i,
+                                     sysmon_vccint_raw_i, sysmon_temp_raw_i};
+            8'h08:   l0_mmio_dat <= {63'd0, sysmon_therm_trip_i};
+            default: l0_mmio_dat <= 64'd0;
+          endcase
+        end else if (mmio_adr_w[11:8] == 4'h0) begin
+          unique case ({mmio_adr_w[7:3], 3'b000})
+            8'h00:   l0_mmio_dat <= {32'd0, l0_scrub_busy_w, 11'd0,
+                                     l0_domain_id_q, 2'd0, ddr_lat_cyc_q, 5'd0, l0_dtcm_en_q, 1'b0, l0_en_q};
+            8'h08:   l0_mmio_dat <= l0_pmu_hits_w;
+            8'h10:   l0_mmio_dat <= l0_pmu_misses_w;
+            8'h18:   l0_mmio_dat <= l0_pmu_flash_invs_w;
+            8'h20:   l0_mmio_dat <= l0_pmu_scrubs_w;
+            8'h28:   l0_mmio_dat <= l1d_pmu_hits_w;
+            8'h30:   l0_mmio_dat <= l1d_pmu_misses_w;
+            8'h38:   l0_mmio_dat <= {32'd0, 16'(MAIN_SRAM_KB), 10'd0, xip_flush_busy_w,
+                                     FPGA_PSRAM_ON_OCSRAM, USE_ONCHIP_MAIN_SRAM, L1D_CACHE_EN, PMP_EN, MMU_EN};
+            8'h40:   l0_mmio_dat <= {32'd0, l2_busy_w, ddr_calib_done_w, ddr_is_real_emif_w,
+                                     17'd0, l2_lat_cyc_q, 7'd0, l2_en_q};
+            8'h48:   l0_mmio_dat <= l2_pmu_hits_w;
+            8'h50:   l0_mmio_dat <= l2_pmu_misses_w;
+            8'h58:   l0_mmio_dat <= l2_pmu_wb_w;
+            8'h60:   l0_mmio_dat <= l2_pmu_word_txns_w;
+            8'h68:   l0_mmio_dat <= l2_pmu_ddr_rd_w;
+            8'h70:   l0_mmio_dat <= l2_pmu_ddr_wr_w;
+            8'h78:   l0_mmio_dat <= ic_pmu_hits_w;
+            8'h80:   l0_mmio_dat <= ic_pmu_misses_w;
+            8'h88:   l0_mmio_dat <= xip_pmu_hits_w;
+            8'h90:   l0_mmio_dat <= xip_pmu_misses_w;
+            8'h98:   l0_mmio_dat <= xip_pmu_pref_iss_w;
+            8'hA0:   l0_mmio_dat <= xip_pmu_pref_hits_w;
+            8'hA8:   l0_mmio_dat <= hub_txn_cnt_w;
+            8'hB0:   l0_mmio_dat <= hub_err_cnt_w;
+            8'hB8:   l0_mmio_dat <= {62'd0, xip_flush_busy_w, hub_timeout_alert_w};
+            8'hC0:   l0_mmio_dat <= xip_pmu_psram_wb_w;
+            8'hC8:   l0_mmio_dat <= mmu_pmu_hits_w;
+            8'hD0:   l0_mmio_dat <= mmu_pmu_misses_w;
+            8'hD8:   l0_mmio_dat <= mmu_pmu_walks_w;
+            8'hE0:   l0_mmio_dat <= mmu_pmu_faults_w;
+            8'hE8:   l0_mmio_dat <= sram_pmu_rd_w;
+            8'hF0:   l0_mmio_dat <= sram_pmu_wr_w;
+            8'hF8:   l0_mmio_dat <= sram_pmu_oob_w;
+            default: l0_mmio_dat <= 64'd0;
+          endcase
+        end else begin
+          l0_mmio_dat <= 64'd0;
+`endif
         end
       end
     end
@@ -1265,7 +1337,6 @@ module tang_console_138k_soc_top #(
   // 6. Board Peripherals (`rtl/soc/*`)
   // =========================================================================
   logic       usb_dp_o_w, usb_dn_o_w, usb_oe_w;
-  logic       usb_tx_v_w, usb_tx_r_w, usb_rx_v_w, usb_rx_r_w, usb_cfgd_w;
   logic [7:0] usb_tx_d_w, usb_rx_d_w, usb_enum_w, usb_sof_w, usb_cerr_w;
   logic [6:0] usb_addr_w;
 
@@ -1312,6 +1383,11 @@ module tang_console_138k_soc_top #(
   );
 `endif
 
+  // Shared UART FIFO bridge wires between `u_uart16550` (0x1000_1000) & `u_console` (0x1000_0000)
+  logic       u16550_tx_push_w, u16550_rx_pop_w, u16550_tx_clr_w, u16550_rx_clr_w;
+  logic [7:0] u16550_tx_data_w, u16550_rx_data_w;
+  logic       u16550_rx_empty_w, u16550_tx_full_w, u16550_tx_empty_w, u16550_tx_busy_w;
+
   tang_uart_console #(
       .CLK_HZ            (CLK_HZ),
       .BAUD_RATE         (UART_BAUD),
@@ -1341,7 +1417,81 @@ module tang_console_138k_soc_top #(
       .usb_dev_addr_i    (usb_addr_w),
       .usb_enum_cnt_i    (usb_enum_w),
       .usb_sof_cnt_i     (usb_sof_w),
-      .usb_crc_err_cnt_i (usb_cerr_w)
+      .usb_crc_err_cnt_i (usb_cerr_w),
+      .ext_tx_push_i     (u16550_tx_push_w),
+      .ext_tx_data_i     (u16550_tx_data_w),
+      .ext_rx_pop_i      (u16550_rx_pop_w),
+      .ext_tx_clr_i      (u16550_tx_clr_w),
+      .ext_rx_clr_i      (u16550_rx_clr_w),
+      .ext_rx_data_o     (u16550_rx_data_w),
+      .ext_rx_empty_o    (u16550_rx_empty_w),
+      .ext_tx_full_o     (u16550_tx_full_w),
+      .ext_tx_empty_o    (u16550_tx_empty_w),
+      .ext_tx_busy_o     (u16550_tx_busy_w)
+  );
+
+  wire u16550_stb_w = mmio_req_active_w && (mmio_slv_sel_w == SLV_UART16550);
+  wire u16550_cyc_w = u16550_stb_w || (mmio_busy_w && (mmio_busy_slv_w == SLV_UART16550));
+  w15_ns16550_wb u_uart16550 (
+      .clk_i          (sys_clk),
+      .rst_i          (soc_rst_q),
+      .wb_cyc_i       (u16550_cyc_w),
+      .wb_stb_i       (u16550_stb_w),
+      .wb_we_i        (mmio_we_w),
+      .wb_adr_i       (mmio_adr_w[11:0]),
+      .wb_dat_i       (mmio_dat_w),
+      .wb_sel_i       (mmio_sel_w),
+      .wb_stall_o     (u16550_stall),
+      .wb_ack_o       (u16550_ack),
+      .wb_err_o       (u16550_err),
+      .wb_dat_o       (u16550_dat),
+      .con_tx_push_o  (u16550_tx_push_w),
+      .con_tx_data_o  (u16550_tx_data_w),
+      .con_rx_pop_o   (u16550_rx_pop_w),
+      .con_tx_clr_o   (u16550_tx_clr_w),
+      .con_rx_clr_o   (u16550_rx_clr_w),
+      .con_rx_data_i  (u16550_rx_data_w),
+      .con_rx_empty_i (u16550_rx_empty_w),
+      .con_tx_full_i  (u16550_tx_full_w),
+      .con_tx_empty_i (u16550_tx_empty_w),
+      .con_tx_busy_i  (u16550_tx_busy_w),
+      .uart_irq_o     (uart16550_irq_w)
+  );
+
+  // HyperPIO v2.1 Native Wishbone B4 Programmable I/O Peripheral (`0x1006_0000`)
+  wire hpio_stb_w = mmio_req_active_w && (mmio_slv_sel_w == SLV_HYPERPIO);
+  wire hpio_cyc_w = hpio_stb_w || (mmio_busy_w && (mmio_busy_slv_w == SLV_HYPERPIO));
+  tang_hyperpio_wb_bridge #(
+      .NUM_SM           (3),
+      .PIO_PINS         (16),
+      .IMEM_DEPTH       (64),
+      .DMEM_WORDS       (256),
+      .FIFO_DEPTH       (4),
+      .IMEM_RD_EN       (1'b1),
+      .CFG_SHADOW_RD_EN (1'b1)
+  ) u_hyperpio (
+      .clk_i      (sys_clk),
+      .rst_i      (soc_rst_q),
+      .wb_cyc_i   (hpio_cyc_w),
+      .wb_stb_i   (hpio_stb_w),
+      .wb_we_i    (mmio_we_w),
+      .wb_adr_i   (mmio_adr_w[11:0]),
+      .wb_dat_i   (mmio_dat_w),
+      .wb_sel_i   (mmio_sel_w),
+      .wb_stall_o (hpio_stall),
+      .wb_ack_o   (hpio_ack),
+      .wb_err_o   (hpio_err),
+      .wb_dat_o   (hpio_dat),
+      .ui_in_i    (hpio_ui_in_i),
+      .uo_out_o   (hpio_uo_out_o),
+      .uio_in_i   (hpio_uio_in_i),
+      .uio_out_o  (hpio_uio_out_o),
+      .uio_oe_o   (hpio_uio_oe_o),
+      .ext_evt_i  (8'd0),
+      .ext_evt_o  (hpio_ext_evt_o_w),
+      .pio_irq_o  (hpio_irq_w),
+      .pio_irq0_o (hpio_irq0_w),
+      .pio_irq1_o (hpio_irq1_w)
   );
 
   tang_st7735s_spi_dma #(.DEFAULT_HALF_DIV(LCD_SPI_HALF_DIV)) u_st7735s (
@@ -1369,7 +1519,8 @@ module tang_console_138k_soc_top #(
       .lcd_rst_no     (lcd_rst_n),
       .lcd_dc_o       (lcd_dc),
       .lcd_sda_o      (lcd_sda),
-      .lcd_cs_no      (lcd_cs_n)
+      .lcd_cs_no      (lcd_cs_n),
+      .dma_done_irq_o (lcd_dma_irq_w)
   );
 
   tang_gpio_btn_led #(
@@ -1465,7 +1616,9 @@ module tang_console_138k_soc_top #(
 `endif
 
   /* verilator lint_off UNUSEDSIGNAL */
-  wire unused_soc_ok_w = &{1'b0, bram_stall, con_stall, lcd_stall, gpio_stall, ws_stall, psram_cs_n_w
+  wire unused_soc_ok_w = &{1'b0, bram_stall, con_stall, lcd_stall, gpio_stall, ws_stall, psram_cs_n_w,
+                           clint_stall, clint_err, plic_stall, plic_err, u16550_stall, u16550_err,
+                           hpio_irq_w, hpio_ext_evt_o_w
 `ifdef GOWIN_FPGA_FIT
                            , s0_fill256_valid, s0_fill256_data, s1_fill256_valid, s1_fill256_data
 `endif

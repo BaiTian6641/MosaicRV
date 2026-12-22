@@ -47,4 +47,15 @@ rtl/soc/tang_gpio_btn_led.sv
 rtl/soc/tang_spi_flash.sv
 rtl/soc/tang_usb_cdc_soft.sv
 rtl/soc/tang_uart_console.sv
+rtl/periph/hyperpio/bus_pkg.sv
+rtl/periph/hyperpio/tech_cdc_sync.sv
+rtl/periph/hyperpio/tech_icg.sv
+rtl/periph/hyperpio/tech_sram_sp_portable.sv
+rtl/periph/hyperpio/pio_fifo.sv
+rtl/periph/hyperpio/pio_sm.sv
+rtl/periph/hyperpio/pio_core.sv
+rtl/periph/hyperpio/tang_hyperpio_wb_bridge.sv
+rtl/linux_soc/w15_clint.sv
+rtl/linux_soc/w15_plic.sv
+rtl/linux_soc/w15_ns16550_wb.sv
 rtl/soc/tang_console_138k_soc_top.sv

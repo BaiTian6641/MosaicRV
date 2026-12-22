@@ -1,0 +1,88 @@
+[tasks]
+pin_conflict_arb
+reset_x_clean
+sm_slot_isolation
+sm_slot_isolation_cover
+wb_csr_bridge_proto
+
+[options]
+pin_conflict_arb: mode prove
+pin_conflict_arb: depth 12
+pin_conflict_arb: expect pass
+
+reset_x_clean: mode prove
+reset_x_clean: depth 12
+reset_x_clean: expect pass
+
+sm_slot_isolation: mode bmc
+sm_slot_isolation: depth 8
+sm_slot_isolation: expect pass
+
+sm_slot_isolation_cover: mode cover
+sm_slot_isolation_cover: depth 8
+sm_slot_isolation_cover: expect pass
+
+wb_csr_bridge_proto: mode prove
+wb_csr_bridge_proto: depth 12
+wb_csr_bridge_proto: expect pass
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+--pycode-begin--
+import os
+from pathlib import Path
+
+env_so = os.environ.get("YOSYS_SLANG_SO", "")
+candidates = [
+    Path(env_so) if env_so else None,
+    Path.home() / "mosaic-ref/eda/yosys-slang/build/slang.so",
+    Path("/opt/homebrew/share/yosys/plugins/slang.so"),
+    Path("/usr/local/share/yosys/plugins/slang.so"),
+]
+slang_so = next((str(p) for p in candidates if p is not None and p.is_file()), None)
+if slang_so is None:
+    raise RuntimeError("Could not find yosys-slang plugin (slang.so)")
+output(f"plugin -i {slang_so}")
+--pycode-end--
+
+pin_conflict_arb: read_slang --std 1800-2017 --single-unit --top formal_v58_pin_conflict_arb -DFORMAL -DFORMAL_PIN_ARB -DV58_HPIO_INV_PIN_ARB bus_pkg.sv tech_cdc_sync.sv tech_icg.sv tech_sram_sp_portable.sv pio_fifo.sv pio_sm.sv pio_core.sv hyperpio_vendored_invariants_formal.sv
+pin_conflict_arb: hierarchy -top formal_v58_pin_conflict_arb
+pin_conflict_arb: setundef -undriven -anyseq
+pin_conflict_arb: prep -flatten -top formal_v58_pin_conflict_arb
+
+reset_x_clean: read_slang --std 1800-2017 --single-unit --top formal_v58_reset_x_clean -DFORMAL -DV58_HPIO_INV_RESET_X bus_pkg.sv tech_cdc_sync.sv tech_icg.sv tech_sram_sp_portable.sv pio_fifo.sv pio_sm.sv pio_core.sv tang_hyperpio_wb_bridge.sv hyperpio_vendored_invariants_formal.sv
+reset_x_clean: hierarchy -top formal_v58_reset_x_clean
+reset_x_clean: setundef -undriven -anyseq
+reset_x_clean: prep -flatten -top formal_v58_reset_x_clean
+
+sm_slot_isolation: read_slang --std 1800-2017 --single-unit --top formal_v58_sm_slot_isolation -DFORMAL -DV58_HPIO_INV_SM_ISO bus_pkg.sv tech_cdc_sync.sv tech_icg.sv tech_sram_sp_portable.sv pio_fifo.sv pio_sm.sv pio_core.sv hyperpio_vendored_invariants_formal.sv
+sm_slot_isolation: hierarchy -top formal_v58_sm_slot_isolation
+sm_slot_isolation: setundef -undriven -anyseq
+sm_slot_isolation: prep -flatten -top formal_v58_sm_slot_isolation
+sm_slot_isolation: memory_map
+
+sm_slot_isolation_cover: read_slang --std 1800-2017 --single-unit --top formal_v58_sm_slot_isolation -DFORMAL -DFORMAL_COVER -DV58_HPIO_INV_SM_ISO bus_pkg.sv tech_cdc_sync.sv tech_icg.sv tech_sram_sp_portable.sv pio_fifo.sv pio_sm.sv pio_core.sv hyperpio_vendored_invariants_formal.sv
+sm_slot_isolation_cover: hierarchy -top formal_v58_sm_slot_isolation
+sm_slot_isolation_cover: setundef -undriven -anyseq
+sm_slot_isolation_cover: prep -flatten -top formal_v58_sm_slot_isolation
+sm_slot_isolation_cover: memory_map
+
+wb_csr_bridge_proto: read_slang --std 1800-2017 --single-unit --top formal_v58_wb_csr_proto -DFORMAL -DV58_HPIO_INV_WB_CSR bus_pkg.sv tech_cdc_sync.sv tech_icg.sv tech_sram_sp_portable.sv pio_fifo.sv pio_sm.sv pio_core.sv tang_hyperpio_wb_bridge.sv hyperpio_vendored_invariants_formal.sv
+wb_csr_bridge_proto: hierarchy -top formal_v58_wb_csr_proto
+wb_csr_bridge_proto: setundef -undriven -anyseq
+wb_csr_bridge_proto: prep -flatten -top formal_v58_wb_csr_proto
+
+opt -fast
+
+[files]
+rtl/periph/hyperpio/bus_pkg.sv
+rtl/periph/hyperpio/tech_cdc_sync.sv
+rtl/periph/hyperpio/tech_icg.sv
+rtl/periph/hyperpio/tech_sram_sp_portable.sv
+rtl/periph/hyperpio/pio_fifo.sv
+rtl/periph/hyperpio/pio_sm.sv
+rtl/periph/hyperpio/pio_core.sv
+rtl/periph/hyperpio/tang_hyperpio_wb_bridge.sv
+verify/formal_w15_v58/hyperpio_vendored_invariants_formal.sv

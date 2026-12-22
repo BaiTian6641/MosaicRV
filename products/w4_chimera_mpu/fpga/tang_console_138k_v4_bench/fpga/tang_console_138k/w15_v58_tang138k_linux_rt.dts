@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: Apache-2.0
+// ============================================================================
+// w15_v58_tang138k_linux_rt.dts -- OpenSBI / Linux 6.x / RT-Linux (`PREEMPT_RT`)
+// Device Tree Source for MosaicRV Lake Wingra v5.8 SoC on Sipeed Tang Console
+// 138K (`GW5AST-LV138PG484AC1/I0`, 10 MHz PLL sys_clk, 1 GiB DDR3).
+// ============================================================================
+
+/dts-v1/;
+
+/ {
+	#address-cells = <2>;
+	#size-cells = <2>;
+	compatible = "mosaicrv,lake-wingra-v58-tang138k", "mosaicrv,lake-wingra-v58-soc";
+	model = "MosaicRV Lake Wingra v5.8 Edge-IoT & Linux-RT SoC (Tang Console 138K)";
+
+	aliases {
+		serial0 = &uart0;
+	};
+
+	chosen {
+		bootargs = "console=ttyS0,115200n8 earlycon=uart8250,mmio32,0x10001000,115200n8 preempt=full";
+		stdout-path = "serial0:115200n8";
+	};
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		timebase-frequency = <10000000>;
+
+		cpu0: cpu@0 {
+			device_type = "cpu";
+			reg = <0>;
+			status = "okay";
+			compatible = "mosaicrv,lake-wingra-v58", "riscv";
+			mmu-type = "riscv,sv39";
+			riscv,isa = "rv64imacbf_zicsr_zifencei_zba_zbb_zbc_zbs_zicond_zve64f_zve32f_zvl128b_svpbmt";
+			riscv,isa-base = "rv64i";
+			riscv,isa-extensions = "i", "m", "a", "f", "c",
+					       "zicsr", "zifencei",
+					       "zba", "zbb", "zbc", "zbs", "zicond",
+					       "zve32x", "zve32f", "zve64x", "zve64f",
+					       "zvl32b", "zvl64b", "zvl128b",
+					       "svpbmt";
+			clock-frequency = <10000000>;
+			i-cache-size = <32768>;
+			i-cache-block-size = <32>;
+			d-cache-size = <16384>;
+			d-cache-block-size = <32>;
+
+			cpu0_intc: interrupt-controller {
+				#interrupt-cells = <1>;
+				interrupt-controller;
+				compatible = "riscv,cpu-intc";
+			};
+		};
+	};
+
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0x0 0x40000000 0x0 0x40000000>;
+	};
+
+	soc {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		compatible = "simple-bus";
+		ranges;
+
+		clint0: clint@2000000 {
+			compatible = "sifive,clint0", "riscv,clint0";
+			reg = <0x0 0x02000000 0x0 0x00010000>;
+			interrupts-extended = <&cpu0_intc 3>, <&cpu0_intc 7>;
+		};
+
+		plic0: interrupt-controller@c000000 {
+			compatible = "sifive,plic-1.0.0", "riscv,plic0";
+			#interrupt-cells = <1>;
+			#address-cells = <0>;
+			interrupt-controller;
+			reg = <0x0 0x0c000000 0x0 0x00400000>;
+			riscv,ndev = <15>;
+			interrupts-extended = <&cpu0_intc 11>, <&cpu0_intc 9>;
+		};
+
+		uart0: serial@10001000 {
+			compatible = "ns16550a";
+			reg = <0x0 0x10001000 0x0 0x00001000>;
+			reg-shift = <2>;
+			reg-io-width = <4>;
+			clock-frequency = <10000000>;
+			current-speed = <115200>;
+			interrupt-parent = <&plic0>;
+			interrupts = <1>;
+			status = "okay";
+		};
+
+		lcd0: st7735s-dma@10010000 {
+			compatible = "mosaicrv,st7735s-spi-dma";
+			reg = <0x0 0x10010000 0x0 0x00000100>;
+			interrupt-parent = <&plic0>;
+			interrupts = <4>;
+			status = "okay";
+		};
+
+		gpio0: gpio@10020000 {
+			compatible = "mosaicrv,tang-gpio-btn-led";
+			reg = <0x0 0x10020000 0x0 0x00000100>;
+			interrupt-parent = <&plic0>;
+			interrupts = <6>;
+			status = "okay";
+		};
+
+		hyperpio0: hyperpio@10060000 {
+			compatible = "mosaicrv,hyperpio-v2.1";
+			reg = <0x0 0x10060000 0x0 0x00001000>;
+			interrupt-parent = <&plic0>;
+			interrupts = <2>, <3>;
+			interrupt-names = "irq0", "irq1";
+			mosaicrv,num-sm = <3>;
+			mosaicrv,imem-words = <64>;
+			mosaicrv,dmem-words = <256>;
+			mosaicrv,fifo-depth = <4>;
+			mosaicrv,pio-pins = <16>;
+			status = "okay";
+		};
+	};
+};
