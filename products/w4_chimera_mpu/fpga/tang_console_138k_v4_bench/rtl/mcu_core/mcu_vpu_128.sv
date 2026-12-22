@@ -113,8 +113,18 @@ module mcu_vpu_128 #(
     input  logic [4:0]   ext_vrf_raddr_i,
     output logic [127:0] ext_vrf_rdata_o,
     output logic [127:0] v0_mask_o,
-    output logic [15:0]  vrf_init_lo16_o
+    output logic [15:0]  vrf_init_lo16_o,
+
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  logic         mbist_en_i         = 1'b0,
+    input  logic         mbist_we_i         = 1'b0,
+    input  logic [4:0]   mbist_addr_i       = 5'd0,
+    input  logic [127:0] mbist_din_i        = 128'd0,
+    /* verilator lint_on UNUSEDSIGNAL */
+    output logic [127:0] mbist_dout_o
 );
+
+  assign mbist_dout_o = 128'd0;
 
   // =========================================================================
   // 0. Operation Constants (Matching Canonical Mosaic VOP_* Encoding)

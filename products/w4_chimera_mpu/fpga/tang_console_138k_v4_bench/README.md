@@ -54,4 +54,4 @@ python3 -B tools/gen_charts.py
 
 ## Runtime UART Shell Commands (`115200 8N1`)
 
-`stats` · `vputest` · `bench` · `vpubench` · `thumb2bench` · `cmbench` · `cachebench` · `rtbench` · `showdown` · `gbabench` · `l0bench` · `l0 on|off` · `l2 on|off|flush` · `l2lat <0..15>` · `lcd_off <col> <row> [bgr]` · `help`
+`stats`, `vputest`, `bench`, `vpubench`, `thumb2bench`, `cmbench`, `cachebench`, `rtbench`, `showdown`, `gbabench`, `l0bench`, `l0 on|off`, `l2 on|off|flush`, `l2lat <0..15>`, `lcd_off <col> <row> [bgr]`, `help`

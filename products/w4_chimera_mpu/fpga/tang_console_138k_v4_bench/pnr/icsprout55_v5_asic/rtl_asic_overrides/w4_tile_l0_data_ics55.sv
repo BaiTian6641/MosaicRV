@@ -32,7 +32,7 @@ module w4_tile_l0_data_ics55 #(
     output logic [511:0]      rdata_o,
     output logic [3:0]        active_slices_o,
     // [R2-A0-P1-01]: Zero-overhead MBIST collar ports (full 128-bit readback across 4x 32x128 slices!)
-    input  logic              rst_i        = 1'b0,
+    input  logic              rst_i,
     input  logic [3:0]        mbist_en_i   = 4'd0,
     input  logic              mbist_we_i   = 1'b0,
     input  logic [4:0]        mbist_addr_i = 5'd0,

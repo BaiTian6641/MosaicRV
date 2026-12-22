@@ -590,27 +590,238 @@ def eval_fp_op(
     raise ValueError(f"Unsupported FP subop {subop}")
 
 
-def check_r01(repo_root: Optional[str] = None) -> List[str]:
-    """Verify R01: zero external ISA names, x86/ARM opcodes, flag masks, or register aliases in Chimera RTL."""
-    if repo_root is None:
-        repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-    pattern = re.compile(
-        r"\b(x86|arm64|aarch64|amd64|riscv|risc-v|rv64|rv32|"
+def _strip_sv_comments(text: str) -> str:
+    """Single-pass lexical SystemVerilog comment stripper preserving line numbers and string literals.
+
+    Prevents comment-strip parser differentials such as `// note /* ... // */` hiding code lines.
+    """
+    return re.sub(
+        r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/',
+        lambda m: m.group(0) if m.group(0).startswith('"') else "\n" * m.group(0).count("\n"),
+        text,
+        flags=re.DOTALL,
+    )
+
+
+def check_r01(
+    repo_root: Optional[str] = None,
+    scan_roots: Optional[List[str]] = None,
+) -> List[str]:
+    """Verify R01: zero external ISA names, hardcoded guest opcodes, disguised decoders, or aliases in Chimera RTL.
+
+    Audits ALL Chimera RTL across BOTH `rtl/core/chimera/` (W4 / unified v3.2) and W1.5 `mcu_core/`
+    (as well as `archive/rtl_legacy_chimera/`), permanently closing the CN-P0-01 blind spot
+    (disguised Thumb-2 8'hBF/8'b1011_1111/8'o277, greg32_mod_imm, J1/J2 XNOR descrambling,
+    and arbitrary-signal-name x86/Python/JS/Wasm opcode byte comparisons).
+    """
+    if scan_roots:
+        roots = [os.path.abspath(r) for r in scan_roots]
+    elif repo_root is not None:
+        roots = [os.path.abspath(repo_root)]
+    else:
+        roots = [os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))]
+
+    # Tier 1 (all lines, code + comments) on pure Chimera RTL: zero ISA names/registers/disguised symbols.
+    strict_all_lines_rx = re.compile(
+        r"\b(x86|x86_64|arm64|aarch64|amd64|riscv|risc-v|rv64|rv32|"
+        r"[a-z0-9_]*ebpf[a-z0-9_]*|[a-z0-9_]*bpf_[a-z0-9_]+|[a-z0-9_]*ld_imm64[a-z0-9_]*|[a-z0-9_]*alu64[a-z0-9_]*|[a-z0-9_]*jmp32[a-z0-9_]*|"
+        r"thumb|thumb1|thumb2|armv6|armv7|armv8|cortex|"
         r"eax|ebx|ecx|edx|rax|rbx|rcx|rdx|rsi|rdi|rsp|rbp|"
-        r"rflags|eflags|nzcv|modrm|sib|rex|evex)\b",
+        r"rflags|eflags|nzcv|cpsr|apsr|xzr|wzr|"
+        r"modrm|sib|rex|evex|"
+        r"micropython|quickjs|mp_obj[a-z0-9_]*|mp_bc_[a-z0-9_]+|jsvalue[a-z0-9_]*|js_tag_[a-z0-9_]+|jsshape[a-z0-9_]*|js_freevalue[a-z0-9_]*|"
+        r"op_get_field[a-z0-9_]*|greg32_mod_imm[a-z0-9_]*|g32_p1_op4[a-z0-9_]*|g32_rn15[a-z0-9_]*|g32_rd15[a-z0-9_]*|"
+        r"op0_greg_it[a-z0-9_]*|s_is_greg_it[a-z0-9_]*|p2_is_greg_it[a-z0-9_]*|"
+        r"s0_greg_cbz[a-z0-9_]*|s_is_greg_cbz[a-z0-9_]*|j1_j2[a-z0-9_]*)\b",
         re.IGNORECASE,
     )
+
+    # Foreign-only all-lines check for non-Chimera MCU core files (e.g. mcu_core_pkg.sv, mcu_if_stage.sv).
+    # Avoids hyphenated bus shorthand like `D-rsp` / `I-rsp` while banning all foreign ISA/guest tokens.
+    foreign_all_lines_rx = re.compile(
+        r"(?<![A-Za-z0-9_-])(x86|x86_64|arm64|aarch64|amd64|"
+        r"[a-z0-9_]*ebpf[a-z0-9_]*|[a-z0-9_]*bpf_[a-z0-9_]+|[a-z0-9_]*ld_imm64[a-z0-9_]*|[a-z0-9_]*alu64[a-z0-9_]*|[a-z0-9_]*jmp32[a-z0-9_]*|"
+        r"thumb|thumb1|thumb2|armv6|armv7|armv8|cortex|"
+        r"eax|ebx|ecx|edx|rax|rbx|rcx|rdx|rsi|rdi|rsp|rbp|"
+        r"rflags|eflags|cpsr|apsr|xzr|wzr|"
+        r"modrm|sib|rex|evex|"
+        r"micropython|quickjs|mp_obj[a-z0-9_]*|mp_bc_[a-z0-9_]+|jsvalue[a-z0-9_]*|js_tag_[a-z0-9_]+|jsshape[a-z0-9_]*|js_freevalue[a-z0-9_]*|"
+        r"op_get_field[a-z0-9_]*|greg32_mod_imm[a-z0-9_]*|g32_p1_op4[a-z0-9_]*|g32_rn15[a-z0-9_]*|g32_rd15[a-z0-9_]*|"
+        r"op0_greg_it[a-z0-9_]*|s_is_greg_it[a-z0-9_]*|p2_is_greg_it[a-z0-9_]*|"
+        r"s0_greg_cbz[a-z0-9_]*|s_is_greg_cbz[a-z0-9_]*|j1_j2[a-z0-9_]*)\b",
+        re.IGNORECASE,
+    )
+
+    # Tier 2 (comment-stripped SystemVerilog CODE): catches disguised guest opcodes, J1/J2 (both orders & ~^/^~),
+    # binary/octal/hex/decimal 0xBF literals, mod_imm byte replication, NaN-box tags, and guest opcode switches.
+    shared_code_only_rules = [
+        (
+            "foreign guest ISA/VM identifier in RTL code",
+            re.compile(
+                r"\b(arm|mips\d*|loongarch|wasm|webassembly|jvm|dalvik|lua\d*|"
+                r"[a-z0-9_]*ebpf[a-z0-9_]*|[a-z0-9_]*bpf_[a-z0-9_]+|[a-z0-9_]*ld_imm64[a-z0-9_]*|[a-z0-9_]*alu64[a-z0-9_]*|[a-z0-9_]*jmp32[a-z0-9_]*|"
+                r"cpython|python|javascript|jerryscript|vex|"
+                r"load_fast_multi|load_attr|binary_op|mod_imm|it_cond|it_mask|thumb_it|"
+                r"j1_bit|j2_bit|op_add|op_sub|op_mul|op_drop|op_put_loc|op_get_loc|"
+                r"mp_binary_op|js_callinternal)\b",
+                re.IGNORECASE,
+            ),
+        ),
+        (
+            "hardcoded Thumb-2 IT opcode literal (0xBF / 8'b1011_1111 / 8'o277 / 191)",
+            re.compile(
+                r"\b8'[hH][bB][fF]\b|\b8'[bB]1011_?1111\b|\b8'[oO]277\b|"
+                r"\b16'[hH][bB][fF][0-9a-fA-F_]{2,3}\b|\b16'[bB]1011_?1111_[01_]+\b|"
+                r"(?:==|!=)\s*8'[dD]191\b|\b8'[dD]191\s*(?:==|!=)"
+            ),
+        ),
+        (
+            "hardcoded Thumb-2 J1/J2 XNOR branch descrambler",
+            re.compile(
+                r"~\s*\(\s*(?:[A-Za-z_]\w*\s*\[\s*(?:29|27|13|11)\s*\]\s*\^\s*[A-Za-z_]\w*|"
+                r"[A-Za-z_]\w*\s*\^\s*[A-Za-z_]\w*\s*\[\s*(?:29|27|13|11)\s*\])\s*\)|"
+                r"[A-Za-z_]\w*\s*\[\s*(?:29|27|13|11)\s*\]\s*(?:~\^|\^~)\s*[A-Za-z_]\w*|"
+                r"[A-Za-z_]\w*\s*(?:~\^|\^~)\s*[A-Za-z_]\w*\s*\[\s*(?:29|27|13|11)\s*\]"
+            ),
+        ),
+        (
+            "hardcoded Thumb-2 modified-immediate byte replication",
+            re.compile(
+                r"\{\s*8'd0\s*,\s*(\w+)\s*,\s*8'd0\s*,\s*\1\s*\}|"
+                r"\{\s*(\w+)\s*,\s*8'd0\s*,\s*\2\s*,\s*8'd0\s*\}"
+            ),
+        ),
+        (
+            "hardcoded foreign guest constant literal (AArch64 NOP / JS NaN-box tag)",
+            re.compile(r"\b32'[hH][dD]503_?201[fF]\b|\b16'[hH]7[fF][fF][89a-fA-F]\b"),
+        ),
+        (
+            "hardcoded guest opcode byte comparison in RTL code",
+            re.compile(
+                r"(?:\b[A-Za-z0-9_]*(?:op_?byte|op_?key|guest_?op|insn_?op|byte0|hw0|hw1|eff_greg_w\w*|p2_greg_w\w*|"
+                r"pkt_?data|raw_?b|insn_?w|win_?bytes|sbuf|d0_?bytes)"
+                r"\s*(?:\[[^\]]+\])?\s*(?:==|!=)\s*8'(?:[hH](?!00\b|FF\b|ff\b|FE\b|fe\b)[0-9a-fA-F_]+|"
+                r"[bB](?!0000_?0000\b|1111_?1111\b|1111_?1110\b)[01_]+|[oO](?!000\b|377\b|376\b)[0-7_]+)\b|"
+                r"\b8'(?:[hH](?!00\b|FF\b|ff\b|FE\b|fe\b)[0-9a-fA-F_]+|"
+                r"[bB](?!0000_?0000\b|1111_?1111\b|1111_?1110\b)[01_]+|[oO](?!000\b|377\b|376\b)[0-7_]+)\s*(?:==|!=)\s*"
+                r"[A-Za-z0-9_]*(?:op_?byte|op_?key|guest_?op|insn_?op|byte0|hw0|hw1|eff_greg_w\w*|p2_greg_w\w*|"
+                r"pkt_?data|raw_?b|insn_?w|win_?bytes|sbuf|d0_?bytes)\b)"
+            ),
+        ),
+        (
+            "direct case-switch on raw guest opcode byte in RTL code",
+            re.compile(
+                r"\bcase[xz]?\s*\(\s*[A-Za-z0-9_]*(?:op_?byte|op_?key|guest_?op|insn_?op|byte0|insn_?byte|"
+                r"raw_?b|win_?bytes|pkt_?data|sbuf|d0_?bytes)[A-Za-z0-9_\[\]:]*\s*\)"
+            ),
+        ),
+    ]
+
+    # Strict pure-Chimera RTL additionally bans ANY non-boundary 8-bit hex/bin/oct equality comparison
+    # regardless of signal name (so renamed variables like `x == 8'h0F` or `y == 8'b0110_0110` cannot smuggle opcodes).
+    strict_only_code_rules = [
+        (
+            "hardcoded 8-bit opcode literal equality in Chimera RTL (signal-name-agnostic)",
+            re.compile(
+                r"(?:(?:==|!=)\s*8'(?:[hH](?!00\b|01\b|FF\b|ff\b|FE\b|fe\b)[0-9a-fA-F_]+|"
+                r"[bB](?!0000_?0000\b|0000_?0001\b|1111_?1111\b|1111_?1110\b)[01_]+|"
+                r"[oO](?!000\b|001\b|377\b|376\b)[0-7_]+)\b|"
+                r"\b8'(?:[hH](?!00\b|01\b|FF\b|ff\b|FE\b|fe\b)[0-9a-fA-F_]+|"
+                r"[bB](?!0000_?0000\b|0000_?0001\b|1111_?1111\b|1111_?1110\b)[01_]+|"
+                r"[oO](?!000\b|001\b|377\b|376\b)[0-7_]+)\s*(?:==|!=))"
+            ),
+        ),
+    ]
+
+    # Map absolute file path -> (root, strict_mode)
+    candidates: Dict[str, Tuple[str, bool]] = {}
+    for root in roots:
+        strict_globs = (
+            os.path.join(root, "rtl", "core", "chimera", "*.sv"),
+            os.path.join(root, "rtl", "core", "chimera", "*.svh"),
+            os.path.join(root, "rtl", "**", "mosaic_chimera_*.sv"),
+            os.path.join(root, "rtl", "**", "mosaic_chimera_*.svh"),
+            os.path.join(root, "rtl", "**", "mosaic_slot0_*.sv"),
+            os.path.join(root, "rtl", "**", "mosaic_slot0_*.svh"),
+            os.path.join(root, "archive", "rtl_legacy_chimera", "*.sv"),
+            os.path.join(root, "archive", "rtl_legacy_chimera", "*.svh"),
+            os.path.join(root, "products", "**", "rtl", "core", "chimera", "*.sv"),
+            os.path.join(root, "products", "**", "rtl", "core", "chimera", "*.svh"),
+            os.path.join(root, "products", "**", "rtl", "chimera_v32", "*.sv"),
+            os.path.join(root, "products", "**", "rtl", "chimera_v32", "*.svh"),
+            os.path.join(root, "rtl", "chimera_v32", "*.sv"),
+            os.path.join(root, "rtl", "chimera_v32", "*.svh"),
+            os.path.join(root, "products", "**", "rtl", "**", "mosaic_chimera_*.sv"),
+            os.path.join(root, "products", "**", "rtl", "**", "mosaic_chimera_*.svh"),
+            os.path.join(root, "products", "**", "rtl", "**", "mosaic_slot0_*.sv"),
+            os.path.join(root, "products", "**", "rtl", "**", "mosaic_slot0_*.svh"),
+            os.path.join(root, "products", "**", "rtl", "mcu_core", "*chimera*.sv"),
+            os.path.join(root, "products", "**", "rtl", "mcu_core", "*chimera*.svh"),
+            os.path.join(root, "products", "**", "rtl", "mcu_core", "mcu_bsram_uoc.sv"),
+            os.path.join(root, "products", "**", "pnr", "**", "rtl_*_overrides", "*chimera*.sv"),
+            os.path.join(root, "products", "**", "pnr", "**", "rtl_*_overrides", "*chimera*.svh"),
+            os.path.join(root, "products", "**", "pnr", "**", "rtl_*_overrides", "mosaic_slot0_*.sv"),
+            os.path.join(root, "products", "**", "pnr", "**", "rtl_*_overrides", "mosaic_slot0_*.svh"),
+            os.path.join(root, "products", "**", "pnr", "**", "rtl_*_overrides", "mcu_bsram_uoc.sv"),
+            os.path.join(root, "rtl", "mcu_core", "*chimera*.sv"),
+            os.path.join(root, "rtl", "mcu_core", "*chimera*.svh"),
+            os.path.join(root, "rtl", "mcu_core", "mcu_bsram_uoc.sv"),
+        )
+        foreign_only_globs = (
+            os.path.join(root, "products", "**", "rtl", "mcu_core", "*.sv"),
+            os.path.join(root, "products", "**", "rtl", "mcu_core", "*.svh"),
+            os.path.join(root, "products", "**", "pnr", "**", "rtl_*_overrides", "*.sv"),
+            os.path.join(root, "products", "**", "pnr", "**", "rtl_*_overrides", "*.svh"),
+            os.path.join(root, "rtl", "mcu_core", "*.sv"),
+            os.path.join(root, "rtl", "mcu_core", "*.svh"),
+        )
+        for pat in strict_globs:
+            for p in glob.glob(pat, recursive=True):
+                if os.path.isfile(p) and os.path.basename(p) != "w4_chimera_mpu_bus_macro.sv":
+                    candidates[os.path.abspath(p)] = (root, True)
+        for pat in foreign_only_globs:
+            for p in glob.glob(pat, recursive=True):
+                ap = os.path.abspath(p)
+                if os.path.isfile(ap) and ap not in candidates:
+                    candidates[ap] = (root, False)
+
+    checked_paths = sorted(candidates.keys())
+    if not checked_paths:
+        raise AssertionError(
+            f"R01 check failed: zero Chimera RTL files discovered under scan root(s): {roots}!"
+        )
+
     violations: List[str] = []
-    for path in sorted(glob.glob(os.path.join(repo_root, "rtl", "core", "mosaic_chimera_*.sv"))):
-        rel = os.path.relpath(path, repo_root)
-        with open(path, "r", encoding="utf-8") as fh:
-            for lno, line in enumerate(fh, 1):
-                m = pattern.search(line)
+    for path in checked_paths:
+        root, is_strict = candidates[path]
+        rel = os.path.relpath(path, root)
+        raw_text = open(path, "r", encoding="utf-8").read()
+        all_rx = strict_all_lines_rx if is_strict else foreign_all_lines_rx
+        for lno, line in enumerate(raw_text.splitlines(), 1):
+            m = all_rx.search(line)
+            if m:
+                violations.append(
+                    f"{rel}:{lno}: forbidden R01 token '{m.group(0)}' in {line.strip()}"
+                )
+        code_text = _strip_sv_comments(raw_text)
+        active_code_rules = (
+            shared_code_only_rules + strict_only_code_rules
+            if is_strict
+            else shared_code_only_rules
+        )
+        for lno, line in enumerate(code_text.splitlines(), 1):
+            if not line.strip():
+                continue
+            for desc, rx in active_code_rules:
+                m = rx.search(line)
                 if m:
-                    violations.append(f"{rel}:{lno}: forbidden R01 token '{m.group(0)}' in {line.strip()}")
+                    violations.append(
+                        f"{rel}:{lno}: forbidden R01 {desc} ('{m.group(0)}') in {line.strip()}"
+                    )
+
     if violations:
         raise AssertionError("R01 compliance violations found:\n" + "\n".join(violations))
-    return sorted(os.path.relpath(p, repo_root) for p in glob.glob(os.path.join(repo_root, "rtl", "core", "mosaic_chimera_*.sv")))
+    return [os.path.relpath(p, candidates[p][0]) for p in checked_paths]
 
 
 def sext(val: int, bits: int) -> int:
@@ -2220,13 +2431,19 @@ def run_self_test(seed: int = 1) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Independent Project Chimera v0.4 ISA Oracles")
+    parser = argparse.ArgumentParser(description="Independent Project Chimera v0.4 / v3.2 ISA Oracles & R01 Checker")
     parser.add_argument("--self-test", action="store_true", help="Run oracle self-test")
-    parser.add_argument("--check-r01", action="store_true", help="Verify R01 naming compliance across Chimera RTL")
+    parser.add_argument("--check-r01", action="store_true", help="Verify R01 naming & opcode compliance across Chimera RTL")
+    parser.add_argument(
+        "--scan-root",
+        action="append",
+        default=None,
+        help="Optional root directory to audit with --check-r01 (may be passed multiple times, e.g., W1.5 Nano worktree)",
+    )
     parser.add_argument("--seed", type=int, default=1, help="PRNG seed for randomized corpus")
     args = parser.parse_args()
     if args.check_r01:
-        files = check_r01()
+        files = check_r01(scan_roots=args.scan_root)
         print(f"R01 CHECK PASS: {len(files)} Chimera RTL files clean")
         if not args.self_test:
             return 0

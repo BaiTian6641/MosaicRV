@@ -17,13 +17,22 @@
         <File path="../../../../rtl/core/mosaic_ptw2.sv" type="file.verilog" enable="1"/>
         <File path="../../../../rtl/core/mosaic_tlb.sv" type="file.verilog" enable="1"/>
         <File path="../../../../rtl/core/mosaic_pmp.sv" type="file.verilog" enable="1"/>
-        <File path="../../../../rtl/core/mosaic_chimera_nano_mcu_fe.sv" type="file.verilog" enable="1"/>
         <File path="../../../../rtl/core/mosaic_tile_l0_bank.sv" type="file.verilog" enable="1"/>
         <File path="../../../../rtl/core/mosaic_tile_l0.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/chimera_v32/mosaic_chimera_v32_pkg.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/chimera_v32/mosaic_slot0_hook_cam_v32.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/chimera_v32/mosaic_chimera_ucode_patch_ctrl_v32.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/chimera_v32/mosaic_chimera_bndry_predec_v32.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/chimera_v32/mosaic_chimera_d0_slicer_v32.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/chimera_v32/mosaic_chimera_d1_d2_pipe_v32.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/chimera_v32/mosaic_chimera_microstate_v32.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/chimera_v32/mosaic_chimera_dyn_engine_v32.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/chimera_v32/mosaic_chimera_elastic_q_v32.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/chimera_v32/mosaic_chimera_d3_fuser.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/chimera_v32/mosaic_chimera_v32_fe_top.sv" type="file.verilog" enable="1"/>
         <File path="rtl/mcu_core/mcu_core_pkg.sv" type="file.verilog" enable="1"/>
         <File path="rtl/mcu_core/mcu_amo_alu.sv" type="file.verilog" enable="1"/>
         <File path="rtl/mcu_core/mcu_muldiv_dsp.sv" type="file.verilog" enable="1"/>
-        <File path="rtl/mcu_core/mcu_bsram_uoc.sv" type="file.verilog" enable="1"/>
         <File path="rtl/mcu_core/mcu_bpu.sv" type="file.verilog" enable="1"/>
         <File path="rtl/mcu_core/mcu_fp_lane.sv" type="file.verilog" enable="1"/>
         <File path="rtl/mcu_core/mcu_fp_divsqrt.sv" type="file.verilog" enable="1"/>
@@ -38,8 +47,7 @@
         <File path="rtl/mcu_core/mcu_l1d_cache_16k.sv" type="file.verilog" enable="1"/>
         <File path="rtl/mcu_core/mcu_mmu_wrap.sv" type="file.verilog" enable="1"/>
         <File path="rtl/mcu_core/mcu_csr_pmu_trap.sv" type="file.verilog" enable="1"/>
-        <File path="rtl/mcu_core/mcu_chimera_ucode_seq.sv" type="file.verilog" enable="1"/>
-        <File path="rtl/mcu_core/mcu_chimera_fillopt.sv" type="file.verilog" enable="1"/>
+        <File path="rtl/mcu_core/mcu_chimera_v32_nano_wrap.sv" type="file.verilog" enable="1"/>
         <File path="rtl/mcu_core/mcu_chimera_fe.sv" type="file.verilog" enable="1"/>
         <File path="rtl/mcu_core/mcu_core_top.sv" type="file.verilog" enable="1"/>
         <File path="rtl/mem/tang_bram_bootrom.sv" type="file.verilog" enable="1"/>
@@ -64,7 +72,7 @@
     </FileList>
     <OptionList>
         <Option type="disable_insert_pad" value="0"/>
-        <Option type="include_path" value="config;../../../../rtl/common;../../../../rtl/core;rtl;rtl/mcu_core;rtl/mem;rtl/soc"/>
+        <Option type="include_path" value="config;../../../../rtl/common;../../../../rtl/core;rtl;rtl/chimera_v32;rtl/mcu_core;rtl/mem;rtl/soc"/>
         <Option type="looplimit" value="2000"/>
         <Option type="output_file" value="tang_console_138k_v4"/>
         <Option type="top_module" value="tang_console_138k_v4_gowin_top"/>

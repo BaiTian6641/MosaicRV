@@ -248,16 +248,27 @@ def get_v55_core_rtl_sources() -> tuple[list[str], list[str]]:
         "rtl/core/mosaic_ptw2.sv",
         "rtl/core/mosaic_tlb.sv",
         "rtl/core/mosaic_pmp.sv",
-        str(rel_ov / "mosaic_chimera_nano_mcu_fe.sv"),
         str(rel_ov / "mosaic_tile_l0_bank.sv"),
         str(rel_ov / "mosaic_tile_l0.sv"),
+    ]
+    chimera_v32 = [
+        str(rel_bench / "rtl/chimera_v32/mosaic_chimera_v32_pkg.sv"),
+        str(rel_bench / "rtl/chimera_v32/mosaic_slot0_hook_cam_v32.sv"),
+        str(rel_bench / "rtl/chimera_v32/mosaic_chimera_ucode_patch_ctrl_v32.sv"),
+        str(rel_bench / "rtl/chimera_v32/mosaic_chimera_bndry_predec_v32.sv"),
+        str(rel_bench / "rtl/chimera_v32/mosaic_chimera_d0_slicer_v32.sv"),
+        str(rel_bench / "rtl/chimera_v32/mosaic_chimera_d1_d2_pipe_v32.sv"),
+        str(rel_bench / "rtl/chimera_v32/mosaic_chimera_microstate_v32.sv"),
+        str(rel_bench / "rtl/chimera_v32/mosaic_chimera_dyn_engine_v32.sv"),
+        str(rel_bench / "rtl/chimera_v32/mosaic_chimera_elastic_q_v32.sv"),
+        str(rel_bench / "rtl/chimera_v32/mosaic_chimera_d3_fuser.sv"),
+        str(rel_bench / "rtl/chimera_v32/mosaic_chimera_v32_fe_top.sv"),
     ]
     core_asic = [
         str(rel_ov / "ics55_sram_1r1w_helpers.sv"),
         str(rel_bench / "rtl/mcu_core/mcu_core_pkg.sv"),
         str(rel_bench / "rtl/mcu_core/mcu_amo_alu.sv"),
         str(rel_bench / "rtl/mcu_core/mcu_muldiv_dsp.sv"),
-        str(rel_ov / "mcu_bsram_uoc.sv"),
         str(rel_ov / "mcu_bpu.sv"),
         str(rel_bench / "rtl/mcu_core/mcu_fp_lane.sv"),
         str(rel_bench / "rtl/mcu_core/mcu_fp_divsqrt.sv"),
@@ -265,28 +276,28 @@ def get_v55_core_rtl_sources() -> tuple[list[str], list[str]]:
         str(rel_ov / "mcu_vpu_128.sv"),
         str(rel_ov / "mcu_icache_32k.sv"),
         str(rel_ov / "mcu_if_stage.sv"),
-        str(rel_ov / "mcu_id_rf_stage.sv"),
-        str(rel_ov / "mcu_ex_stage.sv"),
+        str(rel_bench / "rtl/mcu_core/mcu_id_rf_stage.sv"),
+        str(rel_bench / "rtl/mcu_core/mcu_ex_stage.sv"),
         str(rel_ov / "w4_tile_l0_data_ics55.sv"),
         str(rel_ov / "mcu_lsu_1p5.sv"),
         str(rel_ov / "mcu_l1d_cache_16k.sv"),
         str(rel_bench / "rtl/mcu_core/mcu_mmu_wrap.sv"),
         str(rel_bench / "rtl/mcu_core/mcu_csr_pmu_trap.sv"),
-        str(rel_bench / "rtl/mcu_core/mcu_chimera_ucode_seq.sv"),
-        str(rel_bench / "rtl/mcu_core/mcu_chimera_fillopt.sv"),
-        str(rel_ov / "mcu_chimera_fe.sv"),
-        str(rel_ov / "mcu_core_top.sv"),
+        str(rel_bench / "rtl/mcu_core/mcu_chimera_v32_nano_wrap.sv"),
+        str(rel_bench / "rtl/mcu_core/mcu_chimera_fe.sv"),
+        str(rel_bench / "rtl/mcu_core/mcu_core_top.sv"),
     ]
     incs = [
         f"-I{rel_bench}/config",
         "-Irtl/common",
         "-Irtl/core",
         f"-I{rel_bench}/rtl",
+        f"-I{rel_bench}/rtl/chimera_v32",
         f"-I{rel_ov}",
         f"-I{rel_bench}/rtl/mcu_core",
         f"-I{rel_bench}/rtl/mem",
     ]
-    return canon + core_asic, incs
+    return canon + chimera_v32 + core_asic, incs
 
 
 def ensure_yosys_filtered_lib(cache_dir: Path, corner: str = "ss", ban_x0p5: bool = True) -> Path:

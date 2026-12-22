@@ -1,0 +1,133 @@
+[tasks]
+prove_i08_signed_unsigned
+cover_i08_signed_unsigned
+prove_fp64_e8e9_all_uops
+cover_fp64_e8e9_all_uops
+prove_warm_clk_and_pmu
+bmc_wrap_live_e2e
+cover_wrap_live_e2e
+
+[options]
+prove_i08_signed_unsigned: mode bmc
+prove_i08_signed_unsigned: depth 1
+prove_i08_signed_unsigned: expect pass
+
+cover_i08_signed_unsigned: mode cover
+cover_i08_signed_unsigned: depth 1
+cover_i08_signed_unsigned: expect pass
+
+prove_fp64_e8e9_all_uops: mode bmc
+prove_fp64_e8e9_all_uops: depth 1
+prove_fp64_e8e9_all_uops: expect pass
+
+cover_fp64_e8e9_all_uops: mode cover
+cover_fp64_e8e9_all_uops: depth 1
+cover_fp64_e8e9_all_uops: expect pass
+
+prove_warm_clk_and_pmu: mode prove
+prove_warm_clk_and_pmu: depth 3
+prove_warm_clk_and_pmu: expect pass
+
+bmc_wrap_live_e2e: mode bmc
+bmc_wrap_live_e2e: depth 8
+bmc_wrap_live_e2e: expect pass
+
+cover_wrap_live_e2e: mode cover
+cover_wrap_live_e2e: depth 8
+cover_wrap_live_e2e: expect pass
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+--pycode-begin--
+import os
+from pathlib import Path
+
+env_so = os.environ.get("YOSYS_SLANG_SO", "")
+candidates = [
+    Path(env_so) if env_so else None,
+    Path.home() / "mosaic-ref/eda/yosys-slang/build/slang.so",
+    Path("/opt/homebrew/share/yosys/plugins/slang.so"),
+    Path("/usr/local/share/yosys/plugins/slang.so"),
+]
+slang_so = next((str(p) for p in candidates if p is not None and p.is_file()), None)
+if slang_so is None:
+    raise RuntimeError("Could not find yosys-slang plugin (slang.so)")
+
+output(f"plugin -i {slang_so}")
+
+t = task or ""
+defs = ["-DFORMAL"]
+if "i08" in t:
+    defs.append("-DFORMAL_I08")
+    if "cover" in t:
+        defs.append("-DFORMAL_COVER")
+elif "fp64_e8e9" in t:
+    defs.extend(["-DFORMAL_ENC_ISOL", "-DFORMAL_UOC_EN"])
+    if "cover" in t:
+        defs.append("-DFORMAL_COVER")
+elif "warm_clk" in t:
+    defs.append("-DFORMAL_TEMPORAL")
+else:
+    defs.extend(["-DFORMAL_I08", "-DFORMAL_ENC_ISOL", "-DFORMAL_TEMPORAL", "-DFORMAL_INIT_RESET"])
+    if "cover" in t:
+        defs.append("-DFORMAL_COVER")
+
+if "wrap_live_e2e" in t:
+    rtl_files = (
+        "mosaic_icg.sv "
+        "mosaic_chimera_v32_pkg.sv "
+        "mosaic_slot0_hook_cam_v32.sv "
+        "mosaic_chimera_ucode_patch_ctrl_v32.sv "
+        "mosaic_chimera_bndry_predec_v32.sv "
+        "mosaic_chimera_d0_slicer_v32.sv "
+        "mosaic_chimera_d1_d2_pipe_v32.sv "
+        "mosaic_chimera_microstate_v32.sv "
+        "mosaic_chimera_dyn_engine_v32.sv "
+        "mosaic_chimera_elastic_q_v32.sv "
+        "mosaic_chimera_d3_fuser.sv "
+        "mosaic_chimera_v32_fe_top.sv "
+        "mcu_chimera_v32_nano_wrap.sv "
+        "w15_nano_v32_wrap_formal.sv"
+    )
+else:
+    rtl_files = (
+        "mosaic_icg.sv "
+        "mosaic_chimera_v32_pkg.sv "
+        "mosaic_chimera_v32_fe_top_anyseq.sv "
+        "mcu_chimera_v32_nano_wrap.sv "
+        "w15_nano_v32_wrap_formal.sv"
+    )
+
+output(
+    "read_slang --std 1800-2017 --single-unit --libraries-inherit-macros "
+    f"--unroll-limit=65536 --top w15_nano_v32_wrap_formal {' '.join(defs)} {rtl_files}"
+)
+if "wrap_live_e2e" not in t:
+    # Turn symbolic stub outputs into true unconstrained $anyseq cells BEFORE prep/opt_expr!
+    output("hierarchy -top w15_nano_v32_wrap_formal")
+    output("setundef -undriven -anyseq")
+output("prep -top w15_nano_v32_wrap_formal")
+if "wrap_live_e2e" in t:
+    # Expand chained multi-read-port LUT memories (pfx_lut_q / len_lut_q) to avoid false smt2 cell loop
+    output("memory_map")
+output("opt -fast")
+--pycode-end--
+
+[files]
+../../../../rtl/common/mosaic_icg.sv
+rtl/chimera_v32/mosaic_chimera_v32_pkg.sv
+rtl/chimera_v32/mosaic_slot0_hook_cam_v32.sv
+rtl/chimera_v32/mosaic_chimera_ucode_patch_ctrl_v32.sv
+rtl/chimera_v32/mosaic_chimera_bndry_predec_v32.sv
+rtl/chimera_v32/mosaic_chimera_d0_slicer_v32.sv
+rtl/chimera_v32/mosaic_chimera_d1_d2_pipe_v32.sv
+rtl/chimera_v32/mosaic_chimera_microstate_v32.sv
+rtl/chimera_v32/mosaic_chimera_dyn_engine_v32.sv
+rtl/chimera_v32/mosaic_chimera_elastic_q_v32.sv
+rtl/chimera_v32/mosaic_chimera_d3_fuser.sv
+rtl/chimera_v32/mosaic_chimera_v32_fe_top.sv
+rtl/mcu_core/mcu_chimera_v32_nano_wrap.sv
+verify/formal_w15_v57_nano/mosaic_chimera_v32_fe_top_anyseq.sv
+verify/formal_w15_v57_nano/w15_nano_v32_wrap_formal.sv

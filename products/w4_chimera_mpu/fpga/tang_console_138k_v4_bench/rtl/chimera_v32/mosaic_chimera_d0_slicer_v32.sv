@@ -174,7 +174,15 @@ module mosaic_chimera_d0_slicer_v32
 
         // P0-PK-1: Gate multi-byte escape with optional required-map guard in pfx_bit_set[2:0]
         // (pfx_bit_set[2]==1 => escape valid ONLY when cur_map == pfx_bit_set[1:0])!
-        if (pe.is_escape && (!pe.pfx_bit_set[2] || (cur_map == pe.pfx_bit_set[1:0]))) begin
+        // Generic `is_prefix && is_escape`: non-stripping flag tag (sets `cur_flags[pfx_bit_set] = 1`
+        // and optionally switches map when `next_map_or_flag_op[2]`, keeping byte in window).
+        if (pe.is_prefix && pe.is_escape) begin
+          cur_flags[pe.pfx_bit_set] = 1'b1;
+          if (pe.next_map_or_flag_op[2]) begin
+            cur_map = pe.next_map_or_flag_op[1:0];
+          end
+          stopped = 1'b1;
+        end else if (pe.is_escape && (!pe.pfx_bit_set[2] || (cur_map == pe.pfx_bit_set[1:0]))) begin
           cur_map = pe.next_map_or_flag_op[1:0];
           if (!pe.next_map_or_flag_op[2]) begin
             cur_cnt = cur_cnt + 3'd1;
@@ -1146,23 +1154,30 @@ module mosaic_chimera_d0_slicer_v32
               strad_pc_q    <= {fb_line_pc_hi_q, fb_start_off_q};
               strad_pmp_q   <= fb_pmp_ok_q;
             end else begin
+              logic rep_converged;
               raw16 = extract_16b(fb_line_data_q, fb_start_off_q);
               run_pfx_walker(
                   raw16, fb_len4,
                   endian_swap_i || (mode_i == V32_MODE_FIXED32_BE),
                   nrm16, pst16, fmap, fflg, fpfx, fkey
               );
-              nxt7 = {1'b0, fb_start_off_q} + {2'b00, fb_len5};
+              nxt7          = {1'b0, fb_start_off_q} + {2'b00, fb_len5};
+              // Sound P0-1 boundary repair invariant: repair ONLY on exact convergence onto
+              // an existing boundary suffix `fb_orig_bndry_q[nxt7]` (preserving tail_strad),
+              // and clear preceding bits within 16B so no predecessor can falsely truncate!
+              rep_converged = (nxt7 < 7'd64) && fb_orig_bndry_q[nxt7[5:0]];
 
               rep = fb_orig_bndry_q;
+              for (int unsigned p = 0; p < 64; p = p + 1) begin
+                if ((p < int'(fb_start_off_q)) && ((p + 16) >= int'(fb_start_off_q))) begin
+                  rep[p] = 1'b0;
+                end
+              end
               rep[fb_start_off_q] = 1'b1;
               for (int unsigned b = 1; b < 16; b = b + 1) begin
                 if ((b < int'(fb_len5)) && ((int'(fb_start_off_q) + b) < 64)) begin
                   rep[int'(fb_start_off_q) + b] = 1'b0;
                 end
-              end
-              if (nxt7 < 7'd64) begin
-                rep[nxt7[5:0]] = 1'b1;
               end
 
               fb_active_q     <= 1'b0;
@@ -1184,8 +1199,8 @@ module mosaic_chimera_d0_slicer_v32
               next_off_q      <= nxt7;
               line_done_q     <= (nxt7 >= 7'd64);
               strad_v_q       <= 1'b0;
-              // P0-TOP-8(a): Only repair bndry_mem_q when fallback started from a valid entry!
-              repair_v_q      <= fb_had_bndry_q;
+              // P0-TOP-8(a) + Sound P0-1: repair only when started from valid entry AND converged!
+              repair_v_q      <= fb_had_bndry_q && rep_converged;
               repair_bits_q   <= rep;
             end
           end else if (resp_v_q && resp_ready_i) begin

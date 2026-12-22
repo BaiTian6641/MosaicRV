@@ -163,6 +163,7 @@ module mcu_csr_pmu_trap #(
     output logic [63:0]             minstret_o,
     output logic [7:0]              chim_mode_key_o,
     output logic [7:0]              chim_saved_mode_o,
+    output logic                    chim_bailout_active_o,
     output logic [7:0]              chim_cond_pop_op_o,
     output logic [1:0]              chim_cfg_lock_o,
     output logic                    chim_op_byte_sel_o,
@@ -200,6 +201,14 @@ module mcu_csr_pmu_trap #(
     input  logic                    v32_crc_ok_i        = 1'b0,
     input  logic [7:0]              v32_patch_epoch_i   = 8'd0,
     input  logic                    v32_hook_active_i   = 1'b0,
+    input  logic                    v32_bail_fire_i     = 1'b0,
+    input  logic                    v32_resume_fire_i   = 1'b0,
+    input  logic [7:0]              v32_resume_pack_id_i= 8'd0,
+    input  logic [63:0]             v32_obj_cfg_i       = 64'd0,
+    input  logic [63:0]             v32_tag_cfg0_i      = 64'd0,
+    input  logic [63:0]             v32_tag_cfg1_i      = 64'd0,
+    input  logic [63:0]             v32_tag_cfg2_i      = 64'd0,
+    input  logic [63:0]             v32_tag_cfg3_i      = 64'd0,
     output logic [63:0]             v32_mode_csr_o,
     output logic                    v32_ustate_we_o,
     output logic [63:0]             v32_ustate_wdata_o,
@@ -211,6 +220,8 @@ module mcu_csr_pmu_trap #(
     output logic                    v32_ic_fill_we_o,
     output logic [63:0]             v32_ic_fill_data_o,
     output logic                    v32_ic_inv_o,
+    output logic [63:0]             v32_safepoint_o,
+    output logic                    v32_safepoint_we_o,
     output logic [4:0]              v32_cfg_op_o,
     output logic [10:0]             v32_cfg_idx_o,
     output logic                    v32_trap_ret_o
@@ -309,6 +320,7 @@ module mcu_csr_pmu_trap #(
   logic [63:0] v32_safepoint_q;     // 0x7D2 CSR_CHIM_SAFEPOINT
   logic [63:0] v32_patch_ctrl_q;    // 0x7D4 CSR_CHIM_PATCH_CTRL
   logic [63:0] v32_patch_idx_q;     // 0x7D6 CSR_CHIM_PATCH_IDX
+  logic        chim_bailout_active_q; // CSR_CHIM_MODE[48]: 1 while executing native BAILOUT_HELPER
   logic [4:0]  v32_cfg_op_q;        // Full 5-bit v32_cfg_op_e from 0x7C2
   logic [10:0] v32_cfg_idx_q;       // Full 11-bit cfg_idx from 0x7C2
   logic        v32_ustate_we_q;
@@ -318,6 +330,7 @@ module mcu_csr_pmu_trap #(
   logic [63:0] v32_ic_fill_data_q;
   logic        v32_ic_inv_q;
   logic        v32_trap_ret_q;
+  logic        v32_safepoint_we_q;
 
   // 64-bit composed PMUs
 `ifdef GOWIN_FPGA_FIT
@@ -448,6 +461,9 @@ module mcu_csr_pmu_trap #(
         CSR_MMU_PMU_WALKS64, CSR_MMU_PMU_FAULT64,
         CSR_CHIM_PATCH_STAT:
           csr_legal_o = 1'b1;
+        CSR_CHIM_U_VM_CTX, CSR_CHIM_U_HELPER_BASE,
+        CSR_CHIM_U_IC_FILL, CSR_CHIM_U_IC_INV:
+          csr_legal_o = CHIMERA_V32_NANO_EN;
         default:
           csr_legal_o = 1'b0;
       endcase
@@ -511,7 +527,8 @@ module mcu_csr_pmu_trap #(
         CSR_MHARTID:         csr_rdata_o = 64'd0;
 
         CSR_CHIM_MODE:       csr_rdata_o = CHIMERA_V32_NANO_EN
-                                         ? {v32_mode_hi_q, chim_saved_mode_q, chim_mode_key_q}
+                                         ? {v32_mode_hi_q[47:33], chim_bailout_active_q,
+                                            v32_mode_hi_q[31:0], chim_saved_mode_q, chim_mode_key_q}
                                          : {nano_pmu_cstack_ops_i, 1'b0,
                                             nano_warm_clk_en_i, nano_native_bypass_i,
                                             chim_op_byte_sel_q, chim_cfg_lock_q, 2'd0,
@@ -540,11 +557,11 @@ module mcu_csr_pmu_trap #(
                                          ? v32_helper_base_q
                                          : {53'd0, chim_wdt_trap_seen_q, chim_oob_trap_seen_q,
                                             chim_guest_ret_seen_q, chim_last_trap_q};
-        CSR_CHIM_CRC_LIVE:   csr_rdata_o = {nano_active_hash_i, nano_crc32c_live_i};
-        CSR_CHIM_GUEST_CNT:  csr_rdata_o = 64'(chim_guest_cnt_q);
-        CSR_CHIM_PMU_UOC:    csr_rdata_o = {nano_uoc_miss64_c[31:0], total_uoc_hits64_c[31:0]};
-        CSR_CHIM_PMU_SEC:    csr_rdata_o = {nano_oob64_c[31:0], total_cstack_ops64_c[31:0]};
-        CSR_CHIM_CF_TBL:     csr_rdata_o = {48'd0, g_cf_valid_i};
+        CSR_CHIM_CRC_LIVE:   csr_rdata_o = CHIMERA_V32_NANO_EN ? v32_obj_cfg_i  : {nano_active_hash_i, nano_crc32c_live_i};
+        CSR_CHIM_GUEST_CNT:  csr_rdata_o = CHIMERA_V32_NANO_EN ? v32_tag_cfg0_i : 64'(chim_guest_cnt_q);
+        CSR_CHIM_PMU_UOC:    csr_rdata_o = CHIMERA_V32_NANO_EN ? v32_tag_cfg1_i : {nano_uoc_miss64_c[31:0], total_uoc_hits64_c[31:0]};
+        CSR_CHIM_PMU_SEC:    csr_rdata_o = CHIMERA_V32_NANO_EN ? v32_tag_cfg2_i : {nano_oob64_c[31:0], total_cstack_ops64_c[31:0]};
+        CSR_CHIM_CF_TBL:     csr_rdata_o = CHIMERA_V32_NANO_EN ? v32_tag_cfg3_i : {48'd0, g_cf_valid_i};
         CSR_CHIM_GSUB_CFG:   csr_rdata_o = {60'd0, g_greg_flags_i};
         CSR_CHIM_VSUB_CFG:   csr_rdata_o = {59'd0, g_vsp_i};
         CSR_CHIM_VLOC_MASK:  csr_rdata_o = CHIMERA_V32_NANO_EN ? v32_safepoint_q   : {32'd0, chim_vloc_mask_q};
@@ -578,6 +595,11 @@ module mcu_csr_pmu_trap #(
         CSR_MMU_PMU_MISS64:  csr_rdata_o = mmu_pmu_misses_i;
         CSR_MMU_PMU_WALKS64: csr_rdata_o = mmu_pmu_walks_i;
         CSR_MMU_PMU_FAULT64: csr_rdata_o = mmu_pmu_faults_i;
+        // v3.2 U/S/M Runtime CSR Aliases (0x805..0x808)
+        CSR_CHIM_U_VM_CTX:      csr_rdata_o = CHIMERA_V32_NANO_EN ? v32_vm_ctx_q      : 64'd0;
+        CSR_CHIM_U_HELPER_BASE: csr_rdata_o = CHIMERA_V32_NANO_EN ? v32_helper_base_q : 64'd0;
+        CSR_CHIM_U_IC_FILL:     csr_rdata_o = 64'd0;
+        CSR_CHIM_U_IC_INV:      csr_rdata_o = 64'd0;
         default:             csr_rdata_o = 64'd0;
       endcase
     end
@@ -633,6 +655,10 @@ module mcu_csr_pmu_trap #(
       if (MMU_EN && (csr_addr_i == CSR_STVEC))       stvec_q            <= {csr_wdata_o[63:2], 2'b00};
       if (csr_addr_i == CSR_CHIM_XCMD)               chim_xcmd_arg_q    <= {8'd0, csr_wdata_o[63:8]};
       if (csr_addr_i == CSR_CHIM_CFG_DATA)           chim_cfg_data_q    <= csr_wdata_o;
+      if (CHIMERA_V32_NANO_EN && (eff_priv_c == PRIV_M) && (csr_addr_i == CSR_CHIM_VPU_PMU))
+        chim_xcmd_arg_q <= {8'd0, csr_wdata_o[63:8]};
+      if (CHIMERA_V32_NANO_EN && (eff_priv_c == PRIV_M) && (csr_addr_i == CSR_CHIM_UOC_HITS64))
+        chim_cfg_data_q <= csr_wdata_o;
       if (csr_addr_i == CSR_CHIM_LINMEM_BASE)        chim_linmem_base_q <= csr_wdata_o;
       if (csr_addr_i == CSR_CHIM_CODE_BASE)          chim_code_base_q   <= csr_wdata_o;
       if (csr_addr_i == CSR_CHIM_CF_BASE)            chim_cf_base_q     <= csr_wdata_o;
@@ -757,6 +783,7 @@ module mcu_csr_pmu_trap #(
       v32_safepoint_q       <= 64'd0;
       v32_patch_ctrl_q      <= 64'd0;
       v32_patch_idx_q       <= 64'd0;
+      chim_bailout_active_q <= 1'b0;
       v32_cfg_op_q          <= 5'd0;
       v32_cfg_idx_q         <= 11'd0;
       v32_ustate_we_q       <= 1'b0;
@@ -766,6 +793,7 @@ module mcu_csr_pmu_trap #(
       v32_ic_fill_data_q    <= 64'd0;
       v32_ic_inv_q          <= 1'b0;
       v32_trap_ret_q        <= 1'b0;
+      v32_safepoint_we_q    <= 1'b0;
     end else begin
       mcycle_q              <= mcycle_q + 64'd1;
       chim_xcmd_v_q         <= 1'b0;
@@ -777,6 +805,7 @@ module mcu_csr_pmu_trap #(
       v32_ic_fill_we_q      <= 1'b0;
       v32_ic_inv_q          <= 1'b0;
       v32_trap_ret_q        <= 1'b0;
+      v32_safepoint_we_q    <= 1'b0;
       chim_code_bounds_wr_q <= 1'b0;
       stb_bus_err_clr_q     <= 1'b0;
 
@@ -868,7 +897,14 @@ module mcu_csr_pmu_trap #(
             priv_q           <= PRIV_M;
           end
         end
-        chim_saved_mode_q <= trap_req_i.save_guest_mode ? chim_mode_key_q : 8'd0;
+        if (CHIMERA_V32_NANO_EN && (chim_mode_key_q == 8'd0) && chim_bailout_active_q) begin
+          // Preempted/trapped inside native C BAILOUT_HELPER: preserve saved_pack_id & bailout flag!
+          chim_saved_mode_q     <= chim_saved_mode_q;
+          chim_bailout_active_q <= 1'b1;
+        end else begin
+          chim_saved_mode_q     <= trap_req_i.save_guest_mode ? chim_mode_key_q : 8'd0;
+          chim_bailout_active_q <= 1'b0;
+        end
         chim_mode_key_q   <= 8'd0;
         if (trap_req_i.clear_wdt) begin
           chim_wdt_cnt_q <= 32'd0;
@@ -878,6 +914,16 @@ module mcu_csr_pmu_trap #(
         if (trap_req_i.set_wdt_seen)  chim_wdt_trap_seen_q  <= 1'b1;
         if (trap_req_i.set_ret_seen)  chim_guest_ret_seen_q <= 1'b1;
         if (trap_req_i.set_last_trap) chim_last_trap_q      <= trap_req_i.last_trap;
+      end else if (CHIMERA_V32_NANO_EN && v32_bail_fire_i) begin
+        // 2-3c BAILOUT_HELPER / SOFT_FP64_BAILOUT: save active pack_id, enter native caller priv!
+        chim_saved_mode_q     <= chim_mode_key_q;
+        chim_mode_key_q       <= 8'd0;
+        chim_bailout_active_q <= 1'b1;
+      end else if (CHIMERA_V32_NANO_EN && v32_resume_fire_i) begin
+        // Hardened CHIMERA.RESUME: atomically restore saved pack_id in caller privilege!
+        chim_mode_key_q       <= v32_resume_pack_id_i;
+        chim_saved_mode_q     <= 8'd0;
+        chim_bailout_active_q <= 1'b0;
       end else if (mret_en_i) begin
         mstatus_q[3] <= mstatus_q[7];
         mstatus_q[7] <= 1'b1;
@@ -886,7 +932,15 @@ module mcu_csr_pmu_trap #(
           mstatus_q[12:11] <= PRIV_U;
           if (mstatus_q[12:11] != PRIV_M) mstatus_q[17] <= 1'b0; // Clear MPRV when MPP != M
         end
-        chim_mode_key_q <= chim_saved_mode_q;
+        if (CHIMERA_V32_NANO_EN) begin
+          // Only enter guest mode when NOT returning to a preempted native C BAILOUT_HELPER!
+          if (!chim_bailout_active_q && (chim_saved_mode_q != 8'd0)) begin
+            chim_mode_key_q   <= chim_saved_mode_q;
+            chim_saved_mode_q <= 8'd0;
+          end
+        end else begin
+          chim_mode_key_q <= chim_saved_mode_q;
+        end
         v32_trap_ret_q  <= 1'b1;
       end else if (MMU_EN && sret_en_i) begin
         priv_q          <= {1'b0, mstatus_q[8]}; // SPP: 0=U, 1=S
@@ -894,6 +948,10 @@ module mcu_csr_pmu_trap #(
         mstatus_q[5]    <= 1'b1;
         mstatus_q[8]    <= 1'b0;
         mstatus_q[17]   <= 1'b0; // SRET always clears MPRV
+        if (CHIMERA_V32_NANO_EN && !chim_bailout_active_q && (chim_saved_mode_q != 8'd0)) begin
+          chim_mode_key_q   <= chim_saved_mode_q;
+          chim_saved_mode_q <= 8'd0;
+        end
         v32_trap_ret_q  <= 1'b1;
       end else if (csr_wr_en_i && csr_legal_o) begin
         case (csr_addr_i)
@@ -979,10 +1037,11 @@ module mcu_csr_pmu_trap #(
           end
 
           CSR_CHIM_MODE: begin
-            chim_mode_key_q    <= csr_wdata_o[7:0];
-            chim_saved_mode_q  <= csr_wdata_o[15:8];
-            v32_mode_hi_q      <= csr_wdata_o[63:16];
-            chim_cond_pop_op_q <= csr_wdata_o[23:16];
+            chim_mode_key_q       <= csr_wdata_o[7:0];
+            chim_saved_mode_q     <= csr_wdata_o[15:8];
+            v32_mode_hi_q         <= csr_wdata_o[63:16];
+            chim_bailout_active_q <= csr_wdata_o[48];
+            chim_cond_pop_op_q    <= csr_wdata_o[23:16];
             if (!CHIMERA_V32_NANO_EN && csr_wdata_o[24]) chim_cstack_flush_q <= 1'b1;
             if (!CHIMERA_V32_NANO_EN && csr_wdata_o[25]) begin
               chim_guest_flush_q <= 1'b1;
@@ -1015,6 +1074,8 @@ module mcu_csr_pmu_trap #(
 `ifndef GOWIN_FPGA_FIT
               chim_cfg_data_q <= csr_wdata_o;
 `endif
+              if (CHIMERA_V32_NANO_EN && (v32_cfg_op_q == 5'd11) && (v32_cfg_idx_q[3:0] == 4'd5))
+                v32_helper_base_q <= csr_wdata_o;
             end
           end
           CSR_CHIM_STATUS: begin
@@ -1062,8 +1123,9 @@ module mcu_csr_pmu_trap #(
             end
           end
           CSR_CHIM_VLOC_MASK: begin
-            chim_vloc_mask_q <= csr_wdata_o[31:0];
-            v32_safepoint_q  <= csr_wdata_o;
+            chim_vloc_mask_q   <= csr_wdata_o[31:0];
+            v32_safepoint_q    <= csr_wdata_o;
+            v32_safepoint_we_q <= CHIMERA_V32_NANO_EN;
           end
           CSR_CHIM_RET_SENT: begin
             chim_ret_sentinel_q <= csr_wdata_o[31:0];
@@ -1087,6 +1149,8 @@ module mcu_csr_pmu_trap #(
 `ifndef GOWIN_FPGA_FIT
               chim_cfg_data_q <= csr_wdata_o;
 `endif
+              if ((v32_cfg_op_q == 5'd11) && (v32_cfg_idx_q[3:0] == 4'd5))
+                v32_helper_base_q <= csr_wdata_o;
             end
           end
           CSR_CHIM_UOC_MISS64: begin
@@ -1123,6 +1187,24 @@ module mcu_csr_pmu_trap #(
           CSR_CHIM_ITBL_WR: begin
             if (csr_wdata_o[63]) chim_linmem_max_q <= csr_wdata_o[47:16];
           end
+          CSR_CHIM_U_VM_CTX: begin
+            if (CHIMERA_V32_NANO_EN) v32_vm_ctx_q <= csr_wdata_o;
+          end
+          CSR_CHIM_U_HELPER_BASE: begin
+            if (CHIMERA_V32_NANO_EN) begin
+              v32_helper_base_q    <= csr_wdata_o;
+              v32_helper_base_we_q <= 1'b1;
+            end
+          end
+          CSR_CHIM_U_IC_FILL: begin
+            if (CHIMERA_V32_NANO_EN) begin
+              v32_ic_fill_we_q   <= 1'b1;
+              v32_ic_fill_data_q <= csr_wdata_o;
+            end
+          end
+          CSR_CHIM_U_IC_INV: begin
+            if (CHIMERA_V32_NANO_EN) v32_ic_inv_q <= 1'b1;
+          end
           default: ;
         endcase
       end
@@ -1154,9 +1236,10 @@ module mcu_csr_pmu_trap #(
   assign vstart_o            = vstart_q;
   assign mcycle_o            = mcycle_q;
   assign minstret_o          = minstret_q;
-  assign chim_mode_key_o     = chim_mode_key_q;
-  assign chim_saved_mode_o   = chim_saved_mode_q;
-  assign chim_cond_pop_op_o  = chim_cond_pop_op_q;
+  assign chim_mode_key_o       = chim_mode_key_q;
+  assign chim_saved_mode_o     = chim_saved_mode_q;
+  assign chim_bailout_active_o = chim_bailout_active_q;
+  assign chim_cond_pop_op_o    = chim_cond_pop_op_q;
   assign chim_cfg_lock_o     = chim_cfg_lock_q;
   assign chim_op_byte_sel_o  = chim_op_byte_sel_q;
   assign chim_cfg_op_o       = chim_cfg_op_q;
@@ -1186,7 +1269,8 @@ module mcu_csr_pmu_trap #(
   assign chim_cstack_ops_o   = total_cstack_ops64_c;
 
   // Export Chimera-Nano v3.2 4-CSR RTOS Context & Patch Bridge
-  assign v32_mode_csr_o       = {v32_mode_hi_q, chim_saved_mode_q, chim_mode_key_q};
+  assign v32_mode_csr_o       = {v32_mode_hi_q[47:33], chim_bailout_active_q,
+                                 v32_mode_hi_q[31:0], chim_saved_mode_q, chim_mode_key_q};
   assign v32_ustate_we_o      = v32_ustate_we_q;
   assign v32_ustate_wdata_o   = v32_ustate_wdata_q;
   assign v32_sp_bound_o       = v32_sp_bound_q;
@@ -1197,6 +1281,8 @@ module mcu_csr_pmu_trap #(
   assign v32_ic_fill_we_o     = v32_ic_fill_we_q;
   assign v32_ic_fill_data_o   = v32_ic_fill_data_q;
   assign v32_ic_inv_o         = v32_ic_inv_q;
+  assign v32_safepoint_o      = v32_safepoint_q;
+  assign v32_safepoint_we_o   = v32_safepoint_we_q;
   assign v32_cfg_op_o         = v32_cfg_op_q;
   assign v32_cfg_idx_o        = v32_cfg_idx_q;
   assign v32_trap_ret_o       = v32_trap_ret_q;
@@ -1205,7 +1291,8 @@ module mcu_csr_pmu_trap #(
   wire unused_csr_ok_w = &{1'b0, g_osp_i[8:6], mstatus_q[63:23], mstatus_q[16:15],
                            mstatus_q[6], mstatus_q[4], mstatus_q[2], mstatus_q[0],
                            stb_bus_err_adr_i[63], menvcfg_q[63], menvcfg_q[61:0],
-                           pmp_csr_rdata_i};
+                           pmp_csr_rdata_i, v32_mode_hi_q[32], v32_bail_fire_i, v32_resume_fire_i, v32_resume_pack_id_i,
+                           v32_obj_cfg_i, v32_tag_cfg0_i, v32_tag_cfg1_i, v32_tag_cfg2_i, v32_tag_cfg3_i};
   /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule : mcu_csr_pmu_trap

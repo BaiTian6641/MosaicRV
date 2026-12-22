@@ -249,10 +249,20 @@ module mcu_lsu_1p5 #(
     input  logic [63:0]                 ptw_rd_addr_i      = 64'd0,
     output logic                        ptw_rd_rsp_valid_o,
     output logic [63:0]                 ptw_rd_rsp_data_o,
-    output logic                        ptw_rd_rsp_err_o
+    output logic                        ptw_rd_rsp_err_o,
+
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  logic                        mbist_en_i   = 1'b0,
+    input  logic                        mbist_we_i   = 1'b0,
+    input  logic [2:0]                  mbist_sel_i  = 3'd0,
+    input  logic [4:0]                  mbist_addr_i = 5'd0,
+    input  logic [127:0]                mbist_din_i  = 128'd0,
+    /* verilator lint_on UNUSEDSIGNAL */
+    output logic [127:0]                mbist_dout_o
 );
 
   import mcu_core_pkg::*;
+  assign mbist_dout_o = 128'd0;
 
   localparam logic [63:0] L0_DTCM_BASE_PA = 64'h0000_0000_4003_F000;
 

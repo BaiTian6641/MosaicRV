@@ -156,7 +156,7 @@ module mosaic_chimera_elastic_q_v32 #(
 
     for (int unsigned k = 0; k < OUT_W; k = k + 1) begin
       logic [PTR_W-1:0] ridx_c;
-      ridx_c = rd_ptr_q + PTR_W'(k);
+      ridx_c = (Q_DEPTH == 1) ? '0 : (rd_ptr_q + PTR_W'(k));
       if (OUT_CNT_W'(k) < avail_c) begin
         out_valid_o[k] = 1'b1;
         out_uop_o[k]   = q_uop_q[ridx_c];
@@ -173,9 +173,11 @@ module mosaic_chimera_elastic_q_v32 #(
     if (!flush_i && in_ready_o) begin
       for (int unsigned k = 0; k < IN_W; k = k + 1) begin
         if (comp_v_c[k]) begin
-          q_uop_q[wr_ptr_q + PTR_W'(k)]  <= comp_uop_c[k];
-          q_pc_q[wr_ptr_q + PTR_W'(k)]   <= comp_pc_c[k];
-          q_meta_q[wr_ptr_q + PTR_W'(k)] <= comp_meta_c[k];
+          logic [PTR_W-1:0] widx_c;
+          widx_c           = (Q_DEPTH == 1) ? '0 : (wr_ptr_q + PTR_W'(k));
+          q_uop_q[widx_c]  <= comp_uop_c[k];
+          q_pc_q[widx_c]   <= comp_pc_c[k];
+          q_meta_q[widx_c] <= comp_meta_c[k];
         end
       end
     end
@@ -195,8 +197,8 @@ module mosaic_chimera_elastic_q_v32 #(
       logic [OCC_W-1:0] pop_ext_c;
       push_ext_c = OCC_W'(push_cnt_c);
       pop_ext_c  = OCC_W'(eff_pop_c);
-      wr_ptr_q  <= wr_ptr_q + PTR_W'(push_cnt_c);
-      rd_ptr_q  <= rd_ptr_q + PTR_W'(eff_pop_c);
+      wr_ptr_q  <= (Q_DEPTH == 1) ? '0 : (wr_ptr_q + PTR_W'(push_cnt_c));
+      rd_ptr_q  <= (Q_DEPTH == 1) ? '0 : (rd_ptr_q + PTR_W'(eff_pop_c));
       occ_q     <= occ_q + push_ext_c - pop_ext_c;
     end
   end

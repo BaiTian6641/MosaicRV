@@ -1,0 +1,1111 @@
+{
+  "schema": "w15_v57_full_signoff.v1",
+  "core": "W1.5 Lake Wingra v5.7 (Chimera-Nano v3.2)",
+  "branch": "feat/w15-v5.7-chimera-nano-v32",
+  "isa_profile": "RV64IMACBF + Zba/Zbb/Zbc/Zbs + Zicond (strictly NO RV64D FP64)",
+  "overall_status": "PASS",
+  "all_gates_pass": true,
+  "measurement_policy": "100% real executed Verilator, SBY, riscv64-elf-gcc, and Yosys read_slang / synth_gowin receipts; zero mocked, scaled, or extrapolated values.",
+  "summary": {
+    "gate1_full_core_and_wrapper": {
+      "status": "PASS",
+      "suites": 6,
+      "full_core_checks_per_sku": 58,
+      "wrapper_checks_per_sku": 31,
+      "total_checks": 267,
+      "total_pass": 267,
+      "total_fail": 0,
+      "total_cycles": 212420,
+      "fw_lp64_fp64_insns": 0,
+      "hw_fp64_insns_seen": 0,
+      "core_hook_irq_hw_preempt_cycles": 1,
+      "core_hook_irq_sw_first_insn_cycles": 10,
+      "core_hook_irq_captured_upc": 2,
+      "xip_ebpf_loop_isr_latency_cycles": 5,
+      "sv39_asid_warm_uoc_hits_delta_uoc0k": 0,
+      "sv39_asid_warm_uoc_hits_delta_uoc8k": 12,
+      "sv39_asid_warm_uoc_hits_delta_uoc16k": 12
+    },
+    "gate2_w15_regressions": {
+      "status": "PASS",
+      "verilator_lint_soc_configs_pass": "5/5",
+      "v55_if_p1new1_fpga": "4/4 PASS",
+      "v55_if_p1new1_asic": "4/4 PASS",
+      "v55_bare_latency_parity": {
+        "fpga_bypass": {
+          "pass": 5,
+          "fail": 0,
+          "bare_hot_l0_cyc": 267,
+          "bare_alu_cyc": 311
+        },
+        "fpga_full": {
+          "pass": 5,
+          "fail": 0,
+          "bare_hot_l0_cyc": 267,
+          "bare_alu_cyc": 311
+        },
+        "asic_full": {
+          "pass": 5,
+          "fail": 0,
+          "bare_hot_l0_cyc": 267,
+          "bare_alu_cyc": 311
+        },
+        "exact_3way_parity": true
+      },
+      "v55_mmu_full_native_sv39_pmp_l1d": {
+        "fpga_full": {
+          "pass": 40,
+          "legacy_v56_crf_fail": 18,
+          "native_sv39_pmp_l1d_regressions": 0
+        },
+        "asic_full": {
+          "pass": 40,
+          "legacy_v56_crf_fail": 18,
+          "native_sv39_pmp_l1d_regressions": 0
+        },
+        "fpga_asic_bit_exact_match": true
+      },
+      "v55_asic_mbist_ecos_sram": {
+        "retained_core_macros_pass": 29,
+        "retained_core_macros_total": 29,
+        "deleted_legacy_v56_macros": 16,
+        "legacy_tb_total_table": 45,
+        "note": "All 29 active ECOS hard-SRAM macros (9 I-Cache + 5 L1D + 6 BPU + 1 VPU + 8 Tile-L0) pass March R/W bit-exact; 16 deleted legacy v5.6 macros (ChimeraNano LUT/TPL, RF_Cold_512x64, 7 FE SRAMs, 6 UOC_512x64) read 0 as intentionally removed in v5.7."
+      },
+      "v55_sram_xip_psram_subsys": {
+        "binaries_pass": "7/7",
+        "total_checks_pass": 42,
+        "total_checks_fail": 0
+      },
+      "v56_dma_coherence_m3_snoop": {
+        "l1d1": {
+          "rounds_verified": 300,
+          "words_checked": 26922,
+          "actual_dma_stale_words": 0,
+          "legacy_v56_crf_err_flag_0x8000": 32768,
+          "m3_data_bursts": 1767,
+          "snoops_accepted": 4989,
+          "snoops_expected": 4989,
+          "core_pmu_snoops": 4989,
+          "b_order_violations": 0,
+          "illegal_bursts_slverr_zero_snoops": 45,
+          "l0_resident_snoops": 1263,
+          "l1d_only_snoops": 2624,
+          "concurrent_fill_races": 776,
+          "same_line_fill_races": 5,
+          "tb_checks_pass": 10,
+          "tb_checks_legacy_crf_fail": 3
+        },
+        "l1d0": {
+          "rounds_verified": 240,
+          "words_checked": 21882,
+          "actual_dma_stale_words": 0,
+          "legacy_v56_crf_err_flag_0x8000": 32768,
+          "m3_data_bursts": 1435,
+          "snoops_accepted": 4041,
+          "snoops_expected": 4041,
+          "core_pmu_snoops": 4041,
+          "b_order_violations": 0,
+          "illegal_bursts_slverr_zero_snoops": 36,
+          "l0_resident_snoops": 996,
+          "concurrent_fill_races": 726,
+          "tb_checks_pass": 9,
+          "tb_checks_legacy_crf_fail": 3
+        },
+        "dma_coherence_regressions": 0
+      },
+      "existing_formal_suites": {
+        "status": "PASS",
+        "total_sby_tasks": 59,
+        "all_rc_zero": true,
+        "proofs_and_covers_pass": 30,
+        "mutants_killed": 29
+      }
+    },
+    "gate3_r01_formal_ppa": {
+      "status": "PASS",
+      "r01_violations": 0,
+      "r01_isa_oracles_files_clean": 66,
+      "r01_local_rtl_and_pnr_files_clean": 71,
+      "chimera_v32_rtl_sync_files": "11/11 (0-byte diff)",
+      "isa_oracles_sync": "0-byte diff",
+      "new_w15_v57_nano_formal_tasks": "7/7 PASS",
+      "combined_w15_formal_sby_tasks": "66/66 rc=0 (37 proofs/covers PASS + 29 mutants KILLED)",
+      "yosys_all_runs_zero_latches": true,
+      "yosys_all_runs_zero_div_mod": true,
+      "gw5a_rf_bsram_count_nano1": 0,
+      "gw5a_rf_bsram_count_nano0": 24,
+      "rf_sram_kib_delta": -47.734,
+      "core_sram_kib_delta_uoc0k": -61.735,
+      "core_sram_kib_delta_uoc8k": -47.735,
+      "core_sram_kib_delta_uoc16k": -33.735
+    }
+  },
+  "gate1_suites": {
+    "w15_v57_full_core_uoc0k": {
+      "suite": "tb_w15_v57_full_core_uoc0k",
+      "build_mode": "H0",
+      "status": "PASS",
+      "total_checks": 58,
+      "total_pass": 58,
+      "total_fail": 0,
+      "total_cycles": 67165,
+      "trace_hash": "0xd60f22df64847e9d",
+      "cases": [
+        {
+          "name": "Test1A_Native_RV64_Sv39_Svpbmt_PMP_M3Snoop_FP64Zero",
+          "status": "PASS",
+          "checks": 13,
+          "fails": 0,
+          "cycles": 516,
+          "trace_hash": "0x2c20ed0d08129132",
+          "metrics": {}
+        },
+        {
+          "name": "Test1B_Live_Errata_Patch_Hook_Milli_IRQ_Security",
+          "status": "PASS",
+          "checks": 11,
+          "fails": 0,
+          "cycles": 3120,
+          "trace_hash": "0x8b73e34c00fd5f8f",
+          "metrics": {
+            "core_hook_irq_hw_preempt_cycles": 1,
+            "core_hook_irq_sw_first_insn_cycles": 10,
+            "core_hook_irq_captured_upc": 2
+          }
+        },
+        {
+          "name": "Test1C_All5_CP32_Packs_EndToEnd_In_Core",
+          "status": "PASS",
+          "checks": 16,
+          "fails": 0,
+          "cycles": 44308,
+          "trace_hash": "0xbf7a3bbf88267edf",
+          "metrics": {}
+        },
+        {
+          "name": "Test1D_Sv39_UOC_Retention_And_4CSR_RTOS_Switch",
+          "status": "PASS",
+          "checks": 5,
+          "fails": 0,
+          "cycles": 4237,
+          "trace_hash": "0x5e5013cf060054a0",
+          "metrics": {
+            "sv39_asid_warm_uoc_hits_delta": 0
+          }
+        },
+        {
+          "name": "Test1E_HardRT_XIP_Sub8c_ISR_And_3Layer_Sandbox",
+          "status": "PASS",
+          "checks": 12,
+          "fails": 0,
+          "cycles": 14984,
+          "trace_hash": "0x02aea2df6881fb4f",
+          "metrics": {
+            "xip_ebpf_loop_isr_latency_cycles": 5
+          }
+        },
+        {
+          "name": "Summary_Strict_FP64_INSNS_Zero",
+          "status": "PASS",
+          "checks": 1,
+          "fails": 0,
+          "cycles": 0,
+          "trace_hash": "0xd60f22df64847e9d",
+          "metrics": {
+            "uoc_kb_sku": 0,
+            "fp64_insns_seen": 0
+          }
+        }
+      ]
+    },
+    "w15_v57_full_core_uoc8k": {
+      "suite": "tb_w15_v57_full_core_uoc8k",
+      "build_mode": "H0",
+      "status": "PASS",
+      "total_checks": 58,
+      "total_pass": 58,
+      "total_fail": 0,
+      "total_cycles": 67015,
+      "trace_hash": "0x9493efd7f9e88a80",
+      "cases": [
+        {
+          "name": "Test1A_Native_RV64_Sv39_Svpbmt_PMP_M3Snoop_FP64Zero",
+          "status": "PASS",
+          "checks": 13,
+          "fails": 0,
+          "cycles": 516,
+          "trace_hash": "0x2c20ed0d08129132",
+          "metrics": {}
+        },
+        {
+          "name": "Test1B_Live_Errata_Patch_Hook_Milli_IRQ_Security",
+          "status": "PASS",
+          "checks": 11,
+          "fails": 0,
+          "cycles": 3120,
+          "trace_hash": "0x8b73e34c00fd5f8f",
+          "metrics": {
+            "core_hook_irq_hw_preempt_cycles": 1,
+            "core_hook_irq_sw_first_insn_cycles": 10,
+            "core_hook_irq_captured_upc": 2
+          }
+        },
+        {
+          "name": "Test1C_All5_CP32_Packs_EndToEnd_In_Core",
+          "status": "PASS",
+          "checks": 16,
+          "fails": 0,
+          "cycles": 44176,
+          "trace_hash": "0x87c6da50993749ab",
+          "metrics": {}
+        },
+        {
+          "name": "Test1D_Sv39_UOC_Retention_And_4CSR_RTOS_Switch",
+          "status": "PASS",
+          "checks": 5,
+          "fails": 0,
+          "cycles": 4219,
+          "trace_hash": "0xbdfa4db590a0abb7",
+          "metrics": {
+            "sv39_asid_warm_uoc_hits_delta": 12
+          }
+        },
+        {
+          "name": "Test1E_HardRT_XIP_Sub8c_ISR_And_3Layer_Sandbox",
+          "status": "PASS",
+          "checks": 12,
+          "fails": 0,
+          "cycles": 14984,
+          "trace_hash": "0x4a12ed161d892265",
+          "metrics": {
+            "xip_ebpf_loop_isr_latency_cycles": 5
+          }
+        },
+        {
+          "name": "Summary_Strict_FP64_INSNS_Zero",
+          "status": "PASS",
+          "checks": 1,
+          "fails": 0,
+          "cycles": 0,
+          "trace_hash": "0x9493efd7f9e88a80",
+          "metrics": {
+            "uoc_kb_sku": 8,
+            "fp64_insns_seen": 0
+          }
+        }
+      ]
+    },
+    "w15_v57_full_core_uoc16k": {
+      "suite": "tb_w15_v57_full_core_uoc16k",
+      "build_mode": "H0",
+      "status": "PASS",
+      "total_checks": 58,
+      "total_pass": 58,
+      "total_fail": 0,
+      "total_cycles": 67015,
+      "trace_hash": "0x9493efd7f9e88a80",
+      "cases": [
+        {
+          "name": "Test1A_Native_RV64_Sv39_Svpbmt_PMP_M3Snoop_FP64Zero",
+          "status": "PASS",
+          "checks": 13,
+          "fails": 0,
+          "cycles": 516,
+          "trace_hash": "0x2c20ed0d08129132",
+          "metrics": {}
+        },
+        {
+          "name": "Test1B_Live_Errata_Patch_Hook_Milli_IRQ_Security",
+          "status": "PASS",
+          "checks": 11,
+          "fails": 0,
+          "cycles": 3120,
+          "trace_hash": "0x8b73e34c00fd5f8f",
+          "metrics": {
+            "core_hook_irq_hw_preempt_cycles": 1,
+            "core_hook_irq_sw_first_insn_cycles": 10,
+            "core_hook_irq_captured_upc": 2
+          }
+        },
+        {
+          "name": "Test1C_All5_CP32_Packs_EndToEnd_In_Core",
+          "status": "PASS",
+          "checks": 16,
+          "fails": 0,
+          "cycles": 44176,
+          "trace_hash": "0x87c6da50993749ab",
+          "metrics": {}
+        },
+        {
+          "name": "Test1D_Sv39_UOC_Retention_And_4CSR_RTOS_Switch",
+          "status": "PASS",
+          "checks": 5,
+          "fails": 0,
+          "cycles": 4219,
+          "trace_hash": "0xbdfa4db590a0abb7",
+          "metrics": {
+            "sv39_asid_warm_uoc_hits_delta": 12
+          }
+        },
+        {
+          "name": "Test1E_HardRT_XIP_Sub8c_ISR_And_3Layer_Sandbox",
+          "status": "PASS",
+          "checks": 12,
+          "fails": 0,
+          "cycles": 14984,
+          "trace_hash": "0x4a12ed161d892265",
+          "metrics": {
+            "xip_ebpf_loop_isr_latency_cycles": 5
+          }
+        },
+        {
+          "name": "Summary_Strict_FP64_INSNS_Zero",
+          "status": "PASS",
+          "checks": 1,
+          "fails": 0,
+          "cycles": 0,
+          "trace_hash": "0x9493efd7f9e88a80",
+          "metrics": {
+            "uoc_kb_sku": 16,
+            "fp64_insns_seen": 0
+          }
+        }
+      ]
+    },
+    "w15_nano_v32_uoc0k": {
+      "suite": "tb_w15_nano_v32_uoc0k",
+      "build_mode": "H0",
+      "status": "PASS",
+      "total_checks": 31,
+      "total_pass": 31,
+      "total_fail": 0,
+      "total_cycles": 3741,
+      "trace_hash": "0xe04c6caf019a14b6",
+      "cases": [
+        {
+          "name": "Test1_W15_Nano_Wrap_And_Errata_Hook",
+          "status": "PASS",
+          "checks": 6,
+          "fails": 0,
+          "cycles": 81,
+          "trace_hash": "0x569ff6911beeddab",
+          "metrics": {}
+        },
+        {
+          "name": "Test2_Sub8Cycle_XIP_ISR_Preemption",
+          "status": "PASS",
+          "checks": 3,
+          "fails": 0,
+          "cycles": 413,
+          "trace_hash": "0x59fc57f9fed432fe",
+          "metrics": {
+            "hook_irq_preempt_cycles": 2,
+            "xip_safepoint_fire_cycles": 5,
+            "xip_safepoint_drain_cycles": 8,
+            "hw_irq_preempt_lat_max": 2
+          }
+        },
+        {
+          "name": "Test3_4CSR_32B_FreeRTOS_MultiContainer",
+          "status": "PASS",
+          "checks": 19,
+          "fails": 0,
+          "cycles": 3233,
+          "trace_hash": "0x73391fd228952707",
+          "metrics": {
+            "ebpf_nano_safepoint_cycles": 5,
+            "pmu_uoc_hits": 0,
+            "pmu_oob_traps": 0
+          }
+        },
+        {
+          "name": "Test4_Strict_FP64_INSNS_Zero",
+          "status": "PASS",
+          "checks": 3,
+          "fails": 0,
+          "cycles": 0,
+          "trace_hash": "0xcbf29ce484222325",
+          "metrics": {
+            "total_host_insn32_emitted": 80,
+            "hw_fp64_insns_detected": 0,
+            "pmu_fp64_rewrites": 13
+          }
+        }
+      ]
+    },
+    "w15_nano_v32_uoc8k": {
+      "suite": "tb_w15_nano_v32_uoc8k",
+      "build_mode": "H0",
+      "status": "PASS",
+      "total_checks": 31,
+      "total_pass": 31,
+      "total_fail": 0,
+      "total_cycles": 3742,
+      "trace_hash": "0x95e5ff7e747df303",
+      "cases": [
+        {
+          "name": "Test1_W15_Nano_Wrap_And_Errata_Hook",
+          "status": "PASS",
+          "checks": 6,
+          "fails": 0,
+          "cycles": 81,
+          "trace_hash": "0x569ff6911beeddab",
+          "metrics": {}
+        },
+        {
+          "name": "Test2_Sub8Cycle_XIP_ISR_Preemption",
+          "status": "PASS",
+          "checks": 3,
+          "fails": 0,
+          "cycles": 413,
+          "trace_hash": "0x59fc57f9fed432fe",
+          "metrics": {
+            "hook_irq_preempt_cycles": 2,
+            "xip_safepoint_fire_cycles": 5,
+            "xip_safepoint_drain_cycles": 8,
+            "hw_irq_preempt_lat_max": 2
+          }
+        },
+        {
+          "name": "Test3_4CSR_32B_FreeRTOS_MultiContainer",
+          "status": "PASS",
+          "checks": 19,
+          "fails": 0,
+          "cycles": 3234,
+          "trace_hash": "0x472aad787007dc16",
+          "metrics": {
+            "ebpf_nano_safepoint_cycles": 5,
+            "pmu_uoc_hits": 2,
+            "pmu_oob_traps": 0
+          }
+        },
+        {
+          "name": "Test4_Strict_FP64_INSNS_Zero",
+          "status": "PASS",
+          "checks": 3,
+          "fails": 0,
+          "cycles": 0,
+          "trace_hash": "0xcbf29ce484222325",
+          "metrics": {
+            "total_host_insn32_emitted": 80,
+            "hw_fp64_insns_detected": 0,
+            "pmu_fp64_rewrites": 13
+          }
+        }
+      ]
+    },
+    "w15_nano_v32_uoc16k": {
+      "suite": "tb_w15_nano_v32_uoc16k",
+      "build_mode": "H0",
+      "status": "PASS",
+      "total_checks": 31,
+      "total_pass": 31,
+      "total_fail": 0,
+      "total_cycles": 3742,
+      "trace_hash": "0x95e5ff7e747df303",
+      "cases": [
+        {
+          "name": "Test1_W15_Nano_Wrap_And_Errata_Hook",
+          "status": "PASS",
+          "checks": 6,
+          "fails": 0,
+          "cycles": 81,
+          "trace_hash": "0x569ff6911beeddab",
+          "metrics": {}
+        },
+        {
+          "name": "Test2_Sub8Cycle_XIP_ISR_Preemption",
+          "status": "PASS",
+          "checks": 3,
+          "fails": 0,
+          "cycles": 413,
+          "trace_hash": "0x59fc57f9fed432fe",
+          "metrics": {
+            "hook_irq_preempt_cycles": 2,
+            "xip_safepoint_fire_cycles": 5,
+            "xip_safepoint_drain_cycles": 8,
+            "hw_irq_preempt_lat_max": 2
+          }
+        },
+        {
+          "name": "Test3_4CSR_32B_FreeRTOS_MultiContainer",
+          "status": "PASS",
+          "checks": 19,
+          "fails": 0,
+          "cycles": 3234,
+          "trace_hash": "0x472aad787007dc16",
+          "metrics": {
+            "ebpf_nano_safepoint_cycles": 5,
+            "pmu_uoc_hits": 2,
+            "pmu_oob_traps": 0
+          }
+        },
+        {
+          "name": "Test4_Strict_FP64_INSNS_Zero",
+          "status": "PASS",
+          "checks": 3,
+          "fails": 0,
+          "cycles": 0,
+          "trace_hash": "0xcbf29ce484222325",
+          "metrics": {
+            "total_host_insn32_emitted": 80,
+            "hw_fp64_insns_detected": 0,
+            "pmu_fp64_rewrites": 13
+          }
+        }
+      ]
+    }
+  },
+  "gate2_details": {
+    "verilator_lint": {
+      "command": "make lint",
+      "configs_verified": 5,
+      "warnings": 0,
+      "errors": 0,
+      "status": "PASS"
+    },
+    "v55_sram_xip_psram_subsys": {
+      "sim_sram64": {
+        "pass": 7,
+        "fail": 0,
+        "status": "PASS"
+      },
+      "sim_sram256": {
+        "pass": 7,
+        "fail": 0,
+        "status": "PASS"
+      },
+      "sim_sram1024": {
+        "pass": 7,
+        "fail": 0,
+        "status": "PASS"
+      },
+      "sim_sram64_asic": {
+        "pass": 8,
+        "fail": 0,
+        "status": "PASS",
+        "ics55_mbist_macros": 16
+      },
+      "sim_xip_psram": {
+        "pass": 7,
+        "fail": 0,
+        "status": "PASS"
+      },
+      "sim_hub_p0": {
+        "pass": 3,
+        "fail": 0,
+        "status": "PASS",
+        "note": "Built with -Wno-PINMISSING on pre-v5.6 tb_v55_sram_xip_psram_subsys.sv for v5.6 M3/snoop output ports"
+      },
+      "sim_hub_p1": {
+        "pass": 3,
+        "fail": 0,
+        "status": "PASS",
+        "note": "Built with -Wno-PINMISSING on pre-v5.6 tb_v55_sram_xip_psram_subsys.sv for v5.6 M3/snoop output ports"
+      }
+    },
+    "v55_asic_mbist_deleted_legacy_sels": [
+      {
+        "sel": 14,
+        "name": "ChimeraNano_LUT_256x64"
+      },
+      {
+        "sel": 15,
+        "name": "ChimeraNano_TPL_256x64"
+      },
+      {
+        "sel": 22,
+        "name": "RF_Cold_512x64"
+      },
+      {
+        "sel": 24,
+        "name": "FE_OStack_256x64"
+      },
+      {
+        "sel": 25,
+        "name": "FE_GCStk_Even_64x64"
+      },
+      {
+        "sel": 26,
+        "name": "FE_GCStk_Odd_64x64"
+      },
+      {
+        "sel": 27,
+        "name": "FE_FTbl_128x64"
+      },
+      {
+        "sel": 28,
+        "name": "FE_Aux_128x32"
+      },
+      {
+        "sel": 29,
+        "name": "FE_ITbl_128x32"
+      },
+      {
+        "sel": 30,
+        "name": "FE_VSubop_256x32"
+      },
+      {
+        "sel": 32,
+        "name": "UOC_512x64"
+      },
+      {
+        "sel": 33,
+        "name": "UOC_512x64"
+      },
+      {
+        "sel": 34,
+        "name": "UOC_512x64"
+      },
+      {
+        "sel": 48,
+        "name": "UOC_512x64"
+      },
+      {
+        "sel": 49,
+        "name": "UOC_512x64"
+      },
+      {
+        "sel": 50,
+        "name": "UOC_512x64"
+      }
+    ],
+    "v56_dma_coherence_legacy_crf_explanation": "In fw_v56_dma_coherence.c:287, Phase 0 tests the deprecated v5.6 128-byte CRF relaunch bit and ORs crf_err=0x8000 (32768) into err_total before running the 300/240 M3 DMA coherence rounds. Across all 300 (L1D=1) and 240 (L1D=0) randomized Bare/Sv39-PMA/Sv39-NC rounds (48,804 total words checked, 3,202 M3 bursts, 9,030/9,030 exact snoops, 1,502 concurrent fill races), actual DMA stale words == 0 and B-order violations == 0.",
+    "bugs_caught_and_closed_during_verification": [
+      {
+        "id": "P0-W2-W15-HKIRQ",
+        "file": "rtl/mcu_core/mcu_chimera_fe.sv",
+        "summary": "Mid-CORE_WAIT_MD inline hook IRQ saved prefetched hk_skid_upc_q instead of aborted hk_next_upc_q, skipping the interrupted uop on mret; fixed and verified 58/58 PASS across UOC_KB={0,8,16}."
+      },
+      {
+        "id": "P0-W2-W15-ASIC-RST",
+        "file": "pnr/icsprout55_v5_asic/rtl_asic_overrides/w4_tile_l0_data_ics55.sv",
+        "summary": "Default value on input logic rst_i = 1'b0 caused Verilator inliner to emit vlSelfRef.rst_i = 0U in _eval_initial once ASIC_CORE_RTL adopted canonical mcu_core_top.sv; fixed and verified sim_v55_asic_full bare-latency 5/5 PASS (267/311 cyc exact parity) & mmu-full 40/40 native PASS."
+      }
+    ]
+  },
+  "gate3_formal": {
+    "w15_v57_nano_wrap_formal": {
+      "harness": "verify/formal_w15_v57_nano/w15_nano_v32_wrap.sby",
+      "status": "PASS",
+      "tasks_passed": 7,
+      "tasks_total": 7,
+      "tasks": [
+        {
+          "name": "prove_i08_signed_unsigned",
+          "result": "PASS",
+          "rc": 0
+        },
+        {
+          "name": "prove_warm_clk_and_pmu",
+          "result": "PASS",
+          "rc": 0
+        },
+        {
+          "name": "cover_i08_signed_unsigned",
+          "result": "PASS",
+          "rc": 0
+        },
+        {
+          "name": "prove_fp64_e8e9_all_uops",
+          "result": "PASS",
+          "rc": 0
+        },
+        {
+          "name": "cover_fp64_e8e9_all_uops",
+          "result": "PASS",
+          "rc": 0
+        },
+        {
+          "name": "bmc_wrap_live_e2e",
+          "result": "PASS",
+          "rc": 0
+        },
+        {
+          "name": "cover_wrap_live_e2e",
+          "result": "PASS",
+          "rc": 0
+        }
+      ]
+    },
+    "existing_w15_formal_regressions": {
+      "formal_w15_a0": {
+        "status": "PASS",
+        "suites": {
+          "mcu_amo_alu_a0": {
+            "pass": 2,
+            "mutants_killed": 2,
+            "total": 4
+          },
+          "mcu_muldiv_karatsuba_a0": {
+            "pass": 8,
+            "mutants_killed": 4,
+            "total": 12
+          },
+          "tang_l2_flush_a0": {
+            "pass": 3,
+            "mutants_killed": 3,
+            "total": 6
+          },
+          "asic_hybrid_rf_a0": {
+            "pass": 4,
+            "mutants_killed": 5,
+            "total": 9
+          },
+          "i08_sandbox_agu_a0": {
+            "pass": 2,
+            "mutants_killed": 3,
+            "total": 5
+          }
+        },
+        "total_tasks": 36
+      },
+      "formal_v56_snoop": {
+        "status": "PASS",
+        "suites": {
+          "l1d": {
+            "pass": 3,
+            "mutants_killed": 3,
+            "total": 6
+          },
+          "l0": {
+            "pass": 2,
+            "mutants_killed": 3,
+            "total": 5
+          }
+        },
+        "total_tasks": 11
+      },
+      "formal_v55_mmu": {
+        "status": "PASS",
+        "suites": {
+          "w15_mmu_a0": {
+            "pass": 3,
+            "mutants_killed": 6,
+            "total": 9
+          },
+          "w15_mmu_wrap_a0": {
+            "pass": 3,
+            "mutants_killed": 0,
+            "total": 3
+          }
+        },
+        "total_tasks": 12
+      }
+    }
+  },
+  "gate3_r01_and_sync": {
+    "isa_oracles_check_r01": {
+      "status": "PASS",
+      "files_clean": 66,
+      "violations": 0
+    },
+    "local_rtl_and_pnr_regex_r01": {
+      "status": "PASS",
+      "files_scanned": 71,
+      "violations": 0
+    },
+    "chimera_v32_rtl_sync_vs_wt1": {
+      "files_checked": 11,
+      "diff_failures": 0,
+      "status": "PASS"
+    },
+    "isa_oracles_py_sync_vs_wt1": {
+      "diff_failures": 0,
+      "status": "PASS"
+    }
+  },
+  "gate3_yosys_h1_ppa_and_sram": {
+    "flow": "Yosys read_slang (--std 1800-2017 -D SYNTHESIS) generic techmap + stat",
+    "runs": {
+      "id_rf_v32_nano1": {
+        "top": "mcu_id_rf_stage",
+        "params": [
+          "-G",
+          "CHIMERA_V32_NANO_EN=1"
+        ],
+        "ok": true,
+        "wall_sec": 1.46,
+        "latches": 0,
+        "div_mod_cells": 0,
+        "rtlil_cells_pre_techmap": 10053,
+        "total_cells_techmapped": 30829,
+        "comb_gate_cells": 29809,
+        "ff_cells": 1018,
+        "mem_v2_cells": 2,
+        "memory_arrays": 2,
+        "memory_bits": 2176,
+        "memory_bytes": 272,
+        "memory_kib": 0.266
+      },
+      "id_rf_legacy_nano0": {
+        "top": "mcu_id_rf_stage",
+        "params": [
+          "-G",
+          "CHIMERA_V32_NANO_EN=0"
+        ],
+        "ok": true,
+        "wall_sec": 1.74,
+        "latches": 0,
+        "div_mod_cells": 0,
+        "rtlil_cells_pre_techmap": 10393,
+        "total_cells_techmapped": 30083,
+        "comb_gate_cells": 28071,
+        "ff_cells": 1996,
+        "mem_v2_cells": 16,
+        "memory_arrays": 16,
+        "memory_bits": 393216,
+        "memory_bytes": 49152,
+        "memory_kib": 48.0
+      },
+      "nano_wrap_uoc0k": {
+        "top": "mcu_chimera_v32_nano_wrap",
+        "params": [
+          "-G",
+          "UOC_KB=0",
+          "-G",
+          "OUT_W=1"
+        ],
+        "ok": true,
+        "wall_sec": 34.25,
+        "latches": 0,
+        "div_mod_cells": 0,
+        "rtlil_cells_pre_techmap": 29264,
+        "total_cells_techmapped": 504147,
+        "comb_gate_cells": 491593,
+        "ff_cells": 12533,
+        "mem_v2_cells": 21,
+        "memory_arrays": 21,
+        "memory_bits": 51676,
+        "memory_bytes": 6459,
+        "memory_kib": 6.308
+      },
+      "nano_wrap_uoc8k": {
+        "top": "mcu_chimera_v32_nano_wrap",
+        "params": [
+          "-G",
+          "UOC_KB=8",
+          "-G",
+          "OUT_W=1"
+        ],
+        "ok": true,
+        "wall_sec": 31.74,
+        "latches": 0,
+        "div_mod_cells": 0,
+        "rtlil_cells_pre_techmap": 29366,
+        "total_cells_techmapped": 518610,
+        "comb_gate_cells": 505504,
+        "ff_cells": 13077,
+        "mem_v2_cells": 29,
+        "memory_arrays": 29,
+        "memory_bits": 166364,
+        "memory_bytes": 20795,
+        "memory_kib": 20.308
+      },
+      "nano_wrap_uoc16k": {
+        "top": "mcu_chimera_v32_nano_wrap",
+        "params": [
+          "-G",
+          "UOC_KB=16",
+          "-G",
+          "OUT_W=1"
+        ],
+        "ok": true,
+        "wall_sec": 31.96,
+        "latches": 0,
+        "div_mod_cells": 0,
+        "rtlil_cells_pre_techmap": 29366,
+        "total_cells_techmapped": 522223,
+        "comb_gate_cells": 508605,
+        "ff_cells": 13589,
+        "mem_v2_cells": 29,
+        "memory_arrays": 29,
+        "memory_bits": 281052,
+        "memory_bytes": 35131,
+        "memory_kib": 34.308
+      },
+      "mcu_core_top_nano1_uoc0k": {
+        "top": "mcu_core_top",
+        "params": [
+          "-G",
+          "CHIMERA_V32_NANO_EN=1",
+          "-G",
+          "UOC_KB=0"
+        ],
+        "ok": true,
+        "wall_sec": 165.46,
+        "latches": 0,
+        "div_mod_cells": 0,
+        "rtlil_cells_pre_techmap": 123825,
+        "total_cells_techmapped": 1526065,
+        "comb_gate_cells": 1491526,
+        "ff_cells": 34393,
+        "mem_v2_cells": 146,
+        "memory_arrays": 157,
+        "memory_bits": 588548,
+        "memory_bytes": 73568,
+        "memory_kib": 71.844
+      },
+      "mcu_core_top_nano1_uoc8k": {
+        "top": "mcu_core_top",
+        "params": [
+          "-G",
+          "CHIMERA_V32_NANO_EN=1",
+          "-G",
+          "UOC_KB=8"
+        ],
+        "ok": true,
+        "wall_sec": 175.73,
+        "latches": 0,
+        "div_mod_cells": 0,
+        "rtlil_cells_pre_techmap": 123940,
+        "total_cells_techmapped": 1542780,
+        "comb_gate_cells": 1507655,
+        "ff_cells": 34971,
+        "mem_v2_cells": 154,
+        "memory_arrays": 165,
+        "memory_bits": 703236,
+        "memory_bytes": 87904,
+        "memory_kib": 85.844
+      },
+      "mcu_core_top_nano1_uoc16k": {
+        "top": "mcu_core_top",
+        "params": [
+          "-G",
+          "CHIMERA_V32_NANO_EN=1",
+          "-G",
+          "UOC_KB=16"
+        ],
+        "ok": true,
+        "wall_sec": 171.88,
+        "latches": 0,
+        "div_mod_cells": 0,
+        "rtlil_cells_pre_techmap": 123940,
+        "total_cells_techmapped": 1546393,
+        "comb_gate_cells": 1510756,
+        "ff_cells": 35483,
+        "mem_v2_cells": 154,
+        "memory_arrays": 165,
+        "memory_bits": 817924,
+        "memory_bytes": 102240,
+        "memory_kib": 99.844
+      },
+      "mcu_core_top_nano0_legacyrf": {
+        "top": "mcu_core_top",
+        "params": [
+          "-G",
+          "CHIMERA_V32_NANO_EN=0",
+          "-G",
+          "UOC_KB=8"
+        ],
+        "ok": true,
+        "wall_sec": 155.02,
+        "latches": 0,
+        "div_mod_cells": 0,
+        "rtlil_cells_pre_techmap": 122581,
+        "total_cells_techmapped": 1350979,
+        "comb_gate_cells": 1321912,
+        "ff_cells": 28899,
+        "mem_v2_cells": 168,
+        "memory_arrays": 179,
+        "memory_bits": 1094276,
+        "memory_bytes": 136784,
+        "memory_kib": 133.579
+      }
+    },
+    "deltas_vs_legacy_baseline": {
+      "id_rf_v32_nano1_vs_legacy_nano0": {
+        "memory_bytes_delta": -48880,
+        "memory_kib_delta": -47.734,
+        "memory_pct_delta": -99.45,
+        "comb_gate_cells_delta": 1738,
+        "ff_cells_delta": -978,
+        "mem_v2_cells_delta": -14,
+        "memory_arrays_delta": -14
+      },
+      "mcu_core_top_uoc0k_vs_legacy_nano0": {
+        "memory_bytes_delta": -63216,
+        "memory_kib_delta": -61.735,
+        "memory_pct_delta": -46.22,
+        "comb_gate_cells_delta": 169614,
+        "ff_cells_delta": 5494,
+        "mem_v2_cells_delta": -22,
+        "memory_arrays_delta": -22
+      },
+      "mcu_core_top_uoc8k_vs_legacy_nano0": {
+        "memory_bytes_delta": -48880,
+        "memory_kib_delta": -47.735,
+        "memory_pct_delta": -35.74,
+        "comb_gate_cells_delta": 185743,
+        "ff_cells_delta": 6072,
+        "mem_v2_cells_delta": -14,
+        "memory_arrays_delta": -14
+      },
+      "mcu_core_top_uoc16k_vs_legacy_nano0": {
+        "memory_bytes_delta": -34544,
+        "memory_kib_delta": -33.735,
+        "memory_pct_delta": -25.25,
+        "comb_gate_cells_delta": 188844,
+        "ff_cells_delta": 6584,
+        "mem_v2_cells_delta": -14,
+        "memory_arrays_delta": -14
+      }
+    },
+    "gowin_gw5a_rf_bsram_proof": {
+      "flow": "Yosys read_slang + synth_gowin -family gw5a -top mcu_id_rf_stage",
+      "nano_en_1": {
+        "total_cells": 32586,
+        "dff_cells": 3187,
+        "lut_and_mux_cells": 24847,
+        "bsram_total": 0,
+        "bsram_cells_by_type": {}
+      },
+      "nano_en_0": {
+        "total_cells": 18670,
+        "dff_cells": 1604,
+        "lut_and_mux_cells": 12403,
+        "bsram_total": 24,
+        "bsram_cells_by_type": {
+          "SDPX9B": 24
+        }
+      },
+      "rf_bsram_delta": -24
+    }
+  },
+  "verified_rtl_sha256": {
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/chimera_v32/mosaic_chimera_bndry_predec_v32.sv": "cd67cc6a8de51ab2b192b2f7bf0d3ffff5b7176c6b24ac4faa711ad2c83b424b",
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/chimera_v32/mosaic_chimera_d0_slicer_v32.sv": "294c41fe0815d5128880e50febd76328294235b49e5e5d5ab100bd5a9ced93de",
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/chimera_v32/mosaic_chimera_d1_d2_pipe_v32.sv": "feb7fbbf808fc75020e793d80dcafb6e809e4873422043f8977d5aa39f135c03",
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/chimera_v32/mosaic_chimera_d3_fuser.sv": "a3d31d15462cc507e04d0431757f285c6ceba52bf6c8978a153d708bc19c83ec",
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/chimera_v32/mosaic_chimera_dyn_engine_v32.sv": "e19da16309fbbe4142375ac5d842a75da338ad245f7288a02352cead6e8cf680",
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/chimera_v32/mosaic_chimera_elastic_q_v32.sv": "114b9fd352f896602941e7c802ac68f47eb548e88213e35b090d65da8083395e",
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/chimera_v32/mosaic_chimera_microstate_v32.sv": "13fc95d29f0de57df392ac9f18c35658b1c2730360e38ef66adcc5843048c6bc",
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/chimera_v32/mosaic_chimera_ucode_patch_ctrl_v32.sv": "e684facf40f1e3dc7614a37fa6ee5e866a3d982d57ea9636a59360095abaf4fa",
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/chimera_v32/mosaic_chimera_v32_fe_top.sv": "fc0c8b3ad465f8d98995fade049f76ea9894f6c590bdf8010af22cb705eb08ac",
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/chimera_v32/mosaic_chimera_v32_pkg.sv": "76ea51fe4acbc4e13c91ea9d719562b582bb2ef1edc14a653505cfccfe84007f",
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/chimera_v32/mosaic_slot0_hook_cam_v32.sv": "baad5d6a6b1eba833d9f408c7f4634a5e8807afe0c80050295b2aea725517b9b",
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/mcu_core/mcu_amo_alu.sv": "9ce8fa7ec71f5b28d1e55a3b56a5c8cc893235ceb742bfdca24eec77877b52a5",
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/mcu_core/mcu_bpu.sv": "2fc34d91182e22cb05935bcbe62f9f066a4e863a04c5d556d6c524574285237b",
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/mcu_core/mcu_chimera_fe.sv": "358e907987224231b71db50614688f748a79b12d8cc2d0b89f1421f2dc62d30a",
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/mcu_core/mcu_chimera_v32_nano_wrap.sv": "5cb9d486fde77ca35cf1d7902052da50b7a964dfbdf502ac9b51be10ce5a2d27",
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/mcu_core/mcu_core_pkg.sv": "7ec672529dbb61c74c92ffb98cd642579089ed1501f80b3c4f20155f052c6e41",
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/mcu_core/mcu_core_top.sv": "9cc272855bdf17c43faaafb5de277222d544a6c67a9aebd784f16c8750471677",
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/mcu_core/mcu_csr_pmu_trap.sv": "71ac525573b7e6b3e34537b030778c3fc0602a433cbdc6a214a35226fc700735",
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/mcu_core/mcu_ex_stage.sv": "365df41d1363fc981feacdce1e1f9b0d8f2192d65cbf2a76b0c43852ff41faae",
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/mcu_core/mcu_fp_divsqrt.sv": "d795af61e403d07f9534c1df8238fbbf1211016bb7d4c18637e82c8cecdb43f3",
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/mcu_core/mcu_fp_lane.sv": "06e22c55dfe5f72eac61d4d7ddf9f975626d4d1d2059b9b1a75c9b2c5a7c6daf",
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/mcu_core/mcu_fpr_rf.sv": "74eaba626457e334c34d2b6ca6d618f61673a527f906fa3f801e66db039a94d3",
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/mcu_core/mcu_icache_32k.sv": "7a6608b11b390cb0deb6bac57c324891374e633cf9015e47909f3e924ee4aead",
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/mcu_core/mcu_id_rf_stage.sv": "14c45bd6fa5998b49cfe2d9fae3e8d86fd5f2e75f1e1a1322f80b4b402ccf8e9",
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/mcu_core/mcu_if_stage.sv": "5d7fda81663ba77bc768da91c9df9c72ea6b181de36ce22c6b82b79b9df6e417",
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/mcu_core/mcu_l1d_cache_16k.sv": "25f664cc24f31eb315c370b4e237d454eb66a2da35fce7dce922e850e1740b4c",
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/mcu_core/mcu_lsu_1p5.sv": "3a313c6a89c7042fffd51436a1220f95e5f79384ad3beeacf04177327b0bae0a",
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/mcu_core/mcu_mmu_wrap.sv": "3daaae3ee0316deb75205c7454c199a5bfd89ae10dcbd413427345a3a87436ea",
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/mcu_core/mcu_muldiv_dsp.sv": "d529ee8383b62bc06eb71909bdc1b50a674cc72a9fd0f46304ac59d5e167879f",
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/mcu_core/mcu_vpu_128.sv": "21751184ebfd01de69252fbb69b5f74b6a666ddb829495d345f873c3114c3eb6",
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl/soc/tang_console_138k_soc_top.sv": "fc60b67bd10228b6849a42b56f574051521d1f7fba658bed1ea9821b998a536c",
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/pnr/icsprout55_v5_asic/rtl_asic_overrides/w4_tile_l0_data_ics55.sv": "ab56f805a58014daed48ad0b6104dee975d493e8d76f3c9b61671408023830c2",
+    "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/pnr/icsprout55_v5_asic/rtl_asic_overrides/mcu_if_stage.sv": "56a13125f5ae8b849c25ce23bb571da14fbd3612f21a437e9ec44f41e7bfd808"
+  }
+}

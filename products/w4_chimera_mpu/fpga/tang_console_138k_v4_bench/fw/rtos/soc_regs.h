@@ -283,6 +283,79 @@ static inline int l2_ddr3_calib_done(void) {
 #define CSR_CHIM_CF_LIM      0x7E3
 #define CSR_MCU_BUS_ERR      0x7E4
 
+// v5.7 Chimera-Nano v3.2 Compact 4-CSR RTOS Context Block (0x7C0, 0x7C7..0x7C9),
+// Dynamic Script / Post-Silicon Errata Patch CSRs (0x7CA..0x7D6, 0xFC1), and
+// U/S/M Runtime CSR Aliases (0x805..0x808, matching Omni MPU security split)
+#define CSR_CHIM_USTATE        0x7C7
+#define CSR_CHIM_SP_BOUND      0x7C8
+#define CSR_CHIM_VM_CTX        0x7C9
+#define CSR_CHIM_HELPER_BASE   0x7CA
+#define CSR_CHIM_OBJ_CFG       0x7CB
+#define CSR_CHIM_TAG_CFG0      0x7CC
+#define CSR_CHIM_TAG_CFG1      0x7CD
+#define CSR_CHIM_TAG_CFG2      0x7CE
+#define CSR_CHIM_TAG_CFG3      0x7CF
+#define CSR_CHIM_IC_FILL       0x7D0
+#define CSR_CHIM_IC_INV        0x7D1
+#define CSR_CHIM_SAFEPOINT     0x7D2
+#define CSR_CHIM_SP_HI_BOUND   0x7D3
+#define CSR_CHIM_PATCH_CTRL    0x7D4
+#define CSR_CHIM_PATCH_DATA    0x7D5
+#define CSR_CHIM_PATCH_IDX     0x7D6
+#define CSR_CHIM_PATCH_STAT    0xFC1
+#define CSR_CHIM_U_VM_CTX      0x805
+#define CSR_CHIM_U_HELPER_BASE 0x806
+#define CSR_CHIM_U_IC_FILL     0x807
+#define CSR_CHIM_U_IC_INV      0x808
+
+#define CHIM_MODE_TOS_EN         (1ULL << 16)
+#define CHIM_MODE_IC_EN          (1ULL << 17)
+#define CHIM_MODE_DYN_BAILOUT_EN (1ULL << 18)
+#define CHIM_MODE_RT_DET         (1ULL << 19)
+#define CHIM_MODE_SP_BOUND_EN    (1ULL << 20)
+#define CHIM_MODE_SP_SPLIT32     (1ULL << 21)
+#define CHIM_MODE_SAFEPOINT_EN   (1ULL << 22)
+#define CHIM_MODE_UOC_DIS        (1ULL << 23)
+#define CHIM_MODE_LINMEM_EN      (1ULL << 31)
+#define CHIM_MODE_SP_REG_SHIFT   32
+#define CHIM_MODE_FP_REG_SHIFT   38
+#define CHIM_MODE_BAILOUT_ACTIVE (1ULL << 48)
+
+// Canonical FreeRTOS guest operand stack register (s1/x9, disjoint from native x2 sp!)
+#define CHIM_FREERTOS_GUEST_SP_REG 9ULL
+
+// v3.2 Hardened CHIMERA.RESUME a0, a1 (OP_CUSTOM0, f3=0, f7=7'b000_0010, rd=0, rs1=a0, rs2=a1)
+// Atomically updates guest_sp_reg <= new_gsp, clears bailout_active, restores saved_pack_id,
+// and resumes guest execution at next_gpc in caller privilege (0 FP64 instructions!).
+static inline void chimera_v32_resume(uint64_t next_gpc, uint64_t new_gsp) {
+    register uint64_t _a0 __asm__("a0") = next_gpc;
+    register uint64_t _a1 __asm__("a1") = new_gsp;
+    __asm__ volatile(".word 0x04B5000B" : : "r"(_a0), "r"(_a1) : "memory");
+}
+
+static inline void chimera_v32_cfg_write(uint32_t cfg_op5, uint32_t cfg_idx11, uint64_t data64) {
+    uint64_t addr_v = ((uint64_t)(cfg_idx11 & 0x7FFU) << 8) | (uint64_t)(cfg_op5 & 0x1FU);
+    __asm__ volatile("csrw 0x7C2, %0" :: "r"(addr_v) : "memory");
+    __asm__ volatile("csrw 0x7C3, %0" :: "r"(data64) : "memory");
+}
+
+static inline void chimera_v32_patch_write(uint32_t cfg_op5, uint32_t cfg_idx11, uint64_t data64) {
+    uint64_t idx_v = ((uint64_t)(cfg_idx11 & 0x7FFU) << 8) | (uint64_t)(cfg_op5 & 0x1FU);
+    __asm__ volatile("csrw 0x7D6, %0" :: "r"(idx_v) : "memory");
+    __asm__ volatile("csrw 0x7D5, %0" :: "r"(data64) : "memory");
+}
+
+static inline void chimera_v32_patch_xcmd(uint32_t xcmd_op3, uint64_t arg56) {
+    uint64_t ctrl_v = (arg56 << 8) | (uint64_t)(xcmd_op3 & 0x7U);
+    __asm__ volatile("csrw 0x7D4, %0" :: "r"(ctrl_v) : "memory");
+}
+
+static inline uint64_t chimera_v32_patch_stat(void) {
+    uint64_t v;
+    __asm__ volatile("csrr %0, 0xFC1" : "=r"(v));
+    return v;
+}
+
 #define XCMD_QUERY           0ULL
 #define XCMD_STAGE           1ULL
 #define XCMD_VALIDATE        2ULL

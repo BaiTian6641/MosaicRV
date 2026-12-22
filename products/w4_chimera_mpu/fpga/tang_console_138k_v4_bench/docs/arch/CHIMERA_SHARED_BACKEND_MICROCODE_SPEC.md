@@ -2,8 +2,8 @@
 
 **Document ID:** `MOSAIC-W1-CHIMERA-002`
 **Applies To:** Canonical `rtl/core/mosaic_chimera_nano_mcu_fe.sv` (`R01 == 0`) & Tang Console 138K v4.6 / `W1.5-Chimera-MCU` High-Issue Shared-Backend Architecture
-**Companion Specs:** [W1_MCU_FRAMEWORK_SPEC.md](./W1_MCU_FRAMEWORK_SPEC.md) · [MEMORY_XIP_CACHE_SPEC.md](./MEMORY_XIP_CACHE_SPEC.md)
-**Key Diagrams:** [02_w1_mcu_core_shared_backend_pipeline.svg](./diagrams/02_w1_mcu_core_shared_backend_pipeline.svg) · [03_chimera_nano_microcode_frontend_flow.svg](./diagrams/03_chimera_nano_microcode_frontend_flow.svg)
+**Companion Specs:** [W1_MCU_FRAMEWORK_SPEC.md](./W1_MCU_FRAMEWORK_SPEC.md) | [MEMORY_XIP_CACHE_SPEC.md](./MEMORY_XIP_CACHE_SPEC.md)
+**Key Diagrams:** [02_w1_mcu_core_shared_backend_pipeline.svg](./diagrams/02_w1_mcu_core_shared_backend_pipeline.svg) | [03_chimera_nano_microcode_frontend_flow.svg](./diagrams/03_chimera_nano_microcode_frontend_flow.svg)
 
 ---
 
@@ -29,7 +29,7 @@ The defining principle of the MosaicRV **Chimera** architecture—from the 4-wid
 | **Execution Units** | Duplicated `u_gpipe_alu`, `comb_c0_cmp`, `comb_c0_bit`, `comb_greg_alu`, `comb_greg_ext`, `comb_greg_mem_addr` (~40× 64b adders/shifters) | **0 execution units in frontend** — 100% shared `2× mosaic_alu`, `u_muldiv`, `u_lsu_1p5`, `u_vpu_128` |
 | **Guest Register Storage** | Separate `wloc_a_mem`/`wloc_b_mem` (`+4` extra BSRAMs) + soft-FF guest GPR bank | **Banked `u_id_rf` (`512×64b`, `16× SDPX9B` 4R2W, Full 16-Bank P1 = `+0` extra BSRAMs!)** |
 | **GW5AST-138 Footprint** | `24,266 LUTs + 4,169 FFs + 2,562 ALUs` (73-min routing stall) | **Locked Gowin v4.6 (`u_chimera_fe` Syn XML): `17,231` LUTs + `2,412` ALUs + `4,506` FFs + `22` BSRAM** (**`-29.0%` LUTs vs legacy**, `5/5` clocks `0.000 ns` TNS @ `10.000 MHz`!) |
-| **Live Silicon Guest Throughput** | 1-wide scalar guest pipe | **CoreMark Wasm `1.056 CM/MHz` (`+24.4%` vs v4.5, `13.08×` vs `wasm3`) · Thumb-2 `1.416 CM/MHz` (`+19.9%` vs v4.5, `17.54×` vs `wasm3`) · `thumb.gba` `7,560` IPS (`+33.8%` vs v4.5!)** |
+| **Live Silicon Guest Throughput** | 1-wide scalar guest pipe | **CoreMark Wasm `1.056 CM/MHz` (`+24.4%` vs v4.5, `13.08×` vs `wasm3`); Thumb-2 `1.416 CM/MHz` (`+19.9%` vs v4.5, `17.54×` vs `wasm3`); `thumb.gba` `7,560` IPS (`+33.8%` vs v4.5!)** |
 | **55 nm ASIC Nano Area (`UOC=0`)** | Incompatible with `<= 95 kGE` MCU envelope | **`19.09 kGE` stdcell** (`1,380` FFs, `2× 256×64` hard SRAMs, `0.0625 mm²`) |
 | **Verification Surface** | Separate shadow semantics per guest ISA | **Single unified RV64IMACBFV backend** — every guest op inherits formal backend correctness |
 

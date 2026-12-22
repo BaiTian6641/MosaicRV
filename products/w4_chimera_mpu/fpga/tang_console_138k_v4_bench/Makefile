@@ -48,7 +48,6 @@ CANON_RTL    := $(CORE_RTL_DIR)/mosaic_pkg.sv \
                 $(CORE_RTL_DIR)/mosaic_ptw2.sv \
                 $(CORE_RTL_DIR)/mosaic_tlb.sv \
                 $(CORE_RTL_DIR)/mosaic_pmp.sv \
-                $(CORE_RTL_DIR)/mosaic_chimera_nano_mcu_fe.sv \
                 $(CORE_RTL_DIR)/mosaic_tile_l0_bank.sv \
                 $(CORE_RTL_DIR)/mosaic_tile_l0.sv
 
@@ -388,16 +387,15 @@ ASIC_CANON_RTL := $(CORE_RTL_DIR)/mosaic_pkg.sv \
                   $(CORE_RTL_DIR)/mosaic_ptw2.sv \
                   $(CORE_RTL_DIR)/mosaic_tlb.sv \
                   $(CORE_RTL_DIR)/mosaic_pmp.sv \
-                  $(ASIC_OVR_DIR)/mosaic_chimera_nano_mcu_fe.sv \
                   $(ASIC_OVR_DIR)/mosaic_tile_l0_bank.sv \
                   $(ASIC_OVR_DIR)/mosaic_tile_l0.sv
 ASIC_CORE_RTL  := $(ASIC_CANON_RTL) \
+                  $(CHIMERA_V32_RTL) \
                   $(ASIC_OVR_DIR)/ics55_sram_sim_models.sv \
                   $(ASIC_OVR_DIR)/ics55_sram_1r1w_helpers.sv \
                   rtl/mcu_core/mcu_core_pkg.sv \
                   rtl/mcu_core/mcu_amo_alu.sv \
                   rtl/mcu_core/mcu_muldiv_dsp.sv \
-                  $(ASIC_OVR_DIR)/mcu_bsram_uoc.sv \
                   $(ASIC_OVR_DIR)/mcu_bpu.sv \
                   rtl/mcu_core/mcu_fp_lane.sv \
                   rtl/mcu_core/mcu_fp_divsqrt.sv \
@@ -405,17 +403,16 @@ ASIC_CORE_RTL  := $(ASIC_CANON_RTL) \
                   $(ASIC_OVR_DIR)/mcu_vpu_128.sv \
                   $(ASIC_OVR_DIR)/mcu_icache_32k.sv \
                   $(ASIC_OVR_DIR)/mcu_if_stage.sv \
-                  $(ASIC_OVR_DIR)/mcu_id_rf_stage.sv \
-                  $(ASIC_OVR_DIR)/mcu_ex_stage.sv \
+                  rtl/mcu_core/mcu_id_rf_stage.sv \
+                  rtl/mcu_core/mcu_ex_stage.sv \
                   $(ASIC_OVR_DIR)/w4_tile_l0_data_ics55.sv \
                   $(ASIC_OVR_DIR)/mcu_lsu_1p5.sv \
                   $(ASIC_OVR_DIR)/mcu_l1d_cache_16k.sv \
                   rtl/mcu_core/mcu_mmu_wrap.sv \
                   rtl/mcu_core/mcu_csr_pmu_trap.sv \
-                  rtl/mcu_core/mcu_chimera_ucode_seq.sv \
-                  rtl/mcu_core/mcu_chimera_fillopt.sv \
-                  $(ASIC_OVR_DIR)/mcu_chimera_fe.sv \
-                  $(ASIC_OVR_DIR)/mcu_core_top.sv
+                  rtl/mcu_core/mcu_chimera_v32_nano_wrap.sv \
+                  rtl/mcu_core/mcu_chimera_fe.sv \
+                  rtl/mcu_core/mcu_core_top.sv
 
 V51_RT_DIR := $(BUILD_DIR)/v51_redteam
 
@@ -487,21 +484,21 @@ sim-v51-redteam-build: $(V51_RT_DIR)/fw_v51_redteam.bin
 
 sim-v51-redteam: sim-v51-redteam-build
 	@echo "=== [1/9] Test 3 (P0-3): tang_l2_cache_64k flush under LCD DMA & mid-prefetch disable ==="
-	./$(V51_RT_DIR)/l2/sim_v51_l2
+	$(V51_RT_DIR)/l2/sim_v51_l2
 	@echo "=== [2/9] Test 5B (P1-2/P1-3): ASIC RF -DICS55_POISON_INIT ==="
-	./$(V51_RT_DIR)/asic_rf_poison/sim_v51_asic_rf_poison
+	$(V51_RT_DIR)/asic_rf_poison/sim_v51_asic_rf_poison
 	@echo "=== [3/9] Test 5B (P1-2/P1-3): ASIC RF -DICS55_X_INIT --x-initial 0 ==="
-	./$(V51_RT_DIR)/asic_rf_x0/sim_v51_asic_rf_x0
+	$(V51_RT_DIR)/asic_rf_x0/sim_v51_asic_rf_x0
 	@echo "=== [4/9] Test 5B (P1-2/P1-3): ASIC RF -DICS55_X_INIT --x-initial 1 ==="
-	./$(V51_RT_DIR)/asic_rf_x1/sim_v51_asic_rf_x1
+	$(V51_RT_DIR)/asic_rf_x1/sim_v51_asic_rf_x1
 	@echo "=== [5/9] Test 7 (P3-NEW-1): Base FPGA RF 32-bit Epoch Wraparound Scrub (-GEPOCH_WRAP_MAX=4) ==="
-	./$(V51_RT_DIR)/base_rf_wrap/sim_v52_base_rf_wrap
+	$(V51_RT_DIR)/base_rf_wrap/sim_v52_base_rf_wrap
 	@echo "=== [6/9] Tests 1,2,4,5A,6: Base FPGA RTL (OPT3_RESCHED_EN=1) ==="
-	./$(V51_RT_DIR)/core_base/sim_v51_core_base $(V51_RT_DIR)/fw_v51_redteam.bin BASE_OPT3_1 > $(V51_RT_DIR)/log_base.txt && cat $(V51_RT_DIR)/log_base.txt
+	$(V51_RT_DIR)/core_base/sim_v51_core_base $(V51_RT_DIR)/fw_v51_redteam.bin BASE_OPT3_1 > $(V51_RT_DIR)/log_base.txt && cat $(V51_RT_DIR)/log_base.txt
 	@echo "=== [7/9] Tests 1,2,4,5A,6: Base FPGA RTL w/ Epoch Wraparound (-GEPOCH_WRAP_MAX=4) ==="
-	./$(V51_RT_DIR)/core_wrap/sim_v52_core_wrap $(V51_RT_DIR)/fw_v51_redteam.bin BASE_WRAP4 > $(V51_RT_DIR)/log_wrap.txt && cat $(V51_RT_DIR)/log_wrap.txt
+	$(V51_RT_DIR)/core_wrap/sim_v52_core_wrap $(V51_RT_DIR)/fw_v51_redteam.bin BASE_WRAP4 > $(V51_RT_DIR)/log_wrap.txt && cat $(V51_RT_DIR)/log_wrap.txt
 	@echo "=== [8/9] Tests 1,2,4,5A,6: Base FPGA RTL Golden Reference (OPT3_RESCHED_EN=0) ==="
-	./$(V51_RT_DIR)/core_noopt3/sim_v51_core_noopt3 $(V51_RT_DIR)/fw_v51_redteam.bin BASE_OPT3_0 > $(V51_RT_DIR)/log_noopt3.txt && cat $(V51_RT_DIR)/log_noopt3.txt
+	$(V51_RT_DIR)/core_noopt3/sim_v51_core_noopt3 $(V51_RT_DIR)/fw_v51_redteam.bin BASE_OPT3_0 > $(V51_RT_DIR)/log_noopt3.txt && cat $(V51_RT_DIR)/log_noopt3.txt
 	@echo "=== [8b] Verifying bit-exact Test 1 & Test 6 (P2-NEW-1) resume parity (OPT3=1 & WRAP4 vs OPT3=0) ==="
 	grep -E '\[INFO\] (P0-1|P2-NEW-1)' $(V51_RT_DIR)/log_base.txt > $(V51_RT_DIR)/t1_base.txt
 	grep -E '\[INFO\] (P0-1|P2-NEW-1)' $(V51_RT_DIR)/log_wrap.txt > $(V51_RT_DIR)/t1_wrap.txt
@@ -509,7 +506,7 @@ sim-v51-redteam: sim-v51-redteam-build
 	diff -u $(V51_RT_DIR)/t1_noopt3.txt $(V51_RT_DIR)/t1_base.txt
 	diff -u $(V51_RT_DIR)/t1_noopt3.txt $(V51_RT_DIR)/t1_wrap.txt
 	@echo "=== [9/9] Tests 1,2,4,5A,6: 55nm ASIC Overrides (-DICS55_POISON_INIT) ==="
-	./$(V51_RT_DIR)/core_asic/sim_v51_core_asic $(V51_RT_DIR)/fw_v51_redteam.bin ASIC_POISON > $(V51_RT_DIR)/log_asic.txt && cat $(V51_RT_DIR)/log_asic.txt
+	$(V51_RT_DIR)/core_asic/sim_v51_core_asic $(V51_RT_DIR)/fw_v51_redteam.bin ASIC_POISON > $(V51_RT_DIR)/log_asic.txt && cat $(V51_RT_DIR)/log_asic.txt
 	grep -E '\[INFO\] (P0-1|P2-NEW-1)' $(V51_RT_DIR)/log_asic.txt > $(V51_RT_DIR)/t1_asic.txt
 	diff -u $(V51_RT_DIR)/t1_noopt3.txt $(V51_RT_DIR)/t1_asic.txt
 	@echo "PASS: ALL W1.5-v5.2 directed red-team tests (incl. P2-NEW-1 & P3-NEW-1) PASSED across Base, WRAP4, OPT3=0, and ASIC Overrides!"
@@ -521,7 +518,7 @@ sim-mbist58:
 	  --Mdir $(V51_RT_DIR)/mbist58 -o sim_v54_mbist58 \
 	  --top-module mcu_core_top -CFLAGS "-O2 -std=c++17" \
 	  $(ASIC_CORE_RTL) verify/tb_v54_mbist58.cpp
-	./$(V51_RT_DIR)/mbist58/sim_v54_mbist58
+	$(V51_RT_DIR)/mbist58/sim_v54_mbist58
 
 V55_MMU_DIR := $(BUILD_DIR)/v55_core_mmu
 
@@ -564,20 +561,20 @@ sim-v55-core-mmu:
 	  --top-module mcu_core_top -CFLAGS "-O2 -std=c++17" \
 	  $(CORE_ONLY_RTL) verify/tb_v51_core_redteam.cpp
 	@echo "=== [v5.5 1/6] MMU_EN=0, L1D=0 Bare Latency Baseline ==="
-	./$(V55_MMU_DIR)/fpga_byp/sim_v55_fpga_byp --mode=bare-latency --bypass > $(V55_MMU_DIR)/bare_byp.txt && cat $(V55_MMU_DIR)/bare_byp.txt
+	$(V55_MMU_DIR)/fpga_byp/sim_v55_fpga_byp --mode=bare-latency --bypass > $(V55_MMU_DIR)/bare_byp.txt && cat $(V55_MMU_DIR)/bare_byp.txt
 	@echo "=== [v5.5 2/6] MMU_EN=1, L1D=1 Bare Latency Parity & 12 KiB L1D Hit ==="
-	./$(V55_MMU_DIR)/fpga_full/sim_v55_fpga_full --mode=bare-latency > $(V55_MMU_DIR)/bare_full.txt && cat $(V55_MMU_DIR)/bare_full.txt
+	$(V55_MMU_DIR)/fpga_full/sim_v55_fpga_full --mode=bare-latency > $(V55_MMU_DIR)/bare_full.txt && cat $(V55_MMU_DIR)/bare_full.txt
 	@python3 -B -c 'import re,sys; a=open("$(V55_MMU_DIR)/bare_byp.txt").read(); b=open("$(V55_MMU_DIR)/bare_full.txt").read(); ma=re.search(r"BARE_HOT_L0_CYC=(\d+) BARE_ALU_CYC=(\d+)",a); mb=re.search(r"BARE_HOT_L0_CYC=(\d+) BARE_ALU_CYC=(\d+)",b); print(f"BARE_PARITY: bypass=({ma.group(1)},{ma.group(2)}) full=({mb.group(1)},{mb.group(2)})"); sys.exit(0 if (ma and mb and ma.groups()==mb.groups()) else 1)'
 	@echo "=== [v5.5 3/6] FPGA Core Full MMU/Sv39/Svade/Svpbmt/PMP/L1D/Chimera Security Suite ==="
-	./$(V55_MMU_DIR)/fpga_full/sim_v55_fpga_full --mode=mmu-full
+	$(V55_MMU_DIR)/fpga_full/sim_v55_fpga_full --mode=mmu-full
 	@echo "=== [v5.5 4/6] 55nm ASIC Core (ASIC_PIPE_OPT=1, POISON_INIT) 45/45 MBIST (1K UOC) + Full MMU/L1D Suite ==="
-	./$(V55_MMU_DIR)/asic_full/sim_v55_asic_full --mode=mbist63
-	./$(V55_MMU_DIR)/asic_full/sim_v55_asic_full --mode=mmu-full
+	$(V55_MMU_DIR)/asic_full/sim_v55_asic_full --mode=mbist63
+	$(V55_MMU_DIR)/asic_full/sim_v55_asic_full --mode=mmu-full
 	@echo "=== [v5.5 5/6] MMU_EN=0, L1D=0 Exact v5.4 Red-Team Regression ==="
-	./$(V55_MMU_DIR)/rt_byp/sim_v55_rt_byp $(V51_RT_DIR)/fw_v51_redteam.bin V54_BYPASS_PARITY
+	$(V55_MMU_DIR)/rt_byp/sim_v55_rt_byp $(V51_RT_DIR)/fw_v51_redteam.bin V54_BYPASS_PARITY
 	@echo "=== [v5.5 6/6] Direct mcu_if_stage [P1-NEW-1] Unit Regression (FPGA + ASIC) ==="
-	./$(V55_MMU_DIR)/if_fpga/sim_v55_if_fpga FPGA
-	./$(V55_MMU_DIR)/if_asic/sim_v55_if_asic ASIC
+	$(V55_MMU_DIR)/if_fpga/sim_v55_if_fpga FPGA
+	$(V55_MMU_DIR)/if_asic/sim_v55_if_asic ASIC
 	@echo "PASS: ALL W1.5-v5.5 Track A Core Micro-MMU + 16 KiB L1D + 45/45 ASIC MBIST (1K UOC) + P1-NEW-1/P2-NEW-1 tests PASSED!"
 
 SBY          ?= sby
@@ -615,7 +612,7 @@ flash-img: wasm
 
 r01:
 	$(PYTHON) -B $(REPO_ROOT)/tools/chimera/isa_oracles.py --check-r01
-	$(PYTHON) -B -c 'import glob,re,sys; pat=re.compile(r"\b(wasm|webassembly|thumb-?2|cortex-?m|x86|arm7|arm64|aarch64|dalvik|jvm|ebpf)\b",re.I); files=sorted(glob.glob("rtl/**/*.sv",recursive=True))+sorted(glob.glob("pnr/icsprout55_v5_asic/rtl_asic_overrides/*.sv")); hits=[(p,i,l.strip()) for p in files for i,l in enumerate(open(p),1) if pat.search(l)]; print(f"R01_LOCAL_RTL_HITS={len(hits)} (scanned {len(files)} files)"); [print(f"  {p}:{i}: {t}") for p,i,t in hits]; sys.exit(1 if hits else 0)'
+	$(PYTHON) -B -c 'import glob,re,sys; pat=re.compile(r"\b(wasm|webassembly|thumb-?2|cortex-?m|x86|arm7|arm64|aarch64|dalvik|jvm|ebpf)\b|8\x27h[Bb][Ff]",re.I); files=sorted(glob.glob("rtl/**/*.sv",recursive=True))+sorted(glob.glob("pnr/**/rtl_*_overrides/*.sv",recursive=True)); hits=[(p,i,l.strip()) for p in files for i,l in enumerate(open(p),1) if pat.search(l)]; print(f"R01_LOCAL_RTL_HITS={len(hits)} (scanned {len(files)} files)"); [print(f"  {p}:{i}: {t}") for p,i,t in hits]; sys.exit(1 if hits else 0)'
 
 verify: wasm fw lint sim sim-ddr3-cdc synth flash-img r01
 	@echo "PASS: Tang Console 138K v4 Benchmark Suite full verification PASSED!"
@@ -665,6 +662,6 @@ sim-v56-dma-coherence:
 	    --Mdir $(V56_DMA_DIR)/sim_l1d$$l1d -o sim_v56_dma_l1d$$l1d \
 	    -CFLAGS "-O2 -std=c++17 -DSIM_UART_BAUD_DIV=16 -DV56_L1D=$$l1d" || exit 1; \
 	done
-	./$(V56_DMA_DIR)/sim_l1d1/sim_v56_dma_l1d1 $(V56_DMA_DIR)/fw_v56_dma_coherence.bin V56_DMA_L1D1 1200 300
-	./$(V56_DMA_DIR)/sim_l1d0/sim_v56_dma_l1d0 $(V56_DMA_DIR)/fw_v56_dma_coherence.bin V56_DMA_L1D0 1200 300
+	$(V56_DMA_DIR)/sim_l1d1/sim_v56_dma_l1d1 $(V56_DMA_DIR)/fw_v56_dma_coherence.bin V56_DMA_L1D1 1200 300
+	$(V56_DMA_DIR)/sim_l1d0/sim_v56_dma_l1d0 $(V56_DMA_DIR)/fw_v56_dma_coherence.bin V56_DMA_L1D0 1200 300
 	@echo "PASS: W1.5 v5.6 External Write-DMA Cache Coherence Verilator Suite PASSED (L1D=1 & L1D=0, >=1200 randomized M3 bursts each, 0 stale reads)!"

@@ -98,6 +98,7 @@ module mcu_if_stage #(
     output logic [3:0]              ibuf_hi_err_lim_o,
     output logic [3:0]              ibuf_hi_err_cause_o,
     output logic [63:0]             ibuf_hi_err_tval_o,
+    output logic [63:0]             ibuf_pa0_o,
 
     // v5.5 I-Side Micro-ITLB / MMU + PMP Interface (0-cycle bypass when Bare/M!)
     input  logic                    mmu_if_en_i       = 1'b0,
@@ -132,11 +133,18 @@ module mcu_if_stage #(
     input  logic [63:0]             imem_rdata_i,
     input  logic [1:0]              imem_rresp_i,
     /* verilator lint_off UNUSEDSIGNAL */
-    input  logic                    imem_rlast_i
+    input  logic                    imem_rlast_i,
+    input  logic                    mbist_en_i        = 1'b0,
+    input  logic                    mbist_we_i        = 1'b0,
+    input  logic [3:0]              mbist_sel_i       = 4'd0,
+    input  logic [8:0]              mbist_addr_i      = 9'd0,
+    input  logic [63:0]             mbist_din_i       = 64'd0,
     /* verilator lint_on UNUSEDSIGNAL */
+    output logic [63:0]             mbist_dout_o
 );
 
   import mcu_core_pkg::*;
+  assign mbist_dout_o = 64'd0;
 
   /* verilator lint_off UNUSEDSIGNAL */
   function automatic logic is_bram_pc(input logic [63:0] a);
@@ -862,6 +870,7 @@ module mcu_if_stage #(
   assign ibuf_hi_err_lim_o   = ibuf_hi_err_lim_q;
   assign ibuf_hi_err_cause_o = ibuf_hi_err_cause_q;
   assign ibuf_hi_err_tval_o  = ibuf_hi_err_tval_q;
+  assign ibuf_pa0_o          = ibuf_pa0_c;
 
   // Dedicated M0 AXI4 Read-Only Master (4-beat 32B I$ burst OR 1-beat non-IC IBUF, strictly PHYSICAL!)
   assign imem_arvalid_o = ic_fill_active_q ? !ic_ar_sent_q

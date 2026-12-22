@@ -74,10 +74,21 @@ module mcu_bpu (
 
     // 64-Bit Hardware PMU Counters
     output logic [63:0] pmu_preds_o,
-    output logic [63:0] pmu_mispreds_o
+    output logic [63:0] pmu_mispreds_o,
+
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  logic        mbist_hold_i = 1'b0,
+    input  logic        mbist_en_i   = 1'b0,
+    input  logic        mbist_we_i   = 1'b0,
+    input  logic [2:0]  mbist_sel_i  = 3'd0,
+    input  logic [7:0]  mbist_addr_i = 8'd0,
+    input  logic [63:0] mbist_din_i  = 64'd0,
+    /* verilator lint_on UNUSEDSIGNAL */
+    output logic [63:0] mbist_dout_o
 );
 
   import mcu_core_pkg::*;
+  assign mbist_dout_o = 64'd0;
 
   // =========================================================================
   // 1. Synchronous BSRAM Tables (2W-BTB + T0/T1/T2 TAGE-Lite + 64-Entry iBTB)

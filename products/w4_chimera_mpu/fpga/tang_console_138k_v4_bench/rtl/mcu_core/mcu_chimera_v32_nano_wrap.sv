@@ -37,6 +37,7 @@ module mcu_chimera_v32_nano_wrap
 #(
     parameter int unsigned UOC_KB       = 8, // SKU: 0, 4, 8, or 16 KiB Nano UOC
     parameter int unsigned OUT_W        = 2, // 1 or 2-wide MCU elastic output
+    parameter int unsigned Q_DEPTH      = 4, // Elastic queue depth (power-of-2 >= OUT_W)
     parameter bit          IC_EN_HW     = 1'b1,
     parameter bit          ICG_EN       = 1'b1,
     localparam int unsigned OUT_CNT_W   = $clog2(OUT_W + 1)
@@ -64,6 +65,19 @@ module mcu_chimera_v32_nano_wrap
     input  logic                        csr_ic_inv_i          = 1'b0,
     input  logic [63:0]                 guest_sp_val_i        = 64'd0,
     input  logic                        guest_sp_sync_we_i    = 1'b0,
+    input  logic                        ckpt_save_i           = 1'b0,
+    input  logic [1:0]                  ckpt_save_id_i        = 2'd0,
+    input  logic                        ckpt_restore_i        = 1'b0,
+    input  logic [1:0]                  ckpt_restore_id_i     = 2'd0,
+    output logic [4:0]                  eff_sp_reg_o,
+    output logic [63:0]                 obj_cfg_o,
+    output logic [63:0]                 tag_cfg0_o,
+    output logic [63:0]                 tag_cfg1_o,
+    output logic [63:0]                 tag_cfg2_o,
+    output logic [63:0]                 tag_cfg3_o,
+    output logic                        dyn_ic_ptr_ok_o,
+    output logic [63:0]                 dyn_ic_shape_addr_o,
+    output logic                        dyn_ic_shape_w32_o,
 
     // Pack v3.2 & Post-Silicon Errata Patch Loader Port (M-mode only)
     input  logic                        macro_inflight_i      = 1'b0,
@@ -243,6 +257,7 @@ module mcu_chimera_v32_nano_wrap
                       cfg_valid_i || xcmd_valid_i || flush_i || smc_inv_valid_i ||
                       csr_ustate_we_i || csr_helper_base_we_i ||
                       csr_ic_fill_we_i || csr_ic_inv_i ||
+                      guest_sp_sync_we_i || ckpt_save_i || ckpt_restore_i || wdt_reload_we_i ||
                       s0_valid_i || xip_fill_valid_i || dyn_req_valid_i ||
                       fe_hook_seq_active_w || fe_pipe_busy_w ||
                       irq_pend_i || fault_pend_i || trap_ret_i ||
@@ -279,7 +294,88 @@ module mcu_chimera_v32_nano_wrap
   logic [OUT_W-1:0][63:0]  fe_out_pc_w;
   logic [OUT_W-1:0][15:0]  fe_out_meta_w;
   logic                    fe_uoc_hit_w;
+  logic [111:0]            fe_uoc_uop_raw_w;
   logic                    fe_tpl_rewrote_fp64_w;
+
+  // Shadow pack-configured TAG_CFG[0..3], OBJ_CFG, & MODE_DEF for CSR readback
+  // (0x7CB..0x7CF), live guest_sp_reg resolution, and Micro-IC shape deref guards!
+  v32_tag_cfg_t  sh_tag_cfg_q [0:3];
+  v32_obj_cfg_t  sh_obj_cfg_q;
+  v32_mode_def_t sh_mode_def_q;
+
+  always_ff @(posedge warm_clk_w) begin : ff_shadow_tic
+    if (!rst_n_c) begin
+      for (int unsigned i = 0; i < 4; i = i + 1) begin
+        sh_tag_cfg_q[i] <= '0;
+      end
+      sh_obj_cfg_q               <= '0;
+      sh_mode_def_q              <= '0;
+      sh_mode_def_q.guest_sp_reg <= 6'd2;
+      sh_mode_def_q.guest_fp_reg <= 6'd8;
+    end else if (xcmd_valid_i && (priv_cur_i == V32_PRIV_M) && !patch_locked_o &&
+                 ((xcmd_op_i == V32_XCMD_STAGE) || (xcmd_op_i == V32_XCMD_INVALIDATE))) begin
+      for (int unsigned i = 0; i < 4; i = i + 1) begin
+        sh_tag_cfg_q[i] <= '0;
+      end
+      sh_obj_cfg_q               <= '0;
+      sh_mode_def_q              <= '0;
+      sh_mode_def_q.guest_sp_reg <= 6'd2;
+      sh_mode_def_q.guest_fp_reg <= 6'd8;
+    end else if (cfg_valid_i && (priv_cur_i == V32_PRIV_M) && !patch_locked_o &&
+                 (cfg_op_i == V32_CFG_TAG_IC_CSR)) begin
+      case (cfg_idx_i[3:0])
+        V32_TIC_TAG_CFG0: sh_tag_cfg_q[0] <= v32_tag_cfg_t'(cfg_data_i);
+        V32_TIC_TAG_CFG1: sh_tag_cfg_q[1] <= v32_tag_cfg_t'(cfg_data_i);
+        V32_TIC_TAG_CFG2: sh_tag_cfg_q[2] <= v32_tag_cfg_t'(cfg_data_i);
+        V32_TIC_TAG_CFG3: sh_tag_cfg_q[3] <= v32_tag_cfg_t'(cfg_data_i);
+        V32_TIC_OBJ_CFG:  sh_obj_cfg_q    <= v32_obj_cfg_t'(cfg_data_i);
+        V32_TIC_MODE_DEF: sh_mode_def_q   <= v32_mode_def_t'(cfg_data_i);
+        default: ;
+      endcase
+    end
+  end
+
+  /* verilator lint_off UNUSEDSIGNAL */
+  function automatic logic sh_eval_tag_match(input logic [63:0] val, input v32_tag_cfg_t cfg);
+    case (cfg.tag_mode)
+      V32_TAG_LSB_MASK_EQ:     return ((val[15:0] & cfg.mask16) == cfg.pat16);
+      V32_TAG_HI16_TAG_EQ:     return (val[63:48] == cfg.pat16);
+      V32_TAG_HI16_NANBOX_FLT:
+        return (val[63:48] < cfg.pat16) ||
+               ((cfg.mask16 != 16'd0) && val[63] &&
+                ((val[63:48] & cfg.mask16) != cfg.refcnt_mask16));
+      V32_TAG_HI32_TAG_EQ:     return (val[63:32] == {{16{cfg.pat16[15]}}, cfg.pat16});
+      default:                 return 1'b0;
+    endcase
+  endfunction
+  function automatic logic [63:0] sh_unbox_ptr(input logic [63:0] val, input v32_tag_cfg_t cfg);
+    case (cfg.tag_mode)
+      V32_TAG_LSB_MASK_EQ:     return (val & ~{48'd0, cfg.mask16});
+      V32_TAG_HI16_TAG_EQ,
+      V32_TAG_HI16_NANBOX_FLT: return {16'd0, val[47:0]};
+      V32_TAG_HI32_TAG_EQ:     return {32'd0, val[31:0]};
+      default:                 return val;
+    endcase
+  endfunction
+  /* verilator lint_on UNUSEDSIGNAL */
+
+  wire [5:0] sh_eff_sp_reg6_c = (mode_c.guest_sp_reg != 6'd0) ? mode_c.guest_sp_reg
+                              : (sh_mode_def_q.guest_sp_reg != 6'd0) ? sh_mode_def_q.guest_sp_reg
+                                                                     : 6'd2;
+  wire v32_tag_cfg_t sh_ptr_tcfg_c = sh_tag_cfg_q[sh_obj_cfg_q.obj_ptr_tag_cfg_id];
+  wire [63:0]        sh_obj_base_c = sh_unbox_ptr(dyn_req_rs1_i, sh_ptr_tcfg_c);
+  logic [63:0]       fe_dyn_ic_prop_addr_w;
+  assign eff_sp_reg_o        = sh_eff_sp_reg6_c[4:0];
+  assign obj_cfg_o           = sh_obj_cfg_q;
+  assign tag_cfg0_o          = sh_tag_cfg_q[0];
+  assign tag_cfg1_o          = sh_tag_cfg_q[1];
+  assign tag_cfg2_o          = sh_tag_cfg_q[2];
+  assign tag_cfg3_o          = sh_tag_cfg_q[3];
+  assign dyn_ic_ptr_ok_o     = (sh_ptr_tcfg_c.tag_mode == V32_TAG_DISABLED) ||
+                               sh_eval_tag_match(dyn_req_rs1_i, sh_ptr_tcfg_c);
+  assign dyn_ic_shape_addr_o = sh_obj_base_c + {58'd0, sh_obj_cfg_q.shape_ptr_off};
+  assign dyn_ic_shape_w32_o  = sh_obj_cfg_q.shape_word_sz;
+  assign dyn_ic_prop_addr_o  = sh_obj_base_c + (fe_dyn_ic_prop_addr_w - dyn_req_rs1_i);
 
   /* verilator lint_off UNUSEDSIGNAL */
   logic                    fe_bp_refill_ready_w;
@@ -291,7 +387,7 @@ module mcu_chimera_v32_nano_wrap
       .PROFILE_NANO (1'b1),
       .LANES        (1),
       .OUT_W        (OUT_W),
-      .Q_DEPTH      (4),
+      .Q_DEPTH      (Q_DEPTH),
       .BNDRY_LINES  (0),
       .LUT_MAPS     (2),
       .CAM_ENTRIES  (32),
@@ -324,6 +420,10 @@ module mcu_chimera_v32_nano_wrap
       .csr_ic_inv_i          (csr_ic_inv_i),
       .guest_sp_val_i        (guest_sp_val_i),
       .guest_sp_sync_we_i    (guest_sp_sync_we_i),
+      .ckpt_save_i           (ckpt_save_i),
+      .ckpt_save_id_i        (ckpt_save_id_i),
+      .ckpt_restore_i        (ckpt_restore_i),
+      .ckpt_restore_id_i     (ckpt_restore_id_i),
       .d3_fuse_en_i          (1'b0),
       .macro_inflight_i      (macro_inflight_i),
       .cfg_valid_i           (cfg_valid_i),
@@ -415,7 +515,7 @@ module mcu_chimera_v32_nano_wrap
       .dyn_resp_rd_we_o      (dyn_resp_rd_we_o),
       .dyn_resp_rd_val_o     (dyn_resp_rd_val_o),
       .dyn_ic_hit_o          (dyn_ic_hit_o),
-      .dyn_ic_prop_addr_o    (dyn_ic_prop_addr_o),
+      .dyn_ic_prop_addr_o    (fe_dyn_ic_prop_addr_w),
       .dyn_bail_jump_fire_o  (dyn_bail_jump_fire_o),
       .dyn_bail_target_pc_o  (dyn_bail_target_pc_o),
       .dyn_bail_class_o      (dyn_bail_class_o),
@@ -433,7 +533,7 @@ module mcu_chimera_v32_nano_wrap
       .nano_uoc_lk_pc_i      (uoc_lk_pc_i),
       .nano_uoc_lk_pmp_x_i   (uoc_lk_pmp_x_i),
       .nano_uoc_hit_o        (fe_uoc_hit_w),
-      .nano_uoc_uop_o        (uoc_uop_o),
+      .nano_uoc_uop_o        (fe_uoc_uop_raw_w),
       .nano_uoc_glen_o       (uoc_glen_o),
       .nano_uoc_tos_hdr_o    (uoc_tos_hdr_o),
       .out_accept_cnt_i      (out_accept_cnt_i),
@@ -477,6 +577,8 @@ module mcu_chimera_v32_nano_wrap
     logic        use_imm_v;
     logic        is_fp64_req_v;
     logic        is_amo_v;
+    logic        is_dyn_v;
+    logic        is_tos_sf_v;
     logic        ztso_v;
     logic [2:0]  msz_subop_v;
     logic [31:0] imm_v;
@@ -494,6 +596,8 @@ module mcu_chimera_v32_nano_wrap
     is_fp64_req_v = u[38];
     is_amo_v      = u[41];
     ztso_v        = u[43];
+    is_dyn_v      = u[46];
+    is_tos_sf_v   = u[110];
     msz_subop_v   = u[60:58];
     imm_v         = u[95:64];
     insn_v        = 32'h0000_0013; // ADDI x0, x0, 0 (NOP)
@@ -519,6 +623,17 @@ module mcu_chimera_v32_nano_wrap
     if (is_fp64_req_v || ((cls_v == V32_CLS_FP) && (msz_subop_v[0] == 1'b0))) begin
       fp64_blk_v = 1'b1;
       insn_v     = 32'h0000_0013;
+    end else if (is_dyn_v) begin
+      // Dynamic engine uops (TAG_*, GUARD_NONREF, IC_PROBE_*, BAILOUT_HELPER, RESUME)
+      // execute strictly through u_dyn_engine; NEVER mis-encode as EBREAK/FENCE/CSR!
+      insn_v     = 32'h0000_0013;
+    end else if (is_tos_sf_v) begin
+      // Architectural ToS spill (`SD tos_reg, -8(sp_reg)`) / fill (`LD tos_reg, 0(sp_reg)`)
+      if (cls_v == V32_CLS_STORE) begin
+        insn_v = {7'b1111111, rs2_v, rs1_v, 3'b011, 5'b11000, 7'b0100011}; // SD rs2, -8(rs1)
+      end else begin
+        insn_v = {12'd0, rs1_v, 3'b011, rd_v, 7'b0000011}; // LD rd, 0(rs1)
+      end
     end else begin
       unique case (cls_v)
         V32_CLS_ALU: begin
@@ -703,14 +818,17 @@ module mcu_chimera_v32_nano_wrap
   for (genvar o = 0; o < int'(OUT_W); o = o + 1) begin : g_enc_out
     logic [32:0] enc_w;
     logic        ext_blk_w;
+    logic        is_trap_w;
+    assign is_trap_w             = fe_out_meta_w[o][13];
     assign enc_w                 = encode_host_insn32_no_fp64(fe_out_uop_w[o]);
-    assign ext_blk_w             = !( (!fe_out_uop_w[o][47] || v32_reg6_is_legal_nano(fe_out_uop_w[o][14:9])) &&
+    assign ext_blk_w             = !is_trap_w &&
+                                   !( (!fe_out_uop_w[o][47] || v32_reg6_is_legal_nano(fe_out_uop_w[o][14:9])) &&
                                       v32_reg6_is_legal_nano(fe_out_uop_w[o][20:15]) &&
                                       v32_reg6_is_legal_nano(fe_out_uop_w[o][26:21]) );
-    assign fp64_blk_lanes_c[o]   = fe_out_valid_w[o] && enc_w[32];
-    assign ext_reg_blk_lanes_c[o]= fe_out_valid_w[o] && !enc_w[32] && ext_blk_w;
-    assign out_valid_o[o]        = fe_out_valid_w[o] && !enc_w[32] && !ext_blk_w;
-    assign out_insn32_o[o]       = ext_blk_w ? 32'h0000_0013 : enc_w[31:0];
+    assign fp64_blk_lanes_c[o]   = fe_out_valid_w[o] && !is_trap_w && enc_w[32];
+    assign ext_reg_blk_lanes_c[o]= fe_out_valid_w[o] && !is_trap_w && !enc_w[32] && ext_blk_w;
+    assign out_valid_o[o]        = fe_out_valid_w[o] && (is_trap_w || (!enc_w[32] && !ext_blk_w));
+    assign out_insn32_o[o]       = (is_trap_w || ext_blk_w) ? 32'h0000_0013 : enc_w[31:0];
     assign out_uop_o[o]          = fe_out_uop_w[o];
     assign out_pc_o[o]           = fe_out_pc_w[o];
     assign out_meta_o[o]         = fe_out_meta_w[o];
@@ -724,17 +842,30 @@ module mcu_chimera_v32_nano_wrap
     assign out_rd_bank_o[o]      = fe_out_uop_w[o][47] ? v32_reg6_nano_bank(fe_out_uop_w[o][14:9]) : 4'd0;
   end
 
+  // Resolve ToS-relative tokens (`6'b111_xxx`, I09 compliant!) stored in Nano UOC
+  // BEFORE encoding & reg6 legality checking so ToS UOC hits map to Bank-0 x28..x31!
+  logic [111:0] uoc_uop_res_c;
+  always_comb begin : comb_uoc_tos_res
+    uoc_uop_res_c = fe_uoc_uop_raw_w;
+    if (mode_c.tos_en) begin
+      uoc_uop_res_c[14:9]  = v32_resolve_tos_reg(fe_uoc_uop_raw_w[14:9],  tos_head_o, 1'b1);
+      uoc_uop_res_c[20:15] = v32_resolve_tos_reg(fe_uoc_uop_raw_w[20:15], tos_head_o, 1'b1);
+      uoc_uop_res_c[26:21] = v32_resolve_tos_reg(fe_uoc_uop_raw_w[26:21], tos_head_o, 1'b1);
+    end
+  end
+  assign uoc_uop_o = uoc_uop_res_c;
+
   // Encode Nano SKU UOC hit uop through the exact same FP64=0 & reg6 guard
   logic [32:0] uoc_enc_w;
   logic        uoc_ext_blk_w;
-  assign uoc_enc_w         = encode_host_insn32_no_fp64(uoc_uop_o);
-  assign uoc_ext_blk_w     = !( (!uoc_uop_o[47] || v32_reg6_is_legal_nano(uoc_uop_o[14:9])) &&
-                                v32_reg6_is_legal_nano(uoc_uop_o[20:15]) &&
-                                v32_reg6_is_legal_nano(uoc_uop_o[26:21]) );
+  assign uoc_enc_w         = encode_host_insn32_no_fp64(uoc_uop_res_c);
+  assign uoc_ext_blk_w     = !( (!uoc_uop_res_c[47] || v32_reg6_is_legal_nano(uoc_uop_res_c[14:9])) &&
+                                v32_reg6_is_legal_nano(uoc_uop_res_c[20:15]) &&
+                                v32_reg6_is_legal_nano(uoc_uop_res_c[26:21]) );
   assign uoc_insn32_o      = (uoc_enc_w[32] || uoc_ext_blk_w) ? 32'h0000_0013 : uoc_enc_w[31:0];
-  assign uoc_r1_bank_o     = v32_reg6_nano_bank(uoc_uop_o[20:15]);
-  assign uoc_r2_bank_o     = v32_reg6_nano_bank(uoc_uop_o[26:21]);
-  assign uoc_rd_bank_o     = uoc_uop_o[47] ? v32_reg6_nano_bank(uoc_uop_o[14:9]) : 4'd0;
+  assign uoc_r1_bank_o     = v32_reg6_nano_bank(uoc_uop_res_c[20:15]);
+  assign uoc_r2_bank_o     = v32_reg6_nano_bank(uoc_uop_res_c[26:21]);
+  assign uoc_rd_bank_o     = uoc_uop_res_c[47] ? v32_reg6_nano_bank(uoc_uop_res_c[14:9]) : 4'd0;
   assign uoc_fp64_blk_o    = fe_uoc_hit_w && uoc_enc_w[32];
   assign uoc_ext_reg_blk_o = fe_uoc_hit_w && !uoc_enc_w[32] && uoc_ext_blk_w;
 
@@ -807,7 +938,9 @@ module mcu_chimera_v32_nano_wrap
 
   /* verilator lint_off UNUSEDSIGNAL */
   logic unused_nano_wrap_ok;
-  assign unused_nano_wrap_ok = (^mode_c[63:8]) ^ (^fe_out_uop_w) ^ (^fe_out_meta_w);
+  assign unused_nano_wrap_ok = (^mode_c[63:8]) ^ (^fe_out_uop_w) ^ (^fe_out_meta_w) ^
+                               sh_eff_sp_reg6_c[5] ^ (^sh_mode_def_q) ^ (^sh_obj_cfg_q) ^
+                               (^sh_ptr_tcfg_c);
   /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule : mcu_chimera_v32_nano_wrap

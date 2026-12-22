@@ -24,6 +24,7 @@ module mcu_muldiv_dsp #(
     input  logic                req_w_i,
     input  logic [63:0]         req_a_i,
     input  logic [63:0]         req_b_i,
+    input  logic                flush_i = 1'b0,
 
     output logic                res_valid_o,
     input  logic                res_ready_i,
@@ -57,7 +58,7 @@ module mcu_muldiv_dsp #(
   logic [63:0]        div_b_q;
 
   always_ff @(posedge clk_i) begin : ff_div_req_pipe
-    if (rst_i) begin
+    if (rst_i || flush_i) begin
       div_req_q <= 1'b0;
       div_op_q  <= mosaic_pkg::MD_MUL;
       div_w_q   <= 1'b0;
@@ -89,7 +90,7 @@ module mcu_muldiv_dsp #(
       .req_rob_index_i  (4'd0),
       .req_rob_gen_i    (2'd0),
       .req_uop_index_i  (3'd0),
-      .flush_i          (1'b0),
+      .flush_i          (flush_i),
       .res_valid_o      (div_res_v_w),
       .res_ready_i      (res_ready_i),
       .res_data_o       (div_res_data_w),
@@ -216,7 +217,7 @@ module mcu_muldiv_dsp #(
   end
 
   always_ff @(posedge clk_i) begin : ff_dsp_mul
-    if (rst_i) begin
+    if (rst_i || flush_i) begin
       m1_v_q     <= 1'b0;
       m2_v_q     <= 1'b0;
       m3_v_q     <= 1'b0;

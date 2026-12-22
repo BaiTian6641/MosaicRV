@@ -99,6 +99,7 @@ module mcu_if_stage #(
     output logic [3:0]              ibuf_hi_err_lim_o,
     output logic [3:0]              ibuf_hi_err_cause_o,
     output logic [63:0]             ibuf_hi_err_tval_o,
+    output logic [63:0]             ibuf_pa0_o,
 
     // v5.5 I-Side Micro-ITLB / MMU + PMP Interface (0-cycle bypass when Bare/M!)
     input  logic                    mmu_if_en_i       = 1'b0,
@@ -859,6 +860,7 @@ module mcu_if_stage #(
   assign ibuf_hi_err_lim_o   = ibuf_hi_err_lim_q;
   assign ibuf_hi_err_cause_o = ibuf_hi_err_cause_q;
   assign ibuf_hi_err_tval_o  = ibuf_hi_err_tval_q;
+  assign ibuf_pa0_o          = ibuf_pa0_q;
 
   // Dedicated M0 AXI4 Read-Only Master (4-beat 32B I$ burst OR 1-beat non-IC IBUF, strictly PHYSICAL!)
   assign imem_arvalid_o = ic_fill_active_q ? !ic_ar_sent_q

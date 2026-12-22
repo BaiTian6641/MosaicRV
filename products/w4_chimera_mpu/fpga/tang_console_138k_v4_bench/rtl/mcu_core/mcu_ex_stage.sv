@@ -174,6 +174,7 @@ module mcu_ex_stage #(
     input  logic                     md_w_i,
     input  logic [63:0]              md_a_i,
     input  logic [63:0]              md_b_i,
+    input  logic                     md_flush_i = 1'b0,
     output logic                     md_res_v_o,
     input  logic                     md_res_r_i,
     output logic [63:0]              md_res_data_o
@@ -447,6 +448,7 @@ module mcu_ex_stage #(
       .req_w_i       (md_mux_w_c),
       .req_a_i       (md_mux_a_c),
       .req_b_i       (md_mux_b_c),
+      .flush_i       (md_flush_i),
       .res_valid_o   (md_res_v_w),
       .res_ready_i   (md_mux_res_r_c),
       .res_data_o    (md_res_data_w),
@@ -709,28 +711,31 @@ module mcu_ex_stage #(
   wire        np_ex_native_fire_c  = in_npipe_i && ex_q.valid && !ex_q.from_guest && !np_stall_mem_i && !ex_md_stall_c;
   wire        np_ex_guest_alu_c    = in_npipe_i && ex_q.valid &&  ex_q.from_guest && !np_stall_mem_i && !ex_md_stall_c;
 
-  // Guest EX-Stage Conditional Branch Verification (zero bubbles on hit, registered redirect on miss!)
+  // Guest EX-Stage Conditional & Direct/Indirect Branch Resolution (zero bubbles on hit, registered redirect on miss!)
 `ifdef GOWIN_FPGA_FIT
-  // GW5AST-138B FPGA-Fit: Guest FE_STREAM runs strictly non-speculatively (g_br_chk == 0) -> zero EX guest redirect tree!
-  wire        g_ex_br_fire_c       = 1'b0;
-  wire        g_ex_actual_taken_c  = 1'b0;
-  wire [63:0] g_ex_tgt_c           = 64'd0;
-  wire        g_ex_mispred_c       = 1'b0;
-  wire        g_ex_squash_c        = 1'b0;
-  wire        g_ex_br_ok_c         = 1'b0;
+  // GW5AST-138B FPGA-Fit: Compact non-speculative guest branch redirect (reuses shared br_taken_w & np_raw_agu_c!)
+  wire        g_ex_br_fire_c       = np_ex_guest_alu_c && ex_q.g_br_chk;
+  wire        g_ex_actual_taken_c  = ex_q.is_jal || ex_q.is_jalr || br_taken_w;
+  wire [63:0] g_ex_tgt_c           = ex_q.is_jalr ? {np_raw_agu_c[63:1], 1'b0} : ex_q.br_tgt;
+  wire        g_ex_mispred_c       = g_ex_actual_taken_c;
+  wire        g_ex_squash_c        = g_ex_br_fire_c &&  g_ex_mispred_c;
+  wire        g_ex_br_ok_c         = g_ex_br_fire_c && !g_ex_mispred_c;
   wire        ex_p1_guard_ok_c     = 1'b0;
   wire [3:0]  ex_comb_nz_mask_c    = ex_p0_nz_mask_c;
   wire [3:0]  ex_comb_nz_val_c     = ex_p0_nz_val_c;
 
-  // EX-Stage Local Squash (`ID`/`EX`) + Registered 1-Cycle `IF1` Redirect
+  // EX-Stage Local Squash (`ID`/`EX`) + Registered 1-Cycle `IF1`/`FE` Redirect
   wire        ex_squash_c = np_ex_native_fire_c && np_ex_mispred_c;
-  logic       ex_redir_q;
-  logic [63:0] ex_redir_tgt_q;
+  logic       ex_redir_q, g_ex_redir_q, g_ex_redir_taken_q;
+  logic [63:0] ex_redir_tgt_q, g_ex_redir_tgt_q;
 
   always_ff @(posedge clk_i) begin : ff_ex_redir
     if (rst_i || np_enter_i || np_flush_all_i || !in_npipe_i) begin
-      ex_redir_q     <= 1'b0;
-      ex_redir_tgt_q <= RESET_PC;
+      ex_redir_q         <= 1'b0;
+      ex_redir_tgt_q     <= RESET_PC;
+      g_ex_redir_q       <= 1'b0;
+      g_ex_redir_taken_q <= 1'b0;
+      g_ex_redir_tgt_q   <= RESET_PC;
     end else begin
       if (ex_squash_c) begin
         ex_redir_q     <= 1'b1;
@@ -738,24 +743,33 @@ module mcu_ex_stage #(
       end else begin
         ex_redir_q     <= 1'b0;
       end
+      if (g_ex_squash_c) begin
+        g_ex_redir_q       <= 1'b1;
+        g_ex_redir_taken_q <= g_ex_actual_taken_c;
+        g_ex_redir_tgt_q   <= g_ex_tgt_c;
+      end else begin
+        g_ex_redir_q       <= 1'b0;
+      end
     end
   end
 
   assign ex_squash_o        = ex_squash_c;
   assign ex_redir_o         = ex_redir_q;
   assign ex_redir_tgt_o     = ex_redir_tgt_q;
-  assign g_ex_squash_o      = 1'b0;
-  assign g_ex_br_ok_o       = 1'b0;
-  assign g_ex_redir_o       = 1'b0;
-  assign g_ex_redir_taken_o = 1'b0;
-  assign g_ex_redir_tgt_o   = 64'd0;
+  assign g_ex_squash_o      = g_ex_squash_c;
+  assign g_ex_br_ok_o       = g_ex_br_ok_c;
+  assign g_ex_redir_o       = g_ex_redir_q;
+  assign g_ex_redir_taken_o = g_ex_redir_taken_q;
+  assign g_ex_redir_tgt_o   = g_ex_redir_tgt_q;
 `else
   wire        g_ex_br_fire_c       = np_ex_guest_alu_c && ex_q.g_br_chk;
-  wire        g_ex_actual_taken_c  = ((ex_q.g_br_kind == GBR_CMP) || (ex_q.g_br_kind == GBR_RAS))
+  wire        g_ex_actual_taken_c  = (ex_q.is_jal || ex_q.is_jalr) ? 1'b1
+                                   : ((ex_q.g_br_kind == GBR_CMP) || (ex_q.g_br_kind == GBR_RAS))
                                    ? (ex_q.g_br_inv ? !br_taken_w : br_taken_w)
                                    : (ex_q.g_br_kind == GBR_EX_NZCV)  ? eval_cond4(ex_q.g_br_cc, ex_fused_nzcv_c)
                                                                       : eval_cond4(ex_q.g_br_cc, fe_live_nzcv_i);
-  wire [63:0] g_ex_tgt_c           = ex_q.g_br_use_fe_tgt ? fe_spec_br_tgt_i : ex_q.br_tgt;
+  wire [63:0] g_ex_tgt_c           = ex_q.is_jalr ? {np_raw_agu_c[63:1], 1'b0}
+                                   : (ex_q.g_br_use_fe_tgt ? fe_spec_br_tgt_i : ex_q.br_tgt);
   wire [63:0] g_ex_actual_next_c   = g_ex_actual_taken_c ? g_ex_tgt_c : ex_q.next_pc;
   wire        g_ex_mispred_c       = (g_ex_actual_taken_c != ex_q.pred_taken) ||
                                      (g_ex_actual_taken_c && ex_q.g_br_use_fe_tgt &&

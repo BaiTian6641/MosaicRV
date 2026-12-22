@@ -692,14 +692,17 @@ int main(int argc, char** argv) {
   // Round 1: Task 3 (Thumb-2) runs MOVW + IT NE + ADDNE + BL + MOVS (P0-PK-7!)
   rep.check(rtos_restore_task(tasks[3], PACK_V32_ID_THUMB2_V32), "FreeRTOS Task 3 (Thumb-2) entered");
   auto t3_r1 = b.stream_xip(0x00600000ULL, make_thumb2_stream());
-  bool t3_movw = false, t3_movs = false, t3_bl = false;
+  bool t3_movw = false, t3_movs = false, t3_bl_lr = false, t3_bl_jal = false;
   int  t3_traps = 0;
   for (const auto& u : t3_r1) {
     if (u.trap()) ++t3_traps;
-    if (u.cls == 0 && u.rd == 5 && u.imm32 == 0x1234 && u.glen == 4) t3_movw = true;
-    if (u.cls == 0 && u.rd == 5 && u.imm32 == 5 && u.glen == 2)      t3_movs = true;
-    if (u.cls == 1 && u.rd == 1 && u.glen == 4)                      t3_bl   = true;
+    if (u.cls == 0 && u.rd == 5 && u.imm32 == 0x1234 && u.glen == 4) t3_movw   = true;
+    if (u.cls == 0 && u.rd == 5 && u.imm32 == 5 && u.glen == 2)      t3_movs   = true;
+    // P1-W2-T2-BL: BL emits u0 = ALU ADD x1, x0, (PC+4)+1 (mlast=0) then u1 = BR JAL x0, target (mlast=1)
+    if (u.cls == 0 && u.rd == 1 && u.glen == 4)                      t3_bl_lr  = true;
+    if (u.cls == 1 && u.rd == 0 && u.glen == 4)                      t3_bl_jal = true;
   }
+  const bool t3_bl = t3_bl_lr && t3_bl_jal;
   rtos_save_task(tasks[3]);
   rep.check(t3_traps == 0 && t3_movw && t3_movs && t3_bl,
             "Task 3 (Thumb-2) decoded MOVW/IT/BL/MOVS with 0 traps & 0 cross-task corruption");

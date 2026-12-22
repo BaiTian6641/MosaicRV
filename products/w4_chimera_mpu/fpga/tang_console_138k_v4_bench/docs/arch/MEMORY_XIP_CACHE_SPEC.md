@@ -2,7 +2,7 @@
 
 **Document ID:** `MOSAIC-W1-MEM-003`
 **Applies To:** Tang Console 138K v4.6 Modular Framework (`GW5AST-LV138PG484AC1/I0` @ `10.000 MHz`) & `W1.5-Chimera-MCU` (`MR-MCU-1`) ASIC Memory Architecture
-**Companion Specs:** [W1_MCU_FRAMEWORK_SPEC.md](./W1_MCU_FRAMEWORK_SPEC.md) · [CHIMERA_SHARED_BACKEND_MICROCODE_SPEC.md](./CHIMERA_SHARED_BACKEND_MICROCODE_SPEC.md)
+**Companion Specs:** [W1_MCU_FRAMEWORK_SPEC.md](./W1_MCU_FRAMEWORK_SPEC.md) | [CHIMERA_SHARED_BACKEND_MICROCODE_SPEC.md](./CHIMERA_SHARED_BACKEND_MICROCODE_SPEC.md)
 **Key Diagram:** [04_memory_xip_l0_l2_ddr3_datapath.svg](./diagrams/04_memory_xip_l0_l2_ddr3_datapath.svg)
 
 ---
@@ -166,7 +166,7 @@ Every CPU data access to DDR3 (`0x4000_0000..0x7FFF_FFFF`) from native RV64IMACB
 | **`W25Q64` HW XIP (`tang_spi_flash`)** | I+D XIP | `8 MiB` | `64 b` burst | `~210` cyc cold / `~137` cyc seq | `~0.52–0.58 MB/s` (`5.00 MHz` SPI) | `0` |
 | **Coalescing Posted STB (`mcu_lsu_1p5`)** | D-Side | `4 × 64 b` | `64 b` | **0-stall** LD-fwd / **1-cyc** store | `80 MB/s` burst | `0` (FFs) |
 | **Core-Internal Hybrid `2+2 KiB` L0/DTCM** | D-Side (Core) | `2+2 KiB` | `64 B` / `64 b` | **1.25 cyc/op** L0 / **0-miss** DTCM | `64 MB/s` pointer-chase | **`32`** (`SDPX9B`, inside `u_lsu_1p5`) |
-| **`64 KiB` Zero-Inv WB L2 (`L2_LAT=5`, WBB+PF)** | D-Side | `64 KiB` | **`32 B`** / `256 b` | **12.12 cyc/op** hit · **14.22c** >64K rand (`0.00c` inv!) · **12.14c** `stream_128k` | `256b` wide L0 fill | `34` (`32` Data + `2` Tag) |
+| **`64 KiB` Zero-Inv WB L2 (`L2_LAT=5`, WBB+PF)** | D-Side | `64 KiB` | **`32 B`** / `256 b` | **12.12 cyc/op** hit; **14.22c** >64K rand (`0.00c` inv!); **12.14c** `stream_128k` | `256b` wide L0 fill | `34` (`32` Data + `2` Tag) |
 | **`1 GiB` Physical DDR3 (EMIF + CDC)** | D-Side | `1 GiB` | `32 B` / `256 b` | **`13.35–14.22 cyc/op`** real silicon | `256b` BL8 EMIF | `16` (EMIF PHY) |
 
 ### 4.2 Rigorous 4-Combo `(L0, L2)` Ablation Semantics (Live Silicon Proved)
@@ -175,10 +175,10 @@ v4.6 benchmarks (`l0bench`, `cachebench`, `native_l0_ablation.csv`, `cache_stres
 
 | Config ID | `(L0, L2)` | `L2_LAT` | Active Data Path | Live Silicon `ptr_chase` (`<=2K` / `3..64K` / `>64K`) & `stream_128k` |
 | :---: | :---: | :---: | :--- | :--- |
-| **`T0_RAW`** | `(0, 0)` | — | `LSU → 1 GiB Physical DDR3` (uncached bypass) | `13.35` / `13.35–14.22` / **`14.22 cyc/op`** · `stream_128k`: `15.36 cyc/op` |
-| **`T1_L0ONLY`** | `(1, 0)` | — | `LSU → Core 2 KiB L0 → 1 GiB DDR3` | **`1.25`** / `13.35–14.22` / **`14.22 cyc/op`** · `stream_128k`: `15.36 cyc/op` |
+| **`T0_RAW`** | `(0, 0)` | — | `LSU → 1 GiB Physical DDR3` (uncached bypass) | `13.35` / `13.35–14.22` / **`14.22 cyc/op`**; `stream_128k`: `15.36 cyc/op` |
+| **`T1_L0ONLY`** | `(1, 0)` | — | `LSU → Core 2 KiB L0 → 1 GiB DDR3` | **`1.25`** / `13.35–14.22` / **`14.22 cyc/op`**; `stream_128k`: `15.36 cyc/op` |
 | **`T2_L2ONLY`** | `(0, 1)` | `5` (and `0`) | `LSU → 64 KiB Zero-Inv L2 → 1 GiB DDR3` | `12.12` / **`12.12`** / **`14.22 cyc/op`** (`ptr_chase_lat0 256K = 14.22c`) |
-| **`T3_FULL`** | `(1, 1)` | `5` (and `0`) | `LSU → Core 2 KiB L0 → 64 KiB Zero-Inv L2 → DDR3` | **`1.25` → `12.12` → `14.22 cyc/op` (`0.00c` inversion!)** · **`stream_128k`: `12.14 cyc/op` (`1.265×` faster than `T1`!)** |
+| **`T3_FULL`** | `(1, 1)` | `5` (and `0`) | `LSU → Core 2 KiB L0 → 64 KiB Zero-Inv L2 → DDR3` | **`1.25` → `12.12` → `14.22 cyc/op` (`0.00c` inversion!)**; **`stream_128k`: `12.14 cyc/op` (`1.265×` faster than `T1`!)** |
 
 ---
 

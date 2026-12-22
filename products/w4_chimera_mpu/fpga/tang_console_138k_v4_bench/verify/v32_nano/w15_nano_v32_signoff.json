@@ -6,7 +6,7 @@
     "total_checks": 93,
     "total_pass": 93,
     "total_fail": 0,
-    "total_cycles": 10898,
+    "total_cycles": 11225,
     "all_h0_eq_h1_parity": true
   },
   "h0_eq_h1_parity": [],
@@ -18,8 +18,8 @@
       "total_checks": 31,
       "total_pass": 31,
       "total_fail": 0,
-      "total_cycles": 3632,
-      "trace_hash": "0xb6485007597412dd",
+      "total_cycles": 3741,
+      "trace_hash": "0xe04c6caf019a14b6",
       "cases": [
         {
           "name": "Test1_W15_Nano_Wrap_And_Errata_Hook",
@@ -35,12 +35,12 @@
           "status": "PASS",
           "checks": 3,
           "fails": 0,
-          "cycles": 412,
-          "trace_hash": "0x2dd14984bd8cc958",
+          "cycles": 413,
+          "trace_hash": "0x59fc57f9fed432fe",
           "metrics": {
             "hook_irq_preempt_cycles": 2,
             "xip_safepoint_fire_cycles": 5,
-            "xip_safepoint_drain_cycles": 7,
+            "xip_safepoint_drain_cycles": 8,
             "hw_irq_preempt_lat_max": 2
           }
         },
@@ -49,8 +49,8 @@
           "status": "PASS",
           "checks": 19,
           "fails": 0,
-          "cycles": 3125,
-          "trace_hash": "0xe78d0801b4c8cc82",
+          "cycles": 3233,
+          "trace_hash": "0x73391fd228952707",
           "metrics": {
             "ebpf_nano_safepoint_cycles": 5,
             "pmu_uoc_hits": 0,
@@ -65,7 +65,7 @@
           "cycles": 0,
           "trace_hash": "0xcbf29ce484222325",
           "metrics": {
-            "total_host_insn32_emitted": 73,
+            "total_host_insn32_emitted": 80,
             "hw_fp64_insns_detected": 0,
             "pmu_fp64_rewrites": 13
           }
@@ -79,8 +79,8 @@
       "total_checks": 31,
       "total_pass": 31,
       "total_fail": 0,
-      "total_cycles": 3633,
-      "trace_hash": "0x467634c6013a4aa8",
+      "total_cycles": 3742,
+      "trace_hash": "0x95e5ff7e747df303",
       "cases": [
         {
           "name": "Test1_W15_Nano_Wrap_And_Errata_Hook",
@@ -96,12 +96,12 @@
           "status": "PASS",
           "checks": 3,
           "fails": 0,
-          "cycles": 412,
-          "trace_hash": "0x2dd14984bd8cc958",
+          "cycles": 413,
+          "trace_hash": "0x59fc57f9fed432fe",
           "metrics": {
             "hook_irq_preempt_cycles": 2,
             "xip_safepoint_fire_cycles": 5,
-            "xip_safepoint_drain_cycles": 7,
+            "xip_safepoint_drain_cycles": 8,
             "hw_irq_preempt_lat_max": 2
           }
         },
@@ -110,8 +110,8 @@
           "status": "PASS",
           "checks": 19,
           "fails": 0,
-          "cycles": 3126,
-          "trace_hash": "0x506decc9d1edf4ef",
+          "cycles": 3234,
+          "trace_hash": "0x472aad787007dc16",
           "metrics": {
             "ebpf_nano_safepoint_cycles": 5,
             "pmu_uoc_hits": 2,
@@ -126,7 +126,7 @@
           "cycles": 0,
           "trace_hash": "0xcbf29ce484222325",
           "metrics": {
-            "total_host_insn32_emitted": 73,
+            "total_host_insn32_emitted": 80,
             "hw_fp64_insns_detected": 0,
             "pmu_fp64_rewrites": 13
           }
@@ -140,8 +140,8 @@
       "total_checks": 31,
       "total_pass": 31,
       "total_fail": 0,
-      "total_cycles": 3633,
-      "trace_hash": "0x467634c6013a4aa8",
+      "total_cycles": 3742,
+      "trace_hash": "0x95e5ff7e747df303",
       "cases": [
         {
           "name": "Test1_W15_Nano_Wrap_And_Errata_Hook",
@@ -157,12 +157,12 @@
           "status": "PASS",
           "checks": 3,
           "fails": 0,
-          "cycles": 412,
-          "trace_hash": "0x2dd14984bd8cc958",
+          "cycles": 413,
+          "trace_hash": "0x59fc57f9fed432fe",
           "metrics": {
             "hook_irq_preempt_cycles": 2,
             "xip_safepoint_fire_cycles": 5,
-            "xip_safepoint_drain_cycles": 7,
+            "xip_safepoint_drain_cycles": 8,
             "hw_irq_preempt_lat_max": 2
           }
         },
@@ -171,8 +171,8 @@
           "status": "PASS",
           "checks": 19,
           "fails": 0,
-          "cycles": 3126,
-          "trace_hash": "0x506decc9d1edf4ef",
+          "cycles": 3234,
+          "trace_hash": "0x472aad787007dc16",
           "metrics": {
             "ebpf_nano_safepoint_cycles": 5,
             "pmu_uoc_hits": 2,
@@ -187,7 +187,7 @@
           "cycles": 0,
           "trace_hash": "0xcbf29ce484222325",
           "metrics": {
-            "total_host_insn32_emitted": 73,
+            "total_host_insn32_emitted": 80,
             "hw_fp64_insns_detected": 0,
             "pmu_fp64_rewrites": 13
           }

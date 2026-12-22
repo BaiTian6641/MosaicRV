@@ -164,6 +164,16 @@ module mcu_id_rf_stage #(
     output logic [63:0]                amo_rd_val_o,
     input  logic [4:0]                 amo_rd_idx_i,
 
+    // Chimera-Nano v3.2 Live Bank-0 Guest SP & Dynamic Engine Operand Taps (0 BSRAMs!)
+    input  logic [4:0]                 v32_rf_sp_idx_i   = 5'd2,
+    output logic [63:0]                v32_rf_sp_val_o,
+    input  logic [3:0]                 v32_dyn_r1_bank_i = 4'd0,
+    input  logic [4:0]                 v32_dyn_r1_idx_i  = 5'd0,
+    output logic [63:0]                v32_dyn_r1_val_o,
+    input  logic [3:0]                 v32_dyn_r2_bank_i = 4'd0,
+    input  logic [4:0]                 v32_dyn_r2_idx_i  = 5'd0,
+    output logic [63:0]                v32_dyn_r2_val_o,
+
     // Registered Banked GPR Writeback Ports (W0: Primary + Guest/Slow; W1: Unified Sidecar Pipe-1!)
     input  logic                       rf_wb_we_i,
     input  logic                       rf_wb_host_preload_i,
@@ -459,11 +469,13 @@ module mcu_id_rf_stage #(
     id_to_ex_o               = '0;
     id_to_ex_o.valid         = p0_go_v;
     id_to_ex_o.pc            = id_pc_q;
+    id_to_ex_o.next_pc       = (id_from_guest_q && id_sb_q.g_br_chk)
+                             ? {((id_sb_q.g_br_next_pc < id_pc_q[31:0]) ? (id_pc_q[63:32] + 32'd1) : id_pc_q[63:32]),
+                                id_sb_q.g_br_next_pc}
+                             : id_next_pc_q;
 `ifdef GOWIN_FPGA_FIT
-    id_to_ex_o.next_pc       = id_next_pc_q;
     id_to_ex_o.pred_taken    = !id_from_guest_q && id_pred_q.taken;
 `else
-    id_to_ex_o.next_pc       = (id_from_guest_q && id_sb_q.g_br_chk) ? {32'd0, id_sb_q.g_br_next_pc} : id_next_pc_q;
     id_to_ex_o.pred_taken    = id_from_guest_q ? (id_sb_q.g_br_chk && id_sb_q.g_br_pred_tkn) : id_pred_q.taken;
 `endif
     id_to_ex_o.pred_tgt      = id_pred_q.target;
@@ -520,11 +532,9 @@ module mcu_id_rf_stage #(
     id_to_ex_o.mem_signed    = id_p0_fp_fast_c ? 1'b0                 : np_dec_ext_c.mem_signed;
     id_to_ex_o.imm           = id_p0_fp_fast_c ? np_fp_dec_c.imm
                              : ((id_from_guest_q && id_sb_q.imm_override) ? id_sb_q.imm_val : np_dec_ext_c.imm);
-`ifdef GOWIN_FPGA_FIT
-    id_to_ex_o.br_tgt        = id_pc_q + np_dec_ext_c.imm;
-`else
-    id_to_ex_o.br_tgt        = (id_from_guest_q && id_sb_q.g_br_chk) ? {32'd0, id_sb_q.g_br_tgt} : (id_pc_q + np_dec_ext_c.imm);
-`endif
+    id_to_ex_o.br_tgt        = (id_from_guest_q && id_sb_q.g_br_chk)
+                             ? (CHIMERA_V32_NANO_EN ? id_sb_q.imm_val : {32'd0, id_sb_q.g_br_tgt})
+                             : (id_pc_q + np_dec_ext_c.imm);
 
     // Canonical W1.5 Sidecar Pipe-1 Payload (Host Bank-0 + Guest Banks 1..15 + Disaggregated Scalar FP!)
 `ifdef GOWIN_FPGA_FIT
@@ -643,8 +653,8 @@ module mcu_id_rf_stage #(
     id_to_ex_o.guest_extra_ret= id_from_guest_q ? id_sb_q.guest_extra_ret : 3'd0;
     id_to_ex_o.cap_kind       = id_from_guest_q ? id_sb_q.cap_kind : 2'd0;
 `ifdef GOWIN_FPGA_FIT
-    id_to_ex_o.g_br_chk       = 1'b0;
-    id_to_ex_o.g_br_kind      = 2'd0;
+    id_to_ex_o.g_br_chk       = CHIMERA_V32_NANO_EN && id_from_guest_q && id_sb_q.g_br_chk;
+    id_to_ex_o.g_br_kind      = id_sb_q.g_br_kind;
     id_to_ex_o.g_br_cc        = 4'd0;
     id_to_ex_o.g_br_inv       = 1'b0;
     id_to_ex_o.g_br_use_fe_tgt= 1'b0;
@@ -774,6 +784,9 @@ module mcu_id_rf_stage #(
     assign ep_scrub_busy_w = 1'b0;
     assign p0_rf_r1_c      = std_p0_r1_q;
     assign p0_rf_r2_c      = std_p0_r2_q;
+    assign v32_rf_sp_val_o  = std_rf_read_byp(4'd0, v32_rf_sp_idx_i);
+    assign v32_dyn_r1_val_o = std_rf_read_byp(v32_dyn_r1_bank_i, v32_dyn_r1_idx_i);
+    assign v32_dyn_r2_val_o = std_rf_read_byp(v32_dyn_r2_bank_i, v32_dyn_r2_idx_i);
 `ifndef GOWIN_FPGA_FIT
     assign p1_rf_r1_c      = std_p1_r1_q;
     assign p1_rf_r2_c      = std_p1_r2_q;
@@ -783,6 +796,13 @@ module mcu_id_rf_stage #(
                                 rf_wb_addr9_c[8:5], rf_wb_p1_addr9_c[8:5]};
     /* verilator lint_on UNUSEDSIGNAL */
   end else begin : g_legacy_16bank_rf
+    assign v32_rf_sp_val_o  = 64'd0;
+    assign v32_dyn_r1_val_o = 64'd0;
+    assign v32_dyn_r2_val_o = 64'd0;
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire unused_legacy_v32_taps_w = &{1'b0, v32_rf_sp_idx_i, v32_dyn_r1_bank_i, v32_dyn_r1_idx_i,
+                                      v32_dyn_r2_bank_i, v32_dyn_r2_idx_i};
+    /* verilator lint_on UNUSEDSIGNAL */
     logic         ep_scrub_busy_q;
     logic [8:0]   ep_scrub_idx_q;
     assign ep_scrub_busy_w = ep_scrub_busy_q;

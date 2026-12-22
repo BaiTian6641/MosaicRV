@@ -148,6 +148,13 @@ package mcu_core_pkg;
   /* verilator lint_on UNUSEDPARAM */
   localparam logic [11:0] CSR_CHIM_PATCH_STAT  = 12'hFC1;
 
+  // v3.2 U/S/M Runtime CSR Aliases (addr[9:8] == 2'b00 -> accessible in U/S/M under MMU_EN=1,
+  // matching Omni `mosaic_chimera_v32_pkg` 0x805..0x808 while keeping 0x7C0..0x7D6 strictly M-only!)
+  localparam logic [11:0] CSR_CHIM_U_VM_CTX      = 12'h805;
+  localparam logic [11:0] CSR_CHIM_U_HELPER_BASE = 12'h806;
+  localparam logic [11:0] CSR_CHIM_U_IC_FILL     = 12'h807;
+  localparam logic [11:0] CSR_CHIM_U_IC_INV      = 12'h808;
+
   // v5.5 L1D Cache & Micro-MMU/TLB 64-Bit Hardware PMU CSRs (0x7E5..0x7EA)
   localparam logic [11:0] CSR_L1D_PMU_HITS64   = 12'h7E5;
   localparam logic [11:0] CSR_L1D_PMU_MISS64   = 12'h7E6;
