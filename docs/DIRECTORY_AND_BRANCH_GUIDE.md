@@ -1,0 +1,95 @@
+# MosaicRV Directory Hierarchy & Branch Governance Guide
+
+This guide defines the consolidated directory structure introduced on **`release/w4-v3.1-unified`**, the separation between active production assets and historical archives, canonical RTL filelists, and Git branch/tag lifecycle rules.
+
+---
+
+## 1. Active Production Tree vs. `archive/`
+
+### Active Directories
+
+| Path | Ownership & Contents |
+| :--- | :--- |
+| `rtl/common/` | Core SystemVerilog packages (`mosaic_pkg.sv`, `mosaic_uop_pkg.sv`, `mosaic_htlb_pkg.sv`) and shared primitives (`mosaic_icg.sv`, `mosaic_fifo.sv`, `mosaic_skid_buffer.sv`, `mosaic_arbiter.sv`, `mosaic_result_fifo.sv`). |
+| `rtl/core/frontend/` | Native instruction fetch, BPU, RV64 decoder, ICache, decode queue, redirect arbiter, and `mosaic_dual_fe_arb.sv`. |
+| `rtl/core/chimera/` | **Active W4 v3.1 Chimera RTL** (`mosaic_slot0_hook_cam.sv`, `mosaic_chimera_bndry_predec.sv`, `mosaic_chimera_d0_slicer.sv`, `mosaic_chimera_microstate.sv`, `mosaic_chimera_d1_d2_pipe.sv`, `mosaic_chimera_d3_fuser.sv`, `mosaic_chimera_v31_fe_top.sv`, `mosaic_chimera_uop_bridge.sv`, `mosaic_chimera_uop_cache.sv`, `mosaic_chimera_l2_uoc.sv`, `mosaic_chimera_nano_mcu_fe.sv`). Strictly `R01 == 0`. |
+| `rtl/core/mmu/` | Hierarchical MMU (`mosaic_mmu_v31.sv`, `mosaic_hier_mmu.sv`, `mosaic_l1_tlb.sv`, `mosaic_l2_stlb.sv`, `mosaic_ptw2.sv`, `mosaic_ptw.sv`, `mosaic_tlb.sv`, `mosaic_pmp.sv`, `mosaic_pmask.sv`). |
+| `rtl/core/backend/` | `mosaic_core.sv`, rename, dispatch, IQ, ROB, retire, PRF, ALU, MDU, `mosaic_csa_agu.sv`, `mosaic_dual_flags_rename.sv`, `mosaic_aux6_rename.sv`, CSR/H-ext/interrupts/CFI, cluster/pod/SMT/lockstep modules. |
+| `rtl/core/fpu_vpu/` | IEEE-754 + native FP80 FPU (`mosaic_fpu.sv`, `mosaic_fpu_numeric.svh`, `mosaic_fp_unit.sv`), 4-lane sliced `mosaic_uvrf.sv`, and RVV 1.0 VPU + vector crypto units. |
+| `rtl/core/lsu_cache/` | LQ/SQ, LSU pool, AMO, L1/L2 caches, `mosaic_tile_l0*`, `mosaic_l2_xor_comp.sv`, `mosaic_wcb.sv`, `mosaic_ztso_snoop.sv`, `mosaic_postdec_mpp.sv`, and coherence fabric blocks. |
+| `rtl/core/sram/` | Generic SRAM/RAM wrappers (`mosaic_sram_1rw.sv`, `mosaic_sram_1r1w.sv`, `mosaic_ram.sv`). Foundry hard-macro binders live under `products/w4_chimera_mpu/nodes/`. |
+| `rtl/soc/` | SoC peripherals (`mosaic_aclint.sv`, `mosaic_plic.sv`, `mosaic_aplic.sv`, `mosaic_imsic.sv`, `mosaic_jtag_dtm.sv`, `mosaic_debug_dm.sv`, `mosaic_uart16550.sv`, `mosaic_virtio_mmio.sv`, `mosaic_soc.sv`, `mosaic_system_top.sv`). |
+| `products/w4_chimera_mpu/` | Product wrappers (`w4_chimera_mpu_top.sv`), AXI4/TileLink/Wishbone bridges & tops, multi-core `w4_cluster_top.sv`, SKU manifests, foundry node SRAM wrappers (`nodes/icsprout55/`), and physical-design scripts. |
+| `sw/millicode/` | Certified `<= 16 KiB` CRC-32C signed Millicode ROM (`millicode_v31.bin`, `millicode_v31_rom.h`, `x87_transcendentals.c`, `rvv_string_ops.S`, `hs_idt_inject.S`, 160-digit oracle verifier). |
+| `sw/packs_v3/` | Pack v3 compiler (`pack_v3_compiler.py`), `14` ISA definitions (`defs/*.json`), signed `.p3bin` artifacts, frozen-binary auditor, and signoff runner. |
+| `sw/chimera_stack/` | Three-domain SW stack (`chimera_vm/`, `chimera_container/`, `thunklibs/`, `u200_ddr4_bringup/`, `run_sw_stack_verify.sh`). |
+| `sim/tb/w4_v31/` | Active W4 v3.1 full-core, SW stack, Pack v3, millicode, MMU/FP80, UVRF, cluster/OS boot (`tb_w22_os_cluster_boot.cpp`), and `w4_largeapp_nested_jit/` suites. |
+| `sim/tb/common/` | Shared C++ TB helpers (`mosaic_timed_window.hpp`, `moxor_l2_writeback_cases.h`, etc.) and Python RVV oracles. |
+| `sim/tb/unit_sv/` | Registered SV unit wrappers referenced by `tests/unit/registry.json`. |
+| `tools/vcu1525_pcie_bench/` | Reusable Xilinx VCU1525 PCIe Gen3 x4 + JTAG-AXI + `SYSMONE4` verification platform (`vcu1525_ctl.py`, RTL, Vivado Tcl, XDC). |
+| `results/signoff/` | Concise canonical signoff JSON/MD reports (`~928 KiB`, 16 files). |
+
+### Canonical RTL Filelists (`rtl/*.f`)
+
+| Filelist | Purpose |
+| :--- | :--- |
+| `rtl/w4_v31_core.f` | Ordered active W4 v3.1 `+incdir+` paths, core packages, and all active `.sv` modules (for `slang`, `slang-tidy`, `yosys read_slang`, and full-list flows). |
+| `rtl/w4_v31_legacy_compat.f` | Adds `+incdir+archive/rtl_legacy_chimera` and the 8 Gen-1/v2/v2.5 Chimera `.sv` files needed when elaborating `mosaic_core.sv` pre-Wave-C or running `-GLEGACY_PVM_FE_EN=1`. |
+| `rtl/w4_v31_vlib.f` | Pure `+incdir+` and `-y` library search directories for Verilator on-demand module resolution across active `rtl/` domains. |
+| `rtl/w4_v31_legacy_vlib.f` | Adds `+incdir+archive/rtl_legacy_chimera` and `-y archive/rtl_legacy_chimera` for Verilator flows. |
+
+---
+
+## 2. Historical Archive & Option A Checkout Compaction
+
+| Archive Location | Contents |
+| :--- | :--- |
+| `archive/rtl_legacy_chimera/` | 13 retired Gen-1/v2/v2.5 Chimera RTL files not active under default `CHIMERA_V31_FE_EN=1, LEGACY_PVM_FE_EN=0`. Still checked by `--check-r01` (`R01 == 0`) and usable via `rtl/w4_v31_legacy_compat.f`. |
+| `archive/sim_prototypes/` | 71 Wave 1..27 / v1 / v2 / v2.5 standalone prototype TBs and `wave17_stress/`. |
+| `archive/docs_history/` | 21 early September 2026 planning drafts (`stage-0..10`, `architecture-review.md`, etc.) and 4 root research notes. |
+| `archive/results_history/` | Compact historical wave reports, `PROGRESS.md`, `REVISION.md`, and early JSON artifacts (`~8.5 MiB`). |
+
+### Option A Raw Trace Dump Compaction (`2.90 GiB` -> `~120 MiB`)
+Prior to consolidation, `2.79 GiB` (`3,691` files) of duplicated raw v0.43 bring-up `events.txt`, `capture.json`, and `.elf` dumps under `results/unit/`, `results/suites/`, `results/reference/`, `results/replays/`, `results/controls/`, and `results/v043/` accounted for `96.5%` of every Git worktree checkout. Under Option A, those raw dumps were removed from `HEAD` on `release/w4-v3.1-unified` (shrinking a fresh checkout by **24x**) while remaining 100% preserved in Git object history at commit `46a84965` (`archive/w4-v3.1-core-unified`).
+
+---
+
+## 3. Consolidated Branch & Historical Tag Governance
+
+```mermaid
+flowchart TD
+    M["master / c3fc7be5 (Legacy W26/W27 Baseline)"]
+    W15["origin/feat/w15-v5.6-uoc-snoop (df505c11)\nFROZEN Independent W1.5 Lake Wingra Track"]
+    VCU["origin/feat/vcu1525-pcie-bench (638c53ea)\nVCU1525 PCIe Gen3 x4 Platform"]
+    CORE["origin/feat/w4-v31-core-unified (46a84965)\nCertified W4 v3.1 Core RTL"]
+    P5A["origin/feat/w4-v31-p5a-millicode (ff7579d7)\n16 KiB Millicode ROM"]
+    P5B["origin/feat/w4-v31-p5b-pack-v3 (ba6c5aa2)\n14-ISA Pack v3 Suite"]
+    P6A["origin/feat/w4-v31-p6a-sw-stack (0e7b651a)\nThree-Domain SW Stack + U200 Kit"]
+    REL["release/w4-v3.1-unified (THIS BRANCH)\nUnified W4 v3.1 + Clean Hierarchy + Docs"]
+
+    M --> W15
+    W15 --> VCU
+    M --> CORE
+    CORE --> P5A
+    P5A --> P5B
+    P5A --> P6A
+    CORE --> REL
+    P5B --> REL
+    P6A --> REL
+    VCU -->|"cherry-pick tools/vcu1525_pcie_bench/ only"| REL
+```
+
+### Non-Destructive Historical Tagging (`archive/tag_historical_milestones.sh`)
+
+To pin all 18 certified historical W4, W1.5, and VCU1525 milestone commits with annotated Git tags before retiring old remote feature branches:
+
+```bash
+# 1. Inspect exact commands without modifying refs (default --dry-run)
+bash archive/tag_historical_milestones.sh --dry-run
+
+# 2. Create local annotated tags under archive/* (never deletes branches or pushes)
+bash archive/tag_historical_milestones.sh --apply
+
+# 3. Review locally, then push only when ready
+git tag -l 'archive/*' -n1
+```
