@@ -353,5 +353,80 @@
       "uart_marker": "W4_V31_OPENSBI_SMODE_HANDOFF_OK",
       "dtb_note": "Uses w4_v31_vcu1525_c2_noplic.dts (plic0 status=disabled); ACLINT and NS16550A native with zero errors."
     }
-  ]
+  ],
+  "post_silicon_forensic_bot_fix": {
+    "bitstream_measured": "46a84965a0ffb2cef6d2e498b28f8d20a069f66f (live silicon 3.4973 CM/MHz and 0.8857 DMIPS/MHz preserved verbatim above)",
+    "fixed_bitstream_flashed_yet": false,
+    "root_cause_layers": {
+      "layer1_vu9p_trimming": {
+        "w4_std_prod_coremark_cyc": 136514,
+        "w4_std_prod_cm_per_mhz": 7.3253,
+        "w4_vu9p_4w_verilator_2c_coremark_cyc": 186648,
+        "w4_vu9p_4w_verilator_2c_cm_per_mhz": 5.3577,
+        "w4_vu9p_4w_verilator_20c_ddr4_coremark_cyc": 188355,
+        "w4_vu9p_4w_verilator_20c_ddr4_cm_per_mhz": 5.3091,
+        "w4_vu9p_4w_verilator_2c_dhrystone_cyc": 65126,
+        "w4_vu9p_4w_verilator_20c_ddr4_dhrystone_cyc": 65306
+      },
+      "layer2_vivado_2026_2_bot_synth_bug": {
+        "vivado_warning": "Synth 8-3333 propagating constant 0 across 45/64 BOT registers (s >= 5, s % 4 != 0, leaving 19/64 alive)",
+        "affected_pattern": "reverse-scan modular subtraction (W'(s) - tail_q) < K for rings with N > 16",
+        "verilator_bug_repro_coremark_cyc": 285732,
+        "live_silicon_coremark_cyc": 285935,
+        "verilator_bug_repro_dhrystone_cyc": 128491,
+        "live_silicon_dhrystone_cyc": 128518,
+        "verilator_bug_repro_cj0_cpi": 2.1667,
+        "live_silicon_cj0_cpi": 2.1668
+      }
+    },
+    "rtl_fix": {
+      "file": "rtl/core/frontend/mosaic_core_fe_fusion_iq.sv",
+      "mechanism": "p_ring_wr_decode_comb shared flat one-hot circular-ring write decode across bpu_upd, bot, and fe_pf rings",
+      "slang_std1800_2017_werror": "0 errors, 0 warnings",
+      "yosys_slang_asic_synth": {
+        "dlatch": 0,
+        "div_mod": 0,
+        "dffe": 595,
+        "sdffe": 570,
+        "mem_v2": 34
+      },
+      "verilator_5elf_regression": {
+        "all_5_elfs_pass": true,
+        "coremark_cyc": 186648,
+        "coremark_ins": 307435,
+        "dhrystone_cyc": 65126,
+        "dhrystone_ins": 109820,
+        "pack_v3_pass": "18/18",
+        "opensbi_smode_pass": true
+      },
+      "vivado_2026_2_ooc_xcvu9p": {
+        "area_optimized_high_vu9p4w": {
+          "fdre": 36717,
+          "latches": 0,
+          "synth_8_3333_ring_regs": 0
+        },
+        "runtime_opt_vu9p4w_64_16_16": {
+          "ffs": 36670,
+          "latches": 0,
+          "bot_pred_taken_q_reg": 64,
+          "bot_has_ckpt_q_reg": 64,
+          "bot_is_jal_q_reg": 64,
+          "bot_ckpt_id_q_reg": 128,
+          "bot_target_q_reg": 4096,
+          "fe_pf_taken_q_reg": 16,
+          "bpu_upd_taken_q_reg": 16
+        },
+        "runtime_opt_std_ring_64_32_32": {
+          "ffs": 45755,
+          "latches": 0,
+          "bot_pred_taken_q_reg": 64,
+          "bot_ckpt_id_q_reg": 128,
+          "fe_pf_taken_q_reg": 32,
+          "fe_pf_target_q_reg": 2048,
+          "bpu_upd_taken_q_reg": 32,
+          "bpu_upd_pc_q_reg": 2048
+        }
+      }
+    }
+  }
 }

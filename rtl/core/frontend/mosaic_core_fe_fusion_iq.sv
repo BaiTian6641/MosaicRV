@@ -2850,6 +2850,76 @@ module mosaic_core_fe_fusion_iq
     fe_pf_cnt_nxt_c  = cnt_v;
   end
 
+  // Flat one-hot circular-ring write decode (shared across reset control and
+  // unreset payload arrays). Avoids reverse-scan modular subtraction
+  // `(W'(s) - tail_q) < K`, which triggers a Vivado 2026.2 constant-zero
+  // propagation bug (Synth 8-3333) for rings with N > 16 (e.g. CORE_BOT_N=64),
+  // while inferring clock-enabled FFs with fewer LUTs/MUXes on both FPGA and ASIC.
+  logic [BPU_UPDQ_PTR_W-1:0] bpu_wr_addr_c  [0:CORE_RET_N-1];
+  logic [CORE_RET_N-1:0]     bpu_wr_en_c;
+  logic [BPU_UPDQ_N-1:0]     bpu_slot_we_c;
+  logic [BPU_ENQ_W-1:0]      bpu_slot_sel_c [0:BPU_UPDQ_N-1];
+
+  logic [CORE_BOT_W-1:0]     bot_wr_addr_c  [0:CORE_ALLOC_N-1];
+  logic [CORE_ALLOC_N-1:0]   bot_wr_en_c;
+  logic [CORE_BOT_N-1:0]     bot_slot_we_c;
+  logic [BOT_ENQ_W-1:0]      bot_slot_sel_c [0:CORE_BOT_N-1];
+
+  logic [FE_PFIFO_PTR_W-1:0] fe_pf_wr_addr_c  [0:FE_PF_WR_MAX-1];
+  logic [FE_PF_WR_MAX-1:0]   fe_pf_wr_en_c;
+  logic [FE_PFIFO_N-1:0]     fe_pf_slot_we_c;
+  logic [FE_PF_WR_W-1:0]     fe_pf_slot_sel_c [0:FE_PFIFO_N-1];
+  logic [FE_PFIFO_N-1:0]     fe_pf_slot_lo2_c;
+
+  always_comb begin : p_ring_wr_decode_comb
+    for (int unsigned k = 0; k < CORE_RET_N; k++) begin
+      bpu_wr_addr_c[k] = bpu_upd_tail_q + BPU_UPDQ_PTR_W'(k);
+      bpu_wr_en_c[k]   = (BPU_ENQ_CNT_W'(k) < bpu_enq_n_c);
+    end
+    for (int unsigned s = 0; s < BPU_UPDQ_N; s++) begin
+      bpu_slot_we_c[s]  = 1'b0;
+      bpu_slot_sel_c[s] = {BPU_ENQ_W{1'b0}};
+      for (int unsigned k = 0; k < CORE_RET_N; k++) begin
+        if (bpu_wr_en_c[k] && (bpu_wr_addr_c[k] == BPU_UPDQ_PTR_W'(s))) begin
+          bpu_slot_we_c[s]  = 1'b1;
+          bpu_slot_sel_c[s] = BPU_ENQ_W'(k);
+        end
+      end
+    end
+
+    for (int unsigned k = 0; k < CORE_ALLOC_N; k++) begin
+      bot_wr_addr_c[k] = bot_tail_q + CORE_BOT_W'(k);
+      bot_wr_en_c[k]   = (BOT_ENQ_CNT_W'(k) < bot_alloc_n_c);
+    end
+    for (int unsigned s = 0; s < CORE_BOT_N; s++) begin
+      bot_slot_we_c[s]  = 1'b0;
+      bot_slot_sel_c[s] = {BOT_ENQ_W{1'b0}};
+      for (int unsigned k = 0; k < CORE_ALLOC_N; k++) begin
+        if (bot_wr_en_c[k] && (bot_wr_addr_c[k] == CORE_BOT_W'(s))) begin
+          bot_slot_we_c[s]  = 1'b1;
+          bot_slot_sel_c[s] = BOT_ENQ_W'(k);
+        end
+      end
+    end
+
+    for (int unsigned k = 0; k < FE_PF_WR_MAX; k++) begin
+      fe_pf_wr_addr_c[k] = (fe_pf_tail_q + FE_PFIFO_PTR_W'(k)) & FE_PFIFO_PTR_W'(FE_PFIFO_N - 1);
+      fe_pf_wr_en_c[k]   = (FE_PF_ENQ_CNT_W'(k) < fe_pf_enq_n_c);
+    end
+    for (int unsigned s = 0; s < FE_PFIFO_N; s++) begin
+      fe_pf_slot_we_c[s]  = 1'b0;
+      fe_pf_slot_sel_c[s] = {FE_PF_WR_W{1'b0}};
+      fe_pf_slot_lo2_c[s] = 1'b0;
+      for (int unsigned k = 0; k < FE_PF_WR_MAX; k++) begin
+        if (fe_pf_wr_en_c[k] && (fe_pf_wr_addr_c[k] == FE_PFIFO_PTR_W'(s))) begin
+          fe_pf_slot_we_c[s]  = 1'b1;
+          fe_pf_slot_sel_c[s] = FE_PF_WR_W'(k);
+          fe_pf_slot_lo2_c[s] = (FE_PF_ENQ_CNT_W'(k) < FE_PF_ENQ_CNT_W'(2));
+        end
+      end
+    end
+  end
+
   always_ff @(posedge clk) begin
     if (rst || !fe_bpu_en_i) begin
       fe_arch_ghr_q     <= 64'd0;
@@ -2907,11 +2977,9 @@ module mosaic_core_fe_fusion_iq
           end
         end
         for (int unsigned s = 0; s < BPU_UPDQ_N; s++) begin
-          logic [BPU_UPDQ_PTR_W-1:0] w_off_v;
-          w_off_v = BPU_UPDQ_PTR_W'(s) - bpu_upd_tail_q;
-          if ((int'(w_off_v) < int'(bpu_enq_n_c)) && (int'(w_off_v) < CORE_RET_N)) begin
+          if (bpu_slot_we_c[s]) begin
             logic [BPU_ENQ_W-1:0] bi_v;
-            bi_v = (CORE_RET_N > 1) ? w_off_v[BPU_ENQ_W-1:0] : {BPU_ENQ_W{1'b0}};
+            bi_v = bpu_slot_sel_c[s];
             bpu_upd_is_br_q[s]   <= bpu_enq_is_br_c[bi_v];
             bpu_upd_is_jmp_q[s]  <= bpu_enq_is_jmp_c[bi_v];
             bpu_upd_is_cal_q[s]  <= bpu_enq_is_cal_c[bi_v];
@@ -3110,11 +3178,9 @@ module mosaic_core_fe_fusion_iq
         end
       end
       for (int unsigned s = 0; s < CORE_BOT_N; s++) begin
-        logic [CORE_BOT_W-1:0] bw_off_v;
-        bw_off_v = CORE_BOT_W'(s) - bot_tail_q;
-        if ((int'(bw_off_v) < int'(bot_alloc_n_c)) && (int'(bw_off_v) < CORE_ALLOC_N)) begin
+        if (bot_slot_we_c[s]) begin
           logic [BOT_ENQ_W-1:0] bi_v;
-          bi_v = (CORE_ALLOC_N > 1) ? bw_off_v[BOT_ENQ_W-1:0] : {BOT_ENQ_W{1'b0}};
+          bi_v = bot_slot_sel_c[s];
           bot_bpu_trained_q[s] <= 1'b0;
           bot_is_branch_q[s]   <= fe_pf_rd_is_br_c[bi_v];
           bot_is_jal_q[s]      <= fe_pf_rd_is_jal_c[bi_v];
@@ -3146,11 +3212,9 @@ module mosaic_core_fe_fusion_iq
   always_ff @(posedge clk) begin
     if (CORE_BPU_UPD_Q && fe_bpu_en_i) begin
       for (int unsigned s = 0; s < BPU_UPDQ_N; s++) begin
-        logic [BPU_UPDQ_PTR_W-1:0] w_off_v;
-        w_off_v = BPU_UPDQ_PTR_W'(s) - bpu_upd_tail_q;
-        if ((int'(w_off_v) < int'(bpu_enq_n_c)) && (int'(w_off_v) < CORE_RET_N)) begin
+        if (bpu_slot_we_c[s]) begin
           logic [BPU_ENQ_W-1:0] bi_v;
-          bi_v = (CORE_RET_N > 1) ? w_off_v[BPU_ENQ_W-1:0] : {BPU_ENQ_W{1'b0}};
+          bi_v = bpu_slot_sel_c[s];
           bpu_upd_pc_q[s]     <= bpu_enq_pc_c[bi_v];
           bpu_upd_tgt_q[s]    <= bpu_enq_tgt_c[bi_v];
           bpu_upd_len_q[s]    <= bpu_enq_len_c[bi_v];
@@ -3239,11 +3303,9 @@ module mosaic_core_fe_fusion_iq
         end
       end
       for (int unsigned s = 0; s < CORE_BOT_N; s++) begin
-        logic [CORE_BOT_W-1:0] bw_off_v;
-        bw_off_v = CORE_BOT_W'(s) - bot_tail_q;
-        if ((int'(bw_off_v) < int'(bot_alloc_n_c)) && (int'(bw_off_v) < CORE_ALLOC_N)) begin
+        if (bot_slot_we_c[s]) begin
           logic [BOT_ENQ_W-1:0] bi_v;
-          bi_v = (CORE_ALLOC_N > 1) ? bw_off_v[BOT_ENQ_W-1:0] : {BOT_ENQ_W{1'b0}};
+          bi_v = bot_slot_sel_c[s];
           bot_target_q[s] <= fe_pf_rd_target_c[bi_v];
           bot_len_q[s]    <= fe_pf_rd_len_c[bi_v];
           bot_ghr_q[s]    <= fe_pf_rd_ghr_c[bi_v];
@@ -3257,7 +3319,7 @@ module mosaic_core_fe_fusion_iq
       if (CORE_BR_EXEC_RECOVER) begin
         for (int unsigned cid = 0; cid < CORE_BR_CKPT_N; cid++) begin
           for (int unsigned k = 0; k < CORE_ALLOC_N; k++) begin
-            if ((k < int'(bot_alloc_n_c)) && bot_enq_has_ckpt_c[k] &&
+            if (bot_wr_en_c[k] && bot_enq_has_ckpt_c[k] &&
                 (bot_enq_ckpt_id_c[k] == CORE_BR_CKPT_W'(cid))) begin
               br_ckpt_rob_idx_q[cid]  <= bot_enq_rob_idx_c[k];
               br_ckpt_br_pc_q[cid]    <= bot_enq_br_pc_c[k];
@@ -3270,11 +3332,9 @@ module mosaic_core_fe_fusion_iq
       end
       if (!dbuf_purge && iq_push_valid) begin
         for (int unsigned s = 0; s < FE_PFIFO_N; s++) begin
-          logic [FE_PFIFO_PTR_W-1:0] pf_woff_v;
-          pf_woff_v = (FE_PFIFO_PTR_W'(s) - fe_pf_tail_q) & FE_PFIFO_PTR_W'(FE_PFIFO_N - 1);
-          if ((int'(pf_woff_v) < int'(fe_pf_enq_n_c)) && (int'(pf_woff_v) < FE_PF_WR_MAX)) begin
+          if (fe_pf_slot_we_c[s]) begin
             logic [FE_PF_WR_W-1:0] pi_v;
-            pi_v = pf_woff_v[FE_PF_WR_W-1:0];
+            pi_v = fe_pf_slot_sel_c[s];
             fe_pf_taken_q[s]  <= fe_pf_enq_taken_c[pi_v];
             fe_pf_target_q[s] <= fe_pf_enq_target_c[pi_v];
             fe_pf_len_q[s]    <= fe_pf_enq_len_c[pi_v];
@@ -3286,10 +3346,10 @@ module mosaic_core_fe_fusion_iq
             fe_pf_ghr_q[s]    <= fe_pf_enq_ghr_c[pi_v];
             fe_pf_ghr_hi_q[s] <= fe_pf_enq_ghr_hi_c[pi_v];
             fe_pf_phr_q[s]    <= fe_pf_enq_phr_c[pi_v];
-            if (CORE_BR_EXEC_RECOVER && (fe_fast_fetch_en_i || eff_chimera_inj_en_c) && (int'(pf_woff_v) < 2)) begin
-              fe_pf_pc_bit_q[s]   <= fe_pf_enq_pc_bit_c[pf_woff_v[0]];
-              fe_pf_sras_sp_q[s]  <= fe_pf_enq_sras_sp_c[pf_woff_v[0]];
-              fe_pf_sras_top_q[s] <= fe_pf_enq_sras_top_c[pf_woff_v[0]];
+            if (CORE_BR_EXEC_RECOVER && (fe_fast_fetch_en_i || eff_chimera_inj_en_c) && fe_pf_slot_lo2_c[s]) begin
+              fe_pf_pc_bit_q[s]   <= fe_pf_enq_pc_bit_c[pi_v[0]];
+              fe_pf_sras_sp_q[s]  <= fe_pf_enq_sras_sp_c[pi_v[0]];
+              fe_pf_sras_top_q[s] <= fe_pf_enq_sras_top_c[pi_v[0]];
             end
           end
         end

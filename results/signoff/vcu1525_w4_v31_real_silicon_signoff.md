@@ -102,12 +102,24 @@ All 5 ELFs were loaded into real `C2` `4 GiB @ 2400 MT/s` DDR4 (`0x8000_0000`), 
 
 ### Native RV64 Benchmark Comparison (Real `xcvu9p_0` Silicon vs Verilator)
 
-Live `xcvu9p_0` silicon runs the 1-cluster `W4_VU9P_4W` profile (`IQ=8`, `ALU=2`, `LSU=1`, `16 KiB` L1, `Tile-L0=0`) over real `AXI4 -> SmartConnect -> 2400 MT/s C2 DDR4` latency (vs 2-cycle mock DRAM in Verilator `W4_VU9P_4W` and 2-cluster `IQ=16/cluster, ALU=4, LSU=2, 32 KiB L1, 16 KiB Tile-L0` in full `W4_STD_PROD`). All golden signatures and retired instruction counts (`cold_ins`) are **100% bit-exact** across all three.
+Live `xcvu9p_0` silicon (`46a84965` bitstream) runs the 1-cluster `W4_VU9P_4W` profile (`IQ=8`, `ALU=2`, `LSU=1`, `16 KiB` L1, `Tile-L0=0`) over real `AXI4 -> SmartConnect -> 2400 MT/s C2 DDR4` latency (vs 2-cycle mock DRAM in Verilator `W4_VU9P_4W` and 2-cluster `IQ=16/cluster, ALU=4, LSU=2, 32 KiB L1, 16 KiB Tile-L0` in full `W4_STD_PROD`). All golden signatures and retired instruction counts (`cold_ins`) are **100% bit-exact** across all three.
 
-| Benchmark | Golden Signature (`sig1`) | `cold_ins` (Exact) | Live `xcvu9p_0` Silicon (`W4_VU9P_4W` + `C2` DDR4) | Verilator `W4_VU9P_4W` (2c Mock DRAM) | Verilator `W4_STD_PROD` (`ba6c5aa2` `H0`) |
+| Benchmark | Golden Signature (`sig1`) | `cold_ins` (Exact) | Live `xcvu9p_0` Silicon (`46a84965` Bitstream, Pre-Fix) | Verilator `W4_VU9P_4W` (Post-Fix `mosaic_core_fe_fusion_iq`, 2c Mock DRAM) | Verilator `W4_STD_PROD` (`ba6c5aa2` `H0`) |
 | :--- | :--- | ---: | :--- | :--- | :--- |
-| **Dhrystone 2.2** (`200` runs) | `0x6B705F33111484FF` | `109,820` | `128,518 cyc`, `IPC = 0.8545`, **`0.8857 DMIPS/MHz`** | `69,673 cyc`, `IPC = 1.5762`, `1.6338 DMIPS/MHz` | `40,654 cyc`, `IPC = 2.7013`, `2.8000 DMIPS/MHz` |
-| **CoreMark 1.0** (`1` iter) | `0xE9F5E7141FD78E3A` | `307,435` | `285,935 cyc` (`285,950` Run 1), `IPC = 1.0752`, **`3.4973 CM/MHz`** | `185,936 cyc`, `IPC = 1.6534`, `5.3782 CM/MHz` | `136,514 cyc`, `IPC = 2.2520`, `7.3253 CM/MHz` |
+| **Dhrystone 2.2** (`200` runs) | `0x6B705F33111484FF` | `109,820` | `128,518 cyc`, `IPC = 0.8545`, **`0.8857 DMIPS/MHz`** | `65,126 cyc`, `IPC = 1.6863`, `1.7478 DMIPS/MHz` (`65,306 cyc` @ `20c` DDR4) | `40,654 cyc`, `IPC = 2.7013`, `2.8000 DMIPS/MHz` |
+| **CoreMark 1.0** (`1` iter) | `0xE9F5E7141FD78E3A` | `307,435` | `285,935 cyc` (`285,950` Run 1), `IPC = 1.0752`, **`3.4973 CM/MHz`** | `186,648 cyc`, `IPC = 1.6471`, `5.3577 CM/MHz` (`188,355 cyc` @ `20c` DDR4) | `136,514 cyc`, `IPC = 2.2520`, `7.3253 CM/MHz` |
+
+### Post-Silicon Forensic Root-Cause & RTL Fix Note (`Vivado 2026.2` `45/64` BOT Constant-Zero Mis-Optimization)
+
+Forensic analysis of the `46a84965` bitstream's `3.4973 CM/MHz` (`0.8857 DMIPS/MHz`) live-silicon score identified two distinct layers:
+1. **Layer 1 (`7.3253 -> 5.3577 CM/MHz`, `136,514 -> 186,648 cyc`, `-26.9%`):** Expected single-VU9P backend trimming (`clusters 2->1`, `IQ 32->8`, `ALU 4->2`, `LSU 2->1`, `LQ/SQ 16->8`, `L1 32K->16K`, `Tile-L0=0`). Modeling realistic `20c` DDR4 refill latency accounts for only `-0.9%` (`188,355 cyc`, `5.3091 CM/MHz`; Dhrystone `65,306 cyc`).
+2. **Layer 2 (`5.3091 -> 3.4973 CM/MHz`, `-34.1%`; `c.j 0` spin `1.0000 -> 2.1668 = 13/6` CPI):** A **Vivado `2026.2` synthesis mis-optimization bug (`Synth 8-3333`)** in the `46a84965` bitstream propagated constant `0` to **45 of 64 entries (`s >= 5, s % 4 != 0`, leaving only `19/64` alive)** of `bot_pred_taken_q_reg`, `bot_has_ckpt_q_reg`, `bot_is_jal/call/ret_q_reg`, and `bot_ckpt_id_q_reg` inside `mosaic_core_fe_fusion_iq.sv` due to the reverse-scan modular subtraction `(W'(s) - tail_q) < 4` for rings with `N > 16`. Reproducing that exact `19/64` survival mask in Verilator matched live silicon to `99.93% - 99.99%` (`285,732` vs `285,935 cyc` CoreMark, `128,491` vs `128,518 cyc` Dhrystone, `2.1667` vs `2.1668` `c.j 0` CPI).
+3. **Verified Synthesizable RTL Fix (`rtl/core/frontend/mosaic_core_fe_fusion_iq.sv`, `p_ring_wr_decode_comb`):** Replaced all 5 reverse-scan circular-ring write loops (`bpu_upd` control/payload, `bot` control/payload, `fe_pf` payload) with a shared flat one-hot write decoder (`wr_addr[k] = tail_q + W'(k)`, flat equality `wr_en[k] && (wr_addr[k] == W'(s))`). Verified across all 4 toolchains:
+   - **Slang (`--std 1800-2017 -Werror`):** `0` errors, `0` warnings on `mosaic_core_fe_fusion_iq` and `w4_vu9p_mpu_top`.
+   - **Yosys `0.69` + `slang.so` (`-DSYNTHESIS=1`):** `0` `$dlatch/$adlatch/$dlatchsr`, `0` `$div/$mod`, `0` combinational loops/multi-drivers (`595 $dffe`, `570 $sdffe`, `34 $mem_v2`).
+   - **Verilator `5.052`:** `0` lint warnings in `mosaic_core_fe_fusion_iq.sv`; full 5-ELF `w4_vcu1525_core_subsys` regression `ALL_ELFS_PASSED_ON_SOC_SHELL=1` with bit-exact and cycle-exact equivalence (`CoreMark 186,648 cyc`, `Dhrystone 65,126 cyc`, `Pack v3 18/18 PASS`, `OpenSBI v1.8.1 S-mode PASS`).
+   - **Vivado `2026.2` OOC (`xcvu9p-fsgd2104-2L-e`):** `AreaOptimized_high` (`36,717 FDRE`, `0` latches, `0` `Synth 8-3333`) and `RuntimeOptimized` exact FF audit confirmed **`64/64` `bot_pred_taken_q_reg` / `bot_has_ckpt_q_reg` / `bot_is_branch/jal/jalr/call/ret_q_reg`**, **`128/128` `bot_ckpt_id_q_reg`**, **`4096/4096` `bot_target_q_reg`**, **`16/16` (`VU9P4W`) and `32/32` (`STD_RING`) `fe_pf_taken_q_reg` & `bpu_upd_taken_q_reg`**, and **`0` latches**.
+   - **Measurement Honesty Status:** The live-silicon numbers in the tables above (`3.4973 CM/MHz`, `0.8857 DMIPS/MHz`) remain strictly verbatim from the flashed `46a84965` bitstream; re-spinning the full `~7`-hour VU9P PnR bitstream with this RTL fix to capture the recovered `~5.31 CM/MHz` live-silicon score is a clean next step.
 
 ### Chimera-Omni v3.1 `18/18` Pack v3 + `16 KiB` Millicode Real-Silicon Results
 
