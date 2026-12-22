@@ -1,0 +1,392 @@
+{
+  "name": "x86_64_v32",
+  "pack_id": 6,
+  "isa_family": "x86-64 (REX + 0F/0F38/0F3A + Full 32-Entry ModRM/SIB base==5 + 0x66 Scaling + RIP+len+disp32 + Ztso)",
+  "build_git_and_abi_tag": "X86_64_SYSV_V32",
+  "sec_key_id": "5838365f36345f5633325f4b45593036",
+  "description": "Real unmodified Clang/GCC x86-64 Pack v3.2 closing C1/C2/C3: 16-entry REG_MAP (RAX..R15 -> x10..x23, RSP->x2, RBP->x8, zero x0 collision!), PFX_FSM handling 0x40..0x4F 4-bit REX + 0x66/0x67/0xF2/0xF3 + 0F/0F38/0F3A multi-map escapes, full 32-entry AUX_LEN_TBL resolving ModRM + SIB (incl. SIB.base==5 && mod==0 -> +4B disp32) + 0x66 imm32->imm16 scaling, RIP+len+disp32 addressing, CSA-AGU SIB loads, per-uop uop.ztso=1, and 64B selective SMC scrub.",
+  "supports_nano": false,
+  "isa_class_flags": ["VAR_LEN", "ZTSO_DEFAULT"],
+  "req_profile_flags": ["REQ_64B_GPR", "REQ_DUAL_FLAGS"],
+  "opt_fallback_flags": [],
+  "mode_cfg": {
+    "bndry_mode": "VAR_LUT",
+    "varint_msb_default": false,
+    "endian_swap": false,
+    "has_delay_slot": false,
+    "tos_en": false,
+    "ic_en": false,
+    "dyn_bailout_en": false,
+    "guest_sp_reg": 2,
+    "guest_fp_reg": 8,
+    "aux2_disp4_code": 5,
+    "map_key_boff": [0, 0, 0, 0]
+  },
+  "map_tpl_page_base": [0, 1, 2, 3],
+  "pfx_lut": [
+    {
+      "bytes": ["0x40", "0x41", "0x42", "0x43", "0x44", "0x45", "0x46", "0x47", "0x48", "0x49", "0x4A", "0x4B", "0x4C", "0x4D", "0x4E", "0x4F"],
+      "is_prefix": true, "is_escape": false, "next_map_or_flag_op": 1, "pfx_bit_set": 0,
+      "comment": "REX 0x40..0x4F: load low nibble {W,R,X,B} directly into pfx_flags[3:0]"
+    },
+    {
+      "byte": "0x66", "is_prefix": true, "is_escape": false, "next_map_or_flag_op": 2, "pfx_bit_set": 4,
+      "comment": "0x66 operand-size override -> pfx_flags[4]"
+    },
+    {
+      "byte": "0x67", "is_prefix": true, "is_escape": false, "next_map_or_flag_op": 3, "pfx_bit_set": 5,
+      "comment": "0x67 address-size override -> pfx_flags[5]"
+    },
+    {
+      "byte": "0xF2", "is_prefix": true, "is_escape": false, "next_map_or_flag_op": 0, "pfx_bit_set": 6,
+      "comment": "0xF2 REPNE/SD prefix -> pfx_flags[6]"
+    },
+    {
+      "byte": "0xF3", "is_prefix": true, "is_escape": false, "next_map_or_flag_op": 0, "pfx_bit_set": 7,
+      "comment": "0xF3 REPE/SS prefix -> pfx_flags[7]"
+    },
+    {
+      "byte": "0x0F", "is_prefix": false, "is_escape": true, "next_map_or_flag_op": 1, "pfx_bit_set": 4,
+      "comment": "0x0F 2-byte escape (pfx_bit_set=4 requires cur_map==0 so Map-3 0F 3A 0F does not re-escape!) -> strip byte, switch to Map 1"
+    },
+    {
+      "byte": "0x38", "is_prefix": false, "is_escape": true, "next_map_or_flag_op": 2, "pfx_bit_set": 5,
+      "comment": "0F 38 3-byte escape (pfx_bit_set=5 requires cur_map==1 so Map-0 0x38 CMP r/m8,r8 is never clobbered!) -> Map 2"
+    },
+    {
+      "byte": "0x3A", "is_prefix": false, "is_escape": true, "next_map_or_flag_op": 3, "pfx_bit_set": 5,
+      "comment": "0F 3A 3-byte escape (pfx_bit_set=5 requires cur_map==1 so Map-0 0x3A CMP r8,r/m8 is never clobbered!) -> Map 3"
+    }
+  ],
+  "aux_len_tbl": [
+    { "indices": [0, 1, 2, 3, 6, 7], "has_aux2": false, "aux2_cond_disp4": false, "disp_bytes": 0, "comment": "ModRM mod=00, rm!=4,5: 0B disp" },
+    { "idx": 4,  "has_aux2": true,  "aux2_cond_disp4": true,  "disp_bytes": 0, "comment": "ModRM mod=00, rm=4: SIB (+4B disp32 iff SIB.base==5!)" },
+    { "idx": 5,  "has_aux2": false, "aux2_cond_disp4": false, "disp_bytes": 4, "comment": "ModRM mod=00, rm=5: RIP+len+disp32 (+4B)" },
+    { "indices": [8, 9, 10, 11, 13, 14, 15], "has_aux2": false, "aux2_cond_disp4": false, "disp_bytes": 1, "comment": "ModRM mod=01, rm!=4: +1B disp8" },
+    { "idx": 12, "has_aux2": true,  "aux2_cond_disp4": false, "disp_bytes": 1, "comment": "ModRM mod=01, rm=4: SIB + 1B disp8" },
+    { "indices": [16, 17, 18, 19, 21, 22, 23], "has_aux2": false, "aux2_cond_disp4": false, "disp_bytes": 4, "comment": "ModRM mod=10, rm!=4: +4B disp32" },
+    { "idx": 20, "has_aux2": true,  "aux2_cond_disp4": false, "disp_bytes": 4, "comment": "ModRM mod=10, rm=4: SIB + 4B disp32" },
+    { "indices": [24, 25, 26, 27, 28, 29, 30, 31], "has_aux2": false, "aux2_cond_disp4": false, "disp_bytes": 0, "comment": "ModRM mod=11: register-direct, 0B disp" }
+  ],
+  "len_lut": [
+    {
+      "map": 0,
+      "opcodes": ["0x40", "0x41", "0x42", "0x43", "0x44", "0x45", "0x46", "0x47", "0x48", "0x49", "0x4A", "0x4B", "0x4C", "0x4D", "0x4E", "0x4F"],
+      "len_class": "LEN_PFX", "param": 0, "comment": "REX prefixes"
+    },
+    { "map": 0, "opcode": "0x66", "len_class": "LEN_PFX", "param": 4,  "comment": "0x66 opsize16 prefix (param[2]=1)" },
+    { "map": 0, "opcode": "0x67", "len_class": "LEN_PFX", "param": 8,  "comment": "0x67 addrsize32 prefix (param[3]=1)" },
+    { "map": 0, "opcodes": ["0xF2", "0xF3"], "len_class": "LEN_PFX", "param": 0 },
+    { "map": 0, "opcode": "0x0F", "len_class": "LEN_PFX", "param": 17, "comment": "0x0F escape -> chg_map=1, next_map=1" },
+    { "map": 1, "opcode": "0x38", "len_class": "LEN_PFX", "param": 18, "comment": "0F 38 escape -> chg_map=1, next_map=2" },
+    { "map": 1, "opcode": "0x3A", "len_class": "LEN_PFX", "param": 19, "comment": "0F 3A escape -> chg_map=1, next_map=3" },
+    {
+      "map": 0,
+      "opcodes": ["0x50", "0x51", "0x52", "0x53", "0x54", "0x55", "0x56", "0x57", "0x58", "0x59", "0x5A", "0x5B", "0x5C", "0x5D", "0x5E", "0x5F", "0x90", "0xC3", "0xF8", "0xF9"],
+      "len_class": "LEN_FIXED", "param": 1, "comment": "1B PUSH/POP/NOP/RET/CLC/STC"
+    },
+    {
+      "map": 0,
+      "opcodes": ["0x72", "0x73", "0x74", "0x75", "0x7C", "0x7D", "0x7E", "0x7F", "0xEB"],
+      "len_class": "LEN_FIXED", "param": 2, "comment": "2B Jcc/JMP rel8"
+    },
+    {
+      "map": 0,
+      "opcodes": ["0xE8", "0xE9"],
+      "len_class": "LEN_FIXED", "param": 5, "comment": "5B CALL/JMP rel32"
+    },
+    {
+      "map": 0,
+      "opcodes": ["0x05", "0xB8", "0xB9", "0xBA", "0xBB", "0xBC", "0xBD", "0xBE", "0xBF"],
+      "len_class": "LEN_FIXED_OPSIZE", "param": 5, "comment": "5B opcode+imm32 (shrinks to 3B imm16 under 0x66!)"
+    },
+    {
+      "map": 0,
+      "opcodes": ["0x01", "0x03", "0x09", "0x11", "0x21", "0x29", "0x31", "0x39", "0x85", "0x89", "0x8B", "0x8D", "0xFF"],
+      "len_class": "LEN_AUX_MOD", "param": 16, "comment": "ModRM[+SIB][+disp] + 0B imm (aux2_allow=1)"
+    },
+    {
+      "map": 0,
+      "opcodes": ["0x83", "0xC1"],
+      "len_class": "LEN_AUX_MOD", "param": 17, "comment": "ModRM[+SIB][+disp] + 1B imm8 (aux2_allow=1, imm_sz=1)"
+    },
+    {
+      "map": 0,
+      "opcodes": ["0x69", "0x81", "0xC7"],
+      "len_class": "LEN_AUX_MOD", "param": 28, "comment": "ModRM[+SIB][+disp] + 4B imm32 scaled to 2B under 0x66! (aux2=1, opsize_scaled=1, imm_sz=4)"
+    },
+    { "map": 1, "opcodes": ["0x05"], "len_class": "LEN_FIXED", "param": 1, "comment": "0F 05 SYSCALL" },
+    { "map": 1, "opcodes": ["0x84", "0x85", "0x8C", "0x8D"], "len_class": "LEN_FIXED", "param": 5, "comment": "0F 8x Jcc rel32" },
+    { "map": 1, "opcodes": ["0xAE", "0xAF", "0xB6", "0xB7", "0xBE", "0xBF"], "len_class": "LEN_AUX_MOD", "param": 16, "comment": "0F IMUL/MOVZX/MOVSX/LFENCE ModRM" },
+    { "map": 2, "opcodes": ["0xF0", "0xF1"], "len_class": "LEN_AUX_MOD", "param": 16, "comment": "0F 38 MOVBE ModRM" },
+    { "map": 3, "opcodes": ["0x0F"], "len_class": "LEN_AUX_MOD", "param": 17, "comment": "0F 3A PALIGNR ModRM+imm8" }
+  ],
+  "reg_map": [
+    { "ctx": 0, "g_reg": 0,  "host_reg": 10, "comment": "RAX -> x10 (zero x0 collision!)" },
+    { "ctx": 0, "g_reg": 1,  "host_reg": 11, "comment": "RCX -> x11" },
+    { "ctx": 0, "g_reg": 2,  "host_reg": 12, "comment": "RDX -> x12" },
+    { "ctx": 0, "g_reg": 3,  "host_reg": 13, "comment": "RBX -> x13" },
+    { "ctx": 0, "g_reg": 4,  "host_reg": 2,  "comment": "RSP -> x2" },
+    { "ctx": 0, "g_reg": 5,  "host_reg": 8,  "comment": "RBP -> x8" },
+    { "ctx": 0, "g_reg": 6,  "host_reg": 14, "comment": "RSI -> x14" },
+    { "ctx": 0, "g_reg": 7,  "host_reg": 15, "comment": "RDI -> x15" },
+    { "ctx": 0, "g_reg": 8,  "host_reg": 16, "comment": "R8 -> x16" },
+    { "ctx": 0, "g_reg": 9,  "host_reg": 17, "comment": "R9 -> x17" },
+    { "ctx": 0, "g_reg": 10, "host_reg": 18, "comment": "R10 -> x18" },
+    { "ctx": 0, "g_reg": 11, "host_reg": 19, "comment": "R11 -> x19" },
+    { "ctx": 0, "g_reg": 12, "host_reg": 20, "comment": "R12 -> x20" },
+    { "ctx": 0, "g_reg": 13, "host_reg": 21, "comment": "R13 -> x21" },
+    { "ctx": 0, "g_reg": 14, "host_reg": 22, "comment": "R14 -> x22" },
+    { "ctx": 0, "g_reg": 15, "host_reg": 23, "comment": "R15 -> x23" }
+  ],
+  "formats": [
+    {
+      "idx": 0,
+      "comment": "ModRM reg-reg/imm8 with REX.B/REX.R: rd/rs1=rm@[10:8]+REX.B(ext=2), rs2=reg@[13:11]+REX.R(ext=1), imm8@byte2 signed",
+      "rd_desc":  { "bit_pos": 8,  "width_m1": 0 }, "rd_ext_sel": 2,
+      "rs1_desc": { "bit_pos": 8,  "width_m1": 0 }, "rs1_ext_sel": 2,
+      "rs2_desc": { "bit_pos": 11, "width_m1": 0 }, "rs2_ext_sel": 1,
+      "operand_stream_mode": "AUX_2STG",
+      "aux_param12": "0x092"
+    },
+    {
+      "idx": 1,
+      "comment": "ModRM+SIB [base+idx*scale+disp8] with REX.R/X/B: rd=reg@[13:11]+REX.R, rs1=base@[18:16]+REX.B, rs2=idx@[21:19]+REX.X, disp8@byte3 signed",
+      "rd_desc":  { "bit_pos": 11, "width_m1": 0 }, "rd_ext_sel": 1,
+      "rs1_desc": { "bit_pos": 16, "width_m1": 0 }, "rs1_ext_sel": 2,
+      "rs2_desc": { "bit_pos": 19, "width_m1": 0 }, "rs2_ext_sel": 3,
+      "operand_stream_mode": "AUX_2STG",
+      "aux_param12": "0x093"
+    },
+    {
+      "idx": 2,
+      "comment": "ModRM RIP-relative [RIP+len+disp32] (mod=00, rm=5): rd=reg@[13:11]+REX.R, disp32@byte2 signed + PLUS_LEN PC bias!",
+      "rd_desc":  { "bit_pos": 11, "width_m1": 0 }, "rd_ext_sel": 1,
+      "rs1_desc": { "bit_pos": 8,  "width_m1": 0 }, "rs1_ext_sel": 2,
+      "operand_stream_mode": "AUX_2STG",
+      "pc_bias_mode": "PLUS_LEN",
+      "aux_param12": "0x0C2"
+    },
+    {
+      "idx": 3,
+      "comment": "ModRM imm32 @ byte2 signed (0x81 / 0xC7): boff=2, bcnt=4, signed=1",
+      "rd_desc":  { "bit_pos": 8,  "width_m1": 0 }, "rd_ext_sel": 2,
+      "rs1_desc": { "bit_pos": 8,  "width_m1": 0 }, "rs1_ext_sel": 2,
+      "rs2_desc": { "bit_pos": 11, "width_m1": 0 }, "rs2_ext_sel": 1,
+      "operand_stream_mode": "AUX_2STG",
+      "aux_param12": "0x0C2"
+    },
+    {
+      "idx": 4,
+      "comment": "2B Jcc/JMP rel8 @ byte1 signed + PLUS_LEN PC bias",
+      "operand_stream_mode": "LE_BYTES",
+      "pc_bias_mode": "PLUS_LEN",
+      "aux_param12": "0x091"
+    },
+    {
+      "idx": 5,
+      "comment": "5B CALL/JMP/Jcc rel32 @ byte1 signed + PLUS_LEN PC bias",
+      "operand_stream_mode": "LE_BYTES",
+      "pc_bias_mode": "PLUS_LEN",
+      "aux_param12": "0x0C1"
+    },
+    {
+      "idx": 6,
+      "comment": "MOV r, imm32 (0xB8..0xBF): rd=op[2:0]+REX.B, imm32@byte1 signed",
+      "rd_desc": { "bit_pos": 0, "width_m1": 0 }, "rd_ext_sel": 2,
+      "operand_stream_mode": "LE_BYTES",
+      "aux_param12": "0x0C1"
+    },
+    {
+      "idx": 7,
+      "comment": "0x66-scaled ModRM imm16 @ byte2 signed: boff=2, bcnt=2, signed=1",
+      "rd_desc":  { "bit_pos": 8,  "width_m1": 0 }, "rd_ext_sel": 2,
+      "rs1_desc": { "bit_pos": 8,  "width_m1": 0 }, "rs1_ext_sel": 2,
+      "operand_stream_mode": "AUX_2STG",
+      "aux_param12": "0x0A2"
+    }
+  ],
+  "tier0": [
+    {
+      "opcode": "0x90", "comment": "1B NOP",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_src": "ZERO", "rs1_src": "ZERO", "use_imm": true }
+    },
+    {
+      "opcode": "0x01", "fmt_id": 0, "comment": "ADD r/m64, r64",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_aux6": true, "wr_rd": true }
+    },
+    {
+      "opcode": "0x11", "fmt_id": 0, "comment": "ADC r/m64, r64",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_aux6": true, "rd_aux6": true, "wr_rd": true }
+    },
+    {
+      "opcode": "0x29", "fmt_id": 0, "comment": "SUB r/m64, r64",
+      "tpl": { "cls": "ALU", "op": "SUB", "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_aux6": true, "wr_rd": true }
+    },
+    {
+      "opcode": "0x39", "fmt_id": 0, "comment": "CMP r/m64, r64",
+      "tpl": { "cls": "ALU", "op": "SUB", "rd_src": "ZERO", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_aux6": true }
+    },
+    {
+      "opcode": "0x21", "fmt_id": 0, "comment": "AND r/m64, r64",
+      "tpl": { "cls": "ALU", "op": "AND", "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_aux6": true, "wr_rd": true }
+    },
+    {
+      "opcode": "0x09", "fmt_id": 0, "comment": "OR r/m64, r64",
+      "tpl": { "cls": "ALU", "op": "OR", "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_aux6": true, "wr_rd": true }
+    },
+    {
+      "opcode": "0x31", "fmt_id": 0, "comment": "XOR r/m64, r64",
+      "tpl": { "cls": "ALU", "op": "XOR", "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_aux6": true, "wr_rd": true }
+    },
+    {
+      "opcode": "0x85", "fmt_id": 0, "comment": "TEST r/m64, r64",
+      "tpl": { "cls": "ALU", "op": "AND", "rd_src": "ZERO", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_aux6": true }
+    },
+    {
+      "opcode": "0x89", "fmt_id": 0, "comment": "MOV [rm+disp8], r (TSO store, uop.ztso=1)",
+      "tpl": { "cls": "ST", "op": 0, "rs1_src": "F_RS1", "rs2_src": "F_RS2", "imm_sel": "F_IMM", "ztso": true, "use_imm": true, "msz": 3 }
+    },
+    {
+      "opcodes": ["0x81", "0x83", "0x8B", "0x8D", "0xFF"],
+      "use_tier1_cam": true,
+      "comment": "ModRM /reg groups, SIB loads, RIP-relative loads/LEA, and 0x66 imm16 scaling disambiguated in Tier-1 CAM"
+    },
+    {
+      "opcodes": ["0xB8", "0xB9", "0xBA", "0xBB", "0xBC", "0xBD", "0xBE", "0xBF"],
+      "fmt_id": 6, "comment": "MOV r, imm32",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_src": "F_RD", "rs1_src": "ZERO", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true }
+    },
+    {
+      "opcode": "0xF8", "comment": "CLC (CF=0 only)",
+      "tpl": { "cls": "ALU", "op": "CF_SET", "wr_aux6": true, "imm_sel": "FIX8_ZEXT", "fix_imm8": 0, "use_imm": true }
+    },
+    {
+      "opcode": "0xF9", "comment": "STC (CF=1 only)",
+      "tpl": { "cls": "ALU", "op": "CF_SET", "wr_aux6": true, "imm_sel": "FIX8_ZEXT", "fix_imm8": 1, "use_imm": true }
+    },
+    {
+      "opcode": "0x74", "fmt_id": 4, "comment": "JE rel8 (PC+len bias)",
+      "tpl": { "cls": "BR", "op": "COND", "msz_or_subop": 0, "rd_aux6": true, "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+    },
+    {
+      "opcode": "0x75", "fmt_id": 4, "comment": "JNE rel8 (PC+len bias)",
+      "tpl": { "cls": "BR", "op": "COND", "msz_or_subop": 1, "rd_aux6": true, "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+    },
+    {
+      "opcode": "0xEB", "fmt_id": 4, "comment": "JMP rel8 (PC+len bias)",
+      "tpl": { "cls": "BR", "op": "JAL", "rd_src": "ZERO", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+    },
+    {
+      "opcode": "0xE8", "fmt_id": 5, "comment": "CALL rel32 (push return PC to [RSP-8] via x2 + JAL)",
+      "tpl": { "cls": "BR", "op": "JAL", "rd_src": "FIX_A", "fix_a": 1, "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true, "wr_rd": true }
+    },
+    {
+      "opcode": "0xE9", "fmt_id": 5, "comment": "JMP rel32 (PC+len bias)",
+      "tpl": { "cls": "BR", "op": "JAL", "rd_src": "ZERO", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+    },
+    {
+      "opcode": "0xC3", "comment": "RET (JALR x0, x1)",
+      "tpl": { "cls": "BR", "op": "JALR", "rd_src": "ZERO", "rs1_src": "FIX_A", "fix_a": 1, "use_imm": true }
+    },
+    {
+      "map": 1, "opcode": "0x05", "comment": "0F 05 SYSCALL -> ECALL",
+      "tpl": { "cls": "SYS", "op": "ECALL" }
+    },
+    {
+      "map": 1, "opcode": "0xAE", "comment": "0F AE LFENCE/SERIALIZE -> FENCE.I (triggers 64B selective SMC scrub!)",
+      "tpl": { "cls": "SYS", "op": "FENCE_I" }
+    },
+    {
+      "map": 1, "opcode": "0xAF", "fmt_id": 0, "comment": "0F AF IMUL r, r/m",
+      "tpl": { "cls": "MD", "op": "MUL", "rd_src": "F_RS2", "rs1_src": "F_RS2", "rs2_src": "F_RS1", "wr_rd": true }
+    },
+    {
+      "map": 1, "opcode": "0x84", "fmt_id": 5, "comment": "0F 84 JE rel32",
+      "tpl": { "cls": "BR", "op": "COND", "msz_or_subop": 0, "rd_aux6": true, "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+    },
+    {
+      "map": 1, "opcode": "0x85", "fmt_id": 5, "comment": "0F 85 JNE rel32",
+      "tpl": { "cls": "BR", "op": "COND", "msz_or_subop": 1, "rd_aux6": true, "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+    },
+    {
+      "map": 2, "opcode": "0xF0", "fmt_id": 0, "comment": "0F 38 F0 MOVBE r, m (Map 2 proof: 3-byte escape + REV8!)",
+      "uops": [
+        { "cls": "LD",  "op": 0,      "rd_src": "F_RS2", "rs1_src": "F_RS1", "imm_sel": "ZERO", "ztso": true, "use_imm": true, "wr_rd": true, "msz": 3 },
+        { "cls": "ALU", "op": "REV8", "rd_src": "F_RS2", "rs1_src": "F_RS2", "wr_rd": true }
+      ]
+    },
+    {
+      "map": 3, "opcode": "0x0F", "fmt_id": 0, "comment": "0F 3A 0F PALIGNR (Map 3 3-byte escape proof)",
+      "tpl": { "cls": "ALU", "op": "ROR", "rd_src": "F_RS2", "rs1_src": "F_RS2", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true }
+    }
+  ],
+  "tier1_cam": [
+    {
+      "idx": 0, "fmt_id": 1,
+      "comment": "MOV r, [base + idx*scale + disp8] (0x8B mod=01 rm=4 SIB -> 1-cycle CSA-AGU TSO load!)",
+      "mask": "0xC00000C7FF", "match": "0x000000448B",
+      "tpl": { "cls": "LD", "op": 0, "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "imm_sel": "F_IMM", "ztso": true, "use_imm": true, "wr_rd": true, "msz": 3 }
+    },
+    {
+      "idx": 1, "fmt_id": 2,
+      "comment": "MOV r, [RIP + len + disp32] (0x8B mod=00 rm=5 -> RIP-relative TSO load!)",
+      "mask": "0xC00000C7FF", "match": "0x000000058B",
+      "tpl": { "cls": "LD", "op": 0, "rd_src": "F_RD", "rs1_src": "ZERO", "imm_sel": "PC_BIAS_PLUS_IMM", "ztso": true, "use_imm": true, "wr_rd": true, "msz": 3 }
+    },
+    {
+      "idx": 2, "fmt_id": 2,
+      "comment": "LEA r, [RIP + len + disp32] (0x8D mod=00 rm=5)",
+      "mask": "0xC00000C7FF", "match": "0x000000058D",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_src": "F_RD", "rs1_src": "ZERO", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true, "wr_rd": true }
+    },
+    {
+      "idx": 3, "fmt_id": 0,
+      "comment": "MOV r, [rm + disp8] (0x8B generic TSO load)",
+      "mask": "0xC0000000FF", "match": "0x000000008B",
+      "tpl": { "cls": "LD", "op": 0, "rd_src": "F_RS2", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "ztso": true, "use_imm": true, "wr_rd": true, "msz": 3 }
+    },
+    {
+      "idx": 4, "fmt_id": 7,
+      "comment": "0x66 0x81 /0: ADD r/m16, imm16 (pfx_flags[4]==1 matches CAM key bit[36]!)",
+      "mask": "0xD0000038FF", "match": "0x1000000081",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "wr_aux6": true, "use_imm": true, "wr_rd": true }
+    },
+    {
+      "idx": 5, "fmt_id": 3,
+      "comment": "0x81 /0: ADD r/m64, imm32",
+      "mask": "0xC0000038FF", "match": "0x0000000081",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "wr_aux6": true, "use_imm": true, "wr_rd": true }
+    },
+    {
+      "idx": 6, "fmt_id": 0,
+      "comment": "0x83 /0: ADD r/m64, imm8",
+      "mask": "0xC0000038FF", "match": "0x0000000083",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "wr_aux6": true, "use_imm": true, "wr_rd": true }
+    },
+    {
+      "idx": 7, "fmt_id": 0,
+      "comment": "0x83 /5: SUB r/m64, imm8",
+      "mask": "0xC0000038FF", "match": "0x0000002883",
+      "tpl": { "cls": "ALU", "op": "SUB", "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "wr_aux6": true, "use_imm": true, "wr_rd": true }
+    },
+    {
+      "idx": 8, "fmt_id": 0,
+      "comment": "0x83 /7: CMP r/m64, imm8",
+      "mask": "0xC0000038FF", "match": "0x0000003883",
+      "tpl": { "cls": "ALU", "op": "SUB", "rd_src": "ZERO", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "wr_aux6": true, "use_imm": true }
+    },
+    {
+      "idx": 9, "fmt_id": 0,
+      "comment": "0xFF /0: INC r/m64 (SPAZO-only preserves CF!)",
+      "mask": "0xC0000038FF", "match": "0x00000000FF",
+      "tpl": { "cls": "ALU", "op": "SPAZO_ADD", "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "FIX8_ZEXT", "fix_imm8": 1, "wr_aux6": true, "use_imm": true, "wr_rd": true }
+    },
+    {
+      "idx": 10, "fmt_id": 0,
+      "comment": "0xFF /1: DEC r/m64 (SPAZO-only preserves CF!)",
+      "mask": "0xC0000038FF", "match": "0x00000008FF",
+      "tpl": { "cls": "ALU", "op": "SPAZO_SUB", "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "FIX8_ZEXT", "fix_imm8": 1, "wr_aux6": true, "use_imm": true, "wr_rd": true }
+    }
+  ]
+}

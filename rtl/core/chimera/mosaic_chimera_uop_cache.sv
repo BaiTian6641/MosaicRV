@@ -6,7 +6,7 @@
 // Strictly R01- & I09-Compliant ISA-Agnostic Hardware Acceleration Engine:
 //   * ZERO hardcoded external ISA opcodes anywhere in RTL (R01). Works
 //     identically for WebAssembly (stack-based), register-direct RISC/CISC
-//     DBT guest ISAs, Docker/OCI eBPF, and QEMU-TCG DBT hot superblocks.
+//     DBT guest ISAs, packet filters, and QEMU-TCG DBT hot superblocks.
 //   * NEVER stores physical PRF tags, ROB tags, or SpecEpoch (I09): stores
 //     strictly symbolic/architectural register IDs (x0..x47) and relative
 //     guest offsets.
@@ -33,6 +33,7 @@
 `verilator_config
 lint_off -rule PINMISSING -file "*" -match "*uoc_scrub_busy_o*"
 lint_off -rule PINMISSING -file "*" -match "*rf_commit_*"
+lint_off -rule PINMISSING -file "*" -match "*lk_tos_hdr_o*"
 `verilog
 `endif
 
@@ -49,11 +50,13 @@ module mosaic_chimera_uop_cache #(
     parameter bit          USE_ICS55_HARD_SRAM = 1'b0,
     parameter bit          COLD_SHADOW_BANK_EN = 1'b1,
     parameter bit          CALL_STACK_EN       = 1'b1,
-    // Wave 27.3B: Optional Way-4 high-PC XOR (`PC[26:20]`) breaking 1..8 MiB power-of-2
-    // stride aliasing (hardware fallback vs 0-HW-cost software layout stagger).
-    // Default 1'b0 preserves frozen W4_STD_PROD behavior 100% bit-exact.
+    // Chimera v3.2 (CO-P1-02): Way-4 high-PC XOR (`PC[26:20]`) enabled by default
+    // to eliminate 1..16 MiB power-of-2 stride conflict cliffs out-of-the-box.
     /* verilator lint_off UNUSEDPARAM */
-    parameter bit          UOC_WAY4_HI_XOR_EN  = 1'b0
+    parameter bit          UOC_WAY4_HI_XOR_EN  = 1'b1,
+    // Chimera v3.2 (CO-P0-04): Store 12-bit ToS-relative header inside existing 512b
+    // SRAM row (481 + 12 = 493 <= 512 -> 0 extra hard SRAM macros, strictly I09-clean!).
+    parameter bit          TOS_HDR_EN          = 1'b1
     /* verilator lint_on UNUSEDPARAM */
 ) (
     input  logic                            clk_i,
@@ -78,6 +81,8 @@ module mosaic_chimera_uop_cache #(
     input  logic [7:0]                      decode_epoch_i,
     input  logic [15:0]                     code_gen_i,
     input  logic                            ztso_en_i,
+    // Chimera v3.2: Post-silicon microcode patch epoch tag (defaulted -> 0 PINMISSING)
+    input  logic [7:0]                      patch_epoch_i        = 8'd0,
 
     // Live Linear-Memory Sandbox Bounds (re-checked dynamically on every hit!)
     input  logic                            linmem_en_i,
@@ -107,6 +112,10 @@ module mosaic_chimera_uop_cache #(
     /* verilator lint_off UNUSEDSIGNAL */
     input  logic                            lk_hold_i            = 1'b0,
     input  logic [7:0]                      lk_ustate_i          = 8'd0,
+    // Chimera v3.2 (CO-P0-04): Live ToS-relative `6'b111_xxx` token resolution on UOC hit
+    input  logic                            lk_tos_resolve_en_i  = 1'b0,
+    input  logic [2:0]                      lk_tos_head_i        = 3'd0,
+    input  logic                            lk_tos_nano_i        = 1'b0,
     /* verilator lint_on UNUSEDSIGNAL */
 
     output logic                            lk_hit_o,
@@ -159,6 +168,8 @@ module mosaic_chimera_uop_cache #(
     output logic [EMIT_W-1:0]               lk_uop_is_guard_o,
     output logic [EMIT_W-1:0]               lk_uop_is_fold_csum_o,
     output logic                            lk_raw_tag_hit_o,
+    // Chimera v3.2: Per-line ToS-relative header {min_tos_depth[3:0], headroom[3:0], net_delta[3:0]}
+    output logic [11:0]                     lk_tos_hdr_o,
 
     // Refill Port (Populated on cold miss after Emitter folds up to 8-15 guest ops -> <=4 uops)
     input  logic                            rf_valid_i,
@@ -211,6 +222,7 @@ module mosaic_chimera_uop_cache #(
     /* verilator lint_off UNUSEDSIGNAL */
     input  logic [7:0]                      rf_ustate_i              = 8'd0,
     input  logic [7:0]                      rf_ustate_exit_i         = 8'd0,
+    input  logic [11:0]                     rf_tos_hdr_i             = 12'd0,
     /* verilator lint_on UNUSEDSIGNAL */
     // W4 v3.0: Pre-packed raw L2-to-L1 refill bypass & committed-refill export
     // (0 extra SRAM ports, 100% H0 == H1 parity, defaulted for legacy callers)
@@ -281,6 +293,9 @@ module mosaic_chimera_uop_cache #(
     localparam int unsigned HDR_BASE_W = EMIT_W + 7 + 4 + 5 + 3 + 32;
     localparam int unsigned HDR_W      = HDR_BASE_W + 42;
     localparam int unsigned HDR_EXT_W  = HDR_W + (USTATE_TAG_EN ? 8 : 0);
+    // Chimera v3.2: Optional 12-bit ToS header packed into free bits of the 512b SRAM row
+    // (`481 + 12 = 493 <= 512` -> 0 extra hard SRAM macros, preserves L2-UOC `HDR_EXT_W`!).
+    localparam int unsigned HDR_STORE_W = HDR_EXT_W + (TOS_HDR_EN ? 12 : 0);
     // Compact symbolic native uop per lane (94 bits; signed 32-bit immediate + 6b guest PC offset; strictly I09-clean)
     // {pcoff[5:0], no_irq, mcont_next, mcont_prev, store_auth, amo_rl, amo_aq, is_amo, rs3[5:0],
     //  cls[2:0], dom[1:0], rd[5:0], rs1[5:0], rs2[5:0], op[5:0], msz[2:0], aux[2:0],
@@ -343,6 +358,7 @@ module mosaic_chimera_uop_cache #(
     logic [15:0]       ctx_asid_q         [0:NBANKS-1];
     logic [31:0]       ctx_pack_hash_q    [0:NBANKS-1];
     logic [7:0]        ctx_decode_epoch_q [0:NBANKS-1];
+    logic [7:0]        ctx_patch_epoch_q  [0:NBANKS-1];
     logic [15:0]       ctx_code_gen_q     [0:NBANKS-1];
     logic [31:0]       ctx_va_hi_q        [0:NBANKS-1];
 
@@ -451,6 +467,7 @@ module mosaic_chimera_uop_cache #(
                             (asid_i         == ctx_asid_q[act_b_c]) &&
                             (pack_hash_i    == ctx_pack_hash_q[act_b_c]) &&
                             (decode_epoch_i == eff_ctx_epoch_c) &&
+                            (patch_epoch_i  == ctx_patch_epoch_q[act_b_c]) &&
                             (code_gen_i     == ctx_code_gen_q[act_b_c]) &&
                             (lk_pc_i[63:32] == ctx_va_hi_q[act_b_c]);
 
@@ -460,6 +477,7 @@ module mosaic_chimera_uop_cache #(
                             (asid_i         == ctx_asid_q[act_b_c]) &&
                             (pack_hash_i    == ctx_pack_hash_q[act_b_c]) &&
                             (decode_epoch_i == eff_ctx_epoch_c) &&
+                            (patch_epoch_i  == ctx_patch_epoch_q[act_b_c]) &&
                             (code_gen_i     == ctx_code_gen_q[act_b_c]) &&
                             (rf_pc_i[63:32] == ctx_va_hi_q[act_b_c]);
 
@@ -669,37 +687,44 @@ module mosaic_chimera_uop_cache #(
     logic [UOP_W-1:0]     rf_lane_w_c [0:LANE_STORE_N-1];
     logic [UOP_W-1:0]     hit_lane_w  [0:LANE_STORE_N-1];
     /* verilator lint_on UNUSEDSIGNAL */
-    logic [HDR_EXT_W-1:0] rf_hdr_c;
+    logic [HDR_EXT_W-1:0]   rf_hdr_c;
+    logic [HDR_STORE_W-1:0] rf_hdr_store_c;
 
     // Unpack Hit Superblock + Optional SYNC_UOC_RD 2-Stage Sync-SRAM Pipeline + Live I08 Guard
-    logic                 eff_hit_c;
-    logic [63:0]          eff_lk_pc_c;
-    logic [56:0]          eff_lk_pc_hi_p1_c;
-    logic [4:0]           eff_lk_sp_c;
+    logic                   eff_hit_c;
+    logic [63:0]            eff_lk_pc_c;
+    logic [56:0]            eff_lk_pc_hi_p1_c;
+    logic [4:0]             eff_lk_sp_c;
     /* verilator lint_off UNUSEDSIGNAL */
-    logic [7:0]           eff_lk_ustate_c;
+    logic [7:0]             eff_lk_ustate_c;
+    logic                   eff_tos_res_en_c;
+    logic [2:0]             eff_tos_head_c;
+    logic                   eff_tos_nano_c;
     /* verilator lint_on UNUSEDSIGNAL */
-    logic [HDR_EXT_W-1:0] hit_hdr_w;
-    logic [UOP_W-1:0]     hit_lane0_w;
-    logic [UOP_W-1:0]     hit_lane1_w;
-    logic [UOP_W-1:0]     hit_lane2_w;
-    logic [UOP_W-1:0]     hit_lane3_w;
-    logic [EMIT_W-1:0]    raw_uop_v_c;
-    logic [31:0]          hit_br_lo_c;
-    logic                 clean_hit_c;
-    logic                 s2_lk_valid_c;
+    logic [HDR_STORE_W-1:0] hit_hdr_store_w;
+    logic [HDR_EXT_W-1:0]   hit_hdr_w;
+    logic [UOP_W-1:0]       hit_lane0_w;
+    logic [UOP_W-1:0]       hit_lane1_w;
+    logic [UOP_W-1:0]       hit_lane2_w;
+    logic [UOP_W-1:0]       hit_lane3_w;
+    logic [EMIT_W-1:0]      raw_uop_v_c;
+    logic [31:0]            hit_br_lo_c;
+    logic                   clean_hit_c;
+    logic                   s2_lk_valid_c;
+
+    assign hit_hdr_w = hit_hdr_store_w[HDR_EXT_W-1:0];
 
     if (!HARD_SRAM_ACTIVE) begin : g_behav_uoc_mem
         // Reset-free 1D `$mem_v2` SRAM arrays (physically realizable 1R1W banks)
-        (* ram_style = "block" *) logic [HDR_EXT_W-1:0] hdr_mem_q   [0:EFF_WAYS*SETS-1];
-        (* ram_style = "block" *) logic [UOP_W-1:0]     lane0_mem_q [0:EFF_WAYS*SETS-1];
-        (* ram_style = "block" *) logic [UOP_W-1:0]     lane1_mem_q [0:EFF_WAYS*SETS-1];
-        (* ram_style = "block" *) logic [UOP_W-1:0]     lane2_mem_q [0:EFF_WAYS*SETS-1];
-        (* ram_style = "block" *) logic [UOP_W-1:0]     lane3_mem_q [0:EFF_WAYS*SETS-1];
+        (* ram_style = "block" *) logic [HDR_STORE_W-1:0] hdr_mem_q   [0:EFF_WAYS*SETS-1];
+        (* ram_style = "block" *) logic [UOP_W-1:0]       lane0_mem_q [0:EFF_WAYS*SETS-1];
+        (* ram_style = "block" *) logic [UOP_W-1:0]       lane1_mem_q [0:EFF_WAYS*SETS-1];
+        (* ram_style = "block" *) logic [UOP_W-1:0]       lane2_mem_q [0:EFF_WAYS*SETS-1];
+        (* ram_style = "block" *) logic [UOP_W-1:0]       lane3_mem_q [0:EFF_WAYS*SETS-1];
 
         always_ff @(posedge clk_i) begin : ff_behav_uoc_sram_wr
             if (do_rf_we_c) begin
-                hdr_mem_q[rf_slot_c]   <= rf_hdr_c;
+                hdr_mem_q[rf_slot_c]   <= rf_hdr_store_c;
                 lane0_mem_q[rf_slot_c] <= rf_lane_w_c[0];
                 lane1_mem_q[rf_slot_c] <= rf_lane_w_c[1];
                 lane2_mem_q[rf_slot_c] <= rf_lane_w_c[2];
@@ -717,25 +742,31 @@ module mosaic_chimera_uop_cache #(
             assign eff_lk_pc_hi_p1_c = lk_pc_i[63:7] + 57'd1;
             assign eff_lk_sp_c       = lk_sp_i;
             assign eff_lk_ustate_c   = lk_ustate_i;
+            assign eff_tos_res_en_c  = lk_tos_resolve_en_i;
+            assign eff_tos_head_c    = lk_tos_head_i;
+            assign eff_tos_nano_c    = lk_tos_nano_i;
             assign s2_lk_valid_c     = 1'b0;
-            assign hit_hdr_w         = data_sram_re_c ? hdr_mem_q[data_sram_raddr_c]   : {HDR_EXT_W{1'b0}};
+            assign hit_hdr_store_w   = data_sram_re_c ? hdr_mem_q[data_sram_raddr_c]   : {HDR_STORE_W{1'b0}};
             assign hit_lane0_w       = data_sram_re_c ? lane0_mem_q[data_sram_raddr_c] : {UOP_W{1'b0}};
             assign hit_lane1_w       = data_sram_re_c ? lane1_mem_q[data_sram_raddr_c] : {UOP_W{1'b0}};
             assign hit_lane2_w       = data_sram_re_c ? lane2_mem_q[data_sram_raddr_c] : {UOP_W{1'b0}};
             assign hit_lane3_w       = data_sram_re_c ? lane3_mem_q[data_sram_raddr_c] : {UOP_W{1'b0}};
         end else begin : g_uoc_sync_rd
-            logic                 s2_hit_q;
-            logic                 s2_lk_v_q;
-            logic [63:0]          s2_pc_q;
-            logic [56:0]          s2_pc_hi_p1_q;
-            logic [4:0]           s2_sp_q;
-            logic [7:0]           s2_ustate_q;
-            logic [HDR_EXT_W-1:0] s2_hdr_q;
-            logic [UOP_W-1:0]     s2_l0_q, s2_l1_q, s2_l2_q, s2_l3_q;
-            logic                 same_bank_diff_slot_c;
-            logic                 same_addr_rw_c;
-            logic                 s1_hit_eff_c;
-            logic                 data_sram_re_c;
+            logic                   s2_hit_q;
+            logic                   s2_lk_v_q;
+            logic [63:0]            s2_pc_q;
+            logic [56:0]            s2_pc_hi_p1_q;
+            logic [4:0]             s2_sp_q;
+            logic [7:0]             s2_ustate_q;
+            logic                   s2_tos_res_en_q;
+            logic [2:0]             s2_tos_head_q;
+            logic                   s2_tos_nano_q;
+            logic [HDR_STORE_W-1:0] s2_hdr_q;
+            logic [UOP_W-1:0]       s2_l0_q, s2_l1_q, s2_l2_q, s2_l3_q;
+            logic                   same_bank_diff_slot_c;
+            logic                   same_addr_rw_c;
+            logic                   s1_hit_eff_c;
+            logic                   data_sram_re_c;
 
             // Match 2/4-bank 1RW `w4_chimera_uoc_sram_ics55` exact bank conflict & same-addr bypass
             // when ENTRIES==512 or 1024 && EMIT_W==4 for 100% cycle-for-cycle Sim == ASIC parity!
@@ -752,27 +783,33 @@ module mosaic_chimera_uop_cache #(
 
             always_ff @(posedge clk_i) begin : ff_sync_uoc_u2
                 if (!rst_n_i) begin
-                    s2_hit_q      <= 1'b0;
-                    s2_lk_v_q     <= 1'b0;
-                    s2_pc_q       <= 64'd0;
-                    s2_pc_hi_p1_q <= 57'd0;
-                    s2_sp_q       <= 5'd0;
-                    s2_ustate_q   <= 8'd0;
+                    s2_hit_q        <= 1'b0;
+                    s2_lk_v_q       <= 1'b0;
+                    s2_pc_q         <= 64'd0;
+                    s2_pc_hi_p1_q   <= 57'd0;
+                    s2_sp_q         <= 5'd0;
+                    s2_ustate_q     <= 8'd0;
+                    s2_tos_res_en_q <= 1'b0;
+                    s2_tos_head_q   <= 3'd0;
+                    s2_tos_nano_q   <= 1'b0;
                 end else if (inv_all_i || coh_inv_valid_i || scrub_active_q || !en_i || !exec_perm_ok_i) begin
-                    s2_hit_q      <= 1'b0;
-                    s2_lk_v_q     <= 1'b0;
+                    s2_hit_q        <= 1'b0;
+                    s2_lk_v_q       <= 1'b0;
                 end else if (!lk_hold_i) begin
-                    s2_hit_q      <= s1_hit_eff_c;
-                    s2_lk_v_q     <= en_i && lk_valid_i;
-                    s2_pc_q       <= lk_pc_i;
-                    s2_pc_hi_p1_q <= lk_pc_i[63:7] + 57'd1;
-                    s2_sp_q       <= lk_sp_i;
-                    s2_ustate_q   <= lk_ustate_i;
+                    s2_hit_q        <= s1_hit_eff_c;
+                    s2_lk_v_q       <= en_i && lk_valid_i;
+                    s2_pc_q         <= lk_pc_i;
+                    s2_pc_hi_p1_q   <= lk_pc_i[63:7] + 57'd1;
+                    s2_sp_q         <= lk_sp_i;
+                    s2_ustate_q     <= lk_ustate_i;
+                    s2_tos_res_en_q <= lk_tos_resolve_en_i;
+                    s2_tos_head_q   <= lk_tos_head_i;
+                    s2_tos_nano_q   <= lk_tos_nano_i;
                 end
             end
             always_ff @(posedge clk_i) begin : ff_sync_uoc_data
                 if (data_sram_re_c) begin
-                    s2_hdr_q <= same_addr_rw_c ? rf_hdr_c        : hdr_mem_q[hit_slot_c];
+                    s2_hdr_q <= same_addr_rw_c ? rf_hdr_store_c  : hdr_mem_q[hit_slot_c];
                     s2_l0_q  <= same_addr_rw_c ? rf_lane_w_c[0]  : lane0_mem_q[hit_slot_c];
                     s2_l1_q  <= same_addr_rw_c ? rf_lane_w_c[1]  : lane1_mem_q[hit_slot_c];
                     s2_l2_q  <= same_addr_rw_c ? rf_lane_w_c[2]  : lane2_mem_q[hit_slot_c];
@@ -784,8 +821,11 @@ module mosaic_chimera_uop_cache #(
             assign eff_lk_pc_hi_p1_c = s2_pc_hi_p1_q;
             assign eff_lk_sp_c       = s2_sp_q;
             assign eff_lk_ustate_c   = s2_ustate_q;
+            assign eff_tos_res_en_c  = s2_tos_res_en_q;
+            assign eff_tos_head_c    = s2_tos_head_q;
+            assign eff_tos_nano_c    = s2_tos_nano_q;
             assign s2_lk_valid_c     = s2_lk_v_q;
-            assign hit_hdr_w         = s2_hdr_q;
+            assign hit_hdr_store_w   = s2_hdr_q;
             assign hit_lane0_w       = s2_l0_q;
             assign hit_lane1_w       = s2_l1_q;
             assign hit_lane2_w       = s2_l2_q;
@@ -817,13 +857,17 @@ module mosaic_chimera_uop_cache #(
         end
     end else begin : g_ics55_uoc_sram
         // Official 8x (512-entry) / 16x (1024-entry) `ics55_ecos_sram_256x128_m4` hard SRAM binding
-        localparam int unsigned HARD_DATA_W = HDR_EXT_W + 4 * UOP_W;
+        // HARD_DATA_W = 493 <= 512 (with USTATE_TAG_EN=1, TOS_HDR_EN=1) -> 0 extra hard SRAM macros!
+        localparam int unsigned HARD_DATA_W = HDR_STORE_W + 4 * UOP_W;
         logic                   s2_hit_q;
         logic                   s2_lk_v_q;
         logic [63:0]            s2_pc_q;
         logic [56:0]            s2_pc_hi_p1_q;
         logic [4:0]             s2_sp_q;
         logic [7:0]             s2_ustate_q;
+        logic                   s2_tos_res_en_q;
+        logic [2:0]             s2_tos_head_q;
+        logic                   s2_tos_nano_q;
         logic                   same_bank_diff_slot_c;
         logic                   s1_hit_eff_c;
         logic [HARD_DATA_W-1:0] sram_rdata_w;
@@ -843,27 +887,33 @@ module mosaic_chimera_uop_cache #(
             .rdata_o (sram_rdata_w),
             .we_i    (do_rf_we_c),
             .waddr_i (rf_slot_c),
-            .wdata_i ({rf_hdr_c, rf_lane_w_c[3], rf_lane_w_c[2], rf_lane_w_c[1], rf_lane_w_c[0]})
+            .wdata_i ({rf_hdr_store_c, rf_lane_w_c[3], rf_lane_w_c[2], rf_lane_w_c[1], rf_lane_w_c[0]})
         );
 
         always_ff @(posedge clk_i) begin : ff_ics55_uoc_u2
             if (!rst_n_i) begin
-                s2_hit_q      <= 1'b0;
-                s2_lk_v_q     <= 1'b0;
-                s2_pc_q       <= 64'd0;
-                s2_pc_hi_p1_q <= 57'd0;
-                s2_sp_q       <= 5'd0;
-                s2_ustate_q   <= 8'd0;
+                s2_hit_q        <= 1'b0;
+                s2_lk_v_q       <= 1'b0;
+                s2_pc_q         <= 64'd0;
+                s2_pc_hi_p1_q   <= 57'd0;
+                s2_sp_q         <= 5'd0;
+                s2_ustate_q     <= 8'd0;
+                s2_tos_res_en_q <= 1'b0;
+                s2_tos_head_q   <= 3'd0;
+                s2_tos_nano_q   <= 1'b0;
             end else if (inv_all_i || coh_inv_valid_i || scrub_active_q || !en_i || !exec_perm_ok_i) begin
-                s2_hit_q      <= 1'b0;
-                s2_lk_v_q     <= 1'b0;
+                s2_hit_q        <= 1'b0;
+                s2_lk_v_q       <= 1'b0;
             end else if (!lk_hold_i) begin
-                s2_hit_q      <= s1_hit_eff_c;
-                s2_lk_v_q     <= en_i && lk_valid_i;
-                s2_pc_q       <= lk_pc_i;
-                s2_pc_hi_p1_q <= lk_pc_i[63:7] + 57'd1;
-                s2_sp_q       <= lk_sp_i;
-                s2_ustate_q   <= lk_ustate_i;
+                s2_hit_q        <= s1_hit_eff_c;
+                s2_lk_v_q       <= en_i && lk_valid_i;
+                s2_pc_q         <= lk_pc_i;
+                s2_pc_hi_p1_q   <= lk_pc_i[63:7] + 57'd1;
+                s2_sp_q         <= lk_sp_i;
+                s2_ustate_q     <= lk_ustate_i;
+                s2_tos_res_en_q <= lk_tos_resolve_en_i;
+                s2_tos_head_q   <= lk_tos_head_i;
+                s2_tos_nano_q   <= lk_tos_nano_i;
             end
         end
 
@@ -872,8 +922,11 @@ module mosaic_chimera_uop_cache #(
         assign eff_lk_pc_hi_p1_c = s2_pc_hi_p1_q;
         assign eff_lk_sp_c       = s2_sp_q;
         assign eff_lk_ustate_c   = s2_ustate_q;
+        assign eff_tos_res_en_c  = s2_tos_res_en_q;
+        assign eff_tos_head_c    = s2_tos_head_q;
+        assign eff_tos_nano_c    = s2_tos_nano_q;
         assign s2_lk_valid_c     = s2_lk_v_q;
-        assign {hit_hdr_w, hit_lane3_w, hit_lane2_w, hit_lane1_w, hit_lane0_w} = sram_rdata_w;
+        assign {hit_hdr_store_w, hit_lane3_w, hit_lane2_w, hit_lane1_w, hit_lane0_w} = sram_rdata_w;
     end
 
     assign hit_lane_w[0] = hit_lane0_w;
@@ -914,6 +967,31 @@ module mosaic_chimera_uop_cache #(
     end else begin : g_no_ustate_exit_out
         assign lk_ustate_exit_o      = 8'd0;
     end
+    if (TOS_HDR_EN) begin : g_tos_hdr_out
+        assign lk_tos_hdr_o          = eff_hit_c ? hit_hdr_store_w[HDR_EXT_W +: 12] : 12'd0;
+    end else begin : g_no_tos_hdr_out
+        assign lk_tos_hdr_o          = 12'd0;
+    end
+
+    // Chimera v3.2 (CO-P0-04): Purely symbolic ToS-relative token (`6'b111_xxx`) resolver
+    // (strictly I09-clean: zero PRF/ROB/epoch stored in UOC!)
+    function automatic logic [5:0] resolve_tos_tok(
+        input logic [5:0] reg_id,
+        input logic [2:0] head,
+        input logic       is_nano
+    );
+        logic [2:0] eff_idx;
+        if (reg_id[5:3] == 3'b111) begin
+            eff_idx = head + reg_id[2:0];
+            if (is_nano) begin
+                return {4'b0111, eff_idx[1:0]};
+            end else begin
+                return {3'b011, eff_idx[2:0]};
+            end
+        end else begin
+            return reg_id;
+        end
+    endfunction
 
     // Precompute CSR-stable upper-27b & low-6b per-msz thresholds from `linmem_limit_i`
     // in parallel with SRAM Q (Wave 27.3B timing-safe optimization of `#662`):
@@ -1091,12 +1169,19 @@ module mosaic_chimera_uop_cache #(
             lk_uop_aux_o[k*3 +: 3]     = u_v[40 +: 3];
             lk_uop_msz_o[k*3 +: 3]     = msz_v;
             lk_uop_op_o[k*6 +: 6]      = u_v[46 +: 6];
-            lk_uop_rs2_o[k*6 +: 6]     = is_guard49_v ? 6'd0 : u_v[52 +: 6];
-            lk_uop_rs1_o[k*6 +: 6]     = u_v[58 +: 6];
-            lk_uop_rd_o[k*6 +: 6]      = is_guard49_v ? 6'd0 : u_v[64 +: 6];
+            lk_uop_rs2_o[k*6 +: 6]     = is_guard49_v ? 6'd0 :
+                                         (eff_tos_res_en_c ? resolve_tos_tok(u_v[52 +: 6], eff_tos_head_c, eff_tos_nano_c)
+                                                           : u_v[52 +: 6]);
+            lk_uop_rs1_o[k*6 +: 6]     = eff_tos_res_en_c ? resolve_tos_tok(u_v[58 +: 6], eff_tos_head_c, eff_tos_nano_c)
+                                                          : u_v[58 +: 6];
+            lk_uop_rd_o[k*6 +: 6]      = is_guard49_v ? 6'd0 :
+                                         (eff_tos_res_en_c ? resolve_tos_tok(u_v[64 +: 6], eff_tos_head_c, eff_tos_nano_c)
+                                                           : u_v[64 +: 6]);
             lk_uop_dom_o[k*2 +: 2]     = u_v[70 +: 2];
             lk_uop_cls_o[k*3 +: 3]     = u_v[72 +: 3];
-            lk_uop_rs3_o[k*6 +: 6]     = is_guard49_v ? 6'd0 : u_v[75 +: 6];
+            lk_uop_rs3_o[k*6 +: 6]     = is_guard49_v ? 6'd0 :
+                                         (eff_tos_res_en_c ? resolve_tos_tok(u_v[75 +: 6], eff_tos_head_c, eff_tos_nano_c)
+                                                           : u_v[75 +: 6]);
             lk_uop_is_amo_o[k]         = u_v[81];
             lk_uop_amo_aq_o[k]         = u_v[82];
             lk_uop_amo_rl_o[k]         = u_v[83];
@@ -1193,6 +1278,11 @@ module mosaic_chimera_uop_cache #(
     end else begin : g_rf_hdr_no_ustate
         assign rf_hdr_c = rf_raw_en_i ? rf_raw_hdr_i : rf_hdr_base_c;
     end
+    if (TOS_HDR_EN) begin : g_rf_hdr_tos
+        assign rf_hdr_store_c = {rf_tos_hdr_i, rf_hdr_c};
+    end else begin : g_rf_hdr_no_tos
+        assign rf_hdr_store_c = rf_hdr_c;
+    end
 
     // Export committed cold-refill payload (packed identical to SRAM banks) for inclusive L2-UOC spill
     assign rf_commit_valid_o   = do_rf_we_c && !rf_raw_en_i;
@@ -1285,6 +1375,7 @@ module mosaic_chimera_uop_cache #(
                 ctx_asid_q[bi]         <= 16'd0;
                 ctx_pack_hash_q[bi]    <= 32'd0;
                 ctx_decode_epoch_q[bi] <= 8'd0;
+                ctx_patch_epoch_q[bi]  <= 8'd0;
                 ctx_code_gen_q[bi]     <= 16'd0;
                 ctx_va_hi_q[bi]        <= 32'd0;
             end
@@ -1372,6 +1463,7 @@ module mosaic_chimera_uop_cache #(
                         ctx_asid_q[act_b_c]         <= asid_i;
                         ctx_pack_hash_q[act_b_c]    <= pack_hash_i;
                         ctx_decode_epoch_q[act_b_c] <= decode_epoch_i;
+                        ctx_patch_epoch_q[act_b_c]  <= patch_epoch_i;
                         ctx_code_gen_q[act_b_c]     <= code_gen_i;
                         ctx_va_hi_q[act_b_c]        <= rf_pc_i[63:32];
                     end

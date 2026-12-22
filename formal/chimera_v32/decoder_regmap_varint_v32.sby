@@ -1,0 +1,42 @@
+[tasks]
+bmc_regmap_varint
+cover_regmap_varint
+mutant_regmap_x0_alias
+mutant_varint_overrun
+
+[options]
+bmc_regmap_varint: mode bmc
+bmc_regmap_varint: depth 8
+cover_regmap_varint: mode cover
+cover_regmap_varint: depth 10
+
+mutant_regmap_x0_alias: mode bmc
+mutant_regmap_x0_alias: depth 8
+mutant_regmap_x0_alias: expect fail
+
+mutant_varint_overrun: mode bmc
+mutant_varint_overrun: depth 8
+mutant_varint_overrun: expect fail
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+--pycode-begin--
+import os
+from pathlib import Path
+p = Path.home() / "mosaic-ref/eda/yosys-slang/build/slang.so"
+output("plugin -i " + os.environ.get("YOSYS_SLANG_SO", str(p) if p.is_file() else "slang"))
+--pycode-end--
+
+bmc_regmap_varint: read_slang --std 1800-2017 --single-unit -DFORMAL -DFORMAL_INIT_RESET --top decoder_regmap_varint_v32_tb mosaic_chimera_v32_pkg.sv mosaic_chimera_d1_d2_pipe_v32.sv decoder_regmap_varint_v32_tb.sv
+cover_regmap_varint: read_slang --std 1800-2017 --single-unit -DFORMAL -DFORMAL_INIT_RESET -DFORMAL_COVER --top decoder_regmap_varint_v32_tb mosaic_chimera_v32_pkg.sv mosaic_chimera_d1_d2_pipe_v32.sv decoder_regmap_varint_v32_tb.sv
+mutant_regmap_x0_alias: read_slang --std 1800-2017 --single-unit -DFORMAL -DFORMAL_INIT_RESET -DV32_MUTANT_REGMAP_X0_ALIAS --top decoder_regmap_varint_v32_tb mosaic_chimera_v32_pkg.sv mosaic_chimera_d1_d2_pipe_v32.sv decoder_regmap_varint_v32_tb.sv
+mutant_varint_overrun: read_slang --std 1800-2017 --single-unit -DFORMAL -DFORMAL_INIT_RESET -DV32_MUTANT_VARINT_OVERRUN --top decoder_regmap_varint_v32_tb mosaic_chimera_v32_pkg.sv mosaic_chimera_d1_d2_pipe_v32.sv decoder_regmap_varint_v32_tb.sv
+prep -flatten -top decoder_regmap_varint_v32_tb
+opt -full
+
+[files]
+rtl/core/chimera/mosaic_chimera_v32_pkg.sv
+rtl/core/chimera/mosaic_chimera_d1_d2_pipe_v32.sv
+formal/chimera_v32/decoder_regmap_varint_v32_tb.sv

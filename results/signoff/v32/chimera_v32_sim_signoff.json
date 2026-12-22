@@ -1,0 +1,1493 @@
+{
+  "schema": "chimera_v32_sim_signoff.v1",
+  "overall_status": "PASS",
+  "summary": {
+    "total_suites": 13,
+    "total_checks": 890,
+    "total_pass": 890,
+    "total_fail": 0,
+    "total_cycles": 165354,
+    "all_h0_eq_h1_parity": true
+  },
+  "h0_eq_h1_parity": [
+    {
+      "suite": "ucode_errata_patch",
+      "h0_hash": "0xb43696de4c0f4188",
+      "h1_hash": "0xb43696de4c0f4188",
+      "h0_cycles": 308,
+      "h1_cycles": 308,
+      "parity_pass": true
+    },
+    {
+      "suite": "fe_unified_omni_4w",
+      "h0_hash": "0x26490826edb466a4",
+      "h1_hash": "0x26490826edb466a4",
+      "h0_cycles": 6595,
+      "h1_cycles": 6595,
+      "parity_pass": true
+    },
+    {
+      "suite": "fe_unified_pod_8w",
+      "h0_hash": "0xf2ec4e0bb12cad4d",
+      "h1_hash": "0xf2ec4e0bb12cad4d",
+      "h0_cycles": 6580,
+      "h1_cycles": 6580,
+      "parity_pass": true
+    },
+    {
+      "suite": "fe_unified_nano_8k",
+      "h0_hash": "0xa05ee6dc5a7a9f0d",
+      "h1_hash": "0xa05ee6dc5a7a9f0d",
+      "h0_cycles": 5547,
+      "h1_cycles": 5547,
+      "parity_pass": true
+    },
+    {
+      "suite": "ebpf_stress_omni_4w",
+      "h0_hash": "0xa9ccd084826df5f7",
+      "h1_hash": "0xa9ccd084826df5f7",
+      "h0_cycles": 14342,
+      "h1_cycles": 14342,
+      "parity_pass": true
+    },
+    {
+      "suite": "ebpf_stress_pod_8w",
+      "h0_hash": "0x37b77302ef474623",
+      "h1_hash": "0x37b77302ef474623",
+      "h0_cycles": 13632,
+      "h1_cycles": 13632,
+      "parity_pass": true
+    },
+    {
+      "suite": "ebpf_stress_nano_8k",
+      "h0_hash": "0x4d05347c463c7574",
+      "h1_hash": "0x4d05347c463c7574",
+      "h0_cycles": 16464,
+      "h1_cycles": 16464,
+      "parity_pass": true
+    }
+  ],
+  "suites": {
+    "ucode_errata_patch": {
+      "h0": {
+        "suite": "tb_v32_ucode_errata_patch",
+        "build_mode": "H0",
+        "status": "PASS",
+        "total_checks": 58,
+        "total_pass": 58,
+        "total_fail": 0,
+        "total_cycles": 308,
+        "trace_hash": "0xb43696de4c0f4188",
+        "cases": [
+          {
+            "name": "Test1_Inline_PostSilicon_Errata_Fix",
+            "status": "PASS",
+            "checks": 19,
+            "fails": 0,
+            "cycles": 82,
+            "trace_hash": "0x44839407a7df62ea",
+            "metrics": {
+              "divw_uops_emitted": 4,
+              "divw_minstret_delta": 1,
+              "divw_arch_result": "0xffffffffffffff72"
+            }
+          },
+          {
+            "name": "Test2_PostTapeout_ISA_Extension_Millicode",
+            "status": "PASS",
+            "checks": 10,
+            "fails": 0,
+            "cycles": 3,
+            "trace_hash": "0xe22992e8073542a8",
+            "metrics": {
+              "milli_target_pc": "0x0000000000010400"
+            }
+          },
+          {
+            "name": "Test3_Zero_Regression_Unpatched_Native_RV64",
+            "status": "PASS",
+            "checks": 1,
+            "fails": 0,
+            "cycles": 2,
+            "trace_hash": "0x3da4a3a113ce8985",
+            "metrics": {
+              "native_insns_checked": 8
+            }
+          },
+          {
+            "name": "Test4_Security_Coherence_And_MidSeq_UPC2_IRQ",
+            "status": "PASS",
+            "checks": 28,
+            "fails": 0,
+            "cycles": 217,
+            "trace_hash": "0xdf18cae6efd8d346",
+            "metrics": {
+              "uoc_inv_pulses_total": 7
+            }
+          }
+        ]
+      },
+      "h1_timing": {
+        "suite": "tb_v32_ucode_errata_patch",
+        "build_mode": "H1_TIMING",
+        "status": "PASS",
+        "total_checks": 58,
+        "total_pass": 58,
+        "total_fail": 0,
+        "total_cycles": 308,
+        "trace_hash": "0xb43696de4c0f4188",
+        "cases": [
+          {
+            "name": "Test1_Inline_PostSilicon_Errata_Fix",
+            "status": "PASS",
+            "checks": 19,
+            "fails": 0,
+            "cycles": 82,
+            "trace_hash": "0x44839407a7df62ea",
+            "metrics": {
+              "divw_uops_emitted": 4,
+              "divw_minstret_delta": 1,
+              "divw_arch_result": "0xffffffffffffff72"
+            }
+          },
+          {
+            "name": "Test2_PostTapeout_ISA_Extension_Millicode",
+            "status": "PASS",
+            "checks": 10,
+            "fails": 0,
+            "cycles": 3,
+            "trace_hash": "0xe22992e8073542a8",
+            "metrics": {
+              "milli_target_pc": "0x0000000000010400"
+            }
+          },
+          {
+            "name": "Test3_Zero_Regression_Unpatched_Native_RV64",
+            "status": "PASS",
+            "checks": 1,
+            "fails": 0,
+            "cycles": 2,
+            "trace_hash": "0x3da4a3a113ce8985",
+            "metrics": {
+              "native_insns_checked": 8
+            }
+          },
+          {
+            "name": "Test4_Security_Coherence_And_MidSeq_UPC2_IRQ",
+            "status": "PASS",
+            "checks": 28,
+            "fails": 0,
+            "cycles": 217,
+            "trace_hash": "0xdf18cae6efd8d346",
+            "metrics": {
+              "uoc_inv_pulses_total": 7
+            }
+          }
+        ]
+      },
+      "h0_eq_h1_parity": true
+    },
+    "fe_unified_omni_4w": {
+      "h0": {
+        "suite": "tb_v32_fe_unified_omni_4w",
+        "build_mode": "H0",
+        "status": "PASS",
+        "total_checks": 55,
+        "total_pass": 55,
+        "total_fail": 0,
+        "total_cycles": 6595,
+        "trace_hash": "0x26490826edb466a4",
+        "cases": [
+          {
+            "name": "Case1_Upstream_MicroPython_MPY_v6",
+            "status": "PASS",
+            "checks": 16,
+            "fails": 0,
+            "cycles": 486,
+            "trace_hash": "0xe99ccda533847b31",
+            "metrics": {
+              "mpy_uops_decoded": 25,
+              "fp64_rewrites": 0
+            }
+          },
+          {
+            "name": "Case2_Upstream_QuickJS_BC",
+            "status": "PASS",
+            "checks": 16,
+            "fails": 0,
+            "cycles": 376,
+            "trace_hash": "0x5c5c5a323e6d6daa",
+            "metrics": {
+              "qjs_uops_decoded": 17
+            }
+          },
+          {
+            "name": "Case3_W3C_Wasm2_ToS_UOC_And_DeepStack",
+            "status": "PASS",
+            "checks": 7,
+            "fails": 0,
+            "cycles": 2494,
+            "trace_hash": "0x4817ee7865c4bfe2",
+            "metrics": {
+              "deep_stack_spills": 312,
+              "deep_stack_fills": 312,
+              "deep_stack_sum": 51360,
+              "wasm_warm_uoc_hit_pct": 100.0
+            }
+          },
+          {
+            "name": "Case4_MultiISA_Thumb2_AArch64_x86_64",
+            "status": "PASS",
+            "checks": 10,
+            "fails": 0,
+            "cycles": 1332,
+            "trace_hash": "0x03b01f3f73ae2e1c",
+            "metrics": {}
+          },
+          {
+            "name": "Case5_RedTeam_Regression_Stress",
+            "status": "PASS",
+            "checks": 6,
+            "fails": 0,
+            "cycles": 1887,
+            "trace_hash": "0x61a96754f29d9951",
+            "metrics": {
+              "alias_1mib_8seg_hit_pct": 100.0,
+              "alias_4mib_5seg_hit_pct": 100.0,
+              "smc_64b_retain_pct": 100.0,
+              "backpressure_uops_matched": 79,
+              "safepoint_preempt_cycles": 3
+            }
+          }
+        ]
+      },
+      "h1_timing": {
+        "suite": "tb_v32_fe_unified_omni_4w",
+        "build_mode": "H1_TIMING",
+        "status": "PASS",
+        "total_checks": 55,
+        "total_pass": 55,
+        "total_fail": 0,
+        "total_cycles": 6595,
+        "trace_hash": "0x26490826edb466a4",
+        "cases": [
+          {
+            "name": "Case1_Upstream_MicroPython_MPY_v6",
+            "status": "PASS",
+            "checks": 16,
+            "fails": 0,
+            "cycles": 486,
+            "trace_hash": "0xe99ccda533847b31",
+            "metrics": {
+              "mpy_uops_decoded": 25,
+              "fp64_rewrites": 0
+            }
+          },
+          {
+            "name": "Case2_Upstream_QuickJS_BC",
+            "status": "PASS",
+            "checks": 16,
+            "fails": 0,
+            "cycles": 376,
+            "trace_hash": "0x5c5c5a323e6d6daa",
+            "metrics": {
+              "qjs_uops_decoded": 17
+            }
+          },
+          {
+            "name": "Case3_W3C_Wasm2_ToS_UOC_And_DeepStack",
+            "status": "PASS",
+            "checks": 7,
+            "fails": 0,
+            "cycles": 2494,
+            "trace_hash": "0x4817ee7865c4bfe2",
+            "metrics": {
+              "deep_stack_spills": 312,
+              "deep_stack_fills": 312,
+              "deep_stack_sum": 51360,
+              "wasm_warm_uoc_hit_pct": 100.0
+            }
+          },
+          {
+            "name": "Case4_MultiISA_Thumb2_AArch64_x86_64",
+            "status": "PASS",
+            "checks": 10,
+            "fails": 0,
+            "cycles": 1332,
+            "trace_hash": "0x03b01f3f73ae2e1c",
+            "metrics": {}
+          },
+          {
+            "name": "Case5_RedTeam_Regression_Stress",
+            "status": "PASS",
+            "checks": 6,
+            "fails": 0,
+            "cycles": 1887,
+            "trace_hash": "0x61a96754f29d9951",
+            "metrics": {
+              "alias_1mib_8seg_hit_pct": 100.0,
+              "alias_4mib_5seg_hit_pct": 100.0,
+              "smc_64b_retain_pct": 100.0,
+              "backpressure_uops_matched": 79,
+              "safepoint_preempt_cycles": 3
+            }
+          }
+        ]
+      },
+      "h0_eq_h1_parity": true
+    },
+    "fe_unified_pod_8w": {
+      "h0": {
+        "suite": "tb_v32_fe_unified_omni_8w",
+        "build_mode": "H0",
+        "status": "PASS",
+        "total_checks": 55,
+        "total_pass": 55,
+        "total_fail": 0,
+        "total_cycles": 6580,
+        "trace_hash": "0xf2ec4e0bb12cad4d",
+        "cases": [
+          {
+            "name": "Case1_Upstream_MicroPython_MPY_v6",
+            "status": "PASS",
+            "checks": 16,
+            "fails": 0,
+            "cycles": 486,
+            "trace_hash": "0xe99ccda533847b31",
+            "metrics": {
+              "mpy_uops_decoded": 25,
+              "fp64_rewrites": 0
+            }
+          },
+          {
+            "name": "Case2_Upstream_QuickJS_BC",
+            "status": "PASS",
+            "checks": 16,
+            "fails": 0,
+            "cycles": 376,
+            "trace_hash": "0x5c5c5a323e6d6daa",
+            "metrics": {
+              "qjs_uops_decoded": 17
+            }
+          },
+          {
+            "name": "Case3_W3C_Wasm2_ToS_UOC_And_DeepStack",
+            "status": "PASS",
+            "checks": 7,
+            "fails": 0,
+            "cycles": 2494,
+            "trace_hash": "0x4817ee7865c4bfe2",
+            "metrics": {
+              "deep_stack_spills": 312,
+              "deep_stack_fills": 312,
+              "deep_stack_sum": 51360,
+              "wasm_warm_uoc_hit_pct": 100.0
+            }
+          },
+          {
+            "name": "Case4_MultiISA_Thumb2_AArch64_x86_64",
+            "status": "PASS",
+            "checks": 10,
+            "fails": 0,
+            "cycles": 1332,
+            "trace_hash": "0x03b01f3f73ae2e1c",
+            "metrics": {}
+          },
+          {
+            "name": "Case5_RedTeam_Regression_Stress",
+            "status": "PASS",
+            "checks": 6,
+            "fails": 0,
+            "cycles": 1872,
+            "trace_hash": "0xb5915119629b8d8c",
+            "metrics": {
+              "alias_1mib_8seg_hit_pct": 100.0,
+              "alias_4mib_5seg_hit_pct": 100.0,
+              "smc_64b_retain_pct": 100.0,
+              "backpressure_uops_matched": 79,
+              "safepoint_preempt_cycles": 3
+            }
+          }
+        ]
+      },
+      "h1_timing": {
+        "suite": "tb_v32_fe_unified_omni_8w",
+        "build_mode": "H1_TIMING",
+        "status": "PASS",
+        "total_checks": 55,
+        "total_pass": 55,
+        "total_fail": 0,
+        "total_cycles": 6580,
+        "trace_hash": "0xf2ec4e0bb12cad4d",
+        "cases": [
+          {
+            "name": "Case1_Upstream_MicroPython_MPY_v6",
+            "status": "PASS",
+            "checks": 16,
+            "fails": 0,
+            "cycles": 486,
+            "trace_hash": "0xe99ccda533847b31",
+            "metrics": {
+              "mpy_uops_decoded": 25,
+              "fp64_rewrites": 0
+            }
+          },
+          {
+            "name": "Case2_Upstream_QuickJS_BC",
+            "status": "PASS",
+            "checks": 16,
+            "fails": 0,
+            "cycles": 376,
+            "trace_hash": "0x5c5c5a323e6d6daa",
+            "metrics": {
+              "qjs_uops_decoded": 17
+            }
+          },
+          {
+            "name": "Case3_W3C_Wasm2_ToS_UOC_And_DeepStack",
+            "status": "PASS",
+            "checks": 7,
+            "fails": 0,
+            "cycles": 2494,
+            "trace_hash": "0x4817ee7865c4bfe2",
+            "metrics": {
+              "deep_stack_spills": 312,
+              "deep_stack_fills": 312,
+              "deep_stack_sum": 51360,
+              "wasm_warm_uoc_hit_pct": 100.0
+            }
+          },
+          {
+            "name": "Case4_MultiISA_Thumb2_AArch64_x86_64",
+            "status": "PASS",
+            "checks": 10,
+            "fails": 0,
+            "cycles": 1332,
+            "trace_hash": "0x03b01f3f73ae2e1c",
+            "metrics": {}
+          },
+          {
+            "name": "Case5_RedTeam_Regression_Stress",
+            "status": "PASS",
+            "checks": 6,
+            "fails": 0,
+            "cycles": 1872,
+            "trace_hash": "0xb5915119629b8d8c",
+            "metrics": {
+              "alias_1mib_8seg_hit_pct": 100.0,
+              "alias_4mib_5seg_hit_pct": 100.0,
+              "smc_64b_retain_pct": 100.0,
+              "backpressure_uops_matched": 79,
+              "safepoint_preempt_cycles": 3
+            }
+          }
+        ]
+      },
+      "h0_eq_h1_parity": true
+    },
+    "fe_unified_nano_8k": {
+      "h0": {
+        "suite": "tb_v32_fe_unified_nano_uoc8k",
+        "build_mode": "H0",
+        "status": "PASS",
+        "total_checks": 49,
+        "total_pass": 49,
+        "total_fail": 0,
+        "total_cycles": 5547,
+        "trace_hash": "0xa05ee6dc5a7a9f0d",
+        "cases": [
+          {
+            "name": "Case1_Upstream_MicroPython_MPY_v6",
+            "status": "PASS",
+            "checks": 16,
+            "fails": 0,
+            "cycles": 449,
+            "trace_hash": "0xe1c7c9df76d01fd1",
+            "metrics": {
+              "mpy_uops_decoded": 26,
+              "fp64_rewrites": 0
+            }
+          },
+          {
+            "name": "Case2_Upstream_QuickJS_BC",
+            "status": "PASS",
+            "checks": 16,
+            "fails": 0,
+            "cycles": 324,
+            "trace_hash": "0x759c59f74bf203af",
+            "metrics": {
+              "qjs_uops_decoded": 17
+            }
+          },
+          {
+            "name": "Case3_W3C_Wasm2_ToS_UOC_And_DeepStack",
+            "status": "PASS",
+            "checks": 8,
+            "fails": 0,
+            "cycles": 2213,
+            "trace_hash": "0x70767802377af100",
+            "metrics": {
+              "deep_stack_spills": 316,
+              "deep_stack_fills": 316,
+              "deep_stack_sum": 51360,
+              "wasm_warm_uoc_hit_pct": 100.0
+            }
+          },
+          {
+            "name": "Case4_MultiISA_Thumb2_AArch64_x86_64",
+            "status": "PASS",
+            "checks": 3,
+            "fails": 0,
+            "cycles": 763,
+            "trace_hash": "0xe36db72e1cd567ec",
+            "metrics": {}
+          },
+          {
+            "name": "Case5_RedTeam_Regression_Stress",
+            "status": "PASS",
+            "checks": 6,
+            "fails": 0,
+            "cycles": 1778,
+            "trace_hash": "0x81e1511af961abe7",
+            "metrics": {
+              "alias_1mib_8seg_hit_pct": 100.0,
+              "alias_4mib_5seg_hit_pct": 100.0,
+              "smc_64b_retain_pct": 100.0,
+              "backpressure_uops_matched": 87,
+              "safepoint_preempt_cycles": 5
+            }
+          }
+        ]
+      },
+      "h1_timing": {
+        "suite": "tb_v32_fe_unified_nano_uoc8k",
+        "build_mode": "H1_TIMING",
+        "status": "PASS",
+        "total_checks": 49,
+        "total_pass": 49,
+        "total_fail": 0,
+        "total_cycles": 5547,
+        "trace_hash": "0xa05ee6dc5a7a9f0d",
+        "cases": [
+          {
+            "name": "Case1_Upstream_MicroPython_MPY_v6",
+            "status": "PASS",
+            "checks": 16,
+            "fails": 0,
+            "cycles": 449,
+            "trace_hash": "0xe1c7c9df76d01fd1",
+            "metrics": {
+              "mpy_uops_decoded": 26,
+              "fp64_rewrites": 0
+            }
+          },
+          {
+            "name": "Case2_Upstream_QuickJS_BC",
+            "status": "PASS",
+            "checks": 16,
+            "fails": 0,
+            "cycles": 324,
+            "trace_hash": "0x759c59f74bf203af",
+            "metrics": {
+              "qjs_uops_decoded": 17
+            }
+          },
+          {
+            "name": "Case3_W3C_Wasm2_ToS_UOC_And_DeepStack",
+            "status": "PASS",
+            "checks": 8,
+            "fails": 0,
+            "cycles": 2213,
+            "trace_hash": "0x70767802377af100",
+            "metrics": {
+              "deep_stack_spills": 316,
+              "deep_stack_fills": 316,
+              "deep_stack_sum": 51360,
+              "wasm_warm_uoc_hit_pct": 100.0
+            }
+          },
+          {
+            "name": "Case4_MultiISA_Thumb2_AArch64_x86_64",
+            "status": "PASS",
+            "checks": 3,
+            "fails": 0,
+            "cycles": 763,
+            "trace_hash": "0xe36db72e1cd567ec",
+            "metrics": {}
+          },
+          {
+            "name": "Case5_RedTeam_Regression_Stress",
+            "status": "PASS",
+            "checks": 6,
+            "fails": 0,
+            "cycles": 1778,
+            "trace_hash": "0x81e1511af961abe7",
+            "metrics": {
+              "alias_1mib_8seg_hit_pct": 100.0,
+              "alias_4mib_5seg_hit_pct": 100.0,
+              "smc_64b_retain_pct": 100.0,
+              "backpressure_uops_matched": 87,
+              "safepoint_preempt_cycles": 5
+            }
+          }
+        ]
+      },
+      "h0_eq_h1_parity": true
+    },
+    "ebpf_stress_omni_4w": {
+      "h0": {
+        "suite": "ebpf_stress_omni_4w",
+        "build_mode": "H0",
+        "status": "PASS",
+        "total_checks": 39,
+        "total_pass": 39,
+        "total_fail": 0,
+        "total_cycles": 14342,
+        "trace_hash": "0xa9ccd084826df5f7",
+        "cases": [
+          {
+            "name": "Case1_eBPF_Pack_Load_And_ISA_Conformance",
+            "status": "PASS",
+            "checks": 21,
+            "fails": 0,
+            "cycles": 1235,
+            "trace_hash": "0xe5a3704645ca983e",
+            "metrics": {}
+          },
+          {
+            "name": "Case2_eBPF_XDP_IPv4_UDP_Filter_And_RFC1071_Checksum",
+            "status": "PASS",
+            "checks": 3,
+            "fails": 0,
+            "cycles": 359,
+            "trace_hash": "0x308a711ba15766c5",
+            "metrics": {
+              "xdp_pass_guest_insns": 71,
+              "xdp_pass_uops": 96,
+              "xdp_pass_cycles": 166,
+              "xdp_expected_rfc1071_csum": 58202
+            }
+          },
+          {
+            "name": "Case3_eBPF_Sustained_Stress_512Iter_Aliasing_And_Backpressure",
+            "status": "PASS",
+            "checks": 4,
+            "fails": 0,
+            "cycles": 10578,
+            "trace_hash": "0x8994db7c91b54845",
+            "metrics": {
+              "stress_iterations": 512,
+              "stress_guest_insns": 6144,
+              "stress_uops_executed": 8192,
+              "stress_cycles": 9102,
+              "stress_guest_ipc_x1000": 675,
+              "stress_uop_ipc_x1000": 900,
+              "stress_loop_uoc_hit_pct": 99,
+              "uoc_ebpf_1mib_8prog_hit_pct": 100,
+              "uoc_ebpf_4mib_5prog_hit_pct": 100
+            }
+          },
+          {
+            "name": "Case4_eBPF_Live_HotReload_And_SMC_Coherence",
+            "status": "PASS",
+            "checks": 5,
+            "fails": 0,
+            "cycles": 1077,
+            "trace_hash": "0x9097c7de510946ca",
+            "metrics": {
+              "smc_unrelated_retained_of_16": 16
+            }
+          },
+          {
+            "name": "Case5_eBPF_Adversarial_Sandbox_I08_StackGuard_And_Safepoint",
+            "status": "PASS",
+            "checks": 6,
+            "fails": 0,
+            "cycles": 1087,
+            "trace_hash": "0x6674085993a70de3",
+            "metrics": {
+              "ebpf_safepoint_preempt_cycles": 4
+            }
+          }
+        ]
+      },
+      "h1_timing": {
+        "suite": "ebpf_stress_omni_4w",
+        "build_mode": "H1_TIMING",
+        "status": "PASS",
+        "total_checks": 39,
+        "total_pass": 39,
+        "total_fail": 0,
+        "total_cycles": 14342,
+        "trace_hash": "0xa9ccd084826df5f7",
+        "cases": [
+          {
+            "name": "Case1_eBPF_Pack_Load_And_ISA_Conformance",
+            "status": "PASS",
+            "checks": 21,
+            "fails": 0,
+            "cycles": 1235,
+            "trace_hash": "0xe5a3704645ca983e",
+            "metrics": {}
+          },
+          {
+            "name": "Case2_eBPF_XDP_IPv4_UDP_Filter_And_RFC1071_Checksum",
+            "status": "PASS",
+            "checks": 3,
+            "fails": 0,
+            "cycles": 359,
+            "trace_hash": "0x308a711ba15766c5",
+            "metrics": {
+              "xdp_pass_guest_insns": 71,
+              "xdp_pass_uops": 96,
+              "xdp_pass_cycles": 166,
+              "xdp_expected_rfc1071_csum": 58202
+            }
+          },
+          {
+            "name": "Case3_eBPF_Sustained_Stress_512Iter_Aliasing_And_Backpressure",
+            "status": "PASS",
+            "checks": 4,
+            "fails": 0,
+            "cycles": 10578,
+            "trace_hash": "0x8994db7c91b54845",
+            "metrics": {
+              "stress_iterations": 512,
+              "stress_guest_insns": 6144,
+              "stress_uops_executed": 8192,
+              "stress_cycles": 9102,
+              "stress_guest_ipc_x1000": 675,
+              "stress_uop_ipc_x1000": 900,
+              "stress_loop_uoc_hit_pct": 99,
+              "uoc_ebpf_1mib_8prog_hit_pct": 100,
+              "uoc_ebpf_4mib_5prog_hit_pct": 100
+            }
+          },
+          {
+            "name": "Case4_eBPF_Live_HotReload_And_SMC_Coherence",
+            "status": "PASS",
+            "checks": 5,
+            "fails": 0,
+            "cycles": 1077,
+            "trace_hash": "0x9097c7de510946ca",
+            "metrics": {
+              "smc_unrelated_retained_of_16": 16
+            }
+          },
+          {
+            "name": "Case5_eBPF_Adversarial_Sandbox_I08_StackGuard_And_Safepoint",
+            "status": "PASS",
+            "checks": 6,
+            "fails": 0,
+            "cycles": 1087,
+            "trace_hash": "0x6674085993a70de3",
+            "metrics": {
+              "ebpf_safepoint_preempt_cycles": 4
+            }
+          }
+        ]
+      },
+      "h0_eq_h1_parity": true
+    },
+    "ebpf_stress_pod_8w": {
+      "h0": {
+        "suite": "ebpf_stress_pod_8w",
+        "build_mode": "H0",
+        "status": "PASS",
+        "total_checks": 39,
+        "total_pass": 39,
+        "total_fail": 0,
+        "total_cycles": 13632,
+        "trace_hash": "0x37b77302ef474623",
+        "cases": [
+          {
+            "name": "Case1_eBPF_Pack_Load_And_ISA_Conformance",
+            "status": "PASS",
+            "checks": 21,
+            "fails": 0,
+            "cycles": 1235,
+            "trace_hash": "0xe5a3704645ca983e",
+            "metrics": {}
+          },
+          {
+            "name": "Case2_eBPF_XDP_IPv4_UDP_Filter_And_RFC1071_Checksum",
+            "status": "PASS",
+            "checks": 3,
+            "fails": 0,
+            "cycles": 359,
+            "trace_hash": "0x308a711ba15766c5",
+            "metrics": {
+              "xdp_pass_guest_insns": 71,
+              "xdp_pass_uops": 96,
+              "xdp_pass_cycles": 166,
+              "xdp_expected_rfc1071_csum": 58202
+            }
+          },
+          {
+            "name": "Case3_eBPF_Sustained_Stress_512Iter_Aliasing_And_Backpressure",
+            "status": "PASS",
+            "checks": 4,
+            "fails": 0,
+            "cycles": 9868,
+            "trace_hash": "0xe701b89930d2e3f5",
+            "metrics": {
+              "stress_iterations": 512,
+              "stress_guest_insns": 6144,
+              "stress_uops_executed": 8192,
+              "stress_cycles": 8396,
+              "stress_guest_ipc_x1000": 731,
+              "stress_uop_ipc_x1000": 975,
+              "stress_loop_uoc_hit_pct": 99,
+              "uoc_ebpf_1mib_8prog_hit_pct": 100,
+              "uoc_ebpf_4mib_5prog_hit_pct": 100
+            }
+          },
+          {
+            "name": "Case4_eBPF_Live_HotReload_And_SMC_Coherence",
+            "status": "PASS",
+            "checks": 5,
+            "fails": 0,
+            "cycles": 1077,
+            "trace_hash": "0x9097c7de510946ca",
+            "metrics": {
+              "smc_unrelated_retained_of_16": 16
+            }
+          },
+          {
+            "name": "Case5_eBPF_Adversarial_Sandbox_I08_StackGuard_And_Safepoint",
+            "status": "PASS",
+            "checks": 6,
+            "fails": 0,
+            "cycles": 1087,
+            "trace_hash": "0x6674085993a70de3",
+            "metrics": {
+              "ebpf_safepoint_preempt_cycles": 4
+            }
+          }
+        ]
+      },
+      "h1_timing": {
+        "suite": "ebpf_stress_pod_8w",
+        "build_mode": "H1_TIMING",
+        "status": "PASS",
+        "total_checks": 39,
+        "total_pass": 39,
+        "total_fail": 0,
+        "total_cycles": 13632,
+        "trace_hash": "0x37b77302ef474623",
+        "cases": [
+          {
+            "name": "Case1_eBPF_Pack_Load_And_ISA_Conformance",
+            "status": "PASS",
+            "checks": 21,
+            "fails": 0,
+            "cycles": 1235,
+            "trace_hash": "0xe5a3704645ca983e",
+            "metrics": {}
+          },
+          {
+            "name": "Case2_eBPF_XDP_IPv4_UDP_Filter_And_RFC1071_Checksum",
+            "status": "PASS",
+            "checks": 3,
+            "fails": 0,
+            "cycles": 359,
+            "trace_hash": "0x308a711ba15766c5",
+            "metrics": {
+              "xdp_pass_guest_insns": 71,
+              "xdp_pass_uops": 96,
+              "xdp_pass_cycles": 166,
+              "xdp_expected_rfc1071_csum": 58202
+            }
+          },
+          {
+            "name": "Case3_eBPF_Sustained_Stress_512Iter_Aliasing_And_Backpressure",
+            "status": "PASS",
+            "checks": 4,
+            "fails": 0,
+            "cycles": 9868,
+            "trace_hash": "0xe701b89930d2e3f5",
+            "metrics": {
+              "stress_iterations": 512,
+              "stress_guest_insns": 6144,
+              "stress_uops_executed": 8192,
+              "stress_cycles": 8396,
+              "stress_guest_ipc_x1000": 731,
+              "stress_uop_ipc_x1000": 975,
+              "stress_loop_uoc_hit_pct": 99,
+              "uoc_ebpf_1mib_8prog_hit_pct": 100,
+              "uoc_ebpf_4mib_5prog_hit_pct": 100
+            }
+          },
+          {
+            "name": "Case4_eBPF_Live_HotReload_And_SMC_Coherence",
+            "status": "PASS",
+            "checks": 5,
+            "fails": 0,
+            "cycles": 1077,
+            "trace_hash": "0x9097c7de510946ca",
+            "metrics": {
+              "smc_unrelated_retained_of_16": 16
+            }
+          },
+          {
+            "name": "Case5_eBPF_Adversarial_Sandbox_I08_StackGuard_And_Safepoint",
+            "status": "PASS",
+            "checks": 6,
+            "fails": 0,
+            "cycles": 1087,
+            "trace_hash": "0x6674085993a70de3",
+            "metrics": {
+              "ebpf_safepoint_preempt_cycles": 4
+            }
+          }
+        ]
+      },
+      "h0_eq_h1_parity": true
+    },
+    "ebpf_stress_nano_8k": {
+      "h0": {
+        "suite": "ebpf_stress_nano_8k",
+        "build_mode": "H0",
+        "status": "PASS",
+        "total_checks": 37,
+        "total_pass": 37,
+        "total_fail": 0,
+        "total_cycles": 16464,
+        "trace_hash": "0x4d05347c463c7574",
+        "cases": [
+          {
+            "name": "Case1_eBPF_Pack_Load_And_ISA_Conformance",
+            "status": "PASS",
+            "checks": 21,
+            "fails": 0,
+            "cycles": 865,
+            "trace_hash": "0xc178a90cd6d14da2",
+            "metrics": {}
+          },
+          {
+            "name": "Case2_eBPF_XDP_IPv4_UDP_Filter_And_RFC1071_Checksum",
+            "status": "PASS",
+            "checks": 4,
+            "fails": 0,
+            "cycles": 217,
+            "trace_hash": "0xd02a2cb2e0ef62c5",
+            "metrics": {
+              "xdp_pass_guest_insns": 71,
+              "xdp_pass_uops": 96,
+              "xdp_pass_cycles": 167,
+              "xdp_expected_rfc1071_csum": 58202
+            }
+          },
+          {
+            "name": "Case3_eBPF_Sustained_Stress_512Iter_Aliasing_And_Backpressure",
+            "status": "PASS",
+            "checks": 2,
+            "fails": 0,
+            "cycles": 12783,
+            "trace_hash": "0x34a1055c069d66de",
+            "metrics": {
+              "stress_iterations": 512,
+              "stress_guest_insns": 6144,
+              "stress_uops_executed": 8192,
+              "stress_cycles": 12658,
+              "stress_guest_ipc_x1000": 485,
+              "stress_uop_ipc_x1000": 647
+            }
+          },
+          {
+            "name": "Case4_eBPF_Live_HotReload_And_SMC_Coherence",
+            "status": "PASS",
+            "checks": 4,
+            "fails": 0,
+            "cycles": 710,
+            "trace_hash": "0x57562a1444aecf4d",
+            "metrics": {}
+          },
+          {
+            "name": "Case5_eBPF_Adversarial_Sandbox_I08_StackGuard_And_Safepoint",
+            "status": "PASS",
+            "checks": 6,
+            "fails": 0,
+            "cycles": 1883,
+            "trace_hash": "0x56c0d91c239cafcc",
+            "metrics": {
+              "ebpf_safepoint_preempt_cycles": 5
+            }
+          }
+        ]
+      },
+      "h1_timing": {
+        "suite": "ebpf_stress_nano_8k",
+        "build_mode": "H1_TIMING",
+        "status": "PASS",
+        "total_checks": 37,
+        "total_pass": 37,
+        "total_fail": 0,
+        "total_cycles": 16464,
+        "trace_hash": "0x4d05347c463c7574",
+        "cases": [
+          {
+            "name": "Case1_eBPF_Pack_Load_And_ISA_Conformance",
+            "status": "PASS",
+            "checks": 21,
+            "fails": 0,
+            "cycles": 865,
+            "trace_hash": "0xc178a90cd6d14da2",
+            "metrics": {}
+          },
+          {
+            "name": "Case2_eBPF_XDP_IPv4_UDP_Filter_And_RFC1071_Checksum",
+            "status": "PASS",
+            "checks": 4,
+            "fails": 0,
+            "cycles": 217,
+            "trace_hash": "0xd02a2cb2e0ef62c5",
+            "metrics": {
+              "xdp_pass_guest_insns": 71,
+              "xdp_pass_uops": 96,
+              "xdp_pass_cycles": 167,
+              "xdp_expected_rfc1071_csum": 58202
+            }
+          },
+          {
+            "name": "Case3_eBPF_Sustained_Stress_512Iter_Aliasing_And_Backpressure",
+            "status": "PASS",
+            "checks": 2,
+            "fails": 0,
+            "cycles": 12783,
+            "trace_hash": "0x34a1055c069d66de",
+            "metrics": {
+              "stress_iterations": 512,
+              "stress_guest_insns": 6144,
+              "stress_uops_executed": 8192,
+              "stress_cycles": 12658,
+              "stress_guest_ipc_x1000": 485,
+              "stress_uop_ipc_x1000": 647
+            }
+          },
+          {
+            "name": "Case4_eBPF_Live_HotReload_And_SMC_Coherence",
+            "status": "PASS",
+            "checks": 4,
+            "fails": 0,
+            "cycles": 710,
+            "trace_hash": "0x57562a1444aecf4d",
+            "metrics": {}
+          },
+          {
+            "name": "Case5_eBPF_Adversarial_Sandbox_I08_StackGuard_And_Safepoint",
+            "status": "PASS",
+            "checks": 6,
+            "fails": 0,
+            "cycles": 1883,
+            "trace_hash": "0x56c0d91c239cafcc",
+            "metrics": {
+              "ebpf_safepoint_preempt_cycles": 5
+            }
+          }
+        ]
+      },
+      "h0_eq_h1_parity": true
+    },
+    "fe_unified_nano_0k": {
+      "suite": "tb_v32_fe_unified_nano_uoc0k",
+      "build_mode": "H0",
+      "status": "PASS",
+      "total_checks": 48,
+      "total_pass": 48,
+      "total_fail": 0,
+      "total_cycles": 5510,
+      "trace_hash": "0x6471d6e2a58031d4",
+      "cases": [
+        {
+          "name": "Case1_Upstream_MicroPython_MPY_v6",
+          "status": "PASS",
+          "checks": 16,
+          "fails": 0,
+          "cycles": 449,
+          "trace_hash": "0xe1c7c9df76d01fd1",
+          "metrics": {
+            "mpy_uops_decoded": 26,
+            "fp64_rewrites": 0
+          }
+        },
+        {
+          "name": "Case2_Upstream_QuickJS_BC",
+          "status": "PASS",
+          "checks": 16,
+          "fails": 0,
+          "cycles": 324,
+          "trace_hash": "0x759c59f74bf203af",
+          "metrics": {
+            "qjs_uops_decoded": 17
+          }
+        },
+        {
+          "name": "Case3_W3C_Wasm2_ToS_UOC_And_DeepStack",
+          "status": "PASS",
+          "checks": 7,
+          "fails": 0,
+          "cycles": 2176,
+          "trace_hash": "0xb0c6a967814f2f41",
+          "metrics": {
+            "deep_stack_spills": 316,
+            "deep_stack_fills": 316,
+            "deep_stack_sum": 51360,
+            "wasm_warm_uoc_hit_pct": 100.0
+          }
+        },
+        {
+          "name": "Case4_MultiISA_Thumb2_AArch64_x86_64",
+          "status": "PASS",
+          "checks": 3,
+          "fails": 0,
+          "cycles": 763,
+          "trace_hash": "0xe36db72e1cd567ec",
+          "metrics": {}
+        },
+        {
+          "name": "Case5_RedTeam_Regression_Stress",
+          "status": "PASS",
+          "checks": 6,
+          "fails": 0,
+          "cycles": 1778,
+          "trace_hash": "0x81e1511af961abe7",
+          "metrics": {
+            "alias_1mib_8seg_hit_pct": 100.0,
+            "alias_4mib_5seg_hit_pct": 100.0,
+            "smc_64b_retain_pct": 100.0,
+            "backpressure_uops_matched": 87,
+            "safepoint_preempt_cycles": 5
+          }
+        }
+      ]
+    },
+    "fe_unified_nano_16k": {
+      "suite": "tb_v32_fe_unified_nano_uoc16k",
+      "build_mode": "H0",
+      "status": "PASS",
+      "total_checks": 49,
+      "total_pass": 49,
+      "total_fail": 0,
+      "total_cycles": 5547,
+      "trace_hash": "0xa05ee6dc5a7a9f0d",
+      "cases": [
+        {
+          "name": "Case1_Upstream_MicroPython_MPY_v6",
+          "status": "PASS",
+          "checks": 16,
+          "fails": 0,
+          "cycles": 449,
+          "trace_hash": "0xe1c7c9df76d01fd1",
+          "metrics": {
+            "mpy_uops_decoded": 26,
+            "fp64_rewrites": 0
+          }
+        },
+        {
+          "name": "Case2_Upstream_QuickJS_BC",
+          "status": "PASS",
+          "checks": 16,
+          "fails": 0,
+          "cycles": 324,
+          "trace_hash": "0x759c59f74bf203af",
+          "metrics": {
+            "qjs_uops_decoded": 17
+          }
+        },
+        {
+          "name": "Case3_W3C_Wasm2_ToS_UOC_And_DeepStack",
+          "status": "PASS",
+          "checks": 8,
+          "fails": 0,
+          "cycles": 2213,
+          "trace_hash": "0x70767802377af100",
+          "metrics": {
+            "deep_stack_spills": 316,
+            "deep_stack_fills": 316,
+            "deep_stack_sum": 51360,
+            "wasm_warm_uoc_hit_pct": 100.0
+          }
+        },
+        {
+          "name": "Case4_MultiISA_Thumb2_AArch64_x86_64",
+          "status": "PASS",
+          "checks": 3,
+          "fails": 0,
+          "cycles": 763,
+          "trace_hash": "0xe36db72e1cd567ec",
+          "metrics": {}
+        },
+        {
+          "name": "Case5_RedTeam_Regression_Stress",
+          "status": "PASS",
+          "checks": 6,
+          "fails": 0,
+          "cycles": 1778,
+          "trace_hash": "0x81e1511af961abe7",
+          "metrics": {
+            "alias_1mib_8seg_hit_pct": 100.0,
+            "alias_4mib_5seg_hit_pct": 100.0,
+            "smc_64b_retain_pct": 100.0,
+            "backpressure_uops_matched": 87,
+            "safepoint_preempt_cycles": 5
+          }
+        }
+      ]
+    },
+    "ebpf_stress_nano_0k": {
+      "suite": "ebpf_stress_nano_0k",
+      "build_mode": "H0",
+      "status": "PASS",
+      "total_checks": 36,
+      "total_pass": 36,
+      "total_fail": 0,
+      "total_cycles": 16463,
+      "trace_hash": "0x7f10d522cecd00d2",
+      "cases": [
+        {
+          "name": "Case1_eBPF_Pack_Load_And_ISA_Conformance",
+          "status": "PASS",
+          "checks": 21,
+          "fails": 0,
+          "cycles": 865,
+          "trace_hash": "0xc178a90cd6d14da2",
+          "metrics": {}
+        },
+        {
+          "name": "Case2_eBPF_XDP_IPv4_UDP_Filter_And_RFC1071_Checksum",
+          "status": "PASS",
+          "checks": 3,
+          "fails": 0,
+          "cycles": 216,
+          "trace_hash": "0x7661824019553d2f",
+          "metrics": {
+            "xdp_pass_guest_insns": 71,
+            "xdp_pass_uops": 96,
+            "xdp_pass_cycles": 167,
+            "xdp_expected_rfc1071_csum": 58202
+          }
+        },
+        {
+          "name": "Case3_eBPF_Sustained_Stress_512Iter_Aliasing_And_Backpressure",
+          "status": "PASS",
+          "checks": 2,
+          "fails": 0,
+          "cycles": 12783,
+          "trace_hash": "0x34a1055c069d66de",
+          "metrics": {
+            "stress_iterations": 512,
+            "stress_guest_insns": 6144,
+            "stress_uops_executed": 8192,
+            "stress_cycles": 12658,
+            "stress_guest_ipc_x1000": 485,
+            "stress_uop_ipc_x1000": 647
+          }
+        },
+        {
+          "name": "Case4_eBPF_Live_HotReload_And_SMC_Coherence",
+          "status": "PASS",
+          "checks": 4,
+          "fails": 0,
+          "cycles": 710,
+          "trace_hash": "0x57562a1444aecf4d",
+          "metrics": {}
+        },
+        {
+          "name": "Case5_eBPF_Adversarial_Sandbox_I08_StackGuard_And_Safepoint",
+          "status": "PASS",
+          "checks": 6,
+          "fails": 0,
+          "cycles": 1883,
+          "trace_hash": "0x56c0d91c239cafcc",
+          "metrics": {
+            "ebpf_safepoint_preempt_cycles": 5
+          }
+        }
+      ]
+    },
+    "w15_nano_v32_uoc0k": {
+      "suite": "tb_w15_nano_v32_uoc0k",
+      "build_mode": "H0",
+      "status": "PASS",
+      "total_checks": 31,
+      "total_pass": 31,
+      "total_fail": 0,
+      "total_cycles": 3632,
+      "trace_hash": "0xb6485007597412dd",
+      "cases": [
+        {
+          "name": "Test1_W15_Nano_Wrap_And_Errata_Hook",
+          "status": "PASS",
+          "checks": 6,
+          "fails": 0,
+          "cycles": 81,
+          "trace_hash": "0x569ff6911beeddab",
+          "metrics": {}
+        },
+        {
+          "name": "Test2_Sub8Cycle_XIP_ISR_Preemption",
+          "status": "PASS",
+          "checks": 3,
+          "fails": 0,
+          "cycles": 412,
+          "trace_hash": "0x2dd14984bd8cc958",
+          "metrics": {
+            "hook_irq_preempt_cycles": 2,
+            "xip_safepoint_fire_cycles": 5,
+            "xip_safepoint_drain_cycles": 7,
+            "hw_irq_preempt_lat_max": 2
+          }
+        },
+        {
+          "name": "Test3_4CSR_32B_FreeRTOS_MultiContainer",
+          "status": "PASS",
+          "checks": 19,
+          "fails": 0,
+          "cycles": 3125,
+          "trace_hash": "0xe78d0801b4c8cc82",
+          "metrics": {
+            "ebpf_nano_safepoint_cycles": 5,
+            "pmu_uoc_hits": 0,
+            "pmu_oob_traps": 0
+          }
+        },
+        {
+          "name": "Test4_Strict_FP64_INSNS_Zero",
+          "status": "PASS",
+          "checks": 3,
+          "fails": 0,
+          "cycles": 0,
+          "trace_hash": "0xcbf29ce484222325",
+          "metrics": {
+            "total_host_insn32_emitted": 73,
+            "hw_fp64_insns_detected": 0,
+            "pmu_fp64_rewrites": 13
+          }
+        }
+      ]
+    },
+    "w15_nano_v32_uoc8k": {
+      "suite": "tb_w15_nano_v32_uoc8k",
+      "build_mode": "H0",
+      "status": "PASS",
+      "total_checks": 31,
+      "total_pass": 31,
+      "total_fail": 0,
+      "total_cycles": 3633,
+      "trace_hash": "0x467634c6013a4aa8",
+      "cases": [
+        {
+          "name": "Test1_W15_Nano_Wrap_And_Errata_Hook",
+          "status": "PASS",
+          "checks": 6,
+          "fails": 0,
+          "cycles": 81,
+          "trace_hash": "0x569ff6911beeddab",
+          "metrics": {}
+        },
+        {
+          "name": "Test2_Sub8Cycle_XIP_ISR_Preemption",
+          "status": "PASS",
+          "checks": 3,
+          "fails": 0,
+          "cycles": 412,
+          "trace_hash": "0x2dd14984bd8cc958",
+          "metrics": {
+            "hook_irq_preempt_cycles": 2,
+            "xip_safepoint_fire_cycles": 5,
+            "xip_safepoint_drain_cycles": 7,
+            "hw_irq_preempt_lat_max": 2
+          }
+        },
+        {
+          "name": "Test3_4CSR_32B_FreeRTOS_MultiContainer",
+          "status": "PASS",
+          "checks": 19,
+          "fails": 0,
+          "cycles": 3126,
+          "trace_hash": "0x506decc9d1edf4ef",
+          "metrics": {
+            "ebpf_nano_safepoint_cycles": 5,
+            "pmu_uoc_hits": 2,
+            "pmu_oob_traps": 0
+          }
+        },
+        {
+          "name": "Test4_Strict_FP64_INSNS_Zero",
+          "status": "PASS",
+          "checks": 3,
+          "fails": 0,
+          "cycles": 0,
+          "trace_hash": "0xcbf29ce484222325",
+          "metrics": {
+            "total_host_insn32_emitted": 73,
+            "hw_fp64_insns_detected": 0,
+            "pmu_fp64_rewrites": 13
+          }
+        }
+      ]
+    },
+    "w15_nano_v32_uoc16k": {
+      "suite": "tb_w15_nano_v32_uoc16k",
+      "build_mode": "H0",
+      "status": "PASS",
+      "total_checks": 31,
+      "total_pass": 31,
+      "total_fail": 0,
+      "total_cycles": 3633,
+      "trace_hash": "0x467634c6013a4aa8",
+      "cases": [
+        {
+          "name": "Test1_W15_Nano_Wrap_And_Errata_Hook",
+          "status": "PASS",
+          "checks": 6,
+          "fails": 0,
+          "cycles": 81,
+          "trace_hash": "0x569ff6911beeddab",
+          "metrics": {}
+        },
+        {
+          "name": "Test2_Sub8Cycle_XIP_ISR_Preemption",
+          "status": "PASS",
+          "checks": 3,
+          "fails": 0,
+          "cycles": 412,
+          "trace_hash": "0x2dd14984bd8cc958",
+          "metrics": {
+            "hook_irq_preempt_cycles": 2,
+            "xip_safepoint_fire_cycles": 5,
+            "xip_safepoint_drain_cycles": 7,
+            "hw_irq_preempt_lat_max": 2
+          }
+        },
+        {
+          "name": "Test3_4CSR_32B_FreeRTOS_MultiContainer",
+          "status": "PASS",
+          "checks": 19,
+          "fails": 0,
+          "cycles": 3126,
+          "trace_hash": "0x506decc9d1edf4ef",
+          "metrics": {
+            "ebpf_nano_safepoint_cycles": 5,
+            "pmu_uoc_hits": 2,
+            "pmu_oob_traps": 0
+          }
+        },
+        {
+          "name": "Test4_Strict_FP64_INSNS_Zero",
+          "status": "PASS",
+          "checks": 3,
+          "fails": 0,
+          "cycles": 0,
+          "trace_hash": "0xcbf29ce484222325",
+          "metrics": {
+            "total_host_insn32_emitted": 73,
+            "hw_fp64_insns_detected": 0,
+            "pmu_fp64_rewrites": 13
+          }
+        }
+      ]
+    }
+  }
+}

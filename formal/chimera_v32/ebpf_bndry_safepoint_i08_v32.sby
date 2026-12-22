@@ -1,0 +1,99 @@
+[tasks]
+prove_i08_agu
+cover_i08_agu
+mutant_i08_wrap64
+prove_safepoint_wdt
+cover_safepoint_wdt
+bmc_bndry_8b16b
+cover_bndry_8b16b
+
+[options]
+prove_i08_agu: mode bmc
+prove_i08_agu: depth 1
+prove_i08_agu: expect pass
+
+cover_i08_agu: mode cover
+cover_i08_agu: depth 1
+cover_i08_agu: expect pass
+
+mutant_i08_wrap64: mode bmc
+mutant_i08_wrap64: depth 1
+mutant_i08_wrap64: expect fail
+
+prove_safepoint_wdt: mode prove
+prove_safepoint_wdt: depth 2
+prove_safepoint_wdt: expect pass
+
+cover_safepoint_wdt: mode cover
+cover_safepoint_wdt: depth 12
+cover_safepoint_wdt: expect pass
+
+bmc_bndry_8b16b: mode bmc
+bmc_bndry_8b16b: depth 50
+bmc_bndry_8b16b: expect pass
+
+cover_bndry_8b16b: mode cover
+cover_bndry_8b16b: depth 50
+cover_bndry_8b16b: expect pass
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+--pycode-begin--
+import os
+from pathlib import Path
+
+env_so = os.environ.get("YOSYS_SLANG_SO", "")
+candidates = [
+    Path(env_so) if env_so else None,
+    Path.home() / "mosaic-ref/eda/yosys-slang/build/slang.so",
+    Path("/opt/homebrew/share/yosys/plugins/slang.so"),
+    Path("/usr/local/share/yosys/plugins/slang.so"),
+]
+slang_so = next((str(p) for p in candidates if p is not None and p.is_file()), None)
+if slang_so is None:
+    raise RuntimeError("Could not find yosys-slang plugin (slang.so)")
+
+output(f"plugin -i {slang_so}")
+t = task or ""
+defs = ["-DFORMAL"]
+if "i08" in t:
+    defs.append("-DFORMAL_I08_AGU")
+    if "cover" in t:
+        defs.append("-DFORMAL_COVER")
+    if "mutant_i08_wrap64" in t:
+        defs.append("-DMOSAIC_AGU_MUTANT_I08_WRAP64")
+    files = "mosaic_chimera_v32_pkg.sv mosaic_csa_agu.sv ebpf_bndry_safepoint_i08_v32_tb.sv"
+elif "bndry_8b16b" in t:
+    defs.append("-DFORMAL_BNDRY_8B16B")
+    if "cover" in t:
+        defs.append("-DFORMAL_COVER")
+    files = (
+        "mosaic_chimera_v32_pkg.sv mosaic_chimera_bndry_predec_v32.sv "
+        "mosaic_chimera_d0_slicer_v32.sv ebpf_bndry_safepoint_i08_v32_tb.sv"
+    )
+else:
+    defs.append("-DFORMAL_SAFEPOINT_WDT")
+    if "cover" in t:
+        defs.append("-DFORMAL_COVER")
+    files = "mosaic_chimera_v32_pkg.sv mosaic_chimera_microstate_v32.sv ebpf_bndry_safepoint_i08_v32_tb.sv"
+
+output(
+    "read_slang --std 1800-2017 --single-unit --libraries-inherit-macros "
+    f"--unroll-limit=65536 --top ebpf_bndry_safepoint_i08_v32_tb {' '.join(defs)} {files}"
+)
+output("prep -top ebpf_bndry_safepoint_i08_v32_tb")
+if "bndry_8b16b" in t:
+    # Expand multi-read-port $mem_v2 (len_lut_q) to FFs so 2B/cycle chained reads have no false smt2 cell loop
+    output("memory_map")
+    output("opt -fast")
+--pycode-end--
+
+[files]
+rtl/core/backend/mosaic_csa_agu.sv
+rtl/core/chimera/mosaic_chimera_v32_pkg.sv
+rtl/core/chimera/mosaic_chimera_microstate_v32.sv
+rtl/core/chimera/mosaic_chimera_bndry_predec_v32.sv
+rtl/core/chimera/mosaic_chimera_d0_slicer_v32.sv
+formal/chimera_v32/ebpf_bndry_safepoint_i08_v32_tb.sv

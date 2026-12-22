@@ -1,0 +1,73 @@
+[tasks]
+prove_hook_cam
+prove_ctrl_security
+prove_upc_restart
+bmc_ucode_end2end
+cover_ucode_patch
+mutant_skip_crc
+mutant_allow_umode_patch
+mutant_drop_upc_resume
+mutant_no_epoch_bump
+mutant_lock_toctou
+
+[options]
+prove_hook_cam: mode prove
+prove_hook_cam: depth 4
+prove_ctrl_security: mode prove
+prove_ctrl_security: depth 3
+prove_upc_restart: mode prove
+prove_upc_restart: depth 3
+bmc_ucode_end2end: mode bmc
+bmc_ucode_end2end: depth 12
+cover_ucode_patch: mode cover
+cover_ucode_patch: depth 24
+
+mutant_skip_crc: mode bmc
+mutant_skip_crc: depth 14
+mutant_skip_crc: expect fail
+
+mutant_allow_umode_patch: mode bmc
+mutant_allow_umode_patch: depth 6
+mutant_allow_umode_patch: expect fail
+
+mutant_drop_upc_resume: mode bmc
+mutant_drop_upc_resume: depth 20
+mutant_drop_upc_resume: expect fail
+
+mutant_no_epoch_bump: mode bmc
+mutant_no_epoch_bump: depth 14
+mutant_no_epoch_bump: expect fail
+
+mutant_lock_toctou: mode bmc
+mutant_lock_toctou: depth 6
+mutant_lock_toctou: expect fail
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+--pycode-begin--
+import os
+from pathlib import Path
+p = Path.home() / "mosaic-ref/eda/yosys-slang/build/slang.so"
+output("plugin -i " + os.environ.get("YOSYS_SLANG_SO", str(p) if p.is_file() else "slang"))
+--pycode-end--
+
+prove_hook_cam: read_slang --std 1800-2017 --single-unit -DFORMAL -DFORMAL_HOOK_ONLY --top ucode_errata_patch_v32_tb mosaic_chimera_v32_pkg.sv mosaic_slot0_hook_cam_v32.sv ucode_errata_patch_v32_tb.sv
+prove_ctrl_security: read_slang --std 1800-2017 --single-unit -DFORMAL -DFORMAL_CTRL_ONLY --top ucode_errata_patch_v32_tb mosaic_chimera_v32_pkg.sv mosaic_chimera_ucode_patch_ctrl_v32.sv ucode_errata_patch_v32_tb.sv
+prove_upc_restart: read_slang --std 1800-2017 --single-unit -DFORMAL -DFORMAL_CTRL_ONLY -DFORMAL_UPC_TRACK --top ucode_errata_patch_v32_tb mosaic_chimera_v32_pkg.sv mosaic_chimera_ucode_patch_ctrl_v32.sv ucode_errata_patch_v32_tb.sv
+bmc_ucode_end2end: read_slang --std 1800-2017 --single-unit -DFORMAL --top ucode_errata_patch_v32_tb mosaic_chimera_v32_pkg.sv mosaic_slot0_hook_cam_v32.sv mosaic_chimera_ucode_patch_ctrl_v32.sv ucode_errata_patch_v32_tb.sv
+cover_ucode_patch: read_slang --std 1800-2017 --single-unit -DFORMAL -DFORMAL_COVER -DFORMAL_UPC_TRACK --top ucode_errata_patch_v32_tb mosaic_chimera_v32_pkg.sv mosaic_slot0_hook_cam_v32.sv mosaic_chimera_ucode_patch_ctrl_v32.sv ucode_errata_patch_v32_tb.sv
+mutant_skip_crc: read_slang --std 1800-2017 --single-unit -DFORMAL -DFORMAL_CTRL_ONLY -DV32_MUTANT_SKIP_CRC --top ucode_errata_patch_v32_tb mosaic_chimera_v32_pkg.sv mosaic_chimera_ucode_patch_ctrl_v32.sv ucode_errata_patch_v32_tb.sv
+mutant_allow_umode_patch: read_slang --std 1800-2017 --single-unit -DFORMAL -DV32_MUTANT_ALLOW_UMODE_PATCH --top ucode_errata_patch_v32_tb mosaic_chimera_v32_pkg.sv mosaic_slot0_hook_cam_v32.sv mosaic_chimera_ucode_patch_ctrl_v32.sv ucode_errata_patch_v32_tb.sv
+mutant_drop_upc_resume: read_slang --std 1800-2017 --single-unit -DFORMAL -DFORMAL_CTRL_ONLY -DFORMAL_UPC_TRACK -DV32_MUTANT_DROP_UPC_RESUME --top ucode_errata_patch_v32_tb mosaic_chimera_v32_pkg.sv mosaic_chimera_ucode_patch_ctrl_v32.sv ucode_errata_patch_v32_tb.sv
+mutant_no_epoch_bump: read_slang --std 1800-2017 --single-unit -DFORMAL -DV32_MUTANT_NO_EPOCH_BUMP --top ucode_errata_patch_v32_tb mosaic_chimera_v32_pkg.sv mosaic_slot0_hook_cam_v32.sv mosaic_chimera_ucode_patch_ctrl_v32.sv ucode_errata_patch_v32_tb.sv
+mutant_lock_toctou: read_slang --std 1800-2017 --single-unit -DFORMAL -DV32_MUTANT_LOCK_TOCTOU --top ucode_errata_patch_v32_tb mosaic_chimera_v32_pkg.sv mosaic_slot0_hook_cam_v32.sv mosaic_chimera_ucode_patch_ctrl_v32.sv ucode_errata_patch_v32_tb.sv
+prep -flatten -top ucode_errata_patch_v32_tb
+opt -full
+
+[files]
+rtl/core/chimera/mosaic_chimera_v32_pkg.sv
+rtl/core/chimera/mosaic_slot0_hook_cam_v32.sv
+rtl/core/chimera/mosaic_chimera_ucode_patch_ctrl_v32.sv
+formal/chimera_v32/ucode_errata_patch_v32_tb.sv

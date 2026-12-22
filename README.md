@@ -2,14 +2,15 @@
 
 MosaicRV is an open-source, silicon-oriented RISC-V processor repository uniting **RVA23S64 + RVV 1.0 + Hypervisor (H-extension)** execution with **Chimera-Omni** -- a hardware-accelerated, software-defined multi-ISA translation architecture with **zero hardcoded guest opcodes in RTL (`R01 == 0`)**. All guest ISA decode rules, micro-op templates, and sandbox constraints are loaded dynamically from CRC-32C signed software packs.
 
-The repository maintains **two cleanly separated production tracks**:
+The repository maintains **cleanly separated production & active development tracks**:
 
 | Track | Codename | Scope & Branch | Hardware Footprint | Verification & Silicon Status |
 | :--- | :--- | :--- | :--- | :--- |
-| **W4 v3.1** (Active Mainline) | **Chimera-Omni v3.1** | Full 4-wide OoO RVA23S64 + RVV 1.0 + Shared-Track Multi-ISA MPU (`release/w4-v3.1-unified`, rooted at certified `46a84965`) | `W=4/4/4`, `ROB=128`, `PRF=160`, `152` ICsprout55 55 nm hard SRAM macros, `16 KiB` Millicode ROM, `14` signed Pack v3 ISAs | `528/528` unified `H0 == H1`, `148/148` SW stack `H0 == H1`, `189/189` Pack v3 `H0 == H1`, `sim-axi4` `7/7`, `w22_os_cluster_boot` `5/5`, `R01 == 0`, `slang -Werror` & `verilator -Wall` clean |
+| **Chimera v3.2** (Active Unified Track) | **Nano v3.2 (MCU) + Omni v3.2 (MPU / W8 Pod)** | Unified `R01 == 0` hierarchical programmable frontend (`feat/chimera-v32-unified` & `feat/w15-v5.7-chimera-nano-v32`), universal `"CP32"` Pack v3.2, upstream `.mpy` v6 / QuickJS `BC` / Wasm 2.0 / Thumb-2 / AArch64 / x86-64 / RFC 9669 eBPF, and M-mode Post-Silicon Errata Microcode Patching | Nano v3.2: `32x64b` std GPRs, `0/4/8/16 KiB` SKU UOC, `16`-ent Hook CAM, `32 B` 4-CSR RTOS block; Omni v3.2: `4W II=1`, `64`-CAM, `16`-FMT, `2x32` REG_MAP, `64`-IC, `32`-ent Hook CAM, `152` hard SRAM macros (`+0` macros!) | Hardened `isa_oracles.py --check-r01 --scan-root` (`R01 == 0`), CRC-32C `"CP32"` compiler + 8 packs (`sw/packs_v32/`), Verilator `sim/tb/w4_v32/`, SymbiYosys `formal/chimera_v32/` |
+| **W4 v3.1** (Frozen Certified Baseline) | **Chimera-Omni v3.1** | Full 4-wide OoO RVA23S64 + RVV 1.0 + Shared-Track Multi-ISA MPU (`release/w4-v3.1-unified @ c671b821`, rooted at certified `46a84965`) | `W=4/4/4`, `ROB=128`, `PRF=160`, `152` ICsprout55 55 nm hard SRAM macros, `16 KiB` Millicode ROM, `14` signed Pack v3 ISAs | `528/528` unified `H0 == H1`, `148/148` SW stack `H0 == H1`, `189/189` Pack v3 `H0 == H1`, `sim-axi4` `7/7`, `w22_os_cluster_boot` `5/5`, `R01 == 0`, `slang -Werror` & `verilator -Wall` clean |
 | **W1.5 v5.6** (Frozen Independent Track) | **Lake Wingra v5.6** | Compact 1.5-issue RV64IMACBF + Zba/Zbb/Zbc/Zbs + Zicond + Sv39 Micro-MMU + Chimera-Nano IoT MCU (`origin/feat/w15-v5.6-uoc-snoop @ df505c11`) | `24 KiB` `1024-UOC` (6 macros), `M3` HW write-DMA snoop coherence, `45` MBIST-verified SRAM macros (`63` in v5.5 full-MMU PnR) | `0-DRC` Pure-SVT 55 nm OpenROAD PnR (`83fed6e1`), live Sipeed Tang Console 138K (`GW5AST-LV138B`) silicon (`1d128d6d`), VCU1525 PCIe Gen3 x4 + JTAG-AXI harness (`tools/vcu1525_pcie_bench/`) |
 
-> **Architecture Boundary:** W1.5 `Lake Wingra` RTL lives strictly on its frozen independent branch (`origin/feat/w15-v5.6-uoc-snoop @ df505c11`) and is never mixed into W4 core RTL. See [docs/ARCHITECTURE_W15_V56.md](docs/ARCHITECTURE_W15_V56.md) and [docs/DIRECTORY_AND_BRANCH_GUIDE.md](docs/DIRECTORY_AND_BRANCH_GUIDE.md).
+> **Architecture Boundary:** Frozen certification branches (`master`, `origin/release/w4-v3.1-unified @ c671b821`, and `origin/feat/w15-v5.6-uoc-snoop @ df505c11`) remain untouched. Unified Chimera v3.2 development lives on `feat/chimera-v32-unified` (shared RTL + W4 Omni v3.2) and `feat/w15-v5.7-chimera-nano-v32` (W1.5 Nano v3.2 MCU integration). See [docs/ARCHITECTURE_CHIMERA_V32.md](docs/ARCHITECTURE_CHIMERA_V32.md), [docs/PROGRAMMABLE_MICROCODE_AND_ERRATA_PATCHING.md](docs/PROGRAMMABLE_MICROCODE_AND_ERRATA_PATCHING.md), and [docs/DIRECTORY_AND_BRANCH_GUIDE.md](docs/DIRECTORY_AND_BRANCH_GUIDE.md).
 
 ---
 
@@ -20,19 +21,22 @@ MosaicRV/
 ├── README.md                        # Top-level overview, quickstart & verified signoff tables
 ├── Makefile                         # Core contract checks, manifest generation & lint entry points
 ├── docs/                            # Current publication-grade architecture & workflow guides
+│   ├── ARCHITECTURE_CHIMERA_V32.md  # Unified Chimera v3.2 (Nano MCU vs Omni MPU vs W8 Pod) guide
+│   ├── PROGRAMMABLE_MICROCODE_AND_ERRATA_PATCHING.md # Post-silicon errata & ISA-extension microcode guide
 │   ├── ARCHITECTURE_W4_V31.md       # W4 Chimera-Omni v3.1 microarchitecture & Mermaid diagrams
 │   ├── ARCHITECTURE_W15_V56.md      # Frozen W1.5 Lake Wingra v5.6 architecture & silicon summary
 │   ├── DIRECTORY_AND_BRANCH_GUIDE.md# Active vs archive policy, filelists & Git tag governance
 │   └── VERIFICATION_AND_FPGA_GUIDE.md # Reproducible verification gates, VCU1525 & Tang 138K guides
 ├── rtl/                             # Clean domain-organized SystemVerilog RTL + canonical filelists
-│   ├── w4_v31_core.f                # Active W4 v3.1 RTL ordered filelist (zero duplication)
+│   ├── w4_v32_core.f                # Active W4/Unified Chimera v3.2 RTL ordered filelist
+│   ├── w4_v31_core.f                # Certified W4 v3.1 RTL ordered filelist (zero duplication)
 │   ├── w4_v31_legacy_compat.f       # Legacy Gen-1/v2/v2.5 Chimera compat filelist
-│   ├── w4_v31_vlib.f                # Active W4 v3.1 Verilator +incdir+ / -y search paths
+│   ├── w4_v31_vlib.f                # Active W4 Verilator +incdir+ / -y search paths
 │   ├── w4_v31_legacy_vlib.f         # Legacy compat Verilator +incdir+ / -y search paths
 │   ├── common/                      # Core packages (mosaic_pkg, mosaic_uop_pkg, mosaic_htlb_pkg), FIFOs, ICG, arbiters
 │   ├── core/
 │   │   ├── frontend/                # Fetch, BPU, RV64 decoder, ICache, decode queue, dual-FE arbiter
-│   │   ├── chimera/                 # Active W4 v3.1 Chimera FE (Slot-0 CAM, D0-D3, L1-UOC, bridge, R01==0)
+│   │   ├── chimera/                 # Unified Chimera v3.2 (*_v32.sv, Slot-0 Hook CAM, Patch Ctrl) + v3.1 FE (R01==0)
 │   │   ├── mmu/                     # Hierarchical MMU (L1-I/D TLB, 512-entry L2-STLB, PTW2, PMP, PMASK)
 │   │   ├── backend/                 # mosaic_core, rename, dispatch, IQ, ROB, ALU/MDU/CSA-AGU, dual-flags, CSR, H-ext
 │   │   ├── fpu_vpu/                 # IEEE-754 + native FP80 FPU, 4-lane sliced UVRF, RVV 1.0 VPU & vector crypto
@@ -40,11 +44,13 @@ MosaicRV/
 │   │   └── sram/                    # Technology-independent 1RW/1R1W SRAM & RAM wrappers
 │   └── soc/                         # ACLINT, PLIC, AIA (APLIC/IMSIC), JTAG DTM/DM, UART16550, VirtIO-MMIO
 ├── products/w4_chimera_mpu/         # Product tops (AXI4/TileLink/Wishbone), SKU configs, cluster top, foundry nodes & PnR
-├── sw/                              # W4 v3.1 certified software stack
+├── sw/                              # Certified software stack & Pack v3.2 / Pack v3 compilers
 │   ├── millicode/                   # <= 16 KiB CRC-32C signed Millicode ROM (x87 FP80, RVV strings, HS IDT inject)
-│   ├── packs_v3/                    # Pack v3 compiler + 14 CRC-32C signed guest ISA packs (Tier-1 + Tier-2)
+│   ├── packs_v32/                   # Universal "CP32" Pack v3.2 + Post-Silicon Errata compiler, 8 defs (incl. eBPF) & bundles
+│   ├── packs_v3/                    # Certified W4 v3.1 Pack v3 compiler + 14 CRC-32C signed guest ISA packs
 │   └── chimera_stack/               # Three-domain SW stack (ChimeraVM, ChimeraContainer, ThunkLibs, U200 DDR4 kit)
 ├── sim/                             # Active simulation & verification testbenches
+│   ├── tb/w4_v32/                   # Chimera v3.2 unified FE & post-silicon microcode/errata Verilator suites
 │   ├── tb/w4_v31/                   # W4 v3.1 unified, SW stack, Pack v3, millicode, MMU/FP80, cluster/OS & JIT TBs
 │   ├── tb/common/                   # Shared C++ testbench headers & Python RVV oracles
 │   ├── tb/unit_sv/                  # Registered SystemVerilog unit testbench wrappers
@@ -52,6 +58,7 @@ MosaicRV/
 │   ├── os_bringup/                  # Multi-core OpenSBI/Linux 4K & 16K Sv48 + VirtIO-MMIO bring-up builder
 │   └── uvm/                         # IEEE 1800.2 Verilator UVM core & cluster environments
 ├── formal/                          # SymbiYosys (SBY) formal suites & mutation-tested properties
+│   └── chimera_v32/                 # Chimera v3.2 errata/patch, elastic-Q/ToS, REG_MAP/VARINT proofs & mutants
 ├── tools/                           # Verification checkers, Chimera R01 oracle & VCU1525 PCIe verification bench
 │   ├── chimera/isa_oracles.py       # Independent ISA oracle & recursive R01 zero-hardcoded-opcode checker
 │   └── vcu1525_pcie_bench/          # Reusable Xilinx VCU1525 PCIe Gen3 x4 + JTAG-AXI + SYSMONE4 platform
@@ -131,6 +138,8 @@ See [docs/VERIFICATION_AND_FPGA_GUIDE.md](docs/VERIFICATION_AND_FPGA_GUIDE.md) f
 
 ## Documentation Index
 
+- **[docs/ARCHITECTURE_CHIMERA_V32.md](docs/ARCHITECTURE_CHIMERA_V32.md)** -- Unified Chimera v3.2 microarchitecture comparing Profile A (`Chimera-Nano v3.2` MCU) vs Profile B (`Chimera-Omni v3.2` MPU) vs W8 Pod, Pack v3.2 `"CP32"`, and real upstream bytecode/ISA dataflows.
+- **[docs/PROGRAMMABLE_MICROCODE_AND_ERRATA_PATCHING.md](docs/PROGRAMMABLE_MICROCODE_AND_ERRATA_PATCHING.md)** -- Deep dive into M-mode-locked post-silicon errata patching, inline `TPL_SRAM` vs Millicode ROM dispatch, `patch_epoch` UOC coherence, `D3` fusion suppression, and restartable `upc[3:0]` preemption.
 - **[docs/ARCHITECTURE_W4_V31.md](docs/ARCHITECTURE_W4_V31.md)** -- Deep microarchitecture specification of W4 Chimera-Omni v3.1 with end-to-end Mermaid diagrams, 152-macro SRAM census, and Three-Domain SW Stack.
 - **[docs/ARCHITECTURE_W15_V56.md](docs/ARCHITECTURE_W15_V56.md)** -- Architecture, 55 nm 0-DRC PnR, Tang Console 138K silicon, and `M3` DMA snoop summary of frozen W1.5 Lake Wingra v5.6.
 - **[docs/DIRECTORY_AND_BRANCH_GUIDE.md](docs/DIRECTORY_AND_BRANCH_GUIDE.md)** -- Repository taxonomy, canonical `.f` filelists, Option A archive recovery, and historical branch/tag governance.

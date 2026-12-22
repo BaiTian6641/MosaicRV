@@ -1,0 +1,860 @@
+{
+  "name": "ebpf_v32",
+  "pack_id": 7,
+  "isa_family": "RFC 9669 64-bit eBPF (8B/16B Native Slicing + ALU32 Zero-Ext + I08 Sandbox + Safepoint)",
+  "build_git_and_abi_tag": "EBPF_RFC9669_V32",
+  "sec_key_id": "454250465f524643393636395f4b3037",
+  "description": "Authentic RFC 9669 64-bit eBPF Pack v3.2 compatible with BOTH W1.5 Chimera-Nano v3.2 (MCU) and W4 Chimera-Omni v3.2 (MPU, 4W II=1), strictly R01 == 0: 8B standard slots + 16B wide LD_IMM64 (0x18), authentic REG_MAP R0..R10 (zero x0 collision, R10 frame pointer -> x8), ALU64 + ALU32 with exact 32->64-bit Zba ADD.UW zero-extension, Zicond CZERO.EQZ div/mod-by-zero == 0 guard, Zbb REV8 dynamic 16/32/64-bit BPF_END (TO_BE/TO_LE), full JMP/JMP32 (PC + 8 + off*8, 0 B side-table RAM, 1-cycle backward-branch SAFEPOINT watchdog), LDX/STX/ST/BPF_ATOMIC strictly guarded by 66-bit wrap-safe I08 linear memory (dom=2, is_linmem=true), and BPF_CALL/BPF_EXIT via 2-3c BAILOUT_HELPER/CHIMERA.RESUME.",
+  "supports_nano": true,
+  "isa_class_flags": ["VAR_LEN", "LINMEM_REQ"],
+  "req_profile_flags": ["REQ_64B_GPR"],
+  "opt_fallback_flags": [],
+  "mode_cfg": {
+    "bndry_mode": "VAR_LUT",
+    "varint_msb_default": false,
+    "endian_swap": false,
+    "has_delay_slot": false,
+    "tos_en": false,
+    "ic_en": false,
+    "dyn_bailout_en": true,
+    "guest_sp_reg": 2,
+    "guest_fp_reg": 8,
+    "aux2_disp4_code": 5,
+    "map_key_boff": [0, 0, 0, 0],
+    "cam_hi_byte4_en": true
+  },
+  "map_tpl_page_base": [0, 1, 2, 3],
+  "helper_base": "0x0000000000050000",
+  "sp_bound": "0x0000000000080000",
+  "len_lut": [
+    {
+      "map": 0,
+      "opcode_range": ["0x00", "0x17"],
+      "len_class": "LEN_FIXED",
+      "param": 8,
+      "comment": "Standard 8-byte RFC 9669 eBPF instructions"
+    },
+    {
+      "map": 0,
+      "opcode": "0x18",
+      "len_class": "LEN_FIXED",
+      "param": 16,
+      "comment": "Wide 16-byte (2-slot) LD_IMM64 instruction"
+    },
+    {
+      "map": 0,
+      "opcode_range": ["0x19", "0xFF"],
+      "len_class": "LEN_FIXED",
+      "param": 8,
+      "comment": "Standard 8-byte RFC 9669 eBPF instructions"
+    }
+  ],
+  "reg_map": [
+    { "ctx": 0, "g_reg": 0,  "host_reg": 10, "comment": "R0 -> x10 (a0: return value / helper return, zero x0 alias!)" },
+    { "ctx": 0, "g_reg": 1,  "host_reg": 11, "comment": "R1 -> x11 (a1: ctx / arg 1)" },
+    { "ctx": 0, "g_reg": 2,  "host_reg": 12, "comment": "R2 -> x12 (a2: arg 2)" },
+    { "ctx": 0, "g_reg": 3,  "host_reg": 13, "comment": "R3 -> x13 (a3: arg 3)" },
+    { "ctx": 0, "g_reg": 4,  "host_reg": 14, "comment": "R4 -> x14 (a4: arg 4)" },
+    { "ctx": 0, "g_reg": 5,  "host_reg": 15, "comment": "R5 -> x15 (a5: arg 5)" },
+    { "ctx": 0, "g_reg": 6,  "host_reg": 18, "comment": "R6 -> x18 (s2: callee-saved)" },
+    { "ctx": 0, "g_reg": 7,  "host_reg": 19, "comment": "R7 -> x19 (s3: callee-saved)" },
+    { "ctx": 0, "g_reg": 8,  "host_reg": 20, "comment": "R8 -> x20 (s4: callee-saved)" },
+    { "ctx": 0, "g_reg": 9,  "host_reg": 21, "comment": "R9 -> x21 (s5: callee-saved)" },
+    { "ctx": 0, "g_reg": 10, "host_reg": 8,  "comment": "R10 -> x8 (s0/fp: read-only eBPF frame pointer)" }
+  ],
+  "formats": [
+    {
+      "idx": 0,
+      "comment": "ALU64/ALU32/BPF_END/BPF_CALL: dst@[11:8](4b), src@[15:12](4b), signed imm32@[63:32] (LE boff=4, bcnt=4, sg=1)",
+      "rd_desc":  { "bit_pos": 8,  "width_m1": 1 }, "rd_ext_sel": 1,
+      "rs1_desc": { "bit_pos": 8,  "width_m1": 1 }, "rs1_ext_sel": 1,
+      "rs2_desc": { "bit_pos": 12, "width_m1": 1 }, "rs2_ext_sel": 1,
+      "operand_stream_mode": "LE_BYTES",
+      "scale_lshift": 0,
+      "aux_param12": "0x0C4"
+    },
+    {
+      "idx": 1,
+      "comment": "LDX/STX/BPF_ATOMIC: dst@[11:8], src@[15:12], signed off16@[31:16] (LE boff=2, bcnt=2, sg=1)",
+      "rd_desc":  { "bit_pos": 8,  "width_m1": 1 }, "rd_ext_sel": 1,
+      "rs1_desc": { "bit_pos": 8,  "width_m1": 1 }, "rs1_ext_sel": 1,
+      "rs2_desc": { "bit_pos": 12, "width_m1": 1 }, "rs2_ext_sel": 1,
+      "operand_stream_mode": "LE_BYTES",
+      "scale_lshift": 0,
+      "aux_param12": "0x0A2"
+    },
+    {
+      "idx": 2,
+      "comment": "BPF_ST (imm store): DUAL_LE primary off16@[31:16] (F_IMM) + secondary imm32@[63:32] (F_IMM_SEC)",
+      "rd_desc":  { "bit_pos": 8,  "width_m1": 1 }, "rd_ext_sel": 1,
+      "rs1_desc": { "bit_pos": 8,  "width_m1": 1 }, "rs1_ext_sel": 1,
+      "rs2_desc": { "bit_pos": 12, "width_m1": 1 }, "rs2_ext_sel": 1,
+      "operand_stream_mode": "DUAL_LE",
+      "scale_lshift": 0,
+      "aux_param12": "0x0A2",
+      "sec_le_slice": { "boff": 4, "bcnt": 4, "signed": true }
+    },
+    {
+      "idx": 3,
+      "comment": "JMP/JMP32 _X & JA: dst@[11:8], src@[15:12], target = PC + 8 + sext16(off)*8 (PLUS_LEN, scale_lshift=3, 0B cf_tbl)",
+      "rd_desc":  { "bit_pos": 8,  "width_m1": 1 }, "rd_ext_sel": 1,
+      "rs1_desc": { "bit_pos": 8,  "width_m1": 1 }, "rs1_ext_sel": 1,
+      "rs2_desc": { "bit_pos": 12, "width_m1": 1 }, "rs2_ext_sel": 1,
+      "operand_stream_mode": "LE_BYTES",
+      "pc_bias_mode": "PLUS_LEN",
+      "scale_lshift": 3,
+      "aux_param12": "0x0A2"
+    },
+    {
+      "idx": 4,
+      "comment": "JMP/JMP32 _K: DUAL_LE primary target = PC + 8 + sext16(off)*8 (PC_BIAS_PLUS_IMM) + secondary sext32(imm32) (F_IMM_SEC)",
+      "rd_desc":  { "bit_pos": 8,  "width_m1": 1 }, "rd_ext_sel": 1,
+      "rs1_desc": { "bit_pos": 8,  "width_m1": 1 }, "rs1_ext_sel": 1,
+      "rs2_desc": { "bit_pos": 12, "width_m1": 1 }, "rs2_ext_sel": 1,
+      "operand_stream_mode": "DUAL_LE",
+      "pc_bias_mode": "PLUS_LEN",
+      "scale_lshift": 3,
+      "aux_param12": "0x0A2",
+      "sec_le_slice": { "boff": 4, "bcnt": 4, "signed": true }
+    },
+    {
+      "idx": 5,
+      "comment": "LD_IMM64 (16B wide slot 0x18): DUAL_LE primary imm_lo32@[63:32] (F_IMM) + secondary imm_hi32@[127:96] (F_IMM_SEC)",
+      "rd_desc":  { "bit_pos": 8,  "width_m1": 1 }, "rd_ext_sel": 1,
+      "rs1_desc": { "bit_pos": 8,  "width_m1": 1 }, "rs1_ext_sel": 1,
+      "rs2_desc": { "bit_pos": 12, "width_m1": 1 }, "rs2_ext_sel": 1,
+      "operand_stream_mode": "DUAL_LE",
+      "scale_lshift": 0,
+      "aux_param12": "0x0C4",
+      "sec_le_slice": { "boff": 12, "bcnt": 4, "signed": true }
+    }
+  ],
+  "tier0": [
+    {
+      "opcode": "0x07", "fmt_id": 0, "comment": "ALU64 ADD_K: dst += sext32(imm)",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true }
+    },
+    {
+      "opcode": "0x0F", "fmt_id": 0, "comment": "ALU64 ADD_X: dst += src",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_rd": true }
+    },
+    {
+      "opcode": "0x17", "fmt_id": 0, "comment": "ALU64 SUB_K: dst -= sext32(imm)",
+      "uops": [
+        { "cls": "ALU", "op": "ADD", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "SUB", "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "FIX_A", "fix_a": 5, "wr_rd": true }
+      ]
+    },
+    {
+      "opcode": "0x1F", "fmt_id": 0, "comment": "ALU64 SUB_X: dst -= src",
+      "tpl": { "cls": "ALU", "op": "SUB", "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_rd": true }
+    },
+    {
+      "opcode": "0x27", "fmt_id": 0, "comment": "ALU64 MUL_K: dst *= sext32(imm)",
+      "uops": [
+        { "cls": "ALU", "op": "ADD", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true },
+        { "cls": "MD",  "op": "MUL", "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "FIX_A", "fix_a": 5, "wr_rd": true }
+      ]
+    },
+    {
+      "opcode": "0x2F", "fmt_id": 0, "comment": "ALU64 MUL_X: dst *= src",
+      "tpl": { "cls": "MD", "op": "MUL", "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_rd": true }
+    },
+    {
+      "opcode": "0x37", "fmt_id": 0, "comment": "ALU64 DIV_K: dst = (imm == 0) ? 0 : (dst /u sext32(imm)) via Zicond CZERO_EQZ",
+      "uops": [
+        { "cls": "ALU", "op": "ADD",       "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "ZERO",  "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true },
+        { "cls": "MD",  "op": "DIVU",      "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "F_RS1", "rs2_src": "FIX_B", "fix_b": 6, "wr_rd": true },
+        { "cls": "ALU", "op": "CZERO_EQZ", "rd_src": "F_RD",  "rs1_src": "FIX_A", "fix_a": 5, "rs2_src": "FIX_B", "fix_b": 6, "wr_rd": true }
+      ]
+    },
+    {
+      "opcode": "0x3F", "fmt_id": 0, "comment": "ALU64 DIV_X: dst = (src == 0) ? 0 : (dst /u src) via Zicond CZERO_EQZ (safe even if dst == src!)",
+      "uops": [
+        { "cls": "MD",  "op": "DIVU",      "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_rd": true },
+        { "cls": "ALU", "op": "CZERO_EQZ", "rd_src": "F_RD",  "rs1_src": "FIX_A", "fix_a": 5, "rs2_src": "F_RS2", "wr_rd": true }
+      ]
+    },
+    {
+      "opcode": "0x47", "fmt_id": 0, "comment": "ALU64 OR_K: dst |= sext32(imm)",
+      "tpl": { "cls": "ALU", "op": "OR", "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true }
+    },
+    {
+      "opcode": "0x4F", "fmt_id": 0, "comment": "ALU64 OR_X: dst |= src",
+      "tpl": { "cls": "ALU", "op": "OR", "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_rd": true }
+    },
+    {
+      "opcode": "0x57", "fmt_id": 0, "comment": "ALU64 AND_K: dst &= sext32(imm)",
+      "tpl": { "cls": "ALU", "op": "AND", "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true }
+    },
+    {
+      "opcode": "0x5F", "fmt_id": 0, "comment": "ALU64 AND_X: dst &= src",
+      "tpl": { "cls": "ALU", "op": "AND", "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_rd": true }
+    },
+    {
+      "opcode": "0x67", "fmt_id": 0, "comment": "ALU64 LSH_K: dst <<= (imm & 63)",
+      "tpl": { "cls": "ALU", "op": "SLL", "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true }
+    },
+    {
+      "opcode": "0x6F", "fmt_id": 0, "comment": "ALU64 LSH_X: dst <<= (src & 63)",
+      "tpl": { "cls": "ALU", "op": "SLL", "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_rd": true }
+    },
+    {
+      "opcode": "0x77", "fmt_id": 0, "comment": "ALU64 RSH_K: dst >>=u (imm & 63)",
+      "tpl": { "cls": "ALU", "op": "SRL", "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true }
+    },
+    {
+      "opcode": "0x7F", "fmt_id": 0, "comment": "ALU64 RSH_X: dst >>=u (src & 63)",
+      "tpl": { "cls": "ALU", "op": "SRL", "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_rd": true }
+    },
+    {
+      "opcode": "0x87", "fmt_id": 0, "comment": "ALU64 NEG: dst = -dst",
+      "tpl": { "cls": "ALU", "op": "SUB", "rd_src": "F_RD", "rs1_src": "ZERO", "rs2_src": "F_RS1", "wr_rd": true }
+    },
+    {
+      "opcode": "0x97", "fmt_id": 0, "comment": "ALU64 MOD_K: dst = (imm == 0) ? 0 : (dst %u sext32(imm)) via Zicond CZERO_EQZ",
+      "uops": [
+        { "cls": "ALU", "op": "ADD",       "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "ZERO",  "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true },
+        { "cls": "MD",  "op": "REMU",      "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "F_RS1", "rs2_src": "FIX_B", "fix_b": 6, "wr_rd": true },
+        { "cls": "ALU", "op": "CZERO_EQZ", "rd_src": "F_RD",  "rs1_src": "FIX_A", "fix_a": 5, "rs2_src": "FIX_B", "fix_b": 6, "wr_rd": true }
+      ]
+    },
+    {
+      "opcode": "0x9F", "fmt_id": 0, "comment": "ALU64 MOD_X: dst = (src == 0) ? 0 : (dst %u src) via Zicond CZERO_EQZ",
+      "uops": [
+        { "cls": "MD",  "op": "REMU",      "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_rd": true },
+        { "cls": "ALU", "op": "CZERO_EQZ", "rd_src": "F_RD",  "rs1_src": "FIX_A", "fix_a": 5, "rs2_src": "F_RS2", "wr_rd": true }
+      ]
+    },
+    {
+      "opcode": "0xA7", "fmt_id": 0, "comment": "ALU64 XOR_K: dst ^= sext32(imm)",
+      "tpl": { "cls": "ALU", "op": "XOR", "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true }
+    },
+    {
+      "opcode": "0xAF", "fmt_id": 0, "comment": "ALU64 XOR_X: dst ^= src",
+      "tpl": { "cls": "ALU", "op": "XOR", "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_rd": true }
+    },
+    {
+      "opcode": "0xB7", "fmt_id": 0, "comment": "ALU64 MOV_K: dst = sext32(imm)",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_src": "F_RD", "rs1_src": "ZERO", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true }
+    },
+    {
+      "opcode": "0xBF", "fmt_id": 0, "comment": "ALU64 MOV_X: dst = src",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_src": "F_RD", "rs1_src": "F_RS2", "imm_sel": "ZERO", "use_imm": true, "wr_rd": true }
+    },
+    {
+      "opcode": "0xC7", "fmt_id": 0, "comment": "ALU64 ARSH_K: dst >>=s (imm & 63)",
+      "tpl": { "cls": "ALU", "op": "SRA", "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true }
+    },
+    {
+      "opcode": "0xCF", "fmt_id": 0, "comment": "ALU64 ARSH_X: dst >>=s (src & 63)",
+      "tpl": { "cls": "ALU", "op": "SRA", "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_rd": true }
+    },
+
+    {
+      "opcode": "0x04", "fmt_id": 0, "comment": "ALU32 ADD_K: dst = zext32(dst32 + imm32) via Zba ADD_UW (0xFFFF_FFFF+1 -> 0, 0x7FFF_FFFF+1 -> 0x0000_0000_8000_0000!)",
+      "uops": [
+        { "cls": "ALU", "op": "ADDW",   "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "F_RD", "rs1_src": "F_RD",  "rs2_src": "ZERO",  "wr_rd": true }
+      ]
+    },
+    {
+      "opcode": "0x0C", "fmt_id": 0, "comment": "ALU32 ADD_X: dst = zext32(dst32 + src32)",
+      "uops": [
+        { "cls": "ALU", "op": "ADDW",   "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "F_RD", "rs1_src": "F_RD",  "rs2_src": "ZERO",  "wr_rd": true }
+      ]
+    },
+    {
+      "opcode": "0x14", "fmt_id": 0, "comment": "ALU32 SUB_K: dst = zext32(dst32 - imm32)",
+      "uops": [
+        { "cls": "ALU", "op": "ADD",    "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "SUBW",   "rd_src": "F_RD",  "rs1_src": "F_RS1", "rs2_src": "FIX_A", "fix_a": 5, "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "F_RD",  "rs1_src": "F_RD",  "rs2_src": "ZERO",  "wr_rd": true }
+      ]
+    },
+    {
+      "opcode": "0x1C", "fmt_id": 0, "comment": "ALU32 SUB_X: dst = zext32(dst32 - src32)",
+      "uops": [
+        { "cls": "ALU", "op": "SUBW",   "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "F_RD", "rs1_src": "F_RD",  "rs2_src": "ZERO",  "wr_rd": true }
+      ]
+    },
+    {
+      "opcode": "0x24", "fmt_id": 0, "comment": "ALU32 MUL_K: dst = zext32(dst32 * imm32)",
+      "uops": [
+        { "cls": "ALU", "op": "ADD",    "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true },
+        { "cls": "MD",  "op": "MULW",   "rd_src": "F_RD",  "rs1_src": "F_RS1", "rs2_src": "FIX_A", "fix_a": 5, "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "F_RD",  "rs1_src": "F_RD",  "rs2_src": "ZERO",  "wr_rd": true }
+      ]
+    },
+    {
+      "opcode": "0x2C", "fmt_id": 0, "comment": "ALU32 MUL_X: dst = zext32(dst32 * src32)",
+      "uops": [
+        { "cls": "MD",  "op": "MULW",   "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "F_RD", "rs1_src": "F_RD",  "rs2_src": "ZERO",  "wr_rd": true }
+      ]
+    },
+    {
+      "opcode": "0x44", "fmt_id": 0, "comment": "ALU32 OR_K: dst = zext32(dst32 | imm32)",
+      "uops": [
+        { "cls": "ALU", "op": "OR",     "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "F_RD", "rs1_src": "F_RD",  "rs2_src": "ZERO",  "wr_rd": true }
+      ]
+    },
+    {
+      "opcode": "0x4C", "fmt_id": 0, "comment": "ALU32 OR_X: dst = zext32(dst32 | src32)",
+      "uops": [
+        { "cls": "ALU", "op": "OR",     "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "F_RD", "rs1_src": "F_RD",  "rs2_src": "ZERO",  "wr_rd": true }
+      ]
+    },
+    {
+      "opcode": "0x54", "fmt_id": 0, "comment": "ALU32 AND_K: dst = zext32(dst32 & imm32)",
+      "uops": [
+        { "cls": "ALU", "op": "AND",    "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "F_RD", "rs1_src": "F_RD",  "rs2_src": "ZERO",  "wr_rd": true }
+      ]
+    },
+    {
+      "opcode": "0x5C", "fmt_id": 0, "comment": "ALU32 AND_X: dst = zext32(dst32 & src32)",
+      "uops": [
+        { "cls": "ALU", "op": "AND",    "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "F_RD", "rs1_src": "F_RD",  "rs2_src": "ZERO",  "wr_rd": true }
+      ]
+    },
+    {
+      "opcode": "0x64", "fmt_id": 0, "comment": "ALU32 LSH_K: dst = zext32(dst32 << (imm & 31))",
+      "uops": [
+        { "cls": "ALU", "op": "SLLW",   "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "F_RD", "rs1_src": "F_RD",  "rs2_src": "ZERO",  "wr_rd": true }
+      ]
+    },
+    {
+      "opcode": "0x6C", "fmt_id": 0, "comment": "ALU32 LSH_X: dst = zext32(dst32 << (src & 31))",
+      "uops": [
+        { "cls": "ALU", "op": "SLLW",   "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "F_RD", "rs1_src": "F_RD",  "rs2_src": "ZERO",  "wr_rd": true }
+      ]
+    },
+    {
+      "opcode": "0x74", "fmt_id": 0, "comment": "ALU32 RSH_K: dst = zext32(dst32 >>u (imm & 31))",
+      "uops": [
+        { "cls": "ALU", "op": "SRLW",   "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "F_RD", "rs1_src": "F_RD",  "rs2_src": "ZERO",  "wr_rd": true }
+      ]
+    },
+    {
+      "opcode": "0x7C", "fmt_id": 0, "comment": "ALU32 RSH_X: dst = zext32(dst32 >>u (src & 31))",
+      "uops": [
+        { "cls": "ALU", "op": "SRLW",   "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "F_RD", "rs1_src": "F_RD",  "rs2_src": "ZERO",  "wr_rd": true }
+      ]
+    },
+    {
+      "opcode": "0x84", "fmt_id": 0, "comment": "ALU32 NEG: dst = zext32(-dst32)",
+      "uops": [
+        { "cls": "ALU", "op": "SUBW",   "rd_src": "F_RD", "rs1_src": "ZERO", "rs2_src": "F_RS1", "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "F_RD", "rs1_src": "F_RD", "rs2_src": "ZERO",  "wr_rd": true }
+      ]
+    },
+    {
+      "opcode": "0xA4", "fmt_id": 0, "comment": "ALU32 XOR_K: dst = zext32(dst32 ^ imm32)",
+      "uops": [
+        { "cls": "ALU", "op": "XOR",    "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "F_RD", "rs1_src": "F_RD",  "rs2_src": "ZERO",  "wr_rd": true }
+      ]
+    },
+    {
+      "opcode": "0xAC", "fmt_id": 0, "comment": "ALU32 XOR_X: dst = zext32(dst32 ^ src32)",
+      "uops": [
+        { "cls": "ALU", "op": "XOR",    "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "F_RD", "rs1_src": "F_RD",  "rs2_src": "ZERO",  "wr_rd": true }
+      ]
+    },
+    {
+      "opcode": "0xB4", "fmt_id": 0, "comment": "ALU32 MOV_K: dst = zext32(imm32)",
+      "uops": [
+        { "cls": "ALU", "op": "ADD",    "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "F_RD",  "rs1_src": "FIX_A", "fix_a": 5, "rs2_src": "ZERO", "wr_rd": true }
+      ]
+    },
+    {
+      "opcode": "0xBC", "fmt_id": 0, "comment": "ALU32 MOV_X: dst = zext32(src32) in 1 single Zba uop!",
+      "tpl": { "cls": "ALU", "op": "ADD_UW", "rd_src": "F_RD", "rs1_src": "F_RS2", "rs2_src": "ZERO", "wr_rd": true }
+    },
+    {
+      "opcode": "0xC4", "fmt_id": 0, "comment": "ALU32 ARSH_K: dst = zext32(dst32 >>s (imm & 31))",
+      "uops": [
+        { "cls": "ALU", "op": "SRAW",   "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "F_RD", "rs1_src": "F_RD",  "rs2_src": "ZERO",  "wr_rd": true }
+      ]
+    },
+    {
+      "opcode": "0xCC", "fmt_id": 0, "comment": "ALU32 ARSH_X: dst = zext32(dst32 >>s (src & 31))",
+      "uops": [
+        { "cls": "ALU", "op": "SRAW",   "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "F_RD", "rs1_src": "F_RD",  "rs2_src": "ZERO",  "wr_rd": true }
+      ]
+    },
+    {
+      "opcode": "0xD4", "fmt_id": 0, "comment": "BPF_END TO_LE (imm=16/32/64 on little-endian host): (dst << (64-imm)) >>u (64-imm)",
+      "uops": [
+        { "cls": "ALU", "op": "ADD", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO",  "imm_sel": "FIX8_ZEXT", "fix_imm8": 64, "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "ADD", "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "ZERO",  "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "SUB", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_A", "rs2_src": "FIX_B", "fix_b": 6, "wr_rd": true },
+        { "cls": "ALU", "op": "SLL", "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "F_RS1", "rs2_src": "FIX_A", "fix_a": 5, "wr_rd": true },
+        { "cls": "ALU", "op": "SRL", "rd_src": "F_RD",  "rs1_src": "FIX_B", "fix_b": 6, "rs2_src": "FIX_A", "fix_a": 5, "wr_rd": true }
+      ]
+    },
+    {
+      "opcode": "0xDC", "fmt_id": 0, "comment": "BPF_END TO_BE (imm=16/32/64 htons/htonl/bswap64): REV8(dst) >>u (64-imm) via Zbb!",
+      "uops": [
+        { "cls": "ALU", "op": "ADD",  "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO",  "imm_sel": "FIX8_ZEXT", "fix_imm8": 64, "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "ADD",  "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "ZERO",  "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "SUB",  "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_A", "rs2_src": "FIX_B", "fix_b": 6, "wr_rd": true },
+        { "cls": "ALU", "op": "REV8", "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "F_RS1", "wr_rd": true },
+        { "cls": "ALU", "op": "SRL",  "rd_src": "F_RD",  "rs1_src": "FIX_B", "fix_b": 6, "rs2_src": "FIX_A", "fix_a": 5, "wr_rd": true }
+      ]
+    },
+
+    {
+      "opcode": "0x18", "fmt_id": 5, "comment": "LD_IMM64 (16B wide slot): dst = (imm_hi32 << 32) | zext32(imm_lo32); ADD_UW eliminates bit-31 sign-ext corruption!",
+      "uops": [
+        { "cls": "ALU", "op": "ADD",    "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO",  "imm_sel": "F_IMM",     "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_A", "rs2_src": "ZERO",      "wr_rd": true },
+        { "cls": "ALU", "op": "ADD",    "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "ZERO",  "imm_sel": "F_IMM_SEC", "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "SLL",    "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "FIX_B", "imm_sel": "FIX8_ZEXT", "fix_imm8": 32, "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "OR",     "rd_src": "F_RD",  "rs1_src": "FIX_A", "fix_a": 5, "rs2_src": "FIX_B", "fix_b": 6, "wr_rd": true }
+      ]
+    },
+    {
+      "opcode": "0x71", "fmt_id": 1, "comment": "LDXB dst, [src + off] (LBU msz=4, I08 dom=2 linear memory guard)",
+      "tpl": { "cls": "LD", "op": 0, "dom": 2, "is_linmem": true, "rd_src": "F_RD", "rs1_src": "F_RS2", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true, "msz": 4 }
+    },
+    {
+      "opcode": "0x69", "fmt_id": 1, "comment": "LDXH dst, [src + off] (LHU msz=5, I08 dom=2 linear memory guard)",
+      "tpl": { "cls": "LD", "op": 0, "dom": 2, "is_linmem": true, "rd_src": "F_RD", "rs1_src": "F_RS2", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true, "msz": 5 }
+    },
+    {
+      "opcode": "0x61", "fmt_id": 1, "comment": "LDXW dst, [src + off] (LWU msz=6, I08 dom=2 linear memory guard)",
+      "tpl": { "cls": "LD", "op": 0, "dom": 2, "is_linmem": true, "rd_src": "F_RD", "rs1_src": "F_RS2", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true, "msz": 6 }
+    },
+    {
+      "opcode": "0x79", "fmt_id": 1, "comment": "LDXDW dst, [src + off] (LD msz=3, I08 dom=2 linear memory guard)",
+      "tpl": { "cls": "LD", "op": 0, "dom": 2, "is_linmem": true, "rd_src": "F_RD", "rs1_src": "F_RS2", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true, "msz": 3 }
+    },
+    {
+      "opcode": "0x73", "fmt_id": 1, "comment": "STXB [dst + off], src (SB msz=0, I08 dom=2 linear memory guard)",
+      "tpl": { "cls": "ST", "op": 0, "dom": 2, "is_linmem": true, "rs1_src": "F_RS1", "rs2_src": "F_RS2", "imm_sel": "F_IMM", "use_imm": true, "msz": 0 }
+    },
+    {
+      "opcode": "0x6B", "fmt_id": 1, "comment": "STXH [dst + off], src (SH msz=1, I08 dom=2 linear memory guard)",
+      "tpl": { "cls": "ST", "op": 0, "dom": 2, "is_linmem": true, "rs1_src": "F_RS1", "rs2_src": "F_RS2", "imm_sel": "F_IMM", "use_imm": true, "msz": 1 }
+    },
+    {
+      "opcode": "0x63", "fmt_id": 1, "comment": "STXW [dst + off], src (SW msz=2, I08 dom=2 linear memory guard)",
+      "tpl": { "cls": "ST", "op": 0, "dom": 2, "is_linmem": true, "rs1_src": "F_RS1", "rs2_src": "F_RS2", "imm_sel": "F_IMM", "use_imm": true, "msz": 2 }
+    },
+    {
+      "opcode": "0x7B", "fmt_id": 1, "comment": "STXDW [dst + off], src (SD msz=3, I08 dom=2 linear memory guard)",
+      "tpl": { "cls": "ST", "op": 0, "dom": 2, "is_linmem": true, "rs1_src": "F_RS1", "rs2_src": "F_RS2", "imm_sel": "F_IMM", "use_imm": true, "msz": 3 }
+    },
+    {
+      "opcode": "0x72", "fmt_id": 2, "comment": "STB [dst + off], #imm32 (SB msz=0, I08 dom=2)",
+      "uops": [
+        { "cls": "ALU", "op": "ADD", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO", "imm_sel": "F_IMM_SEC", "use_imm": true, "wr_rd": true },
+        { "cls": "ST",  "op": 0, "dom": 2, "is_linmem": true, "rs1_src": "F_RS1", "rs2_src": "FIX_A", "fix_a": 5, "imm_sel": "F_IMM", "use_imm": true, "msz": 0 }
+      ]
+    },
+    {
+      "opcode": "0x6A", "fmt_id": 2, "comment": "STH [dst + off], #imm32 (SH msz=1, I08 dom=2)",
+      "uops": [
+        { "cls": "ALU", "op": "ADD", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO", "imm_sel": "F_IMM_SEC", "use_imm": true, "wr_rd": true },
+        { "cls": "ST",  "op": 0, "dom": 2, "is_linmem": true, "rs1_src": "F_RS1", "rs2_src": "FIX_A", "fix_a": 5, "imm_sel": "F_IMM", "use_imm": true, "msz": 1 }
+      ]
+    },
+    {
+      "opcode": "0x62", "fmt_id": 2, "comment": "STW [dst + off], #imm32 (SW msz=2, I08 dom=2)",
+      "uops": [
+        { "cls": "ALU", "op": "ADD", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO", "imm_sel": "F_IMM_SEC", "use_imm": true, "wr_rd": true },
+        { "cls": "ST",  "op": 0, "dom": 2, "is_linmem": true, "rs1_src": "F_RS1", "rs2_src": "FIX_A", "fix_a": 5, "imm_sel": "F_IMM", "use_imm": true, "msz": 2 }
+      ]
+    },
+    {
+      "opcode": "0x7A", "fmt_id": 2, "comment": "STDW [dst + off], #imm32 (SD msz=3, I08 dom=2)",
+      "uops": [
+        { "cls": "ALU", "op": "ADD", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO", "imm_sel": "F_IMM_SEC", "use_imm": true, "wr_rd": true },
+        { "cls": "ST",  "op": 0, "dom": 2, "is_linmem": true, "rs1_src": "F_RS1", "rs2_src": "FIX_A", "fix_a": 5, "imm_sel": "F_IMM", "use_imm": true, "msz": 3 }
+      ]
+    },
+
+    {
+      "opcode": "0x05", "fmt_id": 3, "comment": "JA +off (unconditional PC + 8 + off*8; triggers 1-cycle backward-branch SAFEPOINT poll!)",
+      "tpl": { "cls": "BR", "op": "JAL", "rd_src": "ZERO", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+    },
+    {
+      "opcode": "0x85", "fmt_id": 0, "comment": "BPF_CALL #imm32 -> 2-3c BAILOUT_HELPER (a2 = helper_id, returns via CHIMERA.RESUME)",
+      "tpl": { "cls": "SYS", "op": "BAILOUT_HELPER", "is_dyn_uop": true, "imm_sel": "F_IMM", "bail_class": "UNMAPPED" }
+    },
+    {
+      "opcode": "0x95", "fmt_id": 0, "comment": "BPF_EXIT -> 2-3c BAILOUT_HELPER returning R0 (x10) to host caller",
+      "tpl": { "cls": "SYS", "op": "BAILOUT_HELPER", "is_dyn_uop": true, "bail_class": "UNMAPPED" }
+    },
+    {
+      "opcode": "0x1D", "fmt_id": 3, "comment": "JMP JEQ_X: if dst == src goto PC + 8 + off*8",
+      "tpl": { "cls": "BR", "op": "COND", "msz_or_subop": 0, "rs1_src": "F_RS1", "rs2_src": "F_RS2", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+    },
+    {
+      "opcode": "0x2D", "fmt_id": 3, "comment": "JMP JGT_X: if dst >u src (src <u dst) goto PC + 8 + off*8",
+      "tpl": { "cls": "BR", "op": "COND", "msz_or_subop": 6, "rs1_src": "F_RS2", "rs2_src": "F_RS1", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+    },
+    {
+      "opcode": "0x3D", "fmt_id": 3, "comment": "JMP JGE_X: if dst >=u src goto PC + 8 + off*8",
+      "tpl": { "cls": "BR", "op": "COND", "msz_or_subop": 7, "rs1_src": "F_RS1", "rs2_src": "F_RS2", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+    },
+    {
+      "opcode": "0x4D", "fmt_id": 3, "comment": "JMP JSET_X: if (dst & src) != 0 goto PC + 8 + off*8",
+      "uops": [
+        { "cls": "ALU", "op": "AND",  "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_rd": true },
+        { "cls": "BR",  "op": "COND", "msz_or_subop": 1, "rs1_src": "FIX_A", "fix_a": 5, "rs2_src": "ZERO", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+      ]
+    },
+    {
+      "opcode": "0x5D", "fmt_id": 3, "comment": "JMP JNE_X: if dst != src goto PC + 8 + off*8",
+      "tpl": { "cls": "BR", "op": "COND", "msz_or_subop": 1, "rs1_src": "F_RS1", "rs2_src": "F_RS2", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+    },
+    {
+      "opcode": "0x6D", "fmt_id": 3, "comment": "JMP JSGT_X: if dst >s src (src <s dst) goto PC + 8 + off*8",
+      "tpl": { "cls": "BR", "op": "COND", "msz_or_subop": 4, "rs1_src": "F_RS2", "rs2_src": "F_RS1", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+    },
+    {
+      "opcode": "0x7D", "fmt_id": 3, "comment": "JMP JSGE_X: if dst >=s src goto PC + 8 + off*8",
+      "tpl": { "cls": "BR", "op": "COND", "msz_or_subop": 5, "rs1_src": "F_RS1", "rs2_src": "F_RS2", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+    },
+    {
+      "opcode": "0xAD", "fmt_id": 3, "comment": "JMP JLT_X: if dst <u src goto PC + 8 + off*8",
+      "tpl": { "cls": "BR", "op": "COND", "msz_or_subop": 6, "rs1_src": "F_RS1", "rs2_src": "F_RS2", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+    },
+    {
+      "opcode": "0xBD", "fmt_id": 3, "comment": "JMP JLE_X: if dst <=u src (src >=u dst) goto PC + 8 + off*8",
+      "tpl": { "cls": "BR", "op": "COND", "msz_or_subop": 7, "rs1_src": "F_RS2", "rs2_src": "F_RS1", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+    },
+    {
+      "opcode": "0xCD", "fmt_id": 3, "comment": "JMP JSLT_X: if dst <s src goto PC + 8 + off*8",
+      "tpl": { "cls": "BR", "op": "COND", "msz_or_subop": 4, "rs1_src": "F_RS1", "rs2_src": "F_RS2", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+    },
+    {
+      "opcode": "0xDD", "fmt_id": 3, "comment": "JMP JSLE_X: if dst <=s src (src >=s dst) goto PC + 8 + off*8",
+      "tpl": { "cls": "BR", "op": "COND", "msz_or_subop": 5, "rs1_src": "F_RS2", "rs2_src": "F_RS1", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+    },
+
+    {
+      "opcodes": [
+        "0x34", "0x3C", "0x94", "0x9C",
+        "0xC3", "0xDB",
+        "0x15", "0x25", "0x35", "0x45", "0x55", "0x65", "0x75", "0xA5", "0xB5", "0xC5", "0xD5",
+        "0x1E", "0x2E", "0x3E", "0x4E", "0x5E", "0x6E", "0x7E", "0xAE", "0xBE", "0xCE", "0xDE",
+        "0x16", "0x26", "0x56", "0xA6"
+      ],
+      "use_tier1_cam": true,
+      "comment": "Routed to 32-entry Tier-1 CAM (exact Nano budget; uses full 512B TPL_SRAM & cam_hi_byte4_en for BPF_ATOMIC subop)"
+    },
+    {
+      "opcodes": ["0x36", "0x46", "0x66", "0x76", "0xB6", "0xC6", "0xD6"],
+      "comment": "Cold JMP32_K variants (JGE32/JSET32/JSGT32/JSGE32/JLE32/JSLT32/JSLE32) -> exact runtime helper",
+      "bailout": true, "bail_class": "UNMAPPED"
+    }
+  ],
+  "tier1_cam": [
+    {
+      "idx": 0, "fmt_id": 1, "comment": "BPF_ATOMIC32 ADD (0xC3, imm[7:0]==0x00 via cam_hi_byte4_en): 2-uop ADD x5,dst,off -> I08 AMOADD.W (RV64A has no imm offset; other atomics cleanly bail out!)",
+      "mask": "0x00FF0000FF", "match": "0x00000000C3",
+      "uops": [
+        { "cls": "ALU", "op": "ADD", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true },
+        { "cls": "ST",  "op": 0, "dom": 2, "is_linmem": true, "is_amo": true, "rs1_src": "FIX_A", "fix_a": 5, "rs2_src": "F_RS2", "imm_sel": "ZERO", "use_imm": true, "msz": 2 }
+      ]
+    },
+    {
+      "idx": 1, "fmt_id": 1, "comment": "BPF_ATOMIC64 ADD (0xDB, imm[7:0]==0x00 via cam_hi_byte4_en): 2-uop ADD x5,dst,off -> I08 AMOADD.D (RV64A has no imm offset; other atomics cleanly bail out!)",
+      "mask": "0x00FF0000FF", "match": "0x00000000DB",
+      "uops": [
+        { "cls": "ALU", "op": "ADD", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true },
+        { "cls": "ST",  "op": 0, "dom": 2, "is_linmem": true, "is_amo": true, "rs1_src": "FIX_A", "fix_a": 5, "rs2_src": "F_RS2", "imm_sel": "ZERO", "use_imm": true, "msz": 3 }
+      ]
+    },
+    {
+      "idx": 2, "fmt_id": 0, "comment": "ALU32 DIV_K (0x34): zext32((imm32 == 0) ? 0 : (dst32 /u imm32))",
+      "mask": "0x00000000FF", "match": "0x0000000034",
+      "uops": [
+        { "cls": "ALU", "op": "ADD",       "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "ZERO",  "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW",    "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "FIX_B", "rs2_src": "ZERO",  "wr_rd": true },
+        { "cls": "MD",  "op": "DIVUW",     "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "F_RS1", "rs2_src": "FIX_B", "fix_b": 6, "wr_rd": true },
+        { "cls": "ALU", "op": "CZERO_EQZ", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_A", "rs2_src": "FIX_B", "fix_b": 6, "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW",    "rd_src": "F_RD",  "rs1_src": "FIX_A", "fix_a": 5, "rs2_src": "ZERO",  "wr_rd": true }
+      ]
+    },
+    {
+      "idx": 3, "fmt_id": 0, "comment": "ALU32 DIV_X (0x3C): zext32((src32 == 0) ? 0 : (dst32 /u src32))",
+      "mask": "0x00000000FF", "match": "0x000000003C",
+      "uops": [
+        { "cls": "ALU", "op": "ADD_UW",    "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "F_RS2", "rs2_src": "ZERO",  "wr_rd": true },
+        { "cls": "MD",  "op": "DIVUW",     "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "F_RS1", "rs2_src": "FIX_B", "fix_b": 6, "wr_rd": true },
+        { "cls": "ALU", "op": "CZERO_EQZ", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_A", "rs2_src": "FIX_B", "fix_b": 6, "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW",    "rd_src": "F_RD",  "rs1_src": "FIX_A", "fix_a": 5, "rs2_src": "ZERO",  "wr_rd": true }
+      ]
+    },
+    {
+      "idx": 4, "fmt_id": 0, "comment": "ALU32 MOD_K (0x94): zext32((imm32 == 0) ? 0 : (dst32 %u imm32))",
+      "mask": "0x00000000FF", "match": "0x0000000094",
+      "uops": [
+        { "cls": "ALU", "op": "ADD",       "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "ZERO",  "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW",    "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "FIX_B", "rs2_src": "ZERO",  "wr_rd": true },
+        { "cls": "MD",  "op": "REMUW",     "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "F_RS1", "rs2_src": "FIX_B", "fix_b": 6, "wr_rd": true },
+        { "cls": "ALU", "op": "CZERO_EQZ", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_A", "rs2_src": "FIX_B", "fix_b": 6, "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW",    "rd_src": "F_RD",  "rs1_src": "FIX_A", "fix_a": 5, "rs2_src": "ZERO",  "wr_rd": true }
+      ]
+    },
+    {
+      "idx": 5, "fmt_id": 0, "comment": "ALU32 MOD_X (0x9C): zext32((src32 == 0) ? 0 : (dst32 %u src32))",
+      "mask": "0x00000000FF", "match": "0x000000009C",
+      "uops": [
+        { "cls": "ALU", "op": "ADD_UW",    "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "F_RS2", "rs2_src": "ZERO",  "wr_rd": true },
+        { "cls": "MD",  "op": "REMUW",     "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "F_RS1", "rs2_src": "FIX_B", "fix_b": 6, "wr_rd": true },
+        { "cls": "ALU", "op": "CZERO_EQZ", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_A", "rs2_src": "FIX_B", "fix_b": 6, "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW",    "rd_src": "F_RD",  "rs1_src": "FIX_A", "fix_a": 5, "rs2_src": "ZERO",  "wr_rd": true }
+      ]
+    },
+
+    {
+      "idx": 6, "fmt_id": 4, "comment": "JMP JEQ_K (0x15): if dst == sext32(imm) goto PC + 8 + off*8",
+      "mask": "0x00000000FF", "match": "0x0000000015",
+      "uops": [
+        { "cls": "ALU", "op": "ADD",  "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO", "imm_sel": "F_IMM_SEC", "use_imm": true, "wr_rd": true },
+        { "cls": "BR",  "op": "COND", "msz_or_subop": 0, "rs1_src": "F_RS1", "rs2_src": "FIX_A", "fix_a": 5, "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+      ]
+    },
+    {
+      "idx": 7, "fmt_id": 4, "comment": "JMP JGT_K (0x25): if dst >u sext32(imm) (imm <u dst) goto PC + 8 + off*8",
+      "mask": "0x00000000FF", "match": "0x0000000025",
+      "uops": [
+        { "cls": "ALU", "op": "ADD",  "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO", "imm_sel": "F_IMM_SEC", "use_imm": true, "wr_rd": true },
+        { "cls": "BR",  "op": "COND", "msz_or_subop": 6, "rs1_src": "FIX_A", "fix_a": 5, "rs2_src": "F_RS1", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+      ]
+    },
+    {
+      "idx": 8, "fmt_id": 4, "comment": "JMP JGE_K (0x35): if dst >=u sext32(imm) goto PC + 8 + off*8",
+      "mask": "0x00000000FF", "match": "0x0000000035",
+      "uops": [
+        { "cls": "ALU", "op": "ADD",  "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO", "imm_sel": "F_IMM_SEC", "use_imm": true, "wr_rd": true },
+        { "cls": "BR",  "op": "COND", "msz_or_subop": 7, "rs1_src": "F_RS1", "rs2_src": "FIX_A", "fix_a": 5, "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+      ]
+    },
+    {
+      "idx": 9, "fmt_id": 4, "comment": "JMP JSET_K (0x45): if (dst & sext32(imm)) != 0 goto PC + 8 + off*8",
+      "mask": "0x00000000FF", "match": "0x0000000045",
+      "uops": [
+        { "cls": "ALU", "op": "ADD",  "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO", "imm_sel": "F_IMM_SEC", "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "AND",  "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "F_RS1", "rs2_src": "FIX_A", "wr_rd": true },
+        { "cls": "BR",  "op": "COND", "msz_or_subop": 1, "rs1_src": "FIX_A", "fix_a": 5, "rs2_src": "ZERO", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+      ]
+    },
+    {
+      "idx": 10, "fmt_id": 4, "comment": "JMP JNE_K (0x55): if dst != sext32(imm) goto PC + 8 + off*8",
+      "mask": "0x00000000FF", "match": "0x0000000055",
+      "uops": [
+        { "cls": "ALU", "op": "ADD",  "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO", "imm_sel": "F_IMM_SEC", "use_imm": true, "wr_rd": true },
+        { "cls": "BR",  "op": "COND", "msz_or_subop": 1, "rs1_src": "F_RS1", "rs2_src": "FIX_A", "fix_a": 5, "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+      ]
+    },
+    {
+      "idx": 11, "fmt_id": 4, "comment": "JMP JSGT_K (0x65): if dst >s sext32(imm) (imm <s dst) goto PC + 8 + off*8",
+      "mask": "0x00000000FF", "match": "0x0000000065",
+      "uops": [
+        { "cls": "ALU", "op": "ADD",  "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO", "imm_sel": "F_IMM_SEC", "use_imm": true, "wr_rd": true },
+        { "cls": "BR",  "op": "COND", "msz_or_subop": 4, "rs1_src": "FIX_A", "fix_a": 5, "rs2_src": "F_RS1", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+      ]
+    },
+    {
+      "idx": 12, "fmt_id": 4, "comment": "JMP JSGE_K (0x75): if dst >=s sext32(imm) goto PC + 8 + off*8",
+      "mask": "0x00000000FF", "match": "0x0000000075",
+      "uops": [
+        { "cls": "ALU", "op": "ADD",  "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO", "imm_sel": "F_IMM_SEC", "use_imm": true, "wr_rd": true },
+        { "cls": "BR",  "op": "COND", "msz_or_subop": 5, "rs1_src": "F_RS1", "rs2_src": "FIX_A", "fix_a": 5, "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+      ]
+    },
+    {
+      "idx": 13, "fmt_id": 4, "comment": "JMP JLT_K (0xA5): if dst <u sext32(imm) goto PC + 8 + off*8",
+      "mask": "0x00000000FF", "match": "0x00000000A5",
+      "uops": [
+        { "cls": "ALU", "op": "ADD",  "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO", "imm_sel": "F_IMM_SEC", "use_imm": true, "wr_rd": true },
+        { "cls": "BR",  "op": "COND", "msz_or_subop": 6, "rs1_src": "F_RS1", "rs2_src": "FIX_A", "fix_a": 5, "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+      ]
+    },
+    {
+      "idx": 14, "fmt_id": 4, "comment": "JMP JLE_K (0xB5): if dst <=u sext32(imm) (imm >=u dst) goto PC + 8 + off*8",
+      "mask": "0x00000000FF", "match": "0x00000000B5",
+      "uops": [
+        { "cls": "ALU", "op": "ADD",  "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO", "imm_sel": "F_IMM_SEC", "use_imm": true, "wr_rd": true },
+        { "cls": "BR",  "op": "COND", "msz_or_subop": 7, "rs1_src": "FIX_A", "fix_a": 5, "rs2_src": "F_RS1", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+      ]
+    },
+    {
+      "idx": 15, "fmt_id": 4, "comment": "JMP JSLT_K (0xC5): if dst <s sext32(imm) goto PC + 8 + off*8",
+      "mask": "0x00000000FF", "match": "0x00000000C5",
+      "uops": [
+        { "cls": "ALU", "op": "ADD",  "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO", "imm_sel": "F_IMM_SEC", "use_imm": true, "wr_rd": true },
+        { "cls": "BR",  "op": "COND", "msz_or_subop": 4, "rs1_src": "F_RS1", "rs2_src": "FIX_A", "fix_a": 5, "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+      ]
+    },
+    {
+      "idx": 16, "fmt_id": 4, "comment": "JMP JSLE_K (0xD5): if dst <=s sext32(imm) (imm >=s dst) goto PC + 8 + off*8",
+      "mask": "0x00000000FF", "match": "0x00000000D5",
+      "uops": [
+        { "cls": "ALU", "op": "ADD",  "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO", "imm_sel": "F_IMM_SEC", "use_imm": true, "wr_rd": true },
+        { "cls": "BR",  "op": "COND", "msz_or_subop": 5, "rs1_src": "FIX_A", "fix_a": 5, "rs2_src": "F_RS1", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+      ]
+    },
+
+    {
+      "idx": 17, "fmt_id": 3, "comment": "JMP32 JEQ32_X (0x1E): if zext32(dst) == zext32(src) goto PC + 8 + off*8",
+      "mask": "0x00000000FF", "match": "0x000000001E",
+      "uops": [
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "F_RS1", "rs2_src": "ZERO", "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "F_RS2", "rs2_src": "ZERO", "wr_rd": true },
+        { "cls": "BR",  "op": "COND", "msz_or_subop": 0, "rs1_src": "FIX_A", "fix_a": 5, "rs2_src": "FIX_B", "fix_b": 6, "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+      ]
+    },
+    {
+      "idx": 18, "fmt_id": 3, "comment": "JMP32 JGT32_X (0x2E): if zext32(dst) >u zext32(src) goto PC + 8 + off*8",
+      "mask": "0x00000000FF", "match": "0x000000002E",
+      "uops": [
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "F_RS1", "rs2_src": "ZERO", "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "F_RS2", "rs2_src": "ZERO", "wr_rd": true },
+        { "cls": "BR",  "op": "COND", "msz_or_subop": 6, "rs1_src": "FIX_B", "fix_b": 6, "rs2_src": "FIX_A", "fix_a": 5, "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+      ]
+    },
+    {
+      "idx": 19, "fmt_id": 3, "comment": "JMP32 JGE32_X (0x3E): if zext32(dst) >=u zext32(src) goto PC + 8 + off*8",
+      "mask": "0x00000000FF", "match": "0x000000003E",
+      "uops": [
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "F_RS1", "rs2_src": "ZERO", "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "F_RS2", "rs2_src": "ZERO", "wr_rd": true },
+        { "cls": "BR",  "op": "COND", "msz_or_subop": 7, "rs1_src": "FIX_A", "fix_a": 5, "rs2_src": "FIX_B", "fix_b": 6, "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+      ]
+    },
+    {
+      "idx": 20, "fmt_id": 3, "comment": "JMP32 JSET32_X (0x4E): if zext32(dst & src) != 0 goto PC + 8 + off*8",
+      "mask": "0x00000000FF", "match": "0x000000004E",
+      "uops": [
+        { "cls": "ALU", "op": "AND",    "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_A", "rs2_src": "ZERO",  "wr_rd": true },
+        { "cls": "BR",  "op": "COND", "msz_or_subop": 1, "rs1_src": "FIX_A", "fix_a": 5, "rs2_src": "ZERO", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+      ]
+    },
+    {
+      "idx": 21, "fmt_id": 3, "comment": "JMP32 JNE32_X (0x5E): if zext32(dst) != zext32(src) goto PC + 8 + off*8",
+      "mask": "0x00000000FF", "match": "0x000000005E",
+      "uops": [
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "F_RS1", "rs2_src": "ZERO", "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "F_RS2", "rs2_src": "ZERO", "wr_rd": true },
+        { "cls": "BR",  "op": "COND", "msz_or_subop": 1, "rs1_src": "FIX_A", "fix_a": 5, "rs2_src": "FIX_B", "fix_b": 6, "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+      ]
+    },
+    {
+      "idx": 22, "fmt_id": 3, "comment": "JMP32 JSGT32_X (0x6E): if sext32(dst) >s sext32(src) goto PC + 8 + off*8",
+      "mask": "0x00000000FF", "match": "0x000000006E",
+      "uops": [
+        { "cls": "ALU", "op": "ADDW", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "F_RS1", "imm_sel": "ZERO", "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "ADDW", "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "F_RS2", "imm_sel": "ZERO", "use_imm": true, "wr_rd": true },
+        { "cls": "BR",  "op": "COND", "msz_or_subop": 4, "rs1_src": "FIX_B", "fix_b": 6, "rs2_src": "FIX_A", "fix_a": 5, "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+      ]
+    },
+    {
+      "idx": 23, "fmt_id": 3, "comment": "JMP32 JSGE32_X (0x7E): if sext32(dst) >=s sext32(src) goto PC + 8 + off*8",
+      "mask": "0x00000000FF", "match": "0x000000007E",
+      "uops": [
+        { "cls": "ALU", "op": "ADDW", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "F_RS1", "imm_sel": "ZERO", "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "ADDW", "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "F_RS2", "imm_sel": "ZERO", "use_imm": true, "wr_rd": true },
+        { "cls": "BR",  "op": "COND", "msz_or_subop": 5, "rs1_src": "FIX_A", "fix_a": 5, "rs2_src": "FIX_B", "fix_b": 6, "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+      ]
+    },
+    {
+      "idx": 24, "fmt_id": 3, "comment": "JMP32 JLT32_X (0xAE): if zext32(dst) <u zext32(src) goto PC + 8 + off*8",
+      "mask": "0x00000000FF", "match": "0x00000000AE",
+      "uops": [
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "F_RS1", "rs2_src": "ZERO", "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "F_RS2", "rs2_src": "ZERO", "wr_rd": true },
+        { "cls": "BR",  "op": "COND", "msz_or_subop": 6, "rs1_src": "FIX_A", "fix_a": 5, "rs2_src": "FIX_B", "fix_b": 6, "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+      ]
+    },
+    {
+      "idx": 25, "fmt_id": 3, "comment": "JMP32 JLE32_X (0xBE): if zext32(dst) <=u zext32(src) goto PC + 8 + off*8",
+      "mask": "0x00000000FF", "match": "0x00000000BE",
+      "uops": [
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "F_RS1", "rs2_src": "ZERO", "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "F_RS2", "rs2_src": "ZERO", "wr_rd": true },
+        { "cls": "BR",  "op": "COND", "msz_or_subop": 7, "rs1_src": "FIX_B", "fix_b": 6, "rs2_src": "FIX_A", "fix_a": 5, "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+      ]
+    },
+    {
+      "idx": 26, "fmt_id": 3, "comment": "JMP32 JSLT32_X (0xCE): if sext32(dst) <s sext32(src) goto PC + 8 + off*8",
+      "mask": "0x00000000FF", "match": "0x00000000CE",
+      "uops": [
+        { "cls": "ALU", "op": "ADDW", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "F_RS1", "imm_sel": "ZERO", "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "ADDW", "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "F_RS2", "imm_sel": "ZERO", "use_imm": true, "wr_rd": true },
+        { "cls": "BR",  "op": "COND", "msz_or_subop": 4, "rs1_src": "FIX_A", "fix_a": 5, "rs2_src": "FIX_B", "fix_b": 6, "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+      ]
+    },
+    {
+      "idx": 27, "fmt_id": 3, "comment": "JMP32 JSLE32_X (0xDE): if sext32(dst) <=s sext32(src) goto PC + 8 + off*8",
+      "mask": "0x00000000FF", "match": "0x00000000DE",
+      "uops": [
+        { "cls": "ALU", "op": "ADDW", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "F_RS1", "imm_sel": "ZERO", "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "ADDW", "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "F_RS2", "imm_sel": "ZERO", "use_imm": true, "wr_rd": true },
+        { "cls": "BR",  "op": "COND", "msz_or_subop": 5, "rs1_src": "FIX_B", "fix_b": 6, "rs2_src": "FIX_A", "fix_a": 5, "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+      ]
+    },
+
+    {
+      "idx": 28, "fmt_id": 4, "comment": "JMP32 JEQ32_K (0x16): if zext32(dst) == zext32(imm32) goto PC + 8 + off*8",
+      "mask": "0x00000000FF", "match": "0x0000000016",
+      "uops": [
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "F_RS1", "rs2_src": "ZERO", "wr_rd": true },
+        { "cls": "ALU", "op": "ADD",    "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO",  "imm_sel": "F_IMM_SEC", "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_A", "rs2_src": "ZERO", "wr_rd": true },
+        { "cls": "BR",  "op": "COND", "msz_or_subop": 0, "rs1_src": "FIX_B", "fix_b": 6, "rs2_src": "FIX_A", "fix_a": 5, "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+      ]
+    },
+    {
+      "idx": 29, "fmt_id": 4, "comment": "JMP32 JGT32_K (0x26): if zext32(dst) >u zext32(imm32) goto PC + 8 + off*8",
+      "mask": "0x00000000FF", "match": "0x0000000026",
+      "uops": [
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "F_RS1", "rs2_src": "ZERO", "wr_rd": true },
+        { "cls": "ALU", "op": "ADD",    "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO",  "imm_sel": "F_IMM_SEC", "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_A", "rs2_src": "ZERO", "wr_rd": true },
+        { "cls": "BR",  "op": "COND", "msz_or_subop": 6, "rs1_src": "FIX_A", "fix_a": 5, "rs2_src": "FIX_B", "fix_b": 6, "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+      ]
+    },
+    {
+      "idx": 30, "fmt_id": 4, "comment": "JMP32 JNE32_K (0x56): if zext32(dst) != zext32(imm32) goto PC + 8 + off*8",
+      "mask": "0x00000000FF", "match": "0x0000000056",
+      "uops": [
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "F_RS1", "rs2_src": "ZERO", "wr_rd": true },
+        { "cls": "ALU", "op": "ADD",    "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO",  "imm_sel": "F_IMM_SEC", "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_A", "rs2_src": "ZERO", "wr_rd": true },
+        { "cls": "BR",  "op": "COND", "msz_or_subop": 1, "rs1_src": "FIX_B", "fix_b": 6, "rs2_src": "FIX_A", "fix_a": 5, "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+      ]
+    },
+    {
+      "idx": 31, "fmt_id": 4, "comment": "JMP32 JLT32_K (0xA6): if zext32(dst) <u zext32(imm32) goto PC + 8 + off*8",
+      "mask": "0x00000000FF", "match": "0x00000000A6",
+      "uops": [
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "F_RS1", "rs2_src": "ZERO", "wr_rd": true },
+        { "cls": "ALU", "op": "ADD",    "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO",  "imm_sel": "F_IMM_SEC", "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "ADD_UW", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_A", "rs2_src": "ZERO", "wr_rd": true },
+        { "cls": "BR",  "op": "COND", "msz_or_subop": 6, "rs1_src": "FIX_B", "fix_b": 6, "rs2_src": "FIX_A", "fix_a": 5, "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,499 @@
+{
+  "name": "quickjs_bc_v32",
+  "pack_id": 2,
+  "isa_family": "Upstream QuickJS Bytecode (1/2/3/5B LE + 64b NaN-Box + Micro-IC)",
+  "build_git_and_abi_tag": "QJS_2025_NAN64",
+  "sec_key_id": "514a535f42435f5633325f4b45593032",
+  "description": "Real upstream QuickJS BC Pack v3.2 (ZERO synthetic 0xF1 guard bytes): 1/2/3/5B little-endian fixed lengths, 64-bit NaN-box HI16_TAG_EQ (pat=0x7FF8, 32-bit signed int payload) + INT32 overflow deopt to float64, UOP_GUARD_NONREF exact refcount protection on OP_drop/OP_put_loc, OP_get_field/OP_put_field 5B atom32 Hardware Micro-IC, and SOFT_FP64_BAILOUT for W1.5 Nano (FP64_INSNS==0).",
+  "supports_nano": true,
+  "isa_class_flags": ["VAR_LEN", "SRAT_TOS_EN", "LINMEM_REQ"],
+  "req_profile_flags": ["REQ_64B_GPR", "REQ_FP64", "REQ_MICRO_IC"],
+  "opt_fallback_flags": ["SOFT_FP64_BAILOUT"],
+  "mode_cfg": {
+    "bndry_mode": "VAR_LUT",
+    "varint_msb_default": false,
+    "endian_swap": false,
+    "has_delay_slot": false,
+    "tos_en": true,
+    "ic_en": true,
+    "dyn_bailout_en": true,
+    "guest_sp_reg": 2,
+    "guest_fp_reg": 8,
+    "aux2_disp4_code": 5,
+    "map_key_boff": [0, 0, 0, 0]
+  },
+  "map_tpl_page_base": [0, 1, 2, 3],
+  "helper_base": "0x0000000000030000",
+  "sp_bound": "0x0000000000080000",
+  "tag_cfgs": [
+    {
+      "idx": 0,
+      "comment": "QuickJS NaN-box JS_TAG_OBJECT heap pointer (HI16 == 0xFFF9; refcnt_mask16=0xFFF0 with mask16=0xFFF0 catches all refcounted tags 0xFFF0..0xFFFF)",
+      "tag_mode": "HI16_TAG_EQ",
+      "payload_shift": 0,
+      "payload_w32": false,
+      "bail_class": "IC_MISS",
+      "mask16": "0xFFF0",
+      "pat16": "0xFFF9",
+      "refcnt_mask16": "0xFFF0"
+    },
+    {
+      "idx": 1,
+      "comment": "QuickJS 64-bit NaN-box JS_TAG_INT (HI16 == 0x7FF8, 32-bit signed payload; mask16=0xFFF0, refcnt_mask16=0xFFF0 catches all negative refcounted heap tags 0xFFF0..0xFFFF while passing JS_TAG_INT 0x7FF8 and negative float64 0xBFF0 in 1 cycle!)",
+      "tag_mode": "HI16_TAG_EQ",
+      "payload_shift": 0,
+      "payload_w32": true,
+      "bail_class": "ALU_OVF",
+      "mask16": "0xFFF0",
+      "pat16": "0x7FF8",
+      "refcnt_mask16": "0xFFF0"
+    },
+    {
+      "idx": 2,
+      "comment": "QuickJS IEEE-754 float64 range (HI16 < 0x7FF8; non-float operands bail to TAG_MISS for int->float64 promotion)",
+      "tag_mode": "HI16_NANBOX_FLT",
+      "payload_shift": 0,
+      "payload_w32": false,
+      "bail_class": "TAG_MISS",
+      "mask16": "0xFFF0",
+      "pat16": "0x7FF8",
+      "refcnt_mask16": "0xFFF0"
+    },
+    {
+      "idx": 3,
+      "comment": "QuickJS 64-bit NaN-box JS_TAG_BOOL (HI16 == 0x7FF9, payload 0=false / 1=true)",
+      "tag_mode": "HI16_TAG_EQ",
+      "payload_shift": 0,
+      "payload_w32": true,
+      "bail_class": "TAG_MISS",
+      "mask16": "0xFFF0",
+      "pat16": "0x7FF9",
+      "refcnt_mask16": "0xFFF0"
+    }
+  ],
+  "obj_cfg": {
+    "comment": "JSObject: JSShape* at [obj+8] (64b), inline JSValue props at [obj+24], stride 8B",
+    "shape_ptr_off": 8,
+    "shape_word_sz": 0,
+    "inline_prop_base_off": 24,
+    "prop_stride_shift": 3,
+    "obj_ptr_tag_cfg_id": 0,
+    "ic_miss_bail_class": "IC_MISS"
+  },
+  "len_lut": [
+    {
+      "opcodes": [
+        "0x00", "0x06", "0x07", "0x09", "0x0A", "0x0E", "0x11", "0x17", "0x28",
+        "0x3D", "0x3E", "0x3F", "0x40", "0x41", "0x42", "0x43", "0x44",
+        "0x4B", "0x4C",
+        "0x9B", "0x9C", "0x9F", "0xA0", "0xA1", "0xA2", "0xA3", "0xA4",
+        "0xA5", "0xA6", "0xA7", "0xA8", "0xA9", "0xAA", "0xAC", "0xAD",
+        "0xB9", "0xBA", "0xBB", "0xBC", "0xBD", "0xBE", "0xBF", "0xC0", "0xC1"
+      ],
+      "len_class": "LEN_FIXED",
+      "param": 1
+    },
+    {
+      "opcodes": ["0x45", "0x48", "0xB5", "0xEC", "0xED", "0xEE"],
+      "len_class": "LEN_FIXED",
+      "param": 2,
+      "comment": "2B opcodes: OP_get_loc8, OP_put_loc8, OP_push_i8, OP_goto8, OP_if_false8, OP_if_true8"
+    },
+    {
+      "opcodes": ["0x39", "0x3A", "0xB6"],
+      "len_class": "LEN_FIXED",
+      "param": 3,
+      "comment": "3B LE opcodes: OP_get_loc(u16), OP_put_loc(u16), OP_push_i16(i16)"
+    },
+    {
+      "opcodes": ["0x01", "0x02", "0x46", "0x47", "0xEF", "0xF0", "0xF1"],
+      "len_class": "LEN_FIXED",
+      "param": 5,
+      "comment": "5B LE opcodes: OP_push_i32, OP_push_const, OP_get_field(atom32), OP_put_field(atom32), OP_goto/if_false/if_true(rel32)"
+    }
+  ],
+  "formats": [
+    {
+      "idx": 0,
+      "comment": "OP_get_loc0..3 (0x3D..0x40): byte offset = (op_key - 0x3D) << 3",
+      "operand_stream_mode": "OP_MINUS_BASE",
+      "scale_lshift": 3,
+      "aux_param12": "0x03D"
+    },
+    {
+      "idx": 1,
+      "comment": "OP_put_loc0..3 (0x41..0x44): byte offset = (op_key - 0x41) << 3",
+      "operand_stream_mode": "OP_MINUS_BASE",
+      "scale_lshift": 3,
+      "aux_param12": "0x041"
+    },
+    {
+      "idx": 2,
+      "comment": "2B u8 local index @ byte1 scaled << 3 (OP_get_loc8 / OP_put_loc8): boff=1, bcnt=1, signed=0",
+      "operand_stream_mode": "LE_BYTES",
+      "scale_lshift": 3,
+      "aux_param12": "0x011"
+    },
+    {
+      "idx": 3,
+      "comment": "3B u16 local index @ byte1 scaled << 3 (OP_get_loc / OP_put_loc): boff=1, bcnt=2, signed=0",
+      "operand_stream_mode": "LE_BYTES",
+      "scale_lshift": 3,
+      "aux_param12": "0x021"
+    },
+    {
+      "idx": 4,
+      "comment": "2B signed i8 immediate @ byte1 (OP_push_i8): boff=1, bcnt=1, signed=1",
+      "operand_stream_mode": "LE_BYTES",
+      "scale_lshift": 0,
+      "aux_param12": "0x091"
+    },
+    {
+      "idx": 5,
+      "comment": "3B signed i16 immediate @ byte1 (OP_push_i16): boff=1, bcnt=2, signed=1",
+      "operand_stream_mode": "LE_BYTES",
+      "scale_lshift": 0,
+      "aux_param12": "0x0A1"
+    },
+    {
+      "idx": 6,
+      "comment": "5B signed i32 immediate @ byte1 (OP_push_i32): boff=1, bcnt=4, signed=1",
+      "operand_stream_mode": "LE_BYTES",
+      "scale_lshift": 0,
+      "aux_param12": "0x0C1"
+    },
+    {
+      "idx": 7,
+      "comment": "5B unsigned u32 JSAtom @ byte1 (OP_get_field / OP_put_field): boff=1, bcnt=4, signed=0",
+      "operand_stream_mode": "LE_BYTES",
+      "scale_lshift": 0,
+      "aux_param12": "0x041"
+    },
+    {
+      "idx": 8,
+      "comment": "2B signed i8 branch rel offset @ byte1 with PC+len bias (OP_goto8, OP_if_false8, OP_if_true8)",
+      "operand_stream_mode": "LE_BYTES",
+      "pc_bias_mode": "PLUS_LEN",
+      "scale_lshift": 0,
+      "aux_param12": "0x091"
+    },
+    {
+      "idx": 9,
+      "comment": "5B signed i32 branch rel offset @ byte1 with PC+len bias (OP_goto, OP_if_false, OP_if_true)",
+      "operand_stream_mode": "LE_BYTES",
+      "pc_bias_mode": "PLUS_LEN",
+      "scale_lshift": 0,
+      "aux_param12": "0x0C1"
+    },
+    {
+      "idx": 10,
+      "comment": "OP_push_minus1..7 (0xB9..0xC1): embedded index = op_key - 0xB9 (bias -1)",
+      "operand_stream_mode": "OP_MINUS_BASE",
+      "scale_lshift": 0,
+      "aux_param12": "0x0B9"
+    }
+  ],
+  "tier0": [
+    {
+      "opcode": "0x00", "comment": "OP_nop",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_src": "ZERO", "rs1_src": "ZERO", "use_imm": true }
+    },
+    {
+      "opcode": "0x01", "fmt_id": 6, "comment": "OP_push_i32 (5B LE): rebox into 64-bit NaN-box JS_TAG_INT (TAG_CFG1)",
+      "uops": [
+        { "cls": "ALU", "op": "ADD", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true },
+        { "cls": "SYS", "op": "TAG_REBOX", "is_dyn_uop": true, "rd_src": "TOS_PUSH0", "rs1_src": "FIX_A", "fix_a": 5, "wr_rd": true, "tag_cfg_id": 1, "tos_push_cnt": 1 }
+      ]
+    },
+    {
+      "opcode": "0x02", "fmt_id": 7, "comment": "OP_push_const (5B LE) -> C constant pool helper",
+      "bailout": true, "bail_class": "UNMAPPED"
+    },
+    {
+      "opcode": "0x06", "comment": "OP_undefined -> push distinct NaN-box JS_TAG_UNDEFINED (0x7FFB_0000_0000_0000)",
+      "uops": [
+        { "cls": "ALU", "op": "ADD", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO", "imm_sel": "FIX8_ZEXT", "fix_imm8": 127, "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "SLL", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_A", "imm_sel": "FIX8_ZEXT", "fix_imm8": 8, "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "OR",  "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_A", "imm_sel": "FIX8_ZEXT", "fix_imm8": 251, "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "SLL", "rd_src": "TOS_PUSH0", "rs1_src": "FIX_A", "fix_a": 5, "imm_sel": "FIX8_ZEXT", "fix_imm8": 48, "use_imm": true, "wr_rd": true, "tos_push_cnt": 1 }
+      ]
+    },
+    {
+      "opcode": "0x07", "comment": "OP_null -> push distinct NaN-box JS_TAG_NULL (0x7FFA_0000_0000_0000)",
+      "uops": [
+        { "cls": "ALU", "op": "ADD", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO", "imm_sel": "FIX8_ZEXT", "fix_imm8": 127, "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "SLL", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_A", "imm_sel": "FIX8_ZEXT", "fix_imm8": 8, "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "OR",  "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_A", "imm_sel": "FIX8_ZEXT", "fix_imm8": 250, "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "SLL", "rd_src": "TOS_PUSH0", "rs1_src": "FIX_A", "fix_a": 5, "imm_sel": "FIX8_ZEXT", "fix_imm8": 48, "use_imm": true, "wr_rd": true, "tos_push_cnt": 1 }
+      ]
+    },
+    {
+      "opcode": "0x09", "comment": "OP_push_false -> push exact NaN-box JS_TAG_BOOL(0) = 0x7FF9_0000_0000_0000 (TAG_CFG3)",
+      "tpl": { "cls": "SYS", "op": "TAG_REBOX", "is_dyn_uop": true, "rd_src": "TOS_PUSH0", "rs1_src": "ZERO", "wr_rd": true, "tag_cfg_id": 3, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0x0A", "comment": "OP_push_true -> push exact NaN-box JS_TAG_BOOL(1) = 0x7FF9_0000_0000_0001 (TAG_CFG3)",
+      "uops": [
+        { "cls": "ALU", "op": "ADD", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO", "imm_sel": "FIX8_ZEXT", "fix_imm8": 1, "use_imm": true, "wr_rd": true },
+        { "cls": "SYS", "op": "TAG_REBOX", "is_dyn_uop": true, "rd_src": "TOS_PUSH0", "rs1_src": "FIX_A", "fix_a": 5, "wr_rd": true, "tag_cfg_id": 3, "tos_push_cnt": 1 }
+      ]
+    },
+    {
+      "opcode": "0x0E", "comment": "OP_drop: 1-cycle UOP_GUARD_NONREF (primitive passes in 1c; refcounted JSObject/JSString 0xFFF0..0xFFFF bails to __JS_FreeValue)",
+      "tpl": { "cls": "SYS", "op": "GUARD_NONREF", "is_dyn_uop": true, "rs1_src": "TOS_TOP0", "tag_cfg_id": 1, "bail_class": "REFCOUNT_DEC", "tos_pop_cnt": 1 }
+    },
+    {
+      "opcode": "0x11", "comment": "OP_dup (primitive fast check + push; u0 pop=1/push=1 auto-fills non-destructively so refcounted bailout keeps stack intact, u1 commits pop=1/push=2 -> hd+1)",
+      "uops": [
+        { "cls": "SYS", "op": "GUARD_NONREF", "is_dyn_uop": true, "rs1_src": "TOS_TOP0", "tag_cfg_id": 1, "bail_class": "REFCOUNT_DEC", "tos_pop_cnt": 1, "tos_push_cnt": 1 },
+        { "cls": "ALU", "op": "ADD", "rd_src": "TOS_PUSH0", "rs1_src": "TOS_TOP0", "use_imm": true, "wr_rd": true, "tos_pop_cnt": 1, "tos_push_cnt": 2 }
+      ]
+    },
+    {
+      "opcode": "0x17", "comment": "OP_swap (swap TOS-0 and TOS-1 via scratch x5; u0 pop=2/push=2 auto-fills if dp<2 while keeping hd=H)",
+      "uops": [
+        { "cls": "ALU", "op": "ADD", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "TOS_TOP0", "use_imm": true, "wr_rd": true, "tos_pop_cnt": 2, "tos_push_cnt": 2 },
+        { "cls": "ALU", "op": "ADD", "rd_src": "TOS_TOP0", "rs1_src": "FIX_B", "fix_b": "TOS_TOP1", "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "ADD", "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": 5, "use_imm": true, "wr_rd": true }
+      ]
+    },
+    {
+      "opcode": "0x28", "comment": "OP_return -> canonical ToS flush + return helper",
+      "tpl": { "cls": "SYS", "op": "BAILOUT_HELPER", "is_dyn_uop": true, "bail_class": "UNMAPPED" }
+    },
+    {
+      "opcodes": ["0x3D", "0x3E", "0x3F", "0x40"],
+      "fmt_id": 0,
+      "comment": "OP_get_loc0..3 (1B): LD TOS_PUSH0, [guest_fp + idx*8]",
+      "tpl": { "cls": "LD", "op": 0, "rd_src": "TOS_PUSH0", "rs1_src": "GUEST_SP_FP", "reg_ctx_sel": 1, "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true, "msz": 3, "tos_push_cnt": 1 }
+    },
+    {
+      "opcodes": ["0x41", "0x42", "0x43", "0x44"],
+      "fmt_id": 1,
+      "comment": "OP_put_loc0..3 (1B): u0(pop=0) loads old local -> u1(pop=0) GUARD_NONREF (stack 100% intact on JSObject bailout!) -> u2(pop=1) stores TOS_TOP0",
+      "uops": [
+        { "cls": "LD", "op": 0, "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "GUEST_SP_FP", "reg_ctx_sel": 1, "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true, "msz": 3 },
+        { "cls": "SYS", "op": "GUARD_NONREF", "is_dyn_uop": true, "rs1_src": "FIX_A", "fix_a": 5, "tag_cfg_id": 1, "bail_class": "REFCOUNT_DEC" },
+        { "cls": "ST", "op": 0, "rs1_src": "GUEST_SP_FP", "reg_ctx_sel": 1, "rs2_src": "TOS_TOP0", "imm_sel": "F_IMM", "use_imm": true, "msz": 3, "tos_pop_cnt": 1 }
+      ]
+    },
+    {
+      "opcode": "0x45", "fmt_id": 2, "comment": "OP_get_loc8 (2B): LD TOS_PUSH0, [guest_fp + u8*8]",
+      "tpl": { "cls": "LD", "op": 0, "rd_src": "TOS_PUSH0", "rs1_src": "GUEST_SP_FP", "reg_ctx_sel": 1, "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true, "msz": 3, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0x48", "fmt_id": 2, "comment": "OP_put_loc8 (2B): GUARD_NONREF on old local (pop=0) -> atomic pop=1 ST TOS_TOP0",
+      "uops": [
+        { "cls": "LD", "op": 0, "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "GUEST_SP_FP", "reg_ctx_sel": 1, "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true, "msz": 3 },
+        { "cls": "SYS", "op": "GUARD_NONREF", "is_dyn_uop": true, "rs1_src": "FIX_A", "fix_a": 5, "tag_cfg_id": 1, "bail_class": "REFCOUNT_DEC" },
+        { "cls": "ST", "op": 0, "rs1_src": "GUEST_SP_FP", "reg_ctx_sel": 1, "rs2_src": "TOS_TOP0", "imm_sel": "F_IMM", "use_imm": true, "msz": 3, "tos_pop_cnt": 1 }
+      ]
+    },
+    {
+      "opcode": "0x39", "fmt_id": 3, "comment": "OP_get_loc (3B u16): LD TOS_PUSH0, [guest_fp + u16*8]",
+      "tpl": { "cls": "LD", "op": 0, "rd_src": "TOS_PUSH0", "rs1_src": "GUEST_SP_FP", "reg_ctx_sel": 1, "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true, "msz": 3, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0x3A", "fmt_id": 3, "comment": "OP_put_loc (3B u16): GUARD_NONREF on old local (pop=0) -> atomic pop=1 ST TOS_TOP0",
+      "uops": [
+        { "cls": "LD", "op": 0, "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "GUEST_SP_FP", "reg_ctx_sel": 1, "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true, "msz": 3 },
+        { "cls": "SYS", "op": "GUARD_NONREF", "is_dyn_uop": true, "rs1_src": "FIX_A", "fix_a": 5, "tag_cfg_id": 1, "bail_class": "REFCOUNT_DEC" },
+        { "cls": "ST", "op": 0, "rs1_src": "GUEST_SP_FP", "reg_ctx_sel": 1, "rs2_src": "TOS_TOP0", "imm_sel": "F_IMM", "use_imm": true, "msz": 3, "tos_pop_cnt": 1 }
+      ]
+    },
+    {
+      "opcode": "0x46", "fmt_id": 7, "comment": "OP_get_field (5B LE atom32): Hardware Shape Micro-IC fast path (2-3c hit, miss -> BAIL_IC_MISS)",
+      "tpl": { "cls": "SYS", "op": "IC_PROBE_LD", "is_dyn_uop": true, "rd_src": "TOS_TOP0", "rs1_src": "TOS_TOP0", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true, "tag_cfg_id": 0, "bail_class": "IC_MISS", "tos_pop_cnt": 1, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0x47", "fmt_id": 7, "comment": "OP_put_field (5B LE atom32): stack [obj=TOP1, val=TOP0] -> Hardware Shape Micro-IC store",
+      "tpl": { "cls": "SYS", "op": "IC_PROBE_ST", "is_dyn_uop": true, "rs1_src": "FIX_A", "fix_a": "TOS_TOP1", "rs2_src": "TOS_TOP0", "imm_sel": "F_IMM", "use_imm": true, "tag_cfg_id": 0, "bail_class": "IC_MISS", "tos_pop_cnt": 2, "tos_push_cnt": 0 }
+    },
+    {
+      "opcode": "0x4B", "comment": "OP_get_array_el (I08 dom=2 bounds-guarded fast typed-array load: arr=TOP1, idx=TOP0 -> rd=TOP1)",
+      "tpl": { "cls": "LD", "op": 0, "dom": 2, "is_linmem": true, "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": "TOS_TOP1", "imm_sel": "ZERO", "use_imm": true, "wr_rd": true, "msz": 3, "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0x4C", "comment": "OP_put_array_el (I08 dom=2 bounds-guarded fast typed-array store)",
+      "tpl": { "cls": "ST", "op": 0, "dom": 2, "is_linmem": true, "rs1_src": "FIX_A", "fix_a": "TOS_TOP2", "rs2_src": "TOS_TOP0", "imm_sel": "ZERO", "use_imm": true, "msz": 3, "tos_pop_cnt": 3 }
+    },
+    {
+      "opcode": "0x9F", "comment": "OP_add: 1-cycle NaN-box int32 UOP_TAG_ALU_OVF(ADD, TAG_CFG1), lhs=TOP1 + rhs=TOP0 -> rd=TOP1",
+      "tpl": { "cls": "SYS", "op": "TAG_ALU_OVF", "is_dyn_uop": true, "subop": "ADD", "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": "TOS_TOP1", "rs2_src": "TOS_TOP0", "wr_rd": true, "tag_cfg_id": 1, "bail_class": "ALU_OVF", "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0xA0", "comment": "OP_sub: 1-cycle NaN-box int32 UOP_TAG_ALU_OVF(SUB, TAG_CFG1), lhs=TOP1 - rhs=TOP0 -> rd=TOP1",
+      "tpl": { "cls": "SYS", "op": "TAG_ALU_OVF", "is_dyn_uop": true, "subop": "SUB", "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": "TOS_TOP1", "rs2_src": "TOS_TOP0", "wr_rd": true, "tag_cfg_id": 1, "bail_class": "ALU_OVF", "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0x9B", "comment": "OP_mul: 1-cycle NaN-box int32 UOP_TAG_ALU_OVF(MUL, TAG_CFG1), lhs=TOP1 * rhs=TOP0 -> rd=TOP1",
+      "tpl": { "cls": "SYS", "op": "TAG_ALU_OVF", "is_dyn_uop": true, "subop": "MUL", "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": "TOS_TOP1", "rs2_src": "TOS_TOP0", "wr_rd": true, "tag_cfg_id": 1, "bail_class": "ALU_OVF", "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0x9C", "comment": "OP_div (P1-PK-8): u0 dual_chk TAG_CFG2 (HI16_NANBOX_FLT, pop=2/push=2) guards against JS_TAG_INT division -> u1 FDIV.D on Omni, auto-rewritten to SOFT_FP64_BAILOUT (pop=0, intact stack) on W1.5 Nano!",
+      "uops": [
+        { "cls": "SYS", "op": "TAG_CHK_UNBOX", "is_dyn_uop": true, "msz_or_subop": 1, "rd_src": "ZERO", "rs1_src": "FIX_A", "fix_a": "TOS_TOP1", "rs2_src": "TOS_TOP0", "tag_cfg_id": 2, "bail_class": "TAG_MISS", "tos_pop_cnt": 2, "tos_push_cnt": 2 },
+        { "cls": "FP",  "op": "FDIV_D", "is_fp64_req": true, "msz_or_subop": 0, "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": "TOS_TOP1", "rs2_src": "TOS_TOP0", "wr_rd": true, "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+      ]
+    },
+    {
+      "opcode": "0xA1", "comment": "OP_shl: non-destructive dual unbox int32 rhs/lhs -> SLLW -> atomic pop=2/push=1 rebox JS_TAG_INT",
+      "uops": [
+        { "cls": "SYS", "op": "TAG_CHK_UNBOX", "is_dyn_uop": true, "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "TOS_TOP0", "wr_rd": true, "tag_cfg_id": 1, "bail_class": "TAG_MISS", "tos_pop_cnt": 2, "tos_push_cnt": 2 },
+        { "cls": "SYS", "op": "TAG_CHK_UNBOX", "is_dyn_uop": true, "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_B", "fix_b": "TOS_TOP1", "wr_rd": true, "tag_cfg_id": 1, "bail_class": "TAG_MISS" },
+        { "cls": "ALU", "op": "SLLW", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_A", "rs2_src": "FIX_B", "fix_b": 6, "wr_rd": true },
+        { "cls": "SYS", "op": "TAG_REBOX", "is_dyn_uop": true, "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": 5, "wr_rd": true, "tag_cfg_id": 1, "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+      ]
+    },
+    {
+      "opcode": "0xA2", "comment": "OP_sar: non-destructive dual unbox int32 rhs/lhs -> SRAW -> atomic pop=2/push=1 rebox JS_TAG_INT",
+      "uops": [
+        { "cls": "SYS", "op": "TAG_CHK_UNBOX", "is_dyn_uop": true, "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "TOS_TOP0", "wr_rd": true, "tag_cfg_id": 1, "bail_class": "TAG_MISS", "tos_pop_cnt": 2, "tos_push_cnt": 2 },
+        { "cls": "SYS", "op": "TAG_CHK_UNBOX", "is_dyn_uop": true, "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_B", "fix_b": "TOS_TOP1", "wr_rd": true, "tag_cfg_id": 1, "bail_class": "TAG_MISS" },
+        { "cls": "ALU", "op": "SRAW", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_A", "rs2_src": "FIX_B", "fix_b": 6, "wr_rd": true },
+        { "cls": "SYS", "op": "TAG_REBOX", "is_dyn_uop": true, "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": 5, "wr_rd": true, "tag_cfg_id": 1, "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+      ]
+    },
+    {
+      "opcode": "0xA3", "comment": "OP_shr (>>> unsigned uint32 can exceed signed int32 and promote to float64) -> exact runtime helper",
+      "bailout": true, "bail_class": "TAG_MISS"
+    },
+    {
+      "opcode": "0xA8", "comment": "OP_and: non-destructive dual unbox int32 rhs/lhs -> AND -> atomic pop=2/push=1 rebox JS_TAG_INT",
+      "uops": [
+        { "cls": "SYS", "op": "TAG_CHK_UNBOX", "is_dyn_uop": true, "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "TOS_TOP0", "wr_rd": true, "tag_cfg_id": 1, "bail_class": "TAG_MISS", "tos_pop_cnt": 2, "tos_push_cnt": 2 },
+        { "cls": "SYS", "op": "TAG_CHK_UNBOX", "is_dyn_uop": true, "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_B", "fix_b": "TOS_TOP1", "wr_rd": true, "tag_cfg_id": 1, "bail_class": "TAG_MISS" },
+        { "cls": "ALU", "op": "AND", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_A", "rs2_src": "FIX_B", "fix_b": 6, "wr_rd": true },
+        { "cls": "SYS", "op": "TAG_REBOX", "is_dyn_uop": true, "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": 5, "wr_rd": true, "tag_cfg_id": 1, "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+      ]
+    },
+    {
+      "opcode": "0xA9", "comment": "OP_xor: non-destructive dual unbox int32 rhs/lhs -> XOR -> atomic pop=2/push=1 rebox JS_TAG_INT",
+      "uops": [
+        { "cls": "SYS", "op": "TAG_CHK_UNBOX", "is_dyn_uop": true, "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "TOS_TOP0", "wr_rd": true, "tag_cfg_id": 1, "bail_class": "TAG_MISS", "tos_pop_cnt": 2, "tos_push_cnt": 2 },
+        { "cls": "SYS", "op": "TAG_CHK_UNBOX", "is_dyn_uop": true, "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_B", "fix_b": "TOS_TOP1", "wr_rd": true, "tag_cfg_id": 1, "bail_class": "TAG_MISS" },
+        { "cls": "ALU", "op": "XOR", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_A", "rs2_src": "FIX_B", "fix_b": 6, "wr_rd": true },
+        { "cls": "SYS", "op": "TAG_REBOX", "is_dyn_uop": true, "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": 5, "wr_rd": true, "tag_cfg_id": 1, "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+      ]
+    },
+    {
+      "opcode": "0xAA", "comment": "OP_or: non-destructive dual unbox int32 rhs/lhs -> OR -> atomic pop=2/push=1 rebox JS_TAG_INT",
+      "uops": [
+        { "cls": "SYS", "op": "TAG_CHK_UNBOX", "is_dyn_uop": true, "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "TOS_TOP0", "wr_rd": true, "tag_cfg_id": 1, "bail_class": "TAG_MISS", "tos_pop_cnt": 2, "tos_push_cnt": 2 },
+        { "cls": "SYS", "op": "TAG_CHK_UNBOX", "is_dyn_uop": true, "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_B", "fix_b": "TOS_TOP1", "wr_rd": true, "tag_cfg_id": 1, "bail_class": "TAG_MISS" },
+        { "cls": "ALU", "op": "OR", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_A", "rs2_src": "FIX_B", "fix_b": 6, "wr_rd": true },
+        { "cls": "SYS", "op": "TAG_REBOX", "is_dyn_uop": true, "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": 5, "wr_rd": true, "tag_cfg_id": 1, "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+      ]
+    },
+    {
+      "opcode": "0xA4", "comment": "OP_lt (lhs < rhs): non-destructive pop=2/push=2 CMP -> atomic pop=2/push=1 rebox JS_TAG_BOOL (TAG_CFG3)",
+      "uops": [
+        { "cls": "SYS", "op": "TAG_ALU_OVF", "is_dyn_uop": true, "subop": "CMP", "rd_src": "FIX_B", "fix_b": 5, "rs1_src": "FIX_A", "fix_a": "TOS_TOP1", "rs2_src": "TOS_TOP0", "wr_rd": true, "tag_cfg_id": 1, "bail_class": "TAG_MISS", "tos_pop_cnt": 2, "tos_push_cnt": 2 },
+        { "cls": "SYS", "op": "TAG_REBOX", "is_dyn_uop": true, "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": 5, "wr_rd": true, "tag_cfg_id": 3, "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+      ]
+    },
+    {
+      "opcode": "0xA5", "comment": "OP_lte (lhs <= rhs === !(rhs < lhs)): swapped CMP -> XOR 1 -> atomic pop=2/push=1 rebox JS_TAG_BOOL",
+      "uops": [
+        { "cls": "SYS", "op": "TAG_ALU_OVF", "is_dyn_uop": true, "subop": "CMP", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "TOS_TOP0", "rs2_src": "TOS_TOP1", "wr_rd": true, "tag_cfg_id": 1, "bail_class": "TAG_MISS", "tos_pop_cnt": 2, "tos_push_cnt": 2 },
+        { "cls": "ALU", "op": "XOR", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_A", "imm_sel": "FIX8_ZEXT", "fix_imm8": 1, "use_imm": true, "wr_rd": true },
+        { "cls": "SYS", "op": "TAG_REBOX", "is_dyn_uop": true, "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": 5, "wr_rd": true, "tag_cfg_id": 3, "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+      ]
+    },
+    {
+      "opcode": "0xA6", "comment": "OP_gt (lhs > rhs === rhs < lhs): swapped CMP -> atomic pop=2/push=1 rebox JS_TAG_BOOL",
+      "uops": [
+        { "cls": "SYS", "op": "TAG_ALU_OVF", "is_dyn_uop": true, "subop": "CMP", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "TOS_TOP0", "rs2_src": "TOS_TOP1", "wr_rd": true, "tag_cfg_id": 1, "bail_class": "TAG_MISS", "tos_pop_cnt": 2, "tos_push_cnt": 2 },
+        { "cls": "SYS", "op": "TAG_REBOX", "is_dyn_uop": true, "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": 5, "wr_rd": true, "tag_cfg_id": 3, "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+      ]
+    },
+    {
+      "opcode": "0xA7", "comment": "OP_gte (lhs >= rhs === !(lhs < rhs)): CMP -> XOR 1 -> atomic pop=2/push=1 rebox JS_TAG_BOOL",
+      "uops": [
+        { "cls": "SYS", "op": "TAG_ALU_OVF", "is_dyn_uop": true, "subop": "CMP", "rd_src": "FIX_B", "fix_b": 5, "rs1_src": "FIX_A", "fix_a": "TOS_TOP1", "rs2_src": "TOS_TOP0", "wr_rd": true, "tag_cfg_id": 1, "bail_class": "TAG_MISS", "tos_pop_cnt": 2, "tos_push_cnt": 2 },
+        { "cls": "ALU", "op": "XOR", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_A", "imm_sel": "FIX8_ZEXT", "fix_imm8": 1, "use_imm": true, "wr_rd": true },
+        { "cls": "SYS", "op": "TAG_REBOX", "is_dyn_uop": true, "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": 5, "wr_rd": true, "tag_cfg_id": 3, "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+      ]
+    },
+    {
+      "opcode": "0xAC", "comment": "OP_eq (int32 lhs == rhs): non-destructive dual unbox -> XOR -> SLTIU 1 (seqz) -> atomic pop=2/push=1 rebox JS_TAG_BOOL",
+      "uops": [
+        { "cls": "SYS", "op": "TAG_CHK_UNBOX", "is_dyn_uop": true, "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "TOS_TOP0", "wr_rd": true, "tag_cfg_id": 1, "bail_class": "TAG_MISS", "tos_pop_cnt": 2, "tos_push_cnt": 2 },
+        { "cls": "SYS", "op": "TAG_CHK_UNBOX", "is_dyn_uop": true, "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_B", "fix_b": "TOS_TOP1", "wr_rd": true, "tag_cfg_id": 1, "bail_class": "TAG_MISS" },
+        { "cls": "ALU", "op": "XOR",  "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_A", "rs2_src": "FIX_B", "fix_b": 6, "wr_rd": true },
+        { "cls": "ALU", "op": "SLTU", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_A", "imm_sel": "FIX8_ZEXT", "fix_imm8": 1, "use_imm": true, "wr_rd": true },
+        { "cls": "SYS", "op": "TAG_REBOX", "is_dyn_uop": true, "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": 5, "wr_rd": true, "tag_cfg_id": 3, "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+      ]
+    },
+    {
+      "opcode": "0xAD", "comment": "OP_neq (int32 lhs != rhs): non-destructive dual unbox -> XOR -> SLTU ZERO (snez) -> atomic pop=2/push=1 rebox JS_TAG_BOOL",
+      "uops": [
+        { "cls": "SYS", "op": "TAG_CHK_UNBOX", "is_dyn_uop": true, "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "TOS_TOP0", "wr_rd": true, "tag_cfg_id": 1, "bail_class": "TAG_MISS", "tos_pop_cnt": 2, "tos_push_cnt": 2 },
+        { "cls": "SYS", "op": "TAG_CHK_UNBOX", "is_dyn_uop": true, "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_B", "fix_b": "TOS_TOP1", "wr_rd": true, "tag_cfg_id": 1, "bail_class": "TAG_MISS" },
+        { "cls": "ALU", "op": "XOR",  "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_A", "rs2_src": "FIX_B", "fix_b": 6, "wr_rd": true },
+        { "cls": "ALU", "op": "SLTU", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO",  "rs2_src": "FIX_A", "wr_rd": true },
+        { "cls": "SYS", "op": "TAG_REBOX", "is_dyn_uop": true, "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": 5, "wr_rd": true, "tag_cfg_id": 3, "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+      ]
+    },
+    {
+      "opcode": "0xB5", "fmt_id": 4, "comment": "OP_push_i8 (2B): rebox signed i8 into NaN-box int32",
+      "uops": [
+        { "cls": "ALU", "op": "ADD", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true },
+        { "cls": "SYS", "op": "TAG_REBOX", "is_dyn_uop": true, "rd_src": "TOS_PUSH0", "rs1_src": "FIX_A", "fix_a": 5, "wr_rd": true, "tag_cfg_id": 1, "tos_push_cnt": 1 }
+      ]
+    },
+    {
+      "opcode": "0xB6", "fmt_id": 5, "comment": "OP_push_i16 (3B LE): rebox signed i16 into NaN-box int32",
+      "uops": [
+        { "cls": "ALU", "op": "ADD", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true },
+        { "cls": "SYS", "op": "TAG_REBOX", "is_dyn_uop": true, "rd_src": "TOS_PUSH0", "rs1_src": "FIX_A", "fix_a": 5, "wr_rd": true, "tag_cfg_id": 1, "tos_push_cnt": 1 }
+      ]
+    },
+    {
+      "opcodes": ["0xB9", "0xBA", "0xBB", "0xBC", "0xBD", "0xBE", "0xBF", "0xC0", "0xC1"],
+      "fmt_id": 10,
+      "comment": "OP_push_minus1..7 (1B): (op_key - 0xB9) - 1 -> NaN-box int32",
+      "uops": [
+        { "cls": "ALU", "op": "ADD", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "ZERO", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "ADD", "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_A", "imm_sel": "FIX8_SEXT", "fix_imm8": -1, "use_imm": true, "wr_rd": true },
+        { "cls": "SYS", "op": "TAG_REBOX", "is_dyn_uop": true, "rd_src": "TOS_PUSH0", "rs1_src": "FIX_A", "fix_a": 5, "wr_rd": true, "tag_cfg_id": 1, "tos_push_cnt": 1 }
+      ]
+    },
+    {
+      "opcode": "0xEC", "fmt_id": 8, "comment": "OP_goto8 (2B, PC+len bias, backward Safepoint poll)",
+      "tpl": { "cls": "BR", "op": "JAL", "rd_src": "ZERO", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+    },
+    {
+      "opcode": "0xED", "fmt_id": 8, "comment": "OP_if_false8 (2B, PC+len bias): u0 non-destructive pop=1/push=1 unbox JS_TAG_BOOL (bailout keeps stack intact!) -> u1 pops & BEQ",
+      "uops": [
+        { "cls": "SYS", "op": "TAG_CHK_UNBOX", "is_dyn_uop": true, "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "TOS_TOP0", "wr_rd": true, "tag_cfg_id": 3, "bail_class": "TAG_MISS", "tos_pop_cnt": 1, "tos_push_cnt": 1 },
+        { "cls": "BR",  "op": "COND", "msz_or_subop": 0, "rs1_src": "FIX_A", "fix_a": 5, "rs2_src": "ZERO", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true, "tos_pop_cnt": 1 }
+      ]
+    },
+    {
+      "opcode": "0xEE", "fmt_id": 8, "comment": "OP_if_true8 (2B, PC+len bias): u0 non-destructive pop=1/push=1 unbox JS_TAG_BOOL (bailout keeps stack intact!) -> u1 pops & BNE",
+      "uops": [
+        { "cls": "SYS", "op": "TAG_CHK_UNBOX", "is_dyn_uop": true, "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "TOS_TOP0", "wr_rd": true, "tag_cfg_id": 3, "bail_class": "TAG_MISS", "tos_pop_cnt": 1, "tos_push_cnt": 1 },
+        { "cls": "BR",  "op": "COND", "msz_or_subop": 1, "rs1_src": "FIX_A", "fix_a": 5, "rs2_src": "ZERO", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true, "tos_pop_cnt": 1 }
+      ]
+    },
+    {
+      "opcode": "0xEF", "fmt_id": 9, "comment": "OP_goto (5B LE rel32, PC+len bias)",
+      "tpl": { "cls": "BR", "op": "JAL", "rd_src": "ZERO", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+    },
+    {
+      "opcode": "0xF0", "fmt_id": 9, "comment": "OP_if_false (5B LE rel32, PC+len bias): u0 non-destructive pop=1/push=1 unbox JS_TAG_BOOL -> u1 pops & BEQ",
+      "uops": [
+        { "cls": "SYS", "op": "TAG_CHK_UNBOX", "is_dyn_uop": true, "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "TOS_TOP0", "wr_rd": true, "tag_cfg_id": 3, "bail_class": "TAG_MISS", "tos_pop_cnt": 1, "tos_push_cnt": 1 },
+        { "cls": "BR",  "op": "COND", "msz_or_subop": 0, "rs1_src": "FIX_A", "fix_a": 5, "rs2_src": "ZERO", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true, "tos_pop_cnt": 1 }
+      ]
+    },
+    {
+      "opcode": "0xF1", "fmt_id": 9, "comment": "OP_if_true (5B LE rel32, PC+len bias -- real QuickJS opcode, ZERO synthetic guard bytes!): u0 non-destructive pop=1/push=1 unbox JS_TAG_BOOL -> u1 pops & BNE",
+      "uops": [
+        { "cls": "SYS", "op": "TAG_CHK_UNBOX", "is_dyn_uop": true, "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "TOS_TOP0", "wr_rd": true, "tag_cfg_id": 3, "bail_class": "TAG_MISS", "tos_pop_cnt": 1, "tos_push_cnt": 1 },
+        { "cls": "BR",  "op": "COND", "msz_or_subop": 1, "rs1_src": "FIX_A", "fix_a": 5, "rs2_src": "ZERO", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true, "tos_pop_cnt": 1 }
+      ]
+    }
+  ]
+}

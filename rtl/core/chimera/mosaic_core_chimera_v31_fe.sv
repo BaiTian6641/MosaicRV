@@ -370,6 +370,8 @@ module mosaic_core_chimera_v31_fe
       logic        v31_d3_fuse_en_c;
 
       logic [31:0] v31_pack_hash_q;
+      logic [7:0]  v32_patch_epoch_q;
+      logic [2:0]  v31_srat_entry_top_q;
       logic [31:0] v31_beat_ctr_q;
       logic [15:0] v31_uoc_hit_ctr_q;
       logic [15:0] v31_hook_hit_ctr_q;
@@ -390,7 +392,8 @@ module mosaic_core_chimera_v31_fe
       assign v31_srat_en_c       = csr_v31_cfg[5];
       assign v31_smt_coexec_en_c = csr_v31_cfg[6] && !cvm_active_c && !chimera_inj_en_i && fe_fast_fetch_en_i;
       assign v31_uoc_dis_c       = csr_scfg_chimera[11] || csr_v31_cfg[7];
-      assign v31_uoc_en_c        = cvm_active_c && !v31_uoc_dis_c && !v31_srat_en_c;
+      // Chimera v3.2 (CO-P0-04): L1-UOC enabled with srat_en==1 (ToS-balanced & ToS-resolved!)
+      assign v31_uoc_en_c        = cvm_active_c && !v31_uoc_dis_c;
       assign v31_ztso_guest_en_c = csr_v31_cfg[8];
       assign v31_tb_endian_swap_c = csr_v31_cfg[9];
       assign v31_has_delay_slot_c = csr_v31_cfg[10];
@@ -1429,6 +1432,7 @@ module mosaic_core_chimera_v31_fe
         end
         v31_cold_can_rf_c = cvm_active_c && v31_uoc_en_c && seen_lane_v && !v31_cold_any_trap_c &&
                             !v31_cold_has_fp80_c && first_mfirst_v && last_mlast_v &&
+                            (!v31_srat_en_c || (v31_srat_entry_top_q == v31_ms_srat_top_w)) &&
                             (span_v != 64'd0) && (span_v < 64'd64) &&
                             !(|v31_src_fused_c) && (v31_cold_tail_kind_c != 3'd5) &&
                             v31_auth_v_q && (v31_auth_vpn_q == first_pc_v[63:12]) &&
@@ -1480,20 +1484,27 @@ module mosaic_core_chimera_v31_fe
           .asid_i                    (csr_v_xl ? csr_vsatp[59:44] : csr_satp[59:44]),
           .pack_hash_i               (v31_pack_hash_q),
           .decode_epoch_i            (v31_bp_active_epoch_w),
+          .patch_epoch_i             (v32_patch_epoch_q),
           .code_gen_i                ({12'd0, csr_scfg_chimera[0], v31_cfg_slot_id_c}),
           .ztso_en_i                 (ztso_en_c || v31_ztso_guest_en_c),
           .linmem_en_i               (csr_scfg_chimera[0]),
           .linmem_base_i             (64'd0),
           .linmem_limit_i            (csr_slinmem_limit),
-          .inv_all_i                 (v31_tlb_or_all_inv_c || v31_cmd_bp_flush_c || v31_tbl_mutated_c || v31_slot_switch_c),
+          .inv_all_i                 (v31_tlb_or_all_inv_c || v31_cmd_bp_flush_c || v31_tbl_mutated_c || v31_slot_switch_c || csr_mhook_we_pulse),
           .coh_inv_valid_i           (v31_smc_store_hit_c),
           .coh_inv_pc_i              (v31_smc_store_pa_c),
-          .coh_inv_all_i             (1'b1),
+          // Chimera v3.2 (CO-P2-01 & P2-CORE-1): Selective 64B-CL SMC scrub FSM (incl. up to 16B CL+1 span!)
+          .coh_inv_all_i             (1'b0),
+          .coh_inv_has_cl1_i         (v31_smc_store_pa_c[5:0] >= 6'd49),
+          .coh_inv_cl1_i             (v31_smc_store_pa_c[11:6] + 6'd1),
           .uoc_scrub_busy_o          (v31_uoc_scrub_busy_w),
           .lk_valid_i                (v31_uoc_lk_valid_c),
           .lk_pc_i                   (v31_uoc_lk_pc_c),
           .lk_sp_i                   ({2'b00, v31_ms_srat_top_w}),
           .lk_hold_i                 (v31_uoc_lk_hold_c),
+          .lk_tos_resolve_en_i       (v31_srat_en_c),
+          .lk_tos_head_i             (v31_ms_srat_top_w),
+          .lk_tos_nano_i             (1'b0),
           .lk_hit_o                  (v31_uoc_lk_hit_w),
           .lk_uop_valid_o            (v31_uoc_uop_valid_w),
           .lk_uop_cls_o              (v31_uoc_uop_cls_w),
@@ -1542,10 +1553,12 @@ module mosaic_core_chimera_v31_fe
           .lk_uop_is_guard_o         (),
           .lk_uop_is_fold_csum_o     (),
           .lk_raw_tag_hit_o          (),
+          .lk_tos_hdr_o              (),
           .rf_valid_i                (v31_uoc_rf_fire_c),
           .rf_pc_i                   (v31_cold_uop_pc_c[63:0]),
-          .rf_sp_entry_i             (5'd0),
-          .rf_sp_exit_i              (5'd0),
+          .rf_sp_entry_i             ({2'b00, v31_srat_entry_top_q}),
+          .rf_sp_exit_i              ({2'b00, v31_ms_srat_top_w}),
+          .rf_tos_hdr_i              (12'd0),
           .rf_guest_bytes_i          (v31_cold_gbytes_c),
           .rf_guest_ops_i            (v31_cold_gops_c),
           .rf_tail_kind_i            (v31_cold_tail_kind_c),
@@ -2325,6 +2338,8 @@ module mosaic_core_chimera_v31_fe
         if (rst) begin
           v31_active_prev_q      <= 1'b0;
           v31_pack_hash_q        <= 32'h5633_3101;
+          v32_patch_epoch_q      <= 8'd0;
+          v31_srat_entry_top_q   <= 3'd0;
           v31_beat_ctr_q         <= 32'd0;
           v31_uoc_hit_ctr_q      <= 16'd0;
           v31_hook_hit_ctr_q     <= 16'd0;
@@ -2426,10 +2441,18 @@ module mosaic_core_chimera_v31_fe
         end else begin
           v31_active_prev_q   <= cvm_active_c;
 
-          // Pack hash & SW-loaded Stack-RAT rule table + drain-safe FMT_CFG_WE
+          // Pack hash, v3.2 patch epoch & SW-loaded Stack-RAT rule table + drain-safe FMT_CFG_WE
           if (csr_v31_cmd_valid && (csr_v31_cmd_data[3:0] >= 4'd1) && (csr_v31_cmd_data[3:0] <= 4'd9)) begin
             v31_pack_hash_q <= {v31_pack_hash_q[30:0], v31_pack_hash_q[31]} ^
                                csr_v31_cmd_data[31:0] ^ csr_v31_data0[31:0] ^ csr_v31_data0[63:32];
+          end
+          if (v31_tbl_mutated_c || v31_slot_switch_c || v31_cmd_bp_flush_c || csr_mhook_we_pulse) begin
+            v32_patch_epoch_q <= v32_patch_epoch_q + 8'd1;
+          end
+          if (!cvm_active_c || rob_flush_pulse || v31_tb_redir_c) begin
+            v31_srat_entry_top_q <= 3'd0;
+          end else if (v31_tb_req_valid_c) begin
+            v31_srat_entry_top_q <= v31_ms_srat_top_w;
           end
           if (v31_cmd_srat_rule_we_c) begin
             v31_srat_rule_q[csr_v31_cmd_data[6:4]] <= csr_v31_data0[31:0];

@@ -1,0 +1,371 @@
+{
+  "name": "aarch64_v32",
+  "pack_id": 5,
+  "isa_family": "ARMv8-A AArch64 (Unmodified Clang/GCC: 32-Reg REG_MAP + XZR/SP Dual-Ctx + Split-Imm ADRP/LDP)",
+  "build_git_and_abi_tag": "AARCH64_V8A_V32",
+  "sec_key_id": "414152434836345f5633325f4b455935",
+  "description": "Real unmodified Clang/GCC AArch64 Pack v3.2 closing C1/C2: 2-context x 32-entry REG_MAP mapping X0..X26->x5..x31, X27..X30->e0..e3 (UVRF-mirrored, zero x0 clobber, zero e0..e15 aliasing!), ctx=0 reg31->XZR (zero_sink=true) vs ctx=1 reg31->SP (e4), 3-segment split-imm ADRP with ALIGN_4K_PAGE + <<12, scaled atomic 2-uop LDP/STP, 64b/32b ALU/MUL/LDR/STR/B/BL/CBZ/CBNZ/B.cond/RET/SVC.",
+  "supports_nano": false,
+  "isa_class_flags": [],
+  "req_profile_flags": ["REQ_64B_GPR", "REQ_DUAL_FLAGS"],
+  "opt_fallback_flags": [],
+  "mode_cfg": {
+    "bndry_mode": "FIXED32",
+    "varint_msb_default": false,
+    "endian_swap": false,
+    "has_delay_slot": false,
+    "tos_en": false,
+    "ic_en": false,
+    "dyn_bailout_en": false,
+    "guest_sp_reg": 36,
+    "guest_fp_reg": 34,
+    "aux2_disp4_code": 5,
+    "map_key_boff": [3, 3, 3, 3]
+  },
+  "map_tpl_page_base": [0, 1, 2, 3],
+  "reg_map": [
+    { "ctx": 0, "g_reg": 0,  "host_reg": 5,  "comment": "X0 -> x5 (zero RV64 x0 collision!)" },
+    { "ctx": 0, "g_reg": 1,  "host_reg": 6 },
+    { "ctx": 0, "g_reg": 2,  "host_reg": 7 },
+    { "ctx": 0, "g_reg": 3,  "host_reg": 8 },
+    { "ctx": 0, "g_reg": 4,  "host_reg": 9 },
+    { "ctx": 0, "g_reg": 5,  "host_reg": 10 },
+    { "ctx": 0, "g_reg": 6,  "host_reg": 11 },
+    { "ctx": 0, "g_reg": 7,  "host_reg": 12 },
+    { "ctx": 0, "g_reg": 8,  "host_reg": 13 },
+    { "ctx": 0, "g_reg": 9,  "host_reg": 14 },
+    { "ctx": 0, "g_reg": 10, "host_reg": 15 },
+    { "ctx": 0, "g_reg": 11, "host_reg": 16 },
+    { "ctx": 0, "g_reg": 12, "host_reg": 17 },
+    { "ctx": 0, "g_reg": 13, "host_reg": 18 },
+    { "ctx": 0, "g_reg": 14, "host_reg": 19 },
+    { "ctx": 0, "g_reg": 15, "host_reg": 20 },
+    { "ctx": 0, "g_reg": 16, "host_reg": 21, "comment": "X16 (IP0) -> x21 (no e0..e15 aliasing!)" },
+    { "ctx": 0, "g_reg": 17, "host_reg": 22 },
+    { "ctx": 0, "g_reg": 18, "host_reg": 23 },
+    { "ctx": 0, "g_reg": 19, "host_reg": 24 },
+    { "ctx": 0, "g_reg": 20, "host_reg": 25 },
+    { "ctx": 0, "g_reg": 21, "host_reg": 26 },
+    { "ctx": 0, "g_reg": 22, "host_reg": 27 },
+    { "ctx": 0, "g_reg": 23, "host_reg": 28 },
+    { "ctx": 0, "g_reg": 24, "host_reg": 29 },
+    { "ctx": 0, "g_reg": 25, "host_reg": 30 },
+    { "ctx": 0, "g_reg": 26, "host_reg": 31 },
+    { "ctx": 0, "g_reg": 27, "host_reg": 32, "comment": "X27 -> e0 (UVRF f16)" },
+    { "ctx": 0, "g_reg": 28, "host_reg": 33, "comment": "X28 -> e1 (UVRF f17)" },
+    { "ctx": 0, "g_reg": 29, "host_reg": 34, "comment": "X29 (FP) -> e2 (UVRF f18)" },
+    { "ctx": 0, "g_reg": 30, "host_reg": 35, "comment": "X30 (LR) -> e3 (UVRF f19)" },
+    { "ctx": 0, "g_reg": 31, "zero_sink": true, "host_reg": 0, "comment": "ctx=0 reg31 -> XZR (hardwired zero sink)" },
+    { "ctx": 1, "g_reg": 0,  "host_reg": 5 },
+    { "ctx": 1, "g_reg": 1,  "host_reg": 6 },
+    { "ctx": 1, "g_reg": 2,  "host_reg": 7 },
+    { "ctx": 1, "g_reg": 3,  "host_reg": 8 },
+    { "ctx": 1, "g_reg": 4,  "host_reg": 9 },
+    { "ctx": 1, "g_reg": 5,  "host_reg": 10 },
+    { "ctx": 1, "g_reg": 6,  "host_reg": 11 },
+    { "ctx": 1, "g_reg": 7,  "host_reg": 12 },
+    { "ctx": 1, "g_reg": 8,  "host_reg": 13 },
+    { "ctx": 1, "g_reg": 9,  "host_reg": 14 },
+    { "ctx": 1, "g_reg": 10, "host_reg": 15 },
+    { "ctx": 1, "g_reg": 11, "host_reg": 16 },
+    { "ctx": 1, "g_reg": 12, "host_reg": 17 },
+    { "ctx": 1, "g_reg": 13, "host_reg": 18 },
+    { "ctx": 1, "g_reg": 14, "host_reg": 19 },
+    { "ctx": 1, "g_reg": 15, "host_reg": 20 },
+    { "ctx": 1, "g_reg": 16, "host_reg": 21 },
+    { "ctx": 1, "g_reg": 17, "host_reg": 22 },
+    { "ctx": 1, "g_reg": 18, "host_reg": 23 },
+    { "ctx": 1, "g_reg": 19, "host_reg": 24 },
+    { "ctx": 1, "g_reg": 20, "host_reg": 25 },
+    { "ctx": 1, "g_reg": 21, "host_reg": 26 },
+    { "ctx": 1, "g_reg": 22, "host_reg": 27 },
+    { "ctx": 1, "g_reg": 23, "host_reg": 28 },
+    { "ctx": 1, "g_reg": 24, "host_reg": 29 },
+    { "ctx": 1, "g_reg": 25, "host_reg": 30 },
+    { "ctx": 1, "g_reg": 26, "host_reg": 31 },
+    { "ctx": 1, "g_reg": 27, "host_reg": 32 },
+    { "ctx": 1, "g_reg": 28, "host_reg": 33 },
+    { "ctx": 1, "g_reg": 29, "host_reg": 34 },
+    { "ctx": 1, "g_reg": 30, "host_reg": 35 },
+    { "ctx": 1, "g_reg": 31, "host_reg": 36, "comment": "ctx=1 reg31 -> SP (e4 / UVRF f20, zero kernel patches!)" }
+  ],
+  "formats": [
+    {
+      "idx": 0,
+      "comment": "AArch64 ALU/MEM 5-bit regs: Rd@[4:0], Rn@[9:5], Rm@[20:16], imm12@[21:10] unsigned",
+      "rd_desc":  { "bit_pos": 0,  "width_m1": 1 }, "rd_ext_sel": 0,
+      "rs1_desc": { "bit_pos": 5,  "width_m1": 1 }, "rs1_ext_sel": 0,
+      "rs2_desc": { "bit_pos": 16, "width_m1": 1 }, "rs2_ext_sel": 0,
+      "operand_stream_mode": "BITFIELD_SEGS",
+      "imm_segs": [ { "bit_pos": 10, "len": 12, "xnor_sign": false } ],
+      "sext_bit": 0
+    },
+    {
+      "idx": 1,
+      "comment": "AArch64 ADRP Xd, label: 3-seg split {insn[23:9](15b), insn[8:5](4b), insn[30:29](2b)} << 12 + ALIGN_4K_PAGE",
+      "rd_desc":  { "bit_pos": 0, "width_m1": 1 }, "rd_ext_sel": 0,
+      "operand_stream_mode": "BITFIELD_SEGS",
+      "imm_segs": [
+        { "bit_pos": 9,  "len": 15, "xnor_sign": false },
+        { "bit_pos": 5,  "len": 4,  "xnor_sign": false },
+        { "bit_pos": 29, "len": 2,  "xnor_sign": false }
+      ],
+      "sext_bit": 21,
+      "scale_lshift": 12,
+      "pc_bias_mode": "ALIGN_4K_PAGE"
+    },
+    {
+      "idx": 2,
+      "comment": "AArch64 LDP/STP 64-bit: Rt@[4:0], Rn@[9:5], Rt2@[14:10], signed imm7@[21:15] << 3",
+      "rd_desc":  { "bit_pos": 0,  "width_m1": 1 }, "rd_ext_sel": 0,
+      "rs1_desc": { "bit_pos": 5,  "width_m1": 1 }, "rs1_ext_sel": 0,
+      "rs2_desc": { "bit_pos": 10, "width_m1": 1 }, "rs2_ext_sel": 0,
+      "operand_stream_mode": "BITFIELD_SEGS",
+      "imm_segs": [ { "bit_pos": 15, "len": 7, "xnor_sign": false } ],
+      "sext_bit": 7,
+      "scale_lshift": 3
+    },
+    {
+      "idx": 3,
+      "comment": "AArch64 LDR/STR 64-bit unsigned scaled imm12@[21:10] << 3",
+      "rd_desc":  { "bit_pos": 0, "width_m1": 1 }, "rd_ext_sel": 0,
+      "rs1_desc": { "bit_pos": 5, "width_m1": 1 }, "rs1_ext_sel": 0,
+      "operand_stream_mode": "BITFIELD_SEGS",
+      "imm_segs": [ { "bit_pos": 10, "len": 12, "xnor_sign": false } ],
+      "sext_bit": 0,
+      "scale_lshift": 3
+    },
+    {
+      "idx": 4,
+      "comment": "AArch64 LDR/STR 32-bit unsigned scaled imm12@[21:10] << 2",
+      "rd_desc":  { "bit_pos": 0, "width_m1": 1 }, "rd_ext_sel": 0,
+      "rs1_desc": { "bit_pos": 5, "width_m1": 1 }, "rs1_ext_sel": 0,
+      "operand_stream_mode": "BITFIELD_SEGS",
+      "imm_segs": [ { "bit_pos": 10, "len": 12, "xnor_sign": false } ],
+      "sext_bit": 0,
+      "scale_lshift": 2
+    },
+    {
+      "idx": 5,
+      "comment": "AArch64 B/BL: 2-seg signed imm26 {insn[25:15](11b), insn[14:0](15b)} << 2",
+      "operand_stream_mode": "BITFIELD_SEGS",
+      "imm_segs": [
+        { "bit_pos": 15, "len": 11, "xnor_sign": false },
+        { "bit_pos": 0,  "len": 15, "xnor_sign": false }
+      ],
+      "sext_bit": 26,
+      "scale_lshift": 2
+    },
+    {
+      "idx": 6,
+      "comment": "AArch64 B.cond/CBZ/CBNZ: Rt@[4:0] as rs1, 2-seg signed imm19 {insn[23:15](9b), insn[14:5](10b)} << 2",
+      "rs1_desc": { "bit_pos": 0, "width_m1": 1 }, "rs1_ext_sel": 0,
+      "operand_stream_mode": "BITFIELD_SEGS",
+      "imm_segs": [
+        { "bit_pos": 15, "len": 9,  "xnor_sign": false },
+        { "bit_pos": 5,  "len": 10, "xnor_sign": false }
+      ],
+      "sext_bit": 19,
+      "scale_lshift": 2
+    }
+  ],
+  "tier0": [
+    {
+      "opcode": "0x8B", "fmt_id": 0, "comment": "ADD Xd, Xn, Xm (ctx=0 XZR)",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_rd": true }
+    },
+    {
+      "opcode": "0xAB", "fmt_id": 0, "comment": "ADDS Xd, Xn, Xm",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_aux6": true, "wr_rd": true }
+    },
+    {
+      "opcode": "0xCB", "fmt_id": 0, "comment": "SUB Xd, Xn, Xm",
+      "tpl": { "cls": "ALU", "op": "SUB", "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_rd": true }
+    },
+    {
+      "opcode": "0xEB", "fmt_id": 0, "comment": "SUBS Xd, Xn, Xm (CMP when Rd=31 -> XZR zero_sink!)",
+      "tpl": { "cls": "ALU", "op": "SUB", "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_aux6": true, "wr_rd": true }
+    },
+    {
+      "opcode": "0x91", "fmt_id": 0, "comment": "ADD Xd/SP, Xn/SP, #imm12 (ctx=1 SP!)",
+      "tpl": { "cls": "ALU", "op": "ADD", "reg_ctx_sel": 1, "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true }
+    },
+    {
+      "opcode": "0xD1", "fmt_id": 0, "comment": "SUB Xd/SP, Xn/SP, #imm12 (ctx=1 SP!)",
+      "tpl": { "cls": "ALU", "op": "SUB", "reg_ctx_sel": 1, "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true }
+    },
+    {
+      "opcode": "0xF1", "fmt_id": 0, "comment": "SUBS Xd, Xn/SP, #imm12 (CMP via CAM)",
+      "tpl": { "cls": "ALU", "op": "SUB", "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "wr_aux6": true, "use_imm": true, "wr_rd": true }
+    },
+    {
+      "opcode": "0x8A", "fmt_id": 0, "comment": "AND Xd, Xn, Xm",
+      "tpl": { "cls": "ALU", "op": "AND", "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_rd": true }
+    },
+    {
+      "opcode": "0xAA", "fmt_id": 0, "comment": "ORR Xd, Xn, Xm (MOV Xd, Xm when Rn=31 -> XZR zero_sink!)",
+      "tpl": { "cls": "ALU", "op": "OR", "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_rd": true }
+    },
+    {
+      "opcode": "0xCA", "fmt_id": 0, "comment": "EOR Xd, Xn, Xm",
+      "tpl": { "cls": "ALU", "op": "XOR", "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_rd": true }
+    },
+    {
+      "opcode": "0x0B", "fmt_id": 0, "comment": "ADD Wd, Wn, Wm",
+      "tpl": { "cls": "ALU", "op": "ADDW", "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_rd": true }
+    },
+    {
+      "opcode": "0x4B", "fmt_id": 0, "comment": "SUB Wd, Wn, Wm",
+      "tpl": { "cls": "ALU", "op": "SUBW", "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_rd": true }
+    },
+    {
+      "opcode": "0x9B", "fmt_id": 0, "comment": "MUL Xd, Xn, Xm",
+      "tpl": { "cls": "MD", "op": "MUL", "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_rd": true }
+    },
+    {
+      "opcodes": ["0x90", "0xB0", "0xD0", "0xF0"],
+      "fmt_id": 1,
+      "comment": "ADRP Xd, label (all 4 immlo combinations -> 3-seg split imm + ALIGN_4K_PAGE!)",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_src": "F_RD", "rs1_src": "ZERO", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true, "wr_rd": true }
+    },
+    {
+      "opcodes": ["0x14", "0x15", "0x16", "0x17"], "fmt_id": 5, "comment": "B #imm26*4",
+      "tpl": { "cls": "BR", "op": "JAL", "rd_src": "ZERO", "imm_sel": "F_IMM", "use_imm": true }
+    },
+    {
+      "opcodes": ["0x94", "0x95", "0x96", "0x97"], "fmt_id": 5, "comment": "BL #imm26*4 (link -> X30 = e3 = 35)",
+      "tpl": { "cls": "BR", "op": "JAL", "rd_src": "FIX_A", "fix_a": 35, "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true }
+    },
+    {
+      "opcode": "0xB4", "fmt_id": 6, "comment": "CBZ Xt, #imm19*4",
+      "tpl": { "cls": "BR", "op": "COND", "msz_or_subop": 0, "rs1_src": "F_RS1", "rs2_src": "ZERO", "imm_sel": "F_IMM", "use_imm": true }
+    },
+    {
+      "opcode": "0xB5", "fmt_id": 6, "comment": "CBNZ Xt, #imm19*4",
+      "tpl": { "cls": "BR", "op": "COND", "msz_or_subop": 1, "rs1_src": "F_RS1", "rs2_src": "ZERO", "imm_sel": "F_IMM", "use_imm": true }
+    },
+    {
+      "opcode": "0xD6", "fmt_id": 0, "comment": "RET Xn (JALR x0, Rn, 0)",
+      "tpl": { "cls": "BR", "op": "JALR", "rd_src": "ZERO", "rs1_src": "F_RS1", "imm_sel": "ZERO", "use_imm": true }
+    },
+    {
+      "opcode": "0xD4", "comment": "SVC #0 -> ECALL",
+      "tpl": { "cls": "SYS", "op": "ECALL" }
+    },
+    {
+      "opcodes": ["0x54", "0xA8", "0xA9", "0xB9", "0xD5", "0xF9"],
+      "use_tier1_cam": true,
+      "comment": "B.cond, LDP/STP (signed/pre-index/post-index), LDR/STR 32b/64b, NOP/ISB routed to Tier-1 CAM"
+    }
+  ],
+  "tier1_cam": [
+    {
+      "idx": 0, "fmt_id": 0, "comment": "AArch64 NOP (0xD503201F)",
+      "mask": "0x00FFFFFFFF", "match": "0x00D503201F",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_src": "ZERO", "rs1_src": "ZERO", "use_imm": true }
+    },
+    {
+      "idx": 1, "fmt_id": 0, "comment": "AArch64 ISB -> FENCE.I",
+      "mask": "0x00FFFFF0FF", "match": "0x00D50330DF",
+      "tpl": { "cls": "SYS", "op": "FENCE_I" }
+    },
+    {
+      "idx": 2, "fmt_id": 2, "comment": "STP Xt1, Xt2, [Xn/SP, #imm7*8] (signed offset: e8=Rn+imm7*8 with ctx=1 SP, then ctx=0 XZR-safe stores to [e8+0] and [e8+8])",
+      "mask": "0x00FFC00000", "match": "0x00A9000000",
+      "uops": [
+        { "cls": "ALU", "op": "ADD", "reg_ctx_sel": 1, "rd_src": "FIX_A", "fix_a": 40, "rs1_src": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true },
+        { "cls": "ST",  "op": 0,     "reg_ctx_sel": 0, "rs1_src": "FIX_A", "fix_a": 40, "rs2_src": "F_RD",  "imm_sel": "ZERO", "use_imm": true, "msz": 3 },
+        { "cls": "ST",  "op": 0,     "reg_ctx_sel": 0, "rs1_src": "FIX_A", "fix_a": 40, "rs2_src": "F_RS2", "imm_sel": "FIX8_ZEXT", "fix_imm8": 8, "use_imm": true, "msz": 3 }
+      ]
+    },
+    {
+      "idx": 3, "fmt_id": 2, "comment": "LDP Xt1, Xt2, [Xn/SP, #imm7*8] (signed offset: e8=Rn+imm7*8 with ctx=1 SP, then ctx=0 XZR-safe loads from [e8+0] and [e8+8])",
+      "mask": "0x00FFC00000", "match": "0x00A9400000",
+      "uops": [
+        { "cls": "ALU", "op": "ADD", "reg_ctx_sel": 1, "rd_src": "FIX_A", "fix_a": 40, "rs1_src": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true },
+        { "cls": "LD",  "op": 0,     "reg_ctx_sel": 0, "rd_src": "F_RD",  "rs1_src": "FIX_A", "fix_a": 40, "imm_sel": "ZERO", "use_imm": true, "wr_rd": true, "msz": 3 },
+        { "cls": "LD",  "op": 0,     "reg_ctx_sel": 0, "rd_src": "F_RS2", "rs1_src": "FIX_A", "fix_a": 40, "imm_sel": "FIX8_ZEXT", "fix_imm8": 8, "use_imm": true, "wr_rd": true, "msz": 3 }
+      ]
+    },
+    {
+      "idx": 4, "fmt_id": 3, "comment": "STR Xt, [Xn/SP, #imm12*8] (ctx=1 SP)",
+      "mask": "0x00FFC00000", "match": "0x00F9000000",
+      "tpl": { "cls": "ST", "op": 0, "reg_ctx_sel": 1, "rs1_src": "F_RS1", "rs2_src": "F_RD", "imm_sel": "F_IMM", "use_imm": true, "msz": 3 }
+    },
+    {
+      "idx": 5, "fmt_id": 3, "comment": "LDR Xt, [Xn/SP, #imm12*8] (ctx=1 SP)",
+      "mask": "0x00FFC00000", "match": "0x00F9400000",
+      "tpl": { "cls": "LD", "op": 0, "reg_ctx_sel": 1, "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true, "msz": 3 }
+    },
+    {
+      "idx": 6, "fmt_id": 4, "comment": "STR Wt, [Xn/SP, #imm12*4] (ctx=1 SP)",
+      "mask": "0x00FFC00000", "match": "0x00B9000000",
+      "tpl": { "cls": "ST", "op": 0, "reg_ctx_sel": 1, "rs1_src": "F_RS1", "rs2_src": "F_RD", "imm_sel": "F_IMM", "use_imm": true, "msz": 2 }
+    },
+    {
+      "idx": 7, "fmt_id": 4, "comment": "LDR Wt, [Xn/SP, #imm12*4] (ctx=1 SP)",
+      "mask": "0x00FFC00000", "match": "0x00B9400000",
+      "tpl": { "cls": "LD", "op": 0, "reg_ctx_sel": 1, "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true, "msz": 2 }
+    },
+    {
+      "idx": 8, "fmt_id": 6, "comment": "B.EQ #imm19*4",
+      "mask": "0x00FF00001F", "match": "0x0054000000",
+      "tpl": { "cls": "BR", "op": "COND", "msz_or_subop": 0, "rd_aux6": true, "imm_sel": "F_IMM", "use_imm": true }
+    },
+    {
+      "idx": 9, "fmt_id": 6, "comment": "B.NE #imm19*4",
+      "mask": "0x00FF00001F", "match": "0x0054000001",
+      "tpl": { "cls": "BR", "op": "COND", "msz_or_subop": 1, "rd_aux6": true, "imm_sel": "F_IMM", "use_imm": true }
+    },
+    {
+      "idx": 10, "fmt_id": 6, "comment": "B.GE #imm19*4",
+      "mask": "0x00FF00001F", "match": "0x005400000A",
+      "tpl": { "cls": "BR", "op": "COND", "msz_or_subop": 5, "rd_aux6": true, "imm_sel": "F_IMM", "use_imm": true }
+    },
+    {
+      "idx": 11, "fmt_id": 6, "comment": "B.LT #imm19*4",
+      "mask": "0x00FF00001F", "match": "0x005400000B",
+      "tpl": { "cls": "BR", "op": "COND", "msz_or_subop": 4, "rd_aux6": true, "imm_sel": "F_IMM", "use_imm": true }
+    },
+    {
+      "idx": 12, "fmt_id": 2, "comment": "STP Xt1, Xt2, [Xn/SP, #imm7*8]! (pre-index e.g. 0xA9BF7BFD: idempotent final-uop SP writeback!)",
+      "mask": "0x00FFC00000", "match": "0x00A9800000",
+      "uops": [
+        { "cls": "ALU", "op": "ADD", "reg_ctx_sel": 1, "rd_src": "FIX_A", "fix_a": 40, "rs1_src": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true },
+        { "cls": "ST",  "op": 0,     "reg_ctx_sel": 0, "rs1_src": "FIX_A", "fix_a": 40, "rs2_src": "F_RD",  "imm_sel": "ZERO", "use_imm": true, "msz": 3 },
+        { "cls": "ST",  "op": 0,     "reg_ctx_sel": 0, "rs1_src": "FIX_A", "fix_a": 40, "rs2_src": "F_RS2", "imm_sel": "FIX8_ZEXT", "fix_imm8": 8, "use_imm": true, "msz": 3 },
+        { "cls": "ALU", "op": "ADD", "reg_ctx_sel": 1, "rd_src": "F_RS1", "rs1_src": "FIX_A", "fix_a": 40, "imm_sel": "ZERO", "use_imm": true, "wr_rd": true }
+      ]
+    },
+    {
+      "idx": 13, "fmt_id": 2, "comment": "LDP Xt1, Xt2, [Xn/SP, #imm7*8]! (pre-index: idempotent final-uop SP writeback!)",
+      "mask": "0x00FFC00000", "match": "0x00A9C00000",
+      "uops": [
+        { "cls": "ALU", "op": "ADD", "reg_ctx_sel": 1, "rd_src": "FIX_A", "fix_a": 40, "rs1_src": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true },
+        { "cls": "LD",  "op": 0,     "reg_ctx_sel": 0, "rd_src": "F_RD",  "rs1_src": "FIX_A", "fix_a": 40, "imm_sel": "ZERO", "use_imm": true, "wr_rd": true, "msz": 3 },
+        { "cls": "LD",  "op": 0,     "reg_ctx_sel": 0, "rd_src": "F_RS2", "rs1_src": "FIX_A", "fix_a": 40, "imm_sel": "FIX8_ZEXT", "fix_imm8": 8, "use_imm": true, "wr_rd": true, "msz": 3 },
+        { "cls": "ALU", "op": "ADD", "reg_ctx_sel": 1, "rd_src": "F_RS1", "rs1_src": "FIX_A", "fix_a": 40, "imm_sel": "ZERO", "use_imm": true, "wr_rd": true }
+      ]
+    },
+    {
+      "idx": 14, "fmt_id": 2, "comment": "STP Xt1, Xt2, [Xn/SP], #imm7*8 (post-index: idempotent final-uop SP writeback!)",
+      "mask": "0x00FFC00000", "match": "0x00A8800000",
+      "uops": [
+        { "cls": "ALU", "op": "ADD", "reg_ctx_sel": 1, "rd_src": "FIX_A", "fix_a": 40, "rs1_src": "F_RS1", "imm_sel": "ZERO", "use_imm": true, "wr_rd": true },
+        { "cls": "ST",  "op": 0,     "reg_ctx_sel": 0, "rs1_src": "FIX_A", "fix_a": 40, "rs2_src": "F_RD",  "imm_sel": "ZERO", "use_imm": true, "msz": 3 },
+        { "cls": "ST",  "op": 0,     "reg_ctx_sel": 0, "rs1_src": "FIX_A", "fix_a": 40, "rs2_src": "F_RS2", "imm_sel": "FIX8_ZEXT", "fix_imm8": 8, "use_imm": true, "msz": 3 },
+        { "cls": "ALU", "op": "ADD", "reg_ctx_sel": 1, "rd_src": "F_RS1", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true }
+      ]
+    },
+    {
+      "idx": 15, "fmt_id": 2, "comment": "LDP Xt1, Xt2, [Xn/SP], #imm7*8 (post-index e.g. 0xA8C17BFD: idempotent final-uop SP writeback!)",
+      "mask": "0x00FFC00000", "match": "0x00A8C00000",
+      "uops": [
+        { "cls": "ALU", "op": "ADD", "reg_ctx_sel": 1, "rd_src": "FIX_A", "fix_a": 40, "rs1_src": "F_RS1", "imm_sel": "ZERO", "use_imm": true, "wr_rd": true },
+        { "cls": "LD",  "op": 0,     "reg_ctx_sel": 0, "rd_src": "F_RD",  "rs1_src": "FIX_A", "fix_a": 40, "imm_sel": "ZERO", "use_imm": true, "wr_rd": true, "msz": 3 },
+        { "cls": "LD",  "op": 0,     "reg_ctx_sel": 0, "rd_src": "F_RS2", "rs1_src": "FIX_A", "fix_a": 40, "imm_sel": "FIX8_ZEXT", "fix_imm8": 8, "use_imm": true, "wr_rd": true, "msz": 3 },
+        { "cls": "ALU", "op": "ADD", "reg_ctx_sel": 1, "rd_src": "F_RS1", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true }
+      ]
+    }
+  ]
+}

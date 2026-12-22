@@ -1,0 +1,999 @@
+{
+  "schema": "mosaicrv.chimera_v32.formal_synth_receipts.v1",
+  "generated_utc": "2026-12-22T08:11:46Z",
+  "tools": {
+    "sby": "SBY v0.69",
+    "yosys": "Yosys 0.69+post (git sha1 143eb14f9cc55d6f8927e68523b0c9d2166ed02c, Release, AppleClang clang++ 21.0.0.21000101)",
+    "bitwuzla": "0.11.1",
+    "slang": "slang version 11.0.0+0",
+    "verilator": "Verilator 5.052 2026-09-05 rev vUNKNOWN-built20260905"
+  },
+  "rtl_sha256": {
+    "rtl/core/chimera/mosaic_chimera_v32_pkg.sv": "76ea51fe4acbc4e13c91ea9d719562b582bb2ef1edc14a653505cfccfe84007f",
+    "rtl/core/chimera/mosaic_chimera_bndry_predec_v32.sv": "c5347cf6a4c51c8c34154bdcea82cf2c3a7af25f240c173b9a72480ad1da4609",
+    "rtl/core/chimera/mosaic_chimera_d0_slicer_v32.sv": "8ad12ee24222a491ecd0f9713d87fe4bbe3fdd801b97755c4197f2dbd3c3be5c",
+    "rtl/core/chimera/mosaic_chimera_d1_d2_pipe_v32.sv": "56495c9b41629014c4ac0189317f93062070aa4e99632b290d78ed4b9bf3416c",
+    "rtl/core/chimera/mosaic_chimera_microstate_v32.sv": "13fc95d29f0de57df392ac9f18c35658b1c2730360e38ef66adcc5843048c6bc",
+    "rtl/core/chimera/mosaic_chimera_dyn_engine_v32.sv": "e19da16309fbbe4142375ac5d842a75da338ad245f7288a02352cead6e8cf680",
+    "rtl/core/chimera/mosaic_chimera_elastic_q_v32.sv": "7f35fea3b25eab39f0dbe119cbcd8e456fd3865b410f4a79e0a93cf1d37d35e5",
+    "rtl/core/chimera/mosaic_slot0_hook_cam_v32.sv": "baad5d6a6b1eba833d9f408c7f4634a5e8807afe0c80050295b2aea725517b9b",
+    "rtl/core/chimera/mosaic_chimera_ucode_patch_ctrl_v32.sv": "e684facf40f1e3dc7614a37fa6ee5e866a3d982d57ea9636a59360095abaf4fa",
+    "rtl/core/chimera/mosaic_chimera_d3_fuser.sv": "a3d31d15462cc507e04d0431757f285c6ceba52bf6c8978a153d708bc19c83ec",
+    "rtl/core/chimera/mosaic_chimera_v32_fe_top.sv": "9d9d2ec02ad043af5b2daee9d429b0adb13814ea928b0d7304834cc498798de6",
+    "rtl/core/chimera/mosaic_chimera_uop_cache.sv": "d9ab0ddbe82a512c188dc58e1083b92a9c0cad04ed266e7368458b7dd765c481",
+    "rtl/core/chimera/mosaic_core_chimera_v31_fe.sv": "ad25e54ef104adb5a33719f1ada9a82a42a104fa2abfb9947dd356039a8c2998",
+    "rtl/core/backend/mosaic_fused_dualcore.sv": "4222c5aa383a3ca940c81674da116c8acad9cee62362fbabad65947014eb923b",
+    "rtl/core/backend/mosaic_csa_agu.sv": "26037ddb53d4201cc8f79c61e80295cec7b273af47348d405b10307f4b3f318b"
+  },
+  "formal_harness_sha256": {
+    "formal/chimera_v32/decoder_regmap_varint_v32.sby": "c5db627a309282631c8bbd02499172c46131d735f85e71841e655a2253494f54",
+    "formal/chimera_v32/decoder_regmap_varint_v32_tb.sv": "3a2765a9bc57de54af4809af8a9f13aadee03a77a902d6fb22233e8746fcd4ee",
+    "formal/chimera_v32/ebpf_bndry_safepoint_i08_v32.sby": "00d39ed7381510620a93b1ed5d33be4eb331f0f8ea754cbc4ceb2dad41096dc8",
+    "formal/chimera_v32/ebpf_bndry_safepoint_i08_v32_tb.sv": "ca117305f58475cac4a1f331feeec7ed1ee17f756852ffa3d347350e7fbf83e0",
+    "formal/chimera_v32/elastic_q_and_tos_v32.sby": "89a9eeaac4443af75d6d3008f1d337c2ff75bc96667469b9e904540cb9fc9f09",
+    "formal/chimera_v32/elastic_q_and_tos_v32_tb.sv": "823b3af9493c3eee29460ac3481c5415561185ad7a627e37e09d76ac8cb49aef",
+    "formal/chimera_v32/ucode_errata_patch_v32.sby": "57c5e67032973db7e30a14b5a6806173a59c20bc627999a505847023a97e7753",
+    "formal/chimera_v32/ucode_errata_patch_v32_tb.sv": "a561718dab71832e8427fefb109b5737ba4518f9e28bce4fab7592b2e9ccaf63"
+  },
+  "formal": {
+    "ok": true,
+    "suites": {
+      "suite1_ucode_errata_patch": {
+        "sby_file": "formal/chimera_v32/ucode_errata_patch_v32.sby",
+        "ok": true,
+        "sby_exit_code": 0,
+        "wall_sec": 20.62,
+        "tasks": {
+          "prove_hook_cam": {
+            "expected": "PASS",
+            "verdict": "PASS",
+            "ok": true,
+            "sby_status": "PASS",
+            "sby_rc": 0,
+            "wall_sec": 9,
+            "proc_sec": 41
+          },
+          "prove_ctrl_security": {
+            "expected": "PASS",
+            "verdict": "PASS",
+            "ok": true,
+            "sby_status": "PASS",
+            "sby_rc": 0,
+            "wall_sec": 9,
+            "proc_sec": 42
+          },
+          "prove_upc_restart": {
+            "expected": "PASS",
+            "verdict": "PASS",
+            "ok": true,
+            "sby_status": "PASS",
+            "sby_rc": 0,
+            "wall_sec": 10,
+            "proc_sec": 43
+          },
+          "bmc_ucode_end2end": {
+            "expected": "PASS",
+            "verdict": "PASS",
+            "ok": true,
+            "sby_status": "PASS",
+            "sby_rc": 0,
+            "wall_sec": 13,
+            "proc_sec": 56
+          },
+          "cover_ucode_patch": {
+            "expected": "PASS",
+            "verdict": "PASS",
+            "ok": true,
+            "sby_status": "PASS",
+            "sby_rc": 0,
+            "wall_sec": 20,
+            "proc_sec": 73,
+            "cover_reached_count": 7,
+            "cover_unreached_count": 0,
+            "cover_steps": [
+              {
+                "step": 12,
+                "loc": "ucode_errata_patch_v32_tb.sv:742.7-742.59"
+              },
+              {
+                "step": 14,
+                "loc": "ucode_errata_patch_v32_tb.sv:741.7-741.79"
+              },
+              {
+                "step": 21,
+                "loc": "ucode_errata_patch_v32_tb.sv:746.7-746.37"
+              },
+              {
+                "step": 22,
+                "loc": "ucode_errata_patch_v32_tb.sv:744.7-744.37"
+              },
+              {
+                "step": 23,
+                "loc": "ucode_errata_patch_v32_tb.sv:745.7-745.39"
+              },
+              {
+                "step": 5,
+                "loc": "ucode_errata_patch_v32_tb.sv:446.7-448.47"
+              },
+              {
+                "step": 5,
+                "loc": "ucode_errata_patch_v32_tb.sv:449.7-451.47"
+              }
+            ]
+          },
+          "mutant_skip_crc": {
+            "expected": "KILLED",
+            "verdict": "KILLED",
+            "ok": true,
+            "sby_status": "FAIL",
+            "sby_rc": 0,
+            "wall_sec": 13,
+            "proc_sec": 51,
+            "killed_assertions": [
+              "ucode_errata_patch_v32_tb.sv:516.9-516.28",
+              "ucode_errata_patch_v32_tb.sv:518.9-518.35",
+              "ucode_errata_patch_v32_tb.sv:519.9-519.57",
+              "ucode_errata_patch_v32_tb.sv:583.11-583.66"
+            ]
+          },
+          "mutant_allow_umode_patch": {
+            "expected": "KILLED",
+            "verdict": "KILLED",
+            "ok": true,
+            "sby_status": "FAIL",
+            "sby_rc": 0,
+            "wall_sec": 13,
+            "proc_sec": 52,
+            "killed_assertions": [
+              "ucode_errata_patch_v32_tb.sv:550.38-550.107"
+            ]
+          },
+          "mutant_drop_upc_resume": {
+            "expected": "KILLED",
+            "verdict": "KILLED",
+            "ok": true,
+            "sby_status": "FAIL",
+            "sby_rc": 0,
+            "wall_sec": 17,
+            "proc_sec": 62,
+            "killed_assertions": [
+              "ucode_errata_patch_v32_tb.sv:671.9-671.54"
+            ]
+          },
+          "mutant_no_epoch_bump": {
+            "expected": "KILLED",
+            "verdict": "KILLED",
+            "ok": true,
+            "sby_status": "FAIL",
+            "sby_rc": 0,
+            "wall_sec": 13,
+            "proc_sec": 57,
+            "killed_assertions": [
+              "ucode_errata_patch_v32_tb.sv:596.11-596.70"
+            ]
+          },
+          "mutant_lock_toctou": {
+            "expected": "KILLED",
+            "verdict": "KILLED",
+            "ok": true,
+            "sby_status": "FAIL",
+            "sby_rc": 0,
+            "wall_sec": 14,
+            "proc_sec": 57,
+            "killed_assertions": [
+              "ucode_errata_patch_v32_tb.sv:376.7-376.55",
+              "ucode_errata_patch_v32_tb.sv:378.7-378.54",
+              "ucode_errata_patch_v32_tb.sv:560.13-560.66"
+            ]
+          }
+        }
+      },
+      "suite2_elastic_q_and_tos": {
+        "sby_file": "formal/chimera_v32/elastic_q_and_tos_v32.sby",
+        "ok": true,
+        "sby_exit_code": 0,
+        "wall_sec": 35.3,
+        "tasks": {
+          "bmc_eq_tos": {
+            "expected": "PASS",
+            "verdict": "PASS",
+            "ok": true,
+            "sby_status": "PASS",
+            "sby_rc": 0,
+            "wall_sec": 35,
+            "proc_sec": 64
+          },
+          "prove_eq_tos": {
+            "expected": "PASS",
+            "verdict": "PASS",
+            "ok": true,
+            "sby_status": "PASS",
+            "sby_rc": 0,
+            "wall_sec": 19,
+            "proc_sec": 31
+          },
+          "cover_eq_tos": {
+            "expected": "PASS",
+            "verdict": "PASS",
+            "ok": true,
+            "sby_status": "PASS",
+            "sby_rc": 0,
+            "wall_sec": 4,
+            "proc_sec": 11,
+            "cover_reached_count": 11,
+            "cover_unreached_count": 0,
+            "cover_steps": [
+              {
+                "step": 2,
+                "loc": "elastic_q_and_tos_v32_tb.sv:590.7-590.103"
+              },
+              {
+                "step": 2,
+                "loc": "elastic_q_and_tos_v32_tb.sv:591.7-591.103"
+              },
+              {
+                "step": 3,
+                "loc": "elastic_q_and_tos_v32_tb.sv:178.9-179.76"
+              },
+              {
+                "step": 3,
+                "loc": "elastic_q_and_tos_v32_tb.sv:181.9-182.44"
+              },
+              {
+                "step": 3,
+                "loc": "elastic_q_and_tos_v32_tb.sv:592.7-592.88"
+              },
+              {
+                "step": 3,
+                "loc": "elastic_q_and_tos_v32_tb.sv:593.7-593.96"
+              },
+              {
+                "step": 4,
+                "loc": "elastic_q_and_tos_v32_tb.sv:589.7-589.68"
+              },
+              {
+                "step": 4,
+                "loc": "elastic_q_and_tos_v32_tb.sv:593.7-593.96"
+              },
+              {
+                "step": 5,
+                "loc": "elastic_q_and_tos_v32_tb.sv:184.7-184.96"
+              },
+              {
+                "step": 6,
+                "loc": "elastic_q_and_tos_v32_tb.sv:184.7-184.96"
+              },
+              {
+                "step": 8,
+                "loc": "elastic_q_and_tos_v32_tb.sv:184.7-184.96"
+              }
+            ]
+          },
+          "mutant_scalar_ready_drop": {
+            "expected": "KILLED",
+            "verdict": "KILLED",
+            "ok": true,
+            "sby_status": "FAIL",
+            "sby_rc": 0,
+            "wall_sec": 4,
+            "proc_sec": 9,
+            "killed_assertions": [
+              "elastic_q_and_tos_v32_tb.sv:143.7-143.34",
+              "elastic_q_and_tos_v32_tb.sv:144.7-144.40",
+              "elastic_q_and_tos_v32_tb.sv:147.7-147.44",
+              "elastic_q_and_tos_v32_tb.sv:150.7-150.46",
+              "elastic_q_and_tos_v32_tb.sv:151.7-151.67",
+              "elastic_q_and_tos_v32_tb.sv:168.9-168.65"
+            ]
+          },
+          "mutant_clamp_sp_no_trap": {
+            "expected": "KILLED",
+            "verdict": "KILLED",
+            "ok": true,
+            "sby_status": "FAIL",
+            "sby_rc": 0,
+            "wall_sec": 5,
+            "proc_sec": 13,
+            "killed_assertions": [
+              "elastic_q_and_tos_v32_tb.sv:419.13-419.81",
+              "elastic_q_and_tos_v32_tb.sv:420.13-420.41"
+            ]
+          }
+        }
+      },
+      "suite3_decoder_regmap_varint": {
+        "sby_file": "formal/chimera_v32/decoder_regmap_varint_v32.sby",
+        "ok": true,
+        "sby_exit_code": 0,
+        "wall_sec": 138.5,
+        "tasks": {
+          "bmc_regmap_varint": {
+            "expected": "PASS",
+            "verdict": "PASS",
+            "ok": true,
+            "sby_status": "PASS",
+            "sby_rc": 0,
+            "wall_sec": 138,
+            "proc_sec": 185
+          },
+          "cover_regmap_varint": {
+            "expected": "PASS",
+            "verdict": "PASS",
+            "ok": true,
+            "sby_status": "PASS",
+            "sby_rc": 0,
+            "wall_sec": 13,
+            "proc_sec": 29,
+            "cover_reached_count": 9,
+            "cover_unreached_count": 0,
+            "cover_steps": [
+              {
+                "step": 3,
+                "loc": "decoder_regmap_varint_v32_tb.sv:591.9-592.53"
+              },
+              {
+                "step": 3,
+                "loc": "decoder_regmap_varint_v32_tb.sv:604.9-605.82"
+              },
+              {
+                "step": 4,
+                "loc": "decoder_regmap_varint_v32_tb.sv:576.9-577.56"
+              },
+              {
+                "step": 4,
+                "loc": "decoder_regmap_varint_v32_tb.sv:581.9-584.92"
+              },
+              {
+                "step": 4,
+                "loc": "decoder_regmap_varint_v32_tb.sv:586.9-589.75"
+              },
+              {
+                "step": 4,
+                "loc": "decoder_regmap_varint_v32_tb.sv:594.9-595.70"
+              },
+              {
+                "step": 4,
+                "loc": "decoder_regmap_varint_v32_tb.sv:597.9-597.84"
+              },
+              {
+                "step": 4,
+                "loc": "decoder_regmap_varint_v32_tb.sv:599.9-602.49"
+              },
+              {
+                "step": 6,
+                "loc": "decoder_regmap_varint_v32_tb.sv:579.9-579.56"
+              }
+            ]
+          },
+          "mutant_regmap_x0_alias": {
+            "expected": "KILLED",
+            "verdict": "KILLED",
+            "ok": true,
+            "sby_status": "FAIL",
+            "sby_rc": 0,
+            "wall_sec": 25,
+            "proc_sec": 50,
+            "killed_assertions": [
+              "decoder_regmap_varint_v32_tb.sv:432.11-432.87"
+            ]
+          },
+          "mutant_varint_overrun": {
+            "expected": "KILLED",
+            "verdict": "KILLED",
+            "ok": true,
+            "sby_status": "FAIL",
+            "sby_rc": 0,
+            "wall_sec": 6,
+            "proc_sec": 19,
+            "killed_assertions": [
+              "decoder_regmap_varint_v32_tb.sv:451.11-451.50"
+            ]
+          }
+        }
+      },
+      "suite4_ebpf_bndry_safepoint_i08": {
+        "sby_file": "formal/chimera_v32/ebpf_bndry_safepoint_i08_v32.sby",
+        "ok": true,
+        "sby_exit_code": 0,
+        "wall_sec": 41.5,
+        "tasks": {
+          "prove_i08_agu": {
+            "expected": "PASS",
+            "verdict": "PASS",
+            "ok": true,
+            "sby_status": "PASS",
+            "sby_rc": 0,
+            "wall_sec": 3,
+            "proc_sec": 7
+          },
+          "cover_i08_agu": {
+            "expected": "PASS",
+            "verdict": "PASS",
+            "ok": true,
+            "sby_status": "PASS",
+            "sby_rc": 0,
+            "wall_sec": 2,
+            "proc_sec": 3,
+            "cover_reached_count": 7,
+            "cover_unreached_count": 0,
+            "cover_steps": [
+              {
+                "step": 0,
+                "loc": "ebpf_bndry_safepoint_i08_v32_tb.sv:118.5-120.24"
+              },
+              {
+                "step": 0,
+                "loc": "ebpf_bndry_safepoint_i08_v32_tb.sv:122.5-124.86"
+              },
+              {
+                "step": 0,
+                "loc": "ebpf_bndry_safepoint_i08_v32_tb.sv:126.5-128.93"
+              },
+              {
+                "step": 0,
+                "loc": "ebpf_bndry_safepoint_i08_v32_tb.sv:130.5-132.80"
+              },
+              {
+                "step": 0,
+                "loc": "ebpf_bndry_safepoint_i08_v32_tb.sv:134.5-134.67"
+              },
+              {
+                "step": 0,
+                "loc": "ebpf_bndry_safepoint_i08_v32_tb.sv:136.5-138.96"
+              },
+              {
+                "step": 0,
+                "loc": "ebpf_bndry_safepoint_i08_v32_tb.sv:140.5-142.95"
+              }
+            ]
+          },
+          "mutant_i08_wrap64": {
+            "expected": "KILLED",
+            "verdict": "KILLED",
+            "ok": true,
+            "sby_status": "FAIL",
+            "sby_rc": 0,
+            "wall_sec": 2,
+            "proc_sec": 3,
+            "killed_assertions": [
+              "ebpf_bndry_safepoint_i08_v32_tb.sv:91.5-91.38",
+              "ebpf_bndry_safepoint_i08_v32_tb.sv:95.7-95.27"
+            ]
+          },
+          "prove_safepoint_wdt": {
+            "expected": "PASS",
+            "verdict": "PASS",
+            "ok": true,
+            "sby_status": "PASS",
+            "sby_rc": 0,
+            "wall_sec": 3,
+            "proc_sec": 4
+          },
+          "cover_safepoint_wdt": {
+            "expected": "PASS",
+            "verdict": "PASS",
+            "ok": true,
+            "sby_status": "PASS",
+            "sby_rc": 0,
+            "wall_sec": 4,
+            "proc_sec": 8,
+            "cover_reached_count": 4,
+            "cover_unreached_count": 0,
+            "cover_steps": [
+              {
+                "step": 2,
+                "loc": "ebpf_bndry_safepoint_i08_v32_tb.sv:359.7-360.52"
+              },
+              {
+                "step": 4,
+                "loc": "ebpf_bndry_safepoint_i08_v32_tb.sv:353.7-355.72"
+              },
+              {
+                "step": 7,
+                "loc": "ebpf_bndry_safepoint_i08_v32_tb.sv:357.7-357.35"
+              },
+              {
+                "step": 8,
+                "loc": "ebpf_bndry_safepoint_i08_v32_tb.sv:357.7-357.35"
+              }
+            ]
+          },
+          "bmc_bndry_8b16b": {
+            "expected": "PASS",
+            "verdict": "PASS",
+            "ok": true,
+            "sby_status": "PASS",
+            "sby_rc": 0,
+            "wall_sec": 36,
+            "proc_sec": 65
+          },
+          "cover_bndry_8b16b": {
+            "expected": "PASS",
+            "verdict": "PASS",
+            "ok": true,
+            "sby_status": "PASS",
+            "sby_rc": 0,
+            "wall_sec": 41,
+            "proc_sec": 102,
+            "cover_reached_count": 3,
+            "cover_unreached_count": 0,
+            "cover_steps": [
+              {
+                "step": 44,
+                "loc": "ebpf_bndry_safepoint_i08_v32_tb.sv:960.7-960.34"
+              },
+              {
+                "step": 47,
+                "loc": "ebpf_bndry_safepoint_i08_v32_tb.sv:961.7-961.36"
+              },
+              {
+                "step": 7,
+                "loc": "ebpf_bndry_safepoint_i08_v32_tb.sv:962.7-962.32"
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "lint": {
+    "ok": true,
+    "targets": {
+      "fe_top_nano_1w_0kb": {
+        "top": "mosaic_chimera_v32_fe_top",
+        "params": [
+          "PROFILE_NANO=1",
+          "OUT_W=1",
+          "NANO_UOC_KB=0"
+        ],
+        "slang_werror": {
+          "ok": true,
+          "rc": 0,
+          "wall_sec": 0.02
+        },
+        "verilator_wall": {
+          "ok": true,
+          "rc": 0,
+          "wall_sec": 0.37
+        }
+      },
+      "fe_top_nano_2w_8kb": {
+        "top": "mosaic_chimera_v32_fe_top",
+        "params": [
+          "PROFILE_NANO=1",
+          "OUT_W=2",
+          "NANO_UOC_KB=8"
+        ],
+        "slang_werror": {
+          "ok": true,
+          "rc": 0,
+          "wall_sec": 0.02
+        },
+        "verilator_wall": {
+          "ok": true,
+          "rc": 0,
+          "wall_sec": 0.37
+        }
+      },
+      "fe_top_omni_4w": {
+        "top": "mosaic_chimera_v32_fe_top",
+        "params": [
+          "PROFILE_NANO=0",
+          "OUT_W=4"
+        ],
+        "slang_werror": {
+          "ok": true,
+          "rc": 0,
+          "wall_sec": 0.03
+        },
+        "verilator_wall": {
+          "ok": true,
+          "rc": 0,
+          "wall_sec": 0.85
+        }
+      },
+      "fe_top_w8_pod_8w": {
+        "top": "mosaic_chimera_v32_fe_top",
+        "params": [
+          "PROFILE_NANO=0",
+          "OUT_W=8"
+        ],
+        "slang_werror": {
+          "ok": true,
+          "rc": 0,
+          "wall_sec": 0.03
+        },
+        "verilator_wall": {
+          "ok": true,
+          "rc": 0,
+          "wall_sec": 0.87
+        }
+      },
+      "hook_cam_nano": {
+        "top": "mosaic_slot0_hook_cam_v32",
+        "params": [
+          "PROFILE_NANO=1"
+        ],
+        "slang_werror": {
+          "ok": true,
+          "rc": 0,
+          "wall_sec": 0.02
+        },
+        "verilator_wall": {
+          "ok": true,
+          "rc": 0,
+          "wall_sec": 0.09
+        }
+      },
+      "hook_cam_omni": {
+        "top": "mosaic_slot0_hook_cam_v32",
+        "params": [
+          "PROFILE_NANO=0"
+        ],
+        "slang_werror": {
+          "ok": true,
+          "rc": 0,
+          "wall_sec": 0.02
+        },
+        "verilator_wall": {
+          "ok": true,
+          "rc": 0,
+          "wall_sec": 0.17
+        }
+      },
+      "patch_ctrl_nano": {
+        "top": "mosaic_chimera_ucode_patch_ctrl_v32",
+        "params": [
+          "PROFILE_NANO=1"
+        ],
+        "slang_werror": {
+          "ok": true,
+          "rc": 0,
+          "wall_sec": 0.02
+        },
+        "verilator_wall": {
+          "ok": true,
+          "rc": 0,
+          "wall_sec": 0.14
+        }
+      },
+      "patch_ctrl_omni": {
+        "top": "mosaic_chimera_ucode_patch_ctrl_v32",
+        "params": [
+          "PROFILE_NANO=0"
+        ],
+        "slang_werror": {
+          "ok": true,
+          "rc": 0,
+          "wall_sec": 0.01
+        },
+        "verilator_wall": {
+          "ok": true,
+          "rc": 0,
+          "wall_sec": 0.13
+        }
+      },
+      "uop_cache_omni": {
+        "top": "mosaic_chimera_uop_cache",
+        "params": [],
+        "slang_werror": {
+          "ok": true,
+          "rc": 0,
+          "wall_sec": 0.02
+        },
+        "verilator_wall": {
+          "ok": true,
+          "rc": 0,
+          "wall_sec": 0.16
+        }
+      }
+    }
+  },
+  "r01": {
+    "ok": true,
+    "worktrees": {
+      "wt_chimera_v32": {
+        "ok": true,
+        "rc": 0,
+        "files_clean": 38,
+        "summary": "R01 CHECK PASS: 38 Chimera RTL files clean",
+        "wall_sec": 1.47
+      },
+      "wt_w15_nano_v32": {
+        "ok": true,
+        "rc": 0,
+        "files_clean": 45,
+        "summary": "R01 CHECK PASS: 45 Chimera RTL files clean",
+        "wall_sec": 1.5
+      }
+    }
+  },
+  "yosys_h1_ppa": {
+    "ok": true,
+    "flow": "read_slang(-DSYNTHESIS) -> hierarchy -check -> proc -> select -assert-none -> flatten -> memory_collect -> opt_dff -> techmap -> opt -fast -> select -assert-none -> stat -json",
+    "forbidden_cells": [
+      "$dlatch",
+      "$adlatch",
+      "$dlatchsr",
+      "$div",
+      "$mod",
+      "$divfloor",
+      "$modfloor"
+    ],
+    "hard_sram_macro_audit": {
+      "ok": true,
+      "extra_hard_sram_macros_in_v32_rtl": 0,
+      "uoc_hard_sram_wrapper_insts": 1,
+      "w4_omni_hard_sram_budget_limit": 152,
+      "scanned_files": [
+        "rtl/core/chimera/mosaic_chimera_v32_pkg.sv",
+        "rtl/core/chimera/mosaic_chimera_bndry_predec_v32.sv",
+        "rtl/core/chimera/mosaic_chimera_d0_slicer_v32.sv",
+        "rtl/core/chimera/mosaic_chimera_d1_d2_pipe_v32.sv",
+        "rtl/core/chimera/mosaic_chimera_microstate_v32.sv",
+        "rtl/core/chimera/mosaic_chimera_dyn_engine_v32.sv",
+        "rtl/core/chimera/mosaic_chimera_elastic_q_v32.sv",
+        "rtl/core/chimera/mosaic_slot0_hook_cam_v32.sv",
+        "rtl/core/chimera/mosaic_chimera_ucode_patch_ctrl_v32.sv",
+        "rtl/core/chimera/mosaic_chimera_v32_fe_top.sv"
+      ],
+      "hits": []
+    },
+    "targets": {
+      "hook_cam_nano": {
+        "top": "mosaic_slot0_hook_cam_v32",
+        "params": [
+          "-G",
+          "PROFILE_NANO=1"
+        ],
+        "ok": true,
+        "wall_sec": 1.13,
+        "latches": 0,
+        "div_mod_cells": 0,
+        "rtlil_cells_pre_techmap": 1417,
+        "total_cells_techmapped": 53082,
+        "comb_gate_cells": 48526,
+        "ff_cells": 4556,
+        "mem_v2_cells": 0,
+        "memory_arrays": 0,
+        "memory_bits": 0,
+        "memory_bytes": 0,
+        "cells_by_type_top10": {
+          "$_MUX_": 23397,
+          "$_AND_": 12671,
+          "$_OR_": 6289,
+          "$_DFFE_PP_": 4448,
+          "$_XOR_": 3767,
+          "$_NOT_": 2402,
+          "$_SDFFE_PN0P_": 106,
+          "$_SDFF_PN0_": 2
+        }
+      },
+      "hook_cam_omni": {
+        "top": "mosaic_slot0_hook_cam_v32",
+        "params": [
+          "-G",
+          "PROFILE_NANO=0"
+        ],
+        "ok": true,
+        "wall_sec": 4.56,
+        "latches": 0,
+        "div_mod_cells": 0,
+        "rtlil_cells_pre_techmap": 5226,
+        "total_cells_techmapped": 197903,
+        "comb_gate_cells": 188803,
+        "ff_cells": 9100,
+        "mem_v2_cells": 0,
+        "memory_arrays": 0,
+        "memory_bits": 0,
+        "memory_bytes": 0,
+        "cells_by_type_top10": {
+          "$_MUX_": 67412,
+          "$_AND_": 65207,
+          "$_OR_": 28142,
+          "$_XOR_": 22887,
+          "$_DFFE_PP_": 8896,
+          "$_NOT_": 5155,
+          "$_SDFFE_PN0P_": 202,
+          "$_SDFF_PN0_": 2
+        }
+      },
+      "patch_ctrl_nano": {
+        "top": "mosaic_chimera_ucode_patch_ctrl_v32",
+        "params": [
+          "-G",
+          "PROFILE_NANO=1"
+        ],
+        "ok": true,
+        "wall_sec": 5.84,
+        "latches": 0,
+        "div_mod_cells": 0,
+        "rtlil_cells_pre_techmap": 13609,
+        "total_cells_techmapped": 278167,
+        "comb_gate_cells": 276813,
+        "ff_cells": 1354,
+        "mem_v2_cells": 0,
+        "memory_arrays": 0,
+        "memory_bits": 0,
+        "memory_bytes": 0,
+        "cells_by_type_top10": {
+          "$_MUX_": 250050,
+          "$_NOT_": 18796,
+          "$_AND_": 3712,
+          "$_OR_": 3017,
+          "$_XOR_": 1238,
+          "$_SDFFE_PN0P_": 736,
+          "$_SDFF_PN0_": 586,
+          "$_SDFF_PN1_": 32
+        }
+      },
+      "patch_ctrl_omni": {
+        "top": "mosaic_chimera_ucode_patch_ctrl_v32",
+        "params": [
+          "-G",
+          "PROFILE_NANO=0"
+        ],
+        "ok": true,
+        "wall_sec": 9.91,
+        "latches": 0,
+        "div_mod_cells": 0,
+        "rtlil_cells_pre_techmap": 13591,
+        "total_cells_techmapped": 459403,
+        "comb_gate_cells": 456518,
+        "ff_cells": 2885,
+        "mem_v2_cells": 0,
+        "memory_arrays": 0,
+        "memory_bits": 0,
+        "memory_bytes": 0,
+        "cells_by_type_top10": {
+          "$_MUX_": 418861,
+          "$_NOT_": 18803,
+          "$_AND_": 9966,
+          "$_OR_": 7632,
+          "$_SDFF_PN0_": 2122,
+          "$_XOR_": 1256,
+          "$_SDFFE_PN0P_": 731,
+          "$_SDFF_PN1_": 32
+        }
+      },
+      "fe_top_nano_0kb": {
+        "top": "mosaic_chimera_v32_fe_top",
+        "params": [
+          "-G",
+          "PROFILE_NANO=1",
+          "-G",
+          "OUT_W=1",
+          "-G",
+          "NANO_UOC_KB=0"
+        ],
+        "ok": true,
+        "wall_sec": 23.89,
+        "latches": 0,
+        "div_mod_cells": 0,
+        "rtlil_cells_pre_techmap": 25780,
+        "total_cells_techmapped": 495969,
+        "comb_gate_cells": 483546,
+        "ff_cells": 12403,
+        "mem_v2_cells": 20,
+        "memory_arrays": 20,
+        "memory_bits": 51420,
+        "memory_bytes": 6427,
+        "cells_by_type_top10": {
+          "$_MUX_": 361399,
+          "$_AND_": 48505,
+          "$_OR_": 25732,
+          "$_XOR_": 24644,
+          "$_NOT_": 23266,
+          "$_DFFE_PP_": 8928,
+          "$_SDFFE_PP0P_": 1388,
+          "$_SDFFE_PN0P_": 1125,
+          "$_SDFF_PN0_": 610,
+          "$_DFFE_PN_": 192
+        }
+      },
+      "fe_top_nano_8kb": {
+        "top": "mosaic_chimera_v32_fe_top",
+        "params": [
+          "-G",
+          "PROFILE_NANO=1",
+          "-G",
+          "OUT_W=2",
+          "-G",
+          "NANO_UOC_KB=8"
+        ],
+        "ok": true,
+        "wall_sec": 21.89,
+        "latches": 0,
+        "div_mod_cells": 0,
+        "rtlil_cells_pre_techmap": 25891,
+        "total_cells_techmapped": 506760,
+        "comb_gate_cells": 493817,
+        "ff_cells": 12915,
+        "mem_v2_cells": 28,
+        "memory_arrays": 28,
+        "memory_bits": 166108,
+        "memory_bytes": 20763,
+        "cells_by_type_top10": {
+          "$_MUX_": 369050,
+          "$_AND_": 49734,
+          "$_OR_": 26599,
+          "$_XOR_": 25090,
+          "$_NOT_": 23344,
+          "$_DFFE_PP_": 8928,
+          "$_SDFFE_PP0P_": 1900,
+          "$_SDFFE_PN0P_": 1125,
+          "$_SDFF_PN0_": 610,
+          "$_DFFE_PN_": 192
+        }
+      },
+      "fe_top_omni_4w": {
+        "top": "mosaic_chimera_v32_fe_top",
+        "params": [
+          "-G",
+          "PROFILE_NANO=0",
+          "-G",
+          "OUT_W=4"
+        ],
+        "ok": true,
+        "wall_sec": 113.79,
+        "latches": 0,
+        "div_mod_cells": 0,
+        "rtlil_cells_pre_techmap": 59899,
+        "total_cells_techmapped": 1326964,
+        "comb_gate_cells": 1292158,
+        "ff_cells": 34785,
+        "mem_v2_cells": 21,
+        "memory_arrays": 21,
+        "memory_bits": 228828,
+        "memory_bytes": 28603,
+        "cells_by_type_top10": {
+          "$_MUX_": 947395,
+          "$_AND_": 158171,
+          "$_OR_": 88321,
+          "$_XOR_": 63055,
+          "$_NOT_": 35216,
+          "$_DFFE_PP_": 22212,
+          "$_SDFFE_PP0P_": 5866,
+          "$_SDFF_PN0_": 4264,
+          "$_SDFFE_PN0P_": 2387,
+          "$_SDFF_PN1_": 32
+        }
+      },
+      "uop_cache_omni": {
+        "top": "mosaic_chimera_uop_cache",
+        "params": [
+          "-G",
+          "USE_ICS55_HARD_SRAM=0"
+        ],
+        "ok": true,
+        "wall_sec": 1.05,
+        "latches": 0,
+        "div_mod_cells": 0,
+        "rtlil_cells_pre_techmap": 1570,
+        "total_cells_techmapped": 31732,
+        "comb_gate_cells": 30915,
+        "ff_cells": 798,
+        "mem_v2_cells": 19,
+        "memory_arrays": 19,
+        "memory_bits": 134818,
+        "memory_bytes": 16852,
+        "cells_by_type_top10": {
+          "$_MUX_": 20387,
+          "$_AND_": 3913,
+          "$_OR_": 3196,
+          "$_XOR_": 2748,
+          "$_NOT_": 671,
+          "$_SDFFE_PN0P_": 542,
+          "$_SDFF_PN0_": 256,
+          "$mem_v2": 19
+        }
+      }
+    }
+  },
+  "hygiene": {
+    "ok": true,
+    "u00b7_violations": [],
+    "local_path_leaks": []
+  },
+  "all_gates_pass": true
+}

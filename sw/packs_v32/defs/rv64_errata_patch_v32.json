@@ -1,0 +1,138 @@
+{
+  "name": "rv64_errata_patch_v32",
+  "pack_id": 0,
+  "isa_family": "RV64 Post-Silicon Errata & ISA-Extension Microcode Patch Bundle",
+  "build_git_and_abi_tag": "RV64_ERRATA_V32",
+  "sec_key_id": "525636345f4552524154415f4d4b4559",
+  "description": "M-mode-locked, CRC-32C signed Post-Silicon Behavior-Correction Bundle for Native RV64 (compatible with both W1.5 Nano v3.2 and W4 Omni v3.2): (a) Hook 0 inline 4-uop errata workaround (0 trap cycles, minstret+=1, D3 fusion suppressed, idempotent final-uop writeback for restartable upc[3:0] preemption), (b) Hook 1 post-tapeout custom RV64 instruction extension via signed Millicode ROM trampoline (strict caller privilege), and (c) Hook 2 M/S-only privileged CSR sanitization patch with PC guard.",
+  "supports_nano": true,
+  "isa_class_flags": [],
+  "req_profile_flags": ["REQ_64B_GPR", "REQ_HOOK_PATCH"],
+  "opt_fallback_flags": [],
+  "mode_cfg": {
+    "bndry_mode": "FIXED32",
+    "varint_msb_default": false,
+    "endian_swap": false,
+    "has_delay_slot": false,
+    "tos_en": false,
+    "ic_en": false,
+    "dyn_bailout_en": false,
+    "guest_sp_reg": 2,
+    "guest_fp_reg": 8,
+    "aux2_disp4_code": 5,
+    "map_key_boff": [0, 0, 0, 0]
+  },
+  "map_tpl_page_base": [0, 1, 2, 3],
+  "milli_base": "0x0000000000010000",
+  "formats": [
+    {
+      "idx": 0,
+      "comment": "Native RV64 R-type + CSR imm12: rd@[11:7](5b), rs1@[19:15](5b), rs2@[24:20](5b), imm12@[31:20]",
+      "rd_desc": { "bit_pos": 7, "width_m1": 1 },
+      "rs1_desc": { "bit_pos": 15, "width_m1": 1 },
+      "rs2_desc": { "bit_pos": 20, "width_m1": 1 },
+      "rd_ext_sel": 0,
+      "rs1_ext_sel": 0,
+      "rs2_ext_sel": 0,
+      "operand_stream_mode": "BITFIELD_SEGS",
+      "imm_segs": [
+        { "bit_pos": 20, "len": 12, "xnor_sign": false }
+      ],
+      "sext_bit": 0
+    },
+    {
+      "idx": 1,
+      "comment": "Native RV64 CSR/I-type: rd@[11:7](5b), rs1@[19:15](5b), csr12@[31:20]",
+      "rd_desc": { "bit_pos": 7, "width_m1": 1 },
+      "rs1_desc": { "bit_pos": 15, "width_m1": 1 },
+      "rs2_desc": { "bit_pos": 0, "width_m1": 1 },
+      "operand_stream_mode": "BITFIELD_SEGS",
+      "imm_segs": [
+        { "bit_pos": 20, "len": 12, "xnor_sign": false }
+      ],
+      "sext_bit": 0
+    }
+  ],
+  "reg_map": [
+    { "ctx": 0, "g_reg": 0, "zero_sink": true, "host_reg": 0, "comment": "RV64 x0 hardwired zero sink" },
+    { "ctx": 0, "g_reg": 1, "host_reg": 1 },
+    { "ctx": 0, "g_reg": 2, "host_reg": 2 },
+    { "ctx": 0, "g_reg": 3, "host_reg": 3 },
+    { "ctx": 0, "g_reg": 4, "host_reg": 4 },
+    { "ctx": 0, "g_reg": 5, "host_reg": 5 },
+    { "ctx": 0, "g_reg": 6, "host_reg": 6 },
+    { "ctx": 0, "g_reg": 7, "host_reg": 7 },
+    { "ctx": 0, "g_reg": 8, "host_reg": 8 },
+    { "ctx": 0, "g_reg": 9, "host_reg": 9 },
+    { "ctx": 0, "g_reg": 10, "host_reg": 10 },
+    { "ctx": 0, "g_reg": 11, "host_reg": 11 },
+    { "ctx": 0, "g_reg": 12, "host_reg": 12 },
+    { "ctx": 0, "g_reg": 13, "host_reg": 13 },
+    { "ctx": 0, "g_reg": 14, "host_reg": 14 },
+    { "ctx": 0, "g_reg": 15, "host_reg": 15 },
+    { "ctx": 0, "g_reg": 16, "host_reg": 16 },
+    { "ctx": 0, "g_reg": 17, "host_reg": 17 },
+    { "ctx": 0, "g_reg": 18, "host_reg": 18 },
+    { "ctx": 0, "g_reg": 19, "host_reg": 19 },
+    { "ctx": 0, "g_reg": 20, "host_reg": 20 },
+    { "ctx": 0, "g_reg": 21, "host_reg": 21 },
+    { "ctx": 0, "g_reg": 22, "host_reg": 22 },
+    { "ctx": 0, "g_reg": 23, "host_reg": 23 },
+    { "ctx": 0, "g_reg": 24, "host_reg": 24 },
+    { "ctx": 0, "g_reg": 25, "host_reg": 25 },
+    { "ctx": 0, "g_reg": 26, "host_reg": 26 },
+    { "ctx": 0, "g_reg": 27, "host_reg": 27 },
+    { "ctx": 0, "g_reg": 28, "host_reg": 28 },
+    { "ctx": 0, "g_reg": 29, "host_reg": 29 },
+    { "ctx": 0, "g_reg": 30, "host_reg": 30 },
+    { "ctx": 0, "g_reg": 31, "host_reg": 31 }
+  ],
+  "hooks": [
+    {
+      "idx": 0,
+      "comment": "Recipe A (Errata Fix): Intercept RV64 DIVW (funct7=0x01, funct3=4, op=0x3B) in M/S/U native mode -> 4-uop safe sign-extended workaround using private non-architectural micro-scratch slots e8(40)/e9(41) (zero live-GPR clobber, 0 trap cycles, minstret+=1, D3 fusion suppressed, idempotent final-uop rd writeback at upc==3!)",
+      "mask": "0xFE00707F",
+      "match": "0x0200403B",
+      "action": "ACT_INLINE_UCODE",
+      "priv_mask": "0xB",
+      "mode_mask": "0x1",
+      "pc_guard_en": false,
+      "tpl_base": 16,
+      "uops": [
+        { "cls": "ALU", "op": "ADDW", "rd_src": "FIX_A", "fix_a": 40, "rs1_src": "F_RS1", "imm_sel": "ZERO", "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "ADDW", "rd_src": "FIX_B", "fix_b": 41, "rs1_src": "F_RS2", "imm_sel": "ZERO", "use_imm": true, "wr_rd": true },
+        { "cls": "MD",  "op": "DIV",  "rd_src": "FIX_B", "fix_a": 40, "fix_b": 41, "rs1_src": "FIX_A", "rs2_src": "FIX_B", "wr_rd": true },
+        { "cls": "ALU", "op": "ADDW", "rd_src": "F_RD",  "rs1_src": "FIX_B", "fix_b": 41, "imm_sel": "ZERO", "use_imm": true, "wr_rd": true }
+      ]
+    },
+    {
+      "idx": 1,
+      "comment": "Recipe B (Post-Tapeout ISA Extension): Intercept custom-3 (op=0x7B, funct3=7) in M/S/U native mode -> ACT_MILLI_TRAP into signed 16 KiB Millicode ROM at 0x10400 (strict caller privilege, returns via native JALR to saved milli_ret_pc = hook_pc + 4)",
+      "mask": "0x0000707F",
+      "match": "0x0000707B",
+      "action": "ACT_MILLI_TRAP",
+      "priv_mask": "0xB",
+      "mode_mask": "0x1",
+      "pc_guard_en": false,
+      "milli_target_pc": "0x0000000000010400"
+    },
+    {
+      "idx": 2,
+      "comment": "Recipe C (Privileged CSR Sanitization Errata): Intercept CSRRW satp (csr=0x180, f3=1, op=0x73) in S/M mode ONLY (priv_mask=0xA, strictly excluding U-mode!) with PC guard -> 3-uop serialized FENCE + CSRRW + SFENCE.VMA workaround",
+      "mask": "0xFFF0707F",
+      "match": "0x18001073",
+      "action": "ACT_INLINE_UCODE",
+      "priv_mask": "0xA",
+      "mode_mask": "0x1",
+      "pc_guard_en": true,
+      "pc_lo": "0x0000000080000000",
+      "pc_hi": "0x000000008FFFFFFF",
+      "tpl_base": 32,
+      "uops": [
+        { "cls": "SYS", "op": "FENCE",      "rd_src": "ZERO", "rs1_src": "ZERO" },
+        { "cls": "SYS", "op": "CSRRW",      "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true },
+        { "cls": "SYS", "op": "SFENCE_VMA", "rd_src": "ZERO", "rs1_src": "ZERO", "rs2_src": "ZERO" }
+      ]
+    }
+  ]
+}

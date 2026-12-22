@@ -1,0 +1,47 @@
+[tasks]
+bmc_eq_tos
+prove_eq_tos
+cover_eq_tos
+mutant_scalar_ready_drop
+mutant_clamp_sp_no_trap
+
+[options]
+bmc_eq_tos: mode bmc
+bmc_eq_tos: depth 5
+prove_eq_tos: mode prove
+prove_eq_tos: depth 2
+cover_eq_tos: mode cover
+cover_eq_tos: depth 14
+
+mutant_scalar_ready_drop: mode bmc
+mutant_scalar_ready_drop: depth 8
+mutant_scalar_ready_drop: expect fail
+
+mutant_clamp_sp_no_trap: mode bmc
+mutant_clamp_sp_no_trap: depth 8
+mutant_clamp_sp_no_trap: expect fail
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+--pycode-begin--
+import os
+from pathlib import Path
+p = Path.home() / "mosaic-ref/eda/yosys-slang/build/slang.so"
+output("plugin -i " + os.environ.get("YOSYS_SLANG_SO", str(p) if p.is_file() else "slang"))
+--pycode-end--
+
+bmc_eq_tos: read_slang --std 1800-2017 --single-unit -DFORMAL --top elastic_q_and_tos_v32_tb mosaic_chimera_v32_pkg.sv mosaic_chimera_elastic_q_v32.sv mosaic_chimera_microstate_v32.sv elastic_q_and_tos_v32_tb.sv
+prove_eq_tos: read_slang --std 1800-2017 --single-unit -DFORMAL --top elastic_q_and_tos_v32_tb mosaic_chimera_v32_pkg.sv mosaic_chimera_elastic_q_v32.sv mosaic_chimera_microstate_v32.sv elastic_q_and_tos_v32_tb.sv
+cover_eq_tos: read_slang --std 1800-2017 --single-unit -DFORMAL -DFORMAL_COVER --top elastic_q_and_tos_v32_tb mosaic_chimera_v32_pkg.sv mosaic_chimera_elastic_q_v32.sv mosaic_chimera_microstate_v32.sv elastic_q_and_tos_v32_tb.sv
+mutant_scalar_ready_drop: read_slang --std 1800-2017 --single-unit -DFORMAL -DV32_MUTANT_SCALAR_READY_DROP --top elastic_q_and_tos_v32_tb mosaic_chimera_v32_pkg.sv mosaic_chimera_elastic_q_v32.sv mosaic_chimera_microstate_v32.sv elastic_q_and_tos_v32_tb.sv
+mutant_clamp_sp_no_trap: read_slang --std 1800-2017 --single-unit -DFORMAL -DV32_MUTANT_CLAMP_SP_NO_TRAP --top elastic_q_and_tos_v32_tb mosaic_chimera_v32_pkg.sv mosaic_chimera_elastic_q_v32.sv mosaic_chimera_microstate_v32.sv elastic_q_and_tos_v32_tb.sv
+prep -flatten -top elastic_q_and_tos_v32_tb
+opt -full
+
+[files]
+rtl/core/chimera/mosaic_chimera_v32_pkg.sv
+rtl/core/chimera/mosaic_chimera_elastic_q_v32.sv
+rtl/core/chimera/mosaic_chimera_microstate_v32.sv
+formal/chimera_v32/elastic_q_and_tos_v32_tb.sv

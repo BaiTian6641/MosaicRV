@@ -61,6 +61,9 @@ lint_off -rule PINMISSING -file "*" -match "*o_last_transition_cyc_o*"
 lint_off -rule PINMISSING -file "*" -match "*tma_pmu_*"
 lint_off -rule PINMISSING -file "*" -match "*tma_diag_pmu_*"
 lint_off -rule PINMISSING -file "*" -match "*chimera_*"
+lint_off -rule PINMISSING -file "*" -match "*o_chimera_v32_*"
+lint_off -rule PINMISSING -file "*" -match "*o_c0_chimera_v32_*"
+lint_off -rule PINMISSING -file "*" -match "*o_c1_chimera_v32_*"
 `verilog
 `endif
 
@@ -88,6 +91,9 @@ localparam int unsigned FUS_EPOCH_W  = ((mosaic_cfg_pkg::MOSAIC_ROB_ENTRIES <= 1
 localparam int unsigned FUS_RET_N        = mosaic_cfg_pkg::MOSAIC_RETIRE_WIDTH;
 localparam int unsigned FUS_CNT_W        = $clog2(FUS_RET_N + 1);
 localparam int unsigned FUS_SUM_W        = $clog2(2 * FUS_RET_N + 1);
+// Chimera v3.2 (CO-P0-06): Width-safe Pod emit count width (`$clog2(2*FUS_RET_N+1)` = 4b on W8 Pod)
+localparam int unsigned CHIMERA_V32_POD_W     = 2 * FUS_RET_N;
+localparam int unsigned CHIMERA_V32_POD_CNT_W = $clog2(CHIMERA_V32_POD_W + 1);
 localparam int unsigned FUS_RD_W         = 5;
 localparam int unsigned DROB_SEG_ENTRIES = (FUS_RET_N <= 2) ? 4 : ((FUS_RET_N <= 4) ? 8 : 16);
 localparam int unsigned DROB_TOTAL_CAP   = 4 * DROB_SEG_ENTRIES;
@@ -458,7 +464,17 @@ module mosaic_fused_dualcore #(
     output logic                          c1_chimera_xcmd_reject_o,
     output logic [7:0]                    c1_chimera_xcmd_fault_code_o,
     output logic [2:0]                    c1_chimera_pack_state_o,
-    output logic [31:0]                   c1_chimera_pack_hash_o
+    output logic [31:0]                   c1_chimera_pack_hash_o,
+    // Chimera v3.2 (CO-P0-06): W8 Pod width-safe emit width & Pack/Patch v3.2 extended bus
+    input  logic [1:0]                    c0_chimera_v32_cfg_op_hi_i   = 2'd0,
+    input  logic                          c0_chimera_v32_cfg_idx_hi_i  = 1'b0,
+    input  logic                          c0_chimera_v32_patch_lock_i  = 1'b0,
+    input  logic [1:0]                    c1_chimera_v32_cfg_op_hi_i   = 2'd0,
+    input  logic                          c1_chimera_v32_cfg_idx_hi_i  = 1'b0,
+    input  logic                          c1_chimera_v32_patch_lock_i  = 1'b0,
+    output logic [CHIMERA_V32_POD_CNT_W-1:0] o_chimera_v32_pod_emit_w_o,
+    output logic [7:0]                    o_c0_chimera_v32_patch_epoch_o,
+    output logic [7:0]                    o_c1_chimera_v32_patch_epoch_o
 );
 
   localparam int unsigned FUS_HART0_PARAM = 32'd0;
@@ -2905,68 +2921,134 @@ module mosaic_fused_dualcore #(
     wire pod_chimera_trans_hold_c = fusion_trans_hold || pod_dcls_trans_c || tf_busy_c;
     wire pod_c1_chimera_gated_c   = fusion_active || c1_donor_worker_en_c || dcls_in_lockstep_c;
 
-    logic c1_gated_cfg_rej_q;
-    logic c1_gated_xcmd_rej_q;
+    logic       c0_v32_patch_locked_q, c1_v32_patch_locked_q;
+    logic [7:0] c0_v32_patch_epoch_q,  c1_v32_patch_epoch_q;
+    logic       c0_lock_pend_q,        c0_epoch_pend_q;
+    logic       c1_lock_pend_q,        c1_epoch_pend_q;
+    logic       c0_locked_cfg_rej_q,   c0_locked_xcmd_rej_q;
+    logic       c1_gated_cfg_rej_q,    c1_gated_xcmd_rej_q;
+
+    wire c0_v32_cfg_mut_c  = c0_chimera_cfg_valid_i && (c0_v32_patch_locked_q || c0_chimera_v32_patch_lock_i);
+    wire c0_v32_xcmd_mut_c = c0_chimera_xcmd_valid_i &&
+                             ((c0_chimera_xcmd_op_i == 3'd1) || (c0_chimera_xcmd_op_i == 3'd2) ||
+                              (c0_chimera_xcmd_op_i == 3'd3) || (c0_chimera_xcmd_op_i == 3'd6)) &&
+                             (c0_v32_patch_locked_q || c0_chimera_v32_patch_lock_i);
+    wire c1_v32_cfg_mut_c  = c1_chimera_cfg_valid_i && (c1_v32_patch_locked_q || c1_chimera_v32_patch_lock_i);
+    wire c1_v32_xcmd_mut_c = c1_chimera_xcmd_valid_i &&
+                             ((c1_chimera_xcmd_op_i == 3'd1) || (c1_chimera_xcmd_op_i == 3'd2) ||
+                              (c1_chimera_xcmd_op_i == 3'd3) || (c1_chimera_xcmd_op_i == 3'd6)) &&
+                             (c1_v32_patch_locked_q || c1_chimera_v32_patch_lock_i);
+
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire _unused_pod_v32_ext_c = &{1'b0,
+      c0_chimera_v32_cfg_op_hi_i, c0_chimera_v32_cfg_idx_hi_i,
+      c1_chimera_v32_cfg_op_hi_i, c1_chimera_v32_cfg_idx_hi_i};
+    /* verilator lint_on UNUSEDSIGNAL */
 
     always_ff @(posedge clk) begin : ff_pod_c1_chimera_gate_rej
       if (pod_rst_c) begin
-        c1_gated_cfg_rej_q  <= 1'b0;
-        c1_gated_xcmd_rej_q <= 1'b0;
+        c0_v32_patch_locked_q <= 1'b0;
+        c1_v32_patch_locked_q <= 1'b0;
+        c0_v32_patch_epoch_q  <= 8'd0;
+        c1_v32_patch_epoch_q  <= 8'd0;
+        c0_lock_pend_q        <= 1'b0;
+        c0_epoch_pend_q       <= 1'b0;
+        c1_lock_pend_q        <= 1'b0;
+        c1_epoch_pend_q       <= 1'b0;
+        c0_locked_cfg_rej_q   <= 1'b0;
+        c0_locked_xcmd_rej_q  <= 1'b0;
+        c1_gated_cfg_rej_q    <= 1'b0;
+        c1_gated_xcmd_rej_q   <= 1'b0;
       end else begin
-        c1_gated_cfg_rej_q  <= !pod_chimera_trans_hold_c && pod_c1_chimera_gated_c &&
-                               c1_chimera_cfg_valid_i;
-        c1_gated_xcmd_rej_q <= !pod_chimera_trans_hold_c && pod_c1_chimera_gated_c &&
-                               c1_chimera_xcmd_valid_i;
+        c0_locked_cfg_rej_q  <= !pod_chimera_trans_hold_c && c0_v32_cfg_mut_c;
+        c0_locked_xcmd_rej_q <= !pod_chimera_trans_hold_c && c0_v32_xcmd_mut_c;
+        c1_gated_cfg_rej_q   <= !pod_chimera_trans_hold_c &&
+                                ((pod_c1_chimera_gated_c && c1_chimera_cfg_valid_i) || c1_v32_cfg_mut_c);
+        c1_gated_xcmd_rej_q  <= !pod_chimera_trans_hold_c &&
+                                ((pod_c1_chimera_gated_c && c1_chimera_xcmd_valid_i) || c1_v32_xcmd_mut_c);
+
+        // P1-POD-1: Latch 1-cycle pending flags on accepted handshake & commit strictly on core xcmd_ok!
+        c0_lock_pend_q  <= c0_core_xcmd_valid_c && c0_core_xcmd_ready_w &&
+                           (c0_chimera_xcmd_op_i == 3'd7) && c0_chimera_xcmd_arg_i[0];
+        c0_epoch_pend_q <= c0_core_xcmd_valid_c && c0_core_xcmd_ready_w &&
+                           ((c0_chimera_xcmd_op_i == 3'd3) || (c0_chimera_xcmd_op_i == 3'd6));
+        c1_lock_pend_q  <= c1_core_xcmd_valid_c && c1_core_xcmd_ready_w &&
+                           (c1_chimera_xcmd_op_i == 3'd7) && c1_chimera_xcmd_arg_i[0];
+        c1_epoch_pend_q <= c1_core_xcmd_valid_c && c1_core_xcmd_ready_w &&
+                           ((c1_chimera_xcmd_op_i == 3'd3) || (c1_chimera_xcmd_op_i == 3'd6));
+
+        if (c0_chimera_v32_patch_lock_i || (c0_lock_pend_q && c0_core_xcmd_ok_w)) begin
+          c0_v32_patch_locked_q <= 1'b1;
+        end
+        if (c1_chimera_v32_patch_lock_i || (c1_lock_pend_q && c1_core_xcmd_ok_w)) begin
+          c1_v32_patch_locked_q <= 1'b1;
+        end
+        if (c0_epoch_pend_q && c0_core_xcmd_ok_w) begin
+          c0_v32_patch_epoch_q <= c0_v32_patch_epoch_q + 8'd1;
+        end
+        if (c1_epoch_pend_q && c1_core_xcmd_ok_w) begin
+          c1_v32_patch_epoch_q <= c1_v32_patch_epoch_q + 8'd1;
+        end
       end
     end
 
-    assign c0_core_cfg_valid_c          = !pod_chimera_trans_hold_c && c0_chimera_cfg_valid_i;
-    assign c0_core_xcmd_valid_c         = !pod_chimera_trans_hold_c && c0_chimera_xcmd_valid_i;
-    assign c0_chimera_cfg_ready_o       = !pod_chimera_trans_hold_c && c0_core_cfg_ready_w;
-    assign c0_chimera_cfg_reject_o      = c0_core_cfg_reject_w;
-    assign c0_chimera_xcmd_ready_o      = !pod_chimera_trans_hold_c && c0_core_xcmd_ready_w;
-    assign c0_chimera_xcmd_ok_o         = c0_core_xcmd_ok_w;
-    assign c0_chimera_xcmd_reject_o     = c0_core_xcmd_reject_w;
-    assign c0_chimera_xcmd_fault_code_o = c0_core_xcmd_fault_code_w;
-    assign c0_chimera_pack_state_o      = c0_core_pack_state_w;
-    assign c0_chimera_pack_hash_o       = c0_core_pack_hash_w;
+    assign c0_core_cfg_valid_c            = !pod_chimera_trans_hold_c && !c0_v32_cfg_mut_c && c0_chimera_cfg_valid_i;
+    assign c0_core_xcmd_valid_c           = !pod_chimera_trans_hold_c && !c0_v32_xcmd_mut_c && c0_chimera_xcmd_valid_i;
+    assign c0_chimera_cfg_ready_o         = !pod_chimera_trans_hold_c &&
+                                            (c0_v32_cfg_mut_c ? 1'b1 : c0_core_cfg_ready_w);
+    assign c0_chimera_cfg_reject_o        = c0_locked_cfg_rej_q || c0_core_cfg_reject_w;
+    assign c0_chimera_xcmd_ready_o        = !pod_chimera_trans_hold_c &&
+                                            (c0_v32_xcmd_mut_c ? 1'b1 : c0_core_xcmd_ready_w);
+    assign c0_chimera_xcmd_ok_o           = !c0_locked_xcmd_rej_q && c0_core_xcmd_ok_w;
+    assign c0_chimera_xcmd_reject_o       = c0_locked_xcmd_rej_q || c0_core_xcmd_reject_w;
+    assign c0_chimera_xcmd_fault_code_o   = c0_locked_xcmd_rej_q ? 8'd18 : c0_core_xcmd_fault_code_w;
+    assign c0_chimera_pack_state_o        = c0_core_pack_state_w;
+    assign c0_chimera_pack_hash_o         = c0_core_pack_hash_w;
 
-    assign c1_core_cfg_valid_c          = !pod_chimera_trans_hold_c && !pod_c1_chimera_gated_c &&
-                                          c1_chimera_cfg_valid_i;
-    assign c1_core_xcmd_valid_c         = !pod_chimera_trans_hold_c && !pod_c1_chimera_gated_c &&
-                                          c1_chimera_xcmd_valid_i;
-    assign c1_chimera_cfg_ready_o       = !pod_chimera_trans_hold_c &&
-                                          (pod_c1_chimera_gated_c ? 1'b1 : c1_core_cfg_ready_w);
-    assign c1_chimera_cfg_reject_o      = c1_gated_cfg_rej_q || c1_core_cfg_reject_w;
-    assign c1_chimera_xcmd_ready_o      = !pod_chimera_trans_hold_c &&
-                                          (pod_c1_chimera_gated_c ? 1'b1 : c1_core_xcmd_ready_w);
-    assign c1_chimera_xcmd_ok_o         = !c1_gated_xcmd_rej_q && c1_core_xcmd_ok_w;
-    assign c1_chimera_xcmd_reject_o     = c1_gated_xcmd_rej_q || c1_core_xcmd_reject_w;
-    assign c1_chimera_xcmd_fault_code_o = c1_gated_xcmd_rej_q ? 8'd18 : c1_core_xcmd_fault_code_w;
-    assign c1_chimera_pack_state_o      = c1_core_pack_state_w;
-    assign c1_chimera_pack_hash_o       = c1_core_pack_hash_w;
+    assign c1_core_cfg_valid_c            = !pod_chimera_trans_hold_c && !pod_c1_chimera_gated_c &&
+                                            !c1_v32_cfg_mut_c && c1_chimera_cfg_valid_i;
+    assign c1_core_xcmd_valid_c           = !pod_chimera_trans_hold_c && !pod_c1_chimera_gated_c &&
+                                            !c1_v32_xcmd_mut_c && c1_chimera_xcmd_valid_i;
+    assign c1_chimera_cfg_ready_o         = !pod_chimera_trans_hold_c &&
+                                            ((pod_c1_chimera_gated_c || c1_v32_cfg_mut_c) ? 1'b1 : c1_core_cfg_ready_w);
+    assign c1_chimera_cfg_reject_o        = c1_gated_cfg_rej_q || c1_core_cfg_reject_w;
+    assign c1_chimera_xcmd_ready_o        = !pod_chimera_trans_hold_c &&
+                                            ((pod_c1_chimera_gated_c || c1_v32_xcmd_mut_c) ? 1'b1 : c1_core_xcmd_ready_w);
+    assign c1_chimera_xcmd_ok_o           = !c1_gated_xcmd_rej_q && c1_core_xcmd_ok_w;
+    assign c1_chimera_xcmd_reject_o       = c1_gated_xcmd_rej_q || c1_core_xcmd_reject_w;
+    assign c1_chimera_xcmd_fault_code_o   = c1_gated_xcmd_rej_q ? 8'd18 : c1_core_xcmd_fault_code_w;
+    assign c1_chimera_pack_state_o        = c1_core_pack_state_w;
+    assign c1_chimera_pack_hash_o         = c1_core_pack_hash_w;
+    assign o_c0_chimera_v32_patch_epoch_o = c0_v32_patch_epoch_q;
+    assign o_c1_chimera_v32_patch_epoch_o = c1_v32_patch_epoch_q;
+    assign o_chimera_v32_pod_emit_w_o     = dcls_latched_fault_c ? {CHIMERA_V32_POD_CNT_W{1'b0}} :
+                                            (fusion_active ? CHIMERA_V32_POD_CNT_W'(2 * FUS_RET_N)
+                                                           : CHIMERA_V32_POD_CNT_W'(FUS_RET_N));
   end else begin : g_no_pod_chimera_ctrl
-    assign c0_core_cfg_valid_c          = 1'b0;
-    assign c0_core_xcmd_valid_c         = 1'b0;
-    assign c0_chimera_cfg_ready_o       = 1'b0;
-    assign c0_chimera_cfg_reject_o      = 1'b0;
-    assign c0_chimera_xcmd_ready_o      = 1'b0;
-    assign c0_chimera_xcmd_ok_o         = 1'b0;
-    assign c0_chimera_xcmd_reject_o     = 1'b0;
-    assign c0_chimera_xcmd_fault_code_o = 8'd0;
-    assign c0_chimera_pack_state_o      = 3'd0;
-    assign c0_chimera_pack_hash_o       = 32'd0;
+    assign c0_core_cfg_valid_c            = 1'b0;
+    assign c0_core_xcmd_valid_c           = 1'b0;
+    assign c0_chimera_cfg_ready_o         = 1'b0;
+    assign c0_chimera_cfg_reject_o        = 1'b0;
+    assign c0_chimera_xcmd_ready_o        = 1'b0;
+    assign c0_chimera_xcmd_ok_o           = 1'b0;
+    assign c0_chimera_xcmd_reject_o       = 1'b0;
+    assign c0_chimera_xcmd_fault_code_o   = 8'd0;
+    assign c0_chimera_pack_state_o        = 3'd0;
+    assign c0_chimera_pack_hash_o         = 32'd0;
 
-    assign c1_core_cfg_valid_c          = 1'b0;
-    assign c1_core_xcmd_valid_c         = 1'b0;
-    assign c1_chimera_cfg_ready_o       = 1'b0;
-    assign c1_chimera_cfg_reject_o      = 1'b0;
-    assign c1_chimera_xcmd_ready_o      = 1'b0;
-    assign c1_chimera_xcmd_ok_o         = 1'b0;
-    assign c1_chimera_xcmd_reject_o     = 1'b0;
-    assign c1_chimera_xcmd_fault_code_o = 8'd0;
-    assign c1_chimera_pack_state_o      = 3'd0;
-    assign c1_chimera_pack_hash_o       = 32'd0;
+    assign c1_core_cfg_valid_c            = 1'b0;
+    assign c1_core_xcmd_valid_c           = 1'b0;
+    assign c1_chimera_cfg_ready_o         = 1'b0;
+    assign c1_chimera_cfg_reject_o        = 1'b0;
+    assign c1_chimera_xcmd_ready_o        = 1'b0;
+    assign c1_chimera_xcmd_ok_o           = 1'b0;
+    assign c1_chimera_xcmd_reject_o       = 1'b0;
+    assign c1_chimera_xcmd_fault_code_o   = 8'd0;
+    assign c1_chimera_pack_state_o        = 3'd0;
+    assign c1_chimera_pack_hash_o         = 32'd0;
+    assign o_c0_chimera_v32_patch_epoch_o = 8'd0;
+    assign o_c1_chimera_v32_patch_epoch_o = 8'd0;
+    assign o_chimera_v32_pod_emit_w_o     = CHIMERA_V32_POD_CNT_W'(FUS_RET_N);
 
     /* verilator lint_off UNUSEDSIGNAL */
     wire _unused_pod_chimera_off_c = &{1'b0,
@@ -2976,6 +3058,8 @@ module mosaic_fused_dualcore #(
       c1_chimera_cfg_valid_i, c1_chimera_cfg_op_i, c1_chimera_cfg_idx_i,
       c1_chimera_cfg_subword_i, c1_chimera_cfg_data_i,
       c1_chimera_xcmd_valid_i, c1_chimera_xcmd_op_i, c1_chimera_xcmd_arg_i,
+      c0_chimera_v32_cfg_op_hi_i, c0_chimera_v32_cfg_idx_hi_i, c0_chimera_v32_patch_lock_i,
+      c1_chimera_v32_cfg_op_hi_i, c1_chimera_v32_cfg_idx_hi_i, c1_chimera_v32_patch_lock_i,
       c0_core_cfg_ready_w, c0_core_cfg_reject_w,
       c0_core_xcmd_ready_w, c0_core_xcmd_ok_w, c0_core_xcmd_reject_w,
       c0_core_xcmd_fault_code_w, c0_core_pack_state_w, c0_core_pack_hash_w,

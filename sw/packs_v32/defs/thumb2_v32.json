@@ -1,0 +1,381 @@
+{
+  "name": "thumb2_v32",
+  "pack_id": 4,
+  "isa_family": "ARMv7-M Thumb-1 / Thumb-2 (100% Pack-Driven, Zero Hardcoded 0xBF or J1/J2!)",
+  "build_git_and_abi_tag": "THUMB2_V7M_V32",
+  "sec_key_id": "5448554d42325f5633325f4b45593034",
+  "description": "Real ARMv7-M Thumb-1/Thumb-2 Pack v3.2 proving R01 == 0 (closing CN-P0-01 permanently): PFX_FSM 16b(Map 0)/32b(Map 1) dispatch, 0xBF IT and NOP matched strictly in Tier-1 CAM, 5-segment FMT_TBL with xnor_sign for 32-bit BL/B.W J1/J2 descrambling + PC+4 bias, pack-table MOD_IMM_ROT for 12-bit modified immediates, and REG_MAP with R0..R12->x5..x17, R13(SP)->x2, R14(LR)->x1, R15(PC)->V32_REG_ARCH_PC(48).",
+  "supports_nano": true,
+  "isa_class_flags": ["VAR_LEN", "PRED_SHIFT"],
+  "req_profile_flags": ["REQ_64B_GPR"],
+  "opt_fallback_flags": [],
+  "mode_cfg": {
+    "bndry_mode": "VAR_LUT",
+    "varint_msb_default": false,
+    "endian_swap": false,
+    "has_delay_slot": false,
+    "tos_en": false,
+    "ic_en": false,
+    "dyn_bailout_en": false,
+    "guest_sp_reg": 2,
+    "guest_fp_reg": 8,
+    "aux2_disp4_code": 5,
+    "map_key_boff": [1, 1, 0, 0]
+  },
+  "map_tpl_page_base": [0, 1, 2, 3],
+  "pfx_lut": [
+    {
+      "bytes": [
+        "0xE8", "0xE9", "0xEA", "0xEB", "0xEC", "0xED", "0xEE", "0xEF",
+        "0xF0", "0xF1", "0xF2", "0xF3", "0xF4", "0xF5", "0xF6", "0xF7",
+        "0xF8", "0xF9", "0xFA", "0xFB", "0xFC", "0xFD", "0xFE", "0xFF"
+      ],
+      "is_prefix": false,
+      "is_escape": true,
+      "next_map_or_flag_op": 5,
+      "pfx_bit_set": 0,
+      "comment": "32-bit Thumb-2 hw0[15:11] in 11101..11111 -> keep hw0 in window (bit2=1) and switch to Map 1 (bits[1:0]=1)"
+    }
+  ],
+  "len_lut": [
+    {
+      "map": 0,
+      "opcode_range": ["0x00", "0xFF"],
+      "len_class": "LEN_HALFWORD_ESC",
+      "param": 1,
+      "comment": "P0-PK-7: Byte 0 (hw0[7:0]) can be any 0x00..0xFF; switch to Map 1 to inspect Byte 1 (hw0[15:8]) for 2B vs 4B!"
+    },
+    {
+      "map": 1,
+      "opcode_range": ["0x00", "0xE7"],
+      "len_class": "LEN_FIXED",
+      "param": 2,
+      "comment": "Byte 1 (hw0[15:8]) in 0x00..0xE7 -> 16-bit Thumb-1 instruction (2B)"
+    },
+    {
+      "map": 1,
+      "opcode_range": ["0xE8", "0xFF"],
+      "len_class": "LEN_FIXED",
+      "param": 4,
+      "comment": "Byte 1 (hw0[15:8]) in 0xE8..0xFF -> 32-bit Thumb-2 instruction (4B)"
+    }
+  ],
+  "reg_map": [
+    { "ctx": 0, "g_reg": 0,  "host_reg": 5,  "comment": "R0 -> x5 (zero x0 collision!)" },
+    { "ctx": 0, "g_reg": 1,  "host_reg": 6,  "comment": "R1 -> x6" },
+    { "ctx": 0, "g_reg": 2,  "host_reg": 7,  "comment": "R2 -> x7" },
+    { "ctx": 0, "g_reg": 3,  "host_reg": 8,  "comment": "R3 -> x8" },
+    { "ctx": 0, "g_reg": 4,  "host_reg": 9,  "comment": "R4 -> x9" },
+    { "ctx": 0, "g_reg": 5,  "host_reg": 10, "comment": "R5 -> x10" },
+    { "ctx": 0, "g_reg": 6,  "host_reg": 11, "comment": "R6 -> x11" },
+    { "ctx": 0, "g_reg": 7,  "host_reg": 12, "comment": "R7 -> x12" },
+    { "ctx": 0, "g_reg": 8,  "host_reg": 13, "comment": "R8 -> x13" },
+    { "ctx": 0, "g_reg": 9,  "host_reg": 14, "comment": "R9 -> x14" },
+    { "ctx": 0, "g_reg": 10, "host_reg": 15, "comment": "R10 -> x15" },
+    { "ctx": 0, "g_reg": 11, "host_reg": 16, "comment": "R11 -> x16" },
+    { "ctx": 0, "g_reg": 12, "host_reg": 17, "comment": "R12 -> x17" },
+    { "ctx": 0, "g_reg": 13, "host_reg": 2,  "comment": "R13 (SP) -> x2" },
+    { "ctx": 0, "g_reg": 14, "host_reg": 1,  "comment": "R14 (LR) -> x1" },
+    { "ctx": 0, "g_reg": 15, "is_arch_pc_reg": true, "comment": "R15 (PC) -> V32_REG_ARCH_PC(48): reads PC+4, writes JALR!" }
+  ],
+  "formats": [
+    {
+      "idx": 0,
+      "comment": "Thumb-1 3-op: Rd@[2:0](3b), Rn@[5:3](3b), Rm@[8:6](3b), imm3@[8:6]",
+      "rd_desc":  { "bit_pos": 0, "width_m1": 0 },
+      "rs1_desc": { "bit_pos": 3, "width_m1": 0 },
+      "rs2_desc": { "bit_pos": 6, "width_m1": 0 },
+      "operand_stream_mode": "BITFIELD_SEGS",
+      "imm_segs": [ { "bit_pos": 6, "len": 3, "xnor_sign": false } ],
+      "sext_bit": 0
+    },
+    {
+      "idx": 1,
+      "comment": "Thumb-1 imm8: Rd/Rn@[10:8](3b), imm8@[7:0] unsigned",
+      "rd_desc":  { "bit_pos": 8, "width_m1": 0 },
+      "rs1_desc": { "bit_pos": 8, "width_m1": 0 },
+      "rs2_desc": { "bit_pos": 0, "width_m1": 0 },
+      "operand_stream_mode": "BITFIELD_SEGS",
+      "imm_segs": [ { "bit_pos": 0, "len": 8, "xnor_sign": false } ],
+      "sext_bit": 0
+    },
+    {
+      "idx": 2,
+      "comment": "Thumb-1 2-op / LDR-STR imm5<<2: Rd@[2:0](3b), Rn@[5:3](3b), imm5@[10:6] scaled <<2",
+      "rd_desc":  { "bit_pos": 0, "width_m1": 0 },
+      "rs1_desc": { "bit_pos": 3, "width_m1": 0 },
+      "rs2_desc": { "bit_pos": 0, "width_m1": 0 },
+      "operand_stream_mode": "BITFIELD_SEGS",
+      "imm_segs": [ { "bit_pos": 6, "len": 5, "xnor_sign": false } ],
+      "sext_bit": 0,
+      "scale_lshift": 2
+    },
+    {
+      "idx": 3,
+      "comment": "Thumb-1 B.cond/BX: Rm@[6:3](4b), signed rel8@[7:0]<<1 + PC+4 bias",
+      "rd_desc":  { "bit_pos": 0, "width_m1": 0 },
+      "rs1_desc": { "bit_pos": 3, "width_m1": 1 }, "rs1_ext_sel": 1,
+      "rs2_desc": { "bit_pos": 0, "width_m1": 0 },
+      "operand_stream_mode": "BITFIELD_SEGS",
+      "imm_segs": [ { "bit_pos": 0, "len": 8, "xnor_sign": false } ],
+      "sext_bit": 8,
+      "scale_lshift": 1,
+      "pc_bias_mode": "PLUS_4"
+    },
+    {
+      "idx": 4,
+      "comment": "Thumb-2 32b MOVW Rd, #imm16: Rd@hw1[11:8](4b), 4-seg split {hw0[3:0], hw0[10], hw1[14:12], hw1[7:0]}",
+      "rd_desc":  { "bit_pos": 24, "width_m1": 1 }, "rd_ext_sel": 1,
+      "rs1_desc": { "bit_pos": 0, "width_m1": 1 },  "rs1_ext_sel": 1,
+      "operand_stream_mode": "BITFIELD_SEGS",
+      "imm_segs": [
+        { "bit_pos": 0,  "len": 4, "xnor_sign": false },
+        { "bit_pos": 10, "len": 1, "xnor_sign": false },
+        { "bit_pos": 28, "len": 3, "xnor_sign": false },
+        { "bit_pos": 16, "len": 8, "xnor_sign": false }
+      ],
+      "sext_bit": 0
+    },
+    {
+      "idx": 5,
+      "comment": "Thumb-1 LDR Rt, [PC, #imm8<<2]: ALIGN4_PLUS4 PC bias",
+      "rd_desc":  { "bit_pos": 8, "width_m1": 0 },
+      "rs1_desc": { "bit_pos": 8, "width_m1": 0 },
+      "operand_stream_mode": "BITFIELD_SEGS",
+      "imm_segs": [ { "bit_pos": 0, "len": 8, "xnor_sign": false } ],
+      "sext_bit": 0,
+      "scale_lshift": 2,
+      "pc_bias_mode": "ALIGN4_PLUS4"
+    },
+    {
+      "idx": 6,
+      "comment": "Thumb-1 Hi-reg ADD/MOV (D:Rd@[7,2:0], Rm@[6:3](4b))",
+      "rd_desc":  { "bit_pos": 0, "width_m1": 1 }, "rd_ext_sel": 2,
+      "rs1_desc": { "bit_pos": 3, "width_m1": 1 }, "rs1_ext_sel": 1,
+      "operand_stream_mode": "BITFIELD_SEGS"
+    },
+    {
+      "idx": 7,
+      "comment": "Thumb-2 32b BL/B.W: 5-seg J1/J2 xnor_sign {S=hw0[10], ~(J1^S)=hw1[13], ~(J2^S)=hw1[11], imm10=hw0[9:0], imm11=hw1[10:0]}<<1 + PC+4 (ZERO hardcoded J1/J2 RTL!)",
+      "operand_stream_mode": "BITFIELD_SEGS",
+      "imm_segs": [
+        { "bit_pos": 10, "len": 1,  "xnor_sign": false },
+        { "bit_pos": 29, "len": 1,  "xnor_sign": true },
+        { "bit_pos": 27, "len": 1,  "xnor_sign": true },
+        { "bit_pos": 0,  "len": 10, "xnor_sign": false },
+        { "bit_pos": 16, "len": 11, "xnor_sign": false }
+      ],
+      "sext_bit": 24,
+      "scale_lshift": 1,
+      "pc_bias_mode": "PLUS_4"
+    },
+    {
+      "idx": 8,
+      "comment": "Thumb-2 32b Modified-Immediate Data-Proc: full 4-bit control {i=hw0[10], imm3=hw1[14:12]} + imm8=hw1[7:0] covering all 32 rotations, pack-configured lane masks 0xA5 in aux_param12[11:4] (ZERO hardcoded byte-replication RTL!)",
+      "rd_desc":  { "bit_pos": 24, "width_m1": 1 }, "rd_ext_sel": 1,
+      "rs1_desc": { "bit_pos": 0,  "width_m1": 1 }, "rs1_ext_sel": 1,
+      "operand_stream_mode": "MOD_IMM_ROT",
+      "imm_segs": [
+        { "bit_pos": 10, "len": 1, "xnor_sign": false },
+        { "bit_pos": 28, "len": 3, "xnor_sign": false },
+        { "bit_pos": 16, "len": 8, "xnor_sign": false }
+      ],
+      "aux_param12": "0xA50"
+    },
+    {
+      "idx": 9,
+      "comment": "Thumb-1 B #imm11<<1 + PC+4 bias",
+      "operand_stream_mode": "BITFIELD_SEGS",
+      "imm_segs": [ { "bit_pos": 0, "len": 11, "xnor_sign": false } ],
+      "sext_bit": 11,
+      "scale_lshift": 1,
+      "pc_bias_mode": "PLUS_4"
+    },
+    {
+      "idx": 10,
+      "comment": "Thumb-1 CBZ/CBNZ: Rn@[2:0](3b), 2-seg {hw0[9], hw0[7:3]}<<1 + PC+4",
+      "rs1_desc": { "bit_pos": 0, "width_m1": 0 },
+      "operand_stream_mode": "BITFIELD_SEGS",
+      "imm_segs": [
+        { "bit_pos": 9, "len": 1, "xnor_sign": false },
+        { "bit_pos": 3, "len": 5, "xnor_sign": false }
+      ],
+      "sext_bit": 0,
+      "scale_lshift": 1,
+      "pc_bias_mode": "PLUS_4"
+    }
+  ],
+  "tier0": [
+    {
+      "opcodes": ["0x20", "0x21", "0x22", "0x23", "0x24", "0x25", "0x26", "0x27"],
+      "fmt_id": 1, "comment": "MOVS Rd, #imm8",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_src": "F_RD", "rs1_src": "ZERO", "imm_sel": "F_IMM", "wr_aux6": true, "use_imm": true, "wr_rd": true }
+    },
+    {
+      "opcodes": ["0x28", "0x29", "0x2A", "0x2B", "0x2C", "0x2D", "0x2E", "0x2F"],
+      "fmt_id": 1, "comment": "CMP Rn, #imm8",
+      "tpl": { "cls": "ALU", "op": "SUB", "rd_src": "ZERO", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "wr_aux6": true, "use_imm": true }
+    },
+    {
+      "opcodes": ["0x30", "0x31", "0x32", "0x33", "0x34", "0x35", "0x36", "0x37"],
+      "fmt_id": 1, "comment": "ADDS Rd, #imm8",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "wr_aux6": true, "use_imm": true, "wr_rd": true }
+    },
+    {
+      "opcodes": ["0x38", "0x39", "0x3A", "0x3B", "0x3C", "0x3D", "0x3E", "0x3F"],
+      "fmt_id": 1, "comment": "SUBS Rd, #imm8",
+      "tpl": { "cls": "ALU", "op": "SUB", "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "wr_aux6": true, "use_imm": true, "wr_rd": true }
+    },
+    {
+      "opcodes": ["0x18", "0x19"], "fmt_id": 0, "comment": "ADDS Rd, Rn, Rm",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_aux6": true, "wr_rd": true }
+    },
+    {
+      "opcodes": ["0x1A", "0x1B"], "fmt_id": 0, "comment": "SUBS Rd, Rn, Rm",
+      "tpl": { "cls": "ALU", "op": "SUB", "rd_src": "F_RD", "rs1_src": "F_RS1", "rs2_src": "F_RS2", "wr_aux6": true, "wr_rd": true }
+    },
+    {
+      "opcodes": ["0x1C", "0x1D"], "fmt_id": 0, "comment": "ADDS Rd, Rn, #imm3",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "wr_aux6": true, "use_imm": true, "wr_rd": true }
+    },
+    {
+      "opcodes": ["0x1E", "0x1F"], "fmt_id": 0, "comment": "SUBS Rd, Rn, #imm3",
+      "tpl": { "cls": "ALU", "op": "SUB", "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "wr_aux6": true, "use_imm": true, "wr_rd": true }
+    },
+    {
+      "opcodes": ["0x48", "0x49", "0x4A", "0x4B", "0x4C", "0x4D", "0x4E", "0x4F"],
+      "fmt_id": 5, "comment": "LDR Rt, [PC, #imm8<<2] (ALIGN4_PLUS4 PC bias)",
+      "tpl": { "cls": "LD", "op": 0, "rd_src": "F_RD", "rs1_src": "ZERO", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true, "wr_rd": true, "msz": 2 }
+    },
+    {
+      "opcodes": ["0x60", "0x61", "0x62", "0x63"], "fmt_id": 2, "comment": "STR Rt, [Rn, #imm5<<2]",
+      "tpl": { "cls": "ST", "op": 0, "rs1_src": "F_RS1", "rs2_src": "F_RD", "imm_sel": "F_IMM", "use_imm": true, "msz": 2 }
+    },
+    {
+      "opcodes": ["0x68", "0x69", "0x6A", "0x6B"], "fmt_id": 2, "comment": "LDR Rt, [Rn, #imm5<<2]",
+      "tpl": { "cls": "LD", "op": 0, "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true, "msz": 2 }
+    },
+    {
+      "opcodes": ["0x90", "0x91", "0x92", "0x93", "0x94", "0x95", "0x96", "0x97"],
+      "fmt_id": 1, "comment": "STR Rt, [SP(x2), #imm8<<2]",
+      "tpl": { "cls": "ST", "op": 0, "rs1_src": "FIX_A", "fix_a": 2, "rs2_src": "F_RD", "imm_sel": "F_IMM_SH2", "use_imm": true, "msz": 2 }
+    },
+    {
+      "opcodes": ["0x98", "0x99", "0x9A", "0x9B", "0x9C", "0x9D", "0x9E", "0x9F"],
+      "fmt_id": 1, "comment": "LDR Rt, [SP(x2), #imm8<<2]",
+      "tpl": { "cls": "LD", "op": 0, "rd_src": "F_RD", "rs1_src": "FIX_A", "fix_a": 2, "imm_sel": "F_IMM_SH2", "use_imm": true, "wr_rd": true, "msz": 2 }
+    },
+    {
+      "opcodes": ["0xB1", "0xB3"], "fmt_id": 10, "comment": "CBZ Rn, #imm6 (disambiguated cleanly from 0xBF via Tier-0 + Tier-1 CAM, ZERO hardcoded 8'hBF!)",
+      "tpl": { "cls": "BR", "op": "COND", "msz_or_subop": 0, "rs1_src": "F_RS1", "rs2_src": "ZERO", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+    },
+    {
+      "opcodes": ["0xB9", "0xBB"], "fmt_id": 10, "comment": "CBNZ Rn, #imm6",
+      "tpl": { "cls": "BR", "op": "COND", "msz_or_subop": 1, "rs1_src": "F_RS1", "rs2_src": "ZERO", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+    },
+    {
+      "opcode": "0xBF", "use_tier1_cam": true, "comment": "0xBF hints (NOP 0xBF00 vs IT predication) routed strictly to Tier-1 CAM!"
+    },
+    {
+      "opcodes": ["0x40", "0x41", "0x42", "0x43", "0x44", "0x46"],
+      "use_tier1_cam": true, "comment": "16b ALU2 / Hi-reg routed to Tier-1 CAM"
+    },
+    {
+      "opcode": "0x47", "fmt_id": 3, "comment": "BX Rm (writes PC via JALR)",
+      "tpl": { "cls": "BR", "op": "JALR", "rd_src": "ZERO", "rs1_src": "F_RS1", "imm_sel": "ZERO", "use_imm": true }
+    },
+    {
+      "opcode": "0xD0", "fmt_id": 3, "comment": "BEQ rel8*2 + PC+4",
+      "tpl": { "cls": "BR", "op": "COND", "msz_or_subop": 0, "rd_aux6": true, "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+    },
+    {
+      "opcode": "0xD1", "fmt_id": 3, "comment": "BNE rel8*2 + PC+4",
+      "tpl": { "cls": "BR", "op": "COND", "msz_or_subop": 1, "rd_aux6": true, "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+    },
+    {
+      "opcode": "0xE0", "fmt_id": 9, "comment": "B rel11*2 + PC+4",
+      "tpl": { "cls": "BR", "op": "JAL", "rd_src": "ZERO", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+    },
+    {
+      "opcode": "0xDF", "comment": "SVC -> ECALL",
+      "tpl": { "cls": "SYS", "op": "ECALL" }
+    },
+    {
+      "map": 1,
+      "opcodes": ["0xF0", "0xF1", "0xF2", "0xF3", "0xF4", "0xF5", "0xF6", "0xF7"],
+      "use_tier1_cam": true,
+      "comment": "32-bit Thumb-2 Map 1 instructions (BL, B.W, MOVW, ADD.W mod-imm) disambiguated in Tier-1 CAM"
+    }
+  ],
+  "tier1_cam": [
+    {
+      "idx": 0, "fmt_id": 0,
+      "comment": "Thumb-1 NOP (0xBF00): exact match in Map 0 Tier-1 CAM (ZERO 8'hBF in RTL!)",
+      "mask": "0xC00000FFFF", "match": "0x000000BF00",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_src": "ZERO", "rs1_src": "ZERO", "use_imm": true }
+    },
+    {
+      "idx": 1, "fmt_id": 1,
+      "comment": "Thumb-2 IT predication (0xBFxx, xx!=0x00, lower priority than NOP 0xBF00): 100% pack-driven in Tier-1 CAM!",
+      "mask": "0xC00000FF00", "match": "0x000000BF00",
+      "tpl": { "cls": "ALU", "op": "PASSB", "rd_src": "ZERO", "rs1_src": "ZERO", "imm_sel": "F_IMM", "use_imm": true, "wr_aux6": false }
+    },
+    {
+      "idx": 2, "fmt_id": 4,
+      "comment": "Thumb-2 32b MOVW Rd, #imm16 (Map 1: hw0=1111_0_i_10_0100_imm4, hw1=0_imm3_Rd_imm8)",
+      "mask": "0xC08000FBF0", "match": "0x400000F240",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_src": "F_RD", "rs1_src": "ZERO", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true }
+    },
+    {
+      "idx": 3, "fmt_id": 7,
+      "comment": "Thumb-2 32b BL #imm25 (Map 1: hw0=1111_0_S_imm10, hw1=11_J1_1_J2_imm11) -> writes LR(x1) = (PC+4)|1 + JAL via xnor_sign FMT 7!",
+      "mask": "0xC0D000F800", "match": "0x40D000F000",
+      "uops": [
+        { "cls": "BR",  "op": "JAL", "rd_src": "FIX_A", "fix_a": 1, "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true, "wr_rd": true },
+        { "cls": "ALU", "op": "OR",  "rd_src": "FIX_A", "fix_a": 1, "rs1_src": "FIX_A", "imm_sel": "FIX8_ZEXT", "fix_imm8": 1, "use_imm": true, "wr_rd": true }
+      ]
+    },
+    {
+      "idx": 4, "fmt_id": 7,
+      "comment": "Thumb-2 32b B.W #imm25 (Map 1: hw0=1111_0_S_imm10, hw1=10_J1_1_J2_imm11)",
+      "mask": "0xC0D000F800", "match": "0x409000F000",
+      "tpl": { "cls": "BR", "op": "JAL", "rd_src": "ZERO", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
+    },
+    {
+      "idx": 5, "fmt_id": 8,
+      "comment": "Thumb-2 32b ADD.W Rd, Rn, #mod_imm (Map 1, pack-driven MOD_IMM_ROT FMT 8)",
+      "mask": "0xC08000FBE0", "match": "0x400000F100",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true }
+    },
+    {
+      "idx": 6, "fmt_id": 6,
+      "comment": "Thumb-1 Hi-reg MOV Rd, Rm (0x46xx, supports R15 PC via V32_REG_ARCH_PC!)",
+      "mask": "0xC00000FF00", "match": "0x0000004600",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_src": "F_RD", "rs1_src": "F_RS1", "imm_sel": "ZERO", "use_imm": true, "wr_rd": true }
+    },
+    {
+      "idx": 7, "fmt_id": 6,
+      "comment": "Thumb-1 Hi-reg ADD Rd, Rm (0x44xx)",
+      "mask": "0xC00000FF00", "match": "0x0000004400",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_src": "F_RD", "rs1_src": "F_RD", "rs2_src": "F_RS1", "wr_rd": true }
+    },
+    {
+      "idx": 8, "fmt_id": 2,
+      "comment": "Thumb-1 ANDS Rd, Rm (0x4000)",
+      "mask": "0xC00000FFC0", "match": "0x0000004000",
+      "tpl": { "cls": "ALU", "op": "AND", "rd_src": "F_RD", "rs1_src": "F_RD", "rs2_src": "F_RS1", "wr_aux6": true, "wr_rd": true }
+    },
+    {
+      "idx": 9, "fmt_id": 2,
+      "comment": "Thumb-1 CMP Rn, Rm (0x4280)",
+      "mask": "0xC00000FFC0", "match": "0x0000004280",
+      "tpl": { "cls": "ALU", "op": "SUB", "rd_src": "ZERO", "rs1_src": "F_RD", "rs2_src": "F_RS1", "wr_aux6": true }
+    },
+    {
+      "idx": 10, "fmt_id": 2,
+      "comment": "Thumb-1 MULS Rd, Rm, Rd (0x4340)",
+      "mask": "0xC00000FFC0", "match": "0x0000004340",
+      "tpl": { "cls": "MD", "op": "MULW", "rd_src": "F_RD", "rs1_src": "F_RD", "rs2_src": "F_RS1", "wr_rd": true }
+    }
+  ]
+}

@@ -1,0 +1,259 @@
+{
+  "name": "wasm2_v32",
+  "pack_id": 3,
+  "isa_family": "W3C WebAssembly 2.0 (LSB-LEB128 + ToS-Relative L1-UOC + 0B cf_tbl)",
+  "build_git_and_abi_tag": "WASM2_W3C_V32",
+  "sec_key_id": "5741534d325f5633325f4b4559303033",
+  "description": "Standard unmodified W3C WebAssembly 2.0 Pack v3.2: LSB-first ULEB128/SLEB128 1-varint and 2-varint (align+offset) hardware decoding, Virtual GPR ToS Window with L1-UOC ENABLED (uoc_dis=false), 0 B software cf_tbl RAM, 66-bit wrap-safe I08 dom=2 linear memory guard, unlimited memory-backed locals/calls via [guest_sp..guest_fp], and SOFT_FP64_BAILOUT for W1.5 Nano.",
+  "supports_nano": true,
+  "isa_class_flags": ["VAR_LEN", "SRAT_TOS_EN", "LINMEM_REQ"],
+  "req_profile_flags": ["REQ_64B_GPR", "REQ_FP32", "REQ_FP64"],
+  "opt_fallback_flags": ["SOFT_FP64_BAILOUT"],
+  "mode_cfg": {
+    "bndry_mode": "VAR_LUT",
+    "varint_msb_default": false,
+    "endian_swap": false,
+    "has_delay_slot": false,
+    "tos_en": true,
+    "ic_en": false,
+    "dyn_bailout_en": true,
+    "guest_sp_reg": 2,
+    "guest_fp_reg": 8,
+    "aux2_disp4_code": 5,
+    "map_key_boff": [0, 0, 0, 0]
+  },
+  "map_tpl_page_base": [0, 1, 2, 3],
+  "helper_base": "0x0000000000040000",
+  "sp_bound": "0x0000000000080000",
+  "len_lut": [
+    {
+      "opcodes": [
+        "0x00", "0x01", "0x05", "0x0B", "0x0F", "0x1A", "0x1B",
+        "0x45", "0x46", "0x47", "0x48", "0x49", "0x4A", "0x4B", "0x4C", "0x4D", "0x4E", "0x4F",
+        "0x6A", "0x6B", "0x6C", "0x6D", "0x6E", "0x6F", "0x70",
+        "0x71", "0x72", "0x73", "0x74", "0x75", "0x76",
+        "0x7C", "0x7D", "0x7E", "0x83", "0x84", "0x85",
+        "0xA0", "0xA1", "0xA2", "0xA3"
+      ],
+      "len_class": "LEN_FIXED",
+      "param": 1
+    },
+    {
+      "opcodes": ["0x02", "0x03", "0x04"],
+      "len_class": "LEN_FIXED",
+      "param": 2,
+      "comment": "block / loop / if (opcode + 1B blocktype)"
+    },
+    {
+      "opcodes": ["0x0C", "0x0D", "0x10", "0x20", "0x21", "0x22", "0x23", "0x24", "0x41", "0x42"],
+      "len_class": "LEN_VARINT_1",
+      "param": 0,
+      "comment": "1-varint LSB LEB128: br, br_if, call, local.get/set/tee, global.get/set, i32.const, i64.const"
+    },
+    {
+      "opcodes": ["0x28", "0x29", "0x2C", "0x2D", "0x2E", "0x2F", "0x36", "0x37", "0x3A", "0x3B"],
+      "len_class": "LEN_VARINT_2",
+      "param": 0,
+      "comment": "2-varint LSB LEB128 (align_uleb + offset_uleb): i32/i64 load & store"
+    }
+  ],
+  "formats": [
+    {
+      "idx": 0,
+      "comment": "Unsigned LSB ULEB128 at byte 1 scaled << 3 (local.get/set/tee, global.get/set): msb=0, signed=0, off=1",
+      "operand_stream_mode": "VARINT_1",
+      "scale_lshift": 3,
+      "aux_param12": "0x004"
+    },
+    {
+      "idx": 1,
+      "comment": "Signed LSB SLEB128 at byte 1 (i32.const, i64.const): msb=0, signed=1, off=1",
+      "operand_stream_mode": "VARINT_1",
+      "scale_lshift": 0,
+      "aux_param12": "0x006"
+    },
+    {
+      "idx": 2,
+      "comment": "Two consecutive LSB ULEB128 (align_uleb + offset_uleb) for i32/i64 load/store: msb=0, signed=0, off=1",
+      "operand_stream_mode": "VARINT_2",
+      "scale_lshift": 0,
+      "aux_param12": "0x004"
+    },
+    {
+      "idx": 3,
+      "comment": "Unsigned LSB ULEB128 structured label depth at byte 1 (W3C Wasm 2.0 br/br_if labelidx -> passed in a2 to BTC/structured target resolver, 0 B cf_tbl): msb=0, signed=0, off=1",
+      "operand_stream_mode": "VARINT_1",
+      "scale_lshift": 0,
+      "aux_param12": "0x004"
+    }
+  ],
+  "tier0": [
+    {
+      "opcode": "0x00", "comment": "unreachable -> ECALL trap",
+      "tpl": { "cls": "SYS", "op": "ECALL" }
+    },
+    {
+      "opcodes": ["0x01", "0x02", "0x03", "0x0B"],
+      "comment": "nop / block / loop / end markers (0 B software cf_tbl!)",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_src": "ZERO", "rs1_src": "ZERO", "use_imm": true }
+    },
+    {
+      "opcodes": ["0x04", "0x05", "0x0F", "0x10"],
+      "comment": "if / else / return / call -> hardware BTC / structured control trampoline",
+      "bailout": true, "bail_class": "UNMAPPED"
+    },
+    {
+      "opcode": "0x0C", "fmt_id": 3, "comment": "br <uleb labelidx>: cold structured label depth resolved via BTC/runtime helper (a2 = labelidx, 0 B cf_tbl!)",
+      "tpl": { "cls": "SYS", "op": "BAILOUT_HELPER", "is_dyn_uop": true, "imm_sel": "F_IMM", "bail_class": "UNMAPPED" }
+    },
+    {
+      "opcode": "0x0D", "fmt_id": 3, "comment": "br_if <uleb labelidx>: cold structured conditional label depth resolved via BTC/runtime helper (a2 = labelidx, condition intact on flushed stack)",
+      "tpl": { "cls": "SYS", "op": "BAILOUT_HELPER", "is_dyn_uop": true, "imm_sel": "F_IMM", "bail_class": "UNMAPPED" }
+    },
+    {
+      "opcode": "0x1A", "comment": "drop",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_src": "ZERO", "rs1_src": "ZERO", "use_imm": true, "tos_pop_cnt": 1 }
+    },
+    {
+      "opcode": "0x1B", "comment": "select (pop cond=TOP0, v2=TOP1, v1=TOP2; u0 non-destructive auto-fill pop=3/push=3 keeps hd intact, u3 commits pop=3/push=1 -> TOS_TOP2 using Zicond)",
+      "uops": [
+        { "cls": "ALU", "op": "CZERO_EQZ", "rd_src": "FIX_B", "fix_b": 5, "rs1_src": "FIX_A", "fix_a": "TOS_TOP2", "rs2_src": "TOS_TOP0", "wr_rd": true, "tos_pop_cnt": 3, "tos_push_cnt": 3 },
+        { "cls": "ALU", "op": "CZERO_NEZ", "rd_src": "FIX_B", "fix_b": 6, "rs1_src": "FIX_A", "fix_a": "TOS_TOP1", "rs2_src": "TOS_TOP0", "wr_rd": true },
+        { "cls": "ALU", "op": "OR",        "rd_src": "FIX_A", "fix_a": 5, "rs1_src": "FIX_A", "rs2_src": "FIX_B", "fix_b": 6, "wr_rd": true },
+        { "cls": "ALU", "op": "ADD",       "rd_src": "FIX_B", "fix_b": "TOS_TOP2", "rs1_src": "FIX_A", "fix_a": 5, "use_imm": true, "wr_rd": true, "tos_pop_cnt": 3, "tos_push_cnt": 1 }
+      ]
+    },
+    {
+      "opcode": "0x20", "fmt_id": 0, "comment": "local.get uleb (unlimited locals in [guest_fp + idx*8])",
+      "tpl": { "cls": "LD", "op": 0, "rd_src": "TOS_PUSH0", "rs1_src": "GUEST_SP_FP", "reg_ctx_sel": 1, "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true, "msz": 3, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0x21", "fmt_id": 0, "comment": "local.set uleb",
+      "tpl": { "cls": "ST", "op": 0, "rs1_src": "GUEST_SP_FP", "reg_ctx_sel": 1, "rs2_src": "TOS_TOP0", "imm_sel": "F_IMM", "use_imm": true, "msz": 3, "tos_pop_cnt": 1 }
+    },
+    {
+      "opcode": "0x22", "fmt_id": 0, "comment": "local.tee uleb (auto-fills if dp==0 via pop=1/push=1; stores TOS without changing stack depth)",
+      "tpl": { "cls": "ST", "op": 0, "rs1_src": "GUEST_SP_FP", "reg_ctx_sel": 1, "rs2_src": "TOS_TOP0", "imm_sel": "F_IMM", "use_imm": true, "msz": 3, "tos_pop_cnt": 1, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0x23", "fmt_id": 0, "comment": "global.get uleb (unlimited memory-backed globals via gp x3)",
+      "tpl": { "cls": "LD", "op": 0, "rd_src": "TOS_PUSH0", "rs1_src": "FIX_A", "fix_a": 3, "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true, "msz": 3, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0x24", "fmt_id": 0, "comment": "global.set uleb",
+      "tpl": { "cls": "ST", "op": 0, "rs1_src": "FIX_A", "fix_a": 3, "rs2_src": "TOS_TOP0", "imm_sel": "F_IMM", "use_imm": true, "msz": 3, "tos_pop_cnt": 1 }
+    },
+    {
+      "opcode": "0x28", "fmt_id": 2, "comment": "i32.load align_uleb, off_uleb (66-bit wrap-safe I08 dom=2 bounds guard!)",
+      "tpl": { "cls": "LD", "op": 0, "dom": 2, "is_linmem": true, "rd_src": "TOS_TOP0", "rs1_src": "TOS_TOP0", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true, "msz": 2, "tos_pop_cnt": 1, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0x29", "fmt_id": 2, "comment": "i64.load align_uleb, off_uleb (66-bit I08 dom=2)",
+      "tpl": { "cls": "LD", "op": 0, "dom": 2, "is_linmem": true, "rd_src": "TOS_TOP0", "rs1_src": "TOS_TOP0", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true, "msz": 3, "tos_pop_cnt": 1, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0x2D", "fmt_id": 2, "comment": "i32.load8_u (I08 dom=2)",
+      "tpl": { "cls": "LD", "op": 0, "dom": 2, "is_linmem": true, "rd_src": "TOS_TOP0", "rs1_src": "TOS_TOP0", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true, "msz": 0, "tos_pop_cnt": 1, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0x36", "fmt_id": 2, "comment": "i32.store align_uleb, off_uleb (66-bit I08 dom=2; Wasm stack [addr=TOP1, val=TOP0])",
+      "tpl": { "cls": "ST", "op": 0, "dom": 2, "is_linmem": true, "rs1_src": "FIX_A", "fix_a": "TOS_TOP1", "rs2_src": "TOS_TOP0", "imm_sel": "F_IMM", "use_imm": true, "msz": 2, "tos_pop_cnt": 2 }
+    },
+    {
+      "opcode": "0x37", "fmt_id": 2, "comment": "i64.store align_uleb, off_uleb (66-bit I08 dom=2; [addr=TOP1, val=TOP0])",
+      "tpl": { "cls": "ST", "op": 0, "dom": 2, "is_linmem": true, "rs1_src": "FIX_A", "fix_a": "TOS_TOP1", "rs2_src": "TOS_TOP0", "imm_sel": "F_IMM", "use_imm": true, "msz": 3, "tos_pop_cnt": 2 }
+    },
+    {
+      "opcode": "0x3A", "fmt_id": 2, "comment": "i32.store8 (I08 dom=2; [addr=TOP1, val=TOP0])",
+      "tpl": { "cls": "ST", "op": 0, "dom": 2, "is_linmem": true, "rs1_src": "FIX_A", "fix_a": "TOS_TOP1", "rs2_src": "TOS_TOP0", "imm_sel": "F_IMM", "use_imm": true, "msz": 0, "tos_pop_cnt": 2 }
+    },
+    {
+      "opcode": "0x41", "fmt_id": 1, "comment": "i32.const sleb32 -> push to ToS window (L1-UOC enabled!)",
+      "tpl": { "cls": "ALU", "op": "ADDW", "rd_src": "TOS_PUSH0", "rs1_src": "ZERO", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0x42", "fmt_id": 1, "comment": "i64.const sleb64 (up to 10B LEB128 in 2 cycles from XIP_SBUF/D0, 0 single-byte bus reads!)",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_src": "TOS_PUSH0", "rs1_src": "ZERO", "imm_sel": "F_IMM", "use_imm": true, "wr_rd": true, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0x45", "comment": "i32.eqz",
+      "tpl": { "cls": "ALU", "op": "SLTU", "rd_src": "TOS_TOP0", "rs1_src": "TOS_TOP0", "imm_sel": "FIX8_ZEXT", "fix_imm8": 1, "use_imm": true, "wr_rd": true, "tos_pop_cnt": 1, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0x48", "comment": "i32.lt_s: lhs=TOP1 < rhs=TOP0 -> rd=TOP1",
+      "tpl": { "cls": "ALU", "op": "SLT", "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": "TOS_TOP1", "rs2_src": "TOS_TOP0", "wr_rd": true, "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0x49", "comment": "i32.lt_u: lhs=TOP1 <u rhs=TOP0 -> rd=TOP1",
+      "tpl": { "cls": "ALU", "op": "SLTU", "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": "TOS_TOP1", "rs2_src": "TOS_TOP0", "wr_rd": true, "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0x6A", "comment": "i32.add: lhs=TOP1 + rhs=TOP0 -> rd=TOP1",
+      "tpl": { "cls": "ALU", "op": "ADDW", "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": "TOS_TOP1", "rs2_src": "TOS_TOP0", "wr_rd": true, "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0x6B", "comment": "i32.sub: lhs=TOP1 - rhs=TOP0 -> rd=TOP1",
+      "tpl": { "cls": "ALU", "op": "SUBW", "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": "TOS_TOP1", "rs2_src": "TOS_TOP0", "wr_rd": true, "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0x6C", "comment": "i32.mul: lhs=TOP1 * rhs=TOP0 -> rd=TOP1",
+      "tpl": { "cls": "MD", "op": "MULW", "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": "TOS_TOP1", "rs2_src": "TOS_TOP0", "wr_rd": true, "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0x6D", "comment": "i32.div_s: lhs=TOP1 / rhs=TOP0 -> rd=TOP1",
+      "tpl": { "cls": "MD", "op": "DIVW", "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": "TOS_TOP1", "rs2_src": "TOS_TOP0", "wr_rd": true, "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0x71", "comment": "i32.and",
+      "tpl": { "cls": "ALU", "op": "AND", "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": "TOS_TOP1", "rs2_src": "TOS_TOP0", "wr_rd": true, "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0x72", "comment": "i32.or",
+      "tpl": { "cls": "ALU", "op": "OR", "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": "TOS_TOP1", "rs2_src": "TOS_TOP0", "wr_rd": true, "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0x73", "comment": "i32.xor",
+      "tpl": { "cls": "ALU", "op": "XOR", "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": "TOS_TOP1", "rs2_src": "TOS_TOP0", "wr_rd": true, "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0x74", "comment": "i32.shl: lhs=TOP1 << rhs=TOP0 -> rd=TOP1",
+      "tpl": { "cls": "ALU", "op": "SLLW", "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": "TOS_TOP1", "rs2_src": "TOS_TOP0", "wr_rd": true, "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0x75", "comment": "i32.shr_s: lhs=TOP1 >>> rhs=TOP0 -> rd=TOP1",
+      "tpl": { "cls": "ALU", "op": "SRAW", "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": "TOS_TOP1", "rs2_src": "TOS_TOP0", "wr_rd": true, "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0x76", "comment": "i32.shr_u: lhs=TOP1 >> rhs=TOP0 -> rd=TOP1",
+      "tpl": { "cls": "ALU", "op": "SRLW", "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": "TOS_TOP1", "rs2_src": "TOS_TOP0", "wr_rd": true, "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0x7C", "comment": "i64.add",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": "TOS_TOP1", "rs2_src": "TOS_TOP0", "wr_rd": true, "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0x7D", "comment": "i64.sub: lhs=TOP1 - rhs=TOP0 -> rd=TOP1",
+      "tpl": { "cls": "ALU", "op": "SUB", "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": "TOS_TOP1", "rs2_src": "TOS_TOP0", "wr_rd": true, "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0x7E", "comment": "i64.mul",
+      "tpl": { "cls": "MD", "op": "MUL", "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": "TOS_TOP1", "rs2_src": "TOS_TOP0", "wr_rd": true, "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0xA0", "comment": "f64.add: HW FADD.D on Omni, auto-rewritten to SOFT_FP64_BAILOUT on W1.5 Nano!",
+      "tpl": { "cls": "FP", "op": "FADD_D", "is_fp64_req": true, "msz_or_subop": 0, "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": "TOS_TOP1", "rs2_src": "TOS_TOP0", "wr_rd": true, "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0xA1", "comment": "f64.sub: HW FSUB.D on Omni, auto-rewritten to SOFT_FP64_BAILOUT on W1.5 Nano!",
+      "tpl": { "cls": "FP", "op": "FSUB_D", "is_fp64_req": true, "msz_or_subop": 0, "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": "TOS_TOP1", "rs2_src": "TOS_TOP0", "wr_rd": true, "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0xA2", "comment": "f64.mul: HW FMUL.D on Omni, auto-rewritten to SOFT_FP64_BAILOUT on W1.5 Nano!",
+      "tpl": { "cls": "FP", "op": "FMUL_D", "is_fp64_req": true, "msz_or_subop": 0, "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": "TOS_TOP1", "rs2_src": "TOS_TOP0", "wr_rd": true, "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+    },
+    {
+      "opcode": "0xA3", "comment": "f64.div: HW FDIV.D on Omni, auto-rewritten to SOFT_FP64_BAILOUT on W1.5 Nano!",
+      "tpl": { "cls": "FP", "op": "FDIV_D", "is_fp64_req": true, "msz_or_subop": 0, "rd_src": "FIX_B", "fix_b": "TOS_TOP1", "rs1_src": "FIX_A", "fix_a": "TOS_TOP1", "rs2_src": "TOS_TOP0", "wr_rd": true, "tos_pop_cnt": 2, "tos_push_cnt": 1 }
+    }
+  ]
+}
