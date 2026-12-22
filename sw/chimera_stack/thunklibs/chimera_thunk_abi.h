@@ -19,7 +19,7 @@
 #ifndef MOSAIC_W4_V31_CHIMERA_THUNK_ABI_H_
 #define MOSAIC_W4_V31_CHIMERA_THUNK_ABI_H_
 
-/* Custom-0 opcode encodings matching rtl/core/mosaic_core.sv */
+/* Custom-0 opcode encodings matching rtl/core/backend/mosaic_core.sv */
 #ifdef __ASSEMBLER__
 #define CHIMERA_INSN_RET_DEFAULT    0x0200000B
 #define THUNKLIB_MAGIC              0x54484B33

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // ============================================================================
 // MosaicRV W4 v3.0 Wave 2B -- Formal Security & Coherence Harness for
-// Lever L8 (`rtl/core/mosaic_postdec_mpp.sv`)
+// Lever L8 (`rtl/core/lsu_cache/mosaic_postdec_mpp.sv`)
 // ============================================================================
 // Proves (BMC + Unbounded k-Induction + Cover + 2 Active Mutants KILLED):
 //   P1 (Zero PTW / A-D Side Effects):

@@ -26,5 +26,5 @@ mutant_bypass_gate: read -formal -sv -DMOSAIC_DCLS_MUTANT_BYPASS_GATE mosaic_tri
 prep -top trimode_dcls_safety_harness
 
 [files]
-rtl/core/mosaic_trimode_dcls_ctrl.sv
+rtl/core/backend/mosaic_trimode_dcls_ctrl.sv
 formal/trimode_dcls_safety_harness.sv

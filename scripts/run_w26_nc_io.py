@@ -11,10 +11,10 @@ from pathlib import Path
 
 from run_w26_nc_formal import ROOT, CLUSTER, BEFORE
 
-CORE = "rtl/core/mosaic_core.sv"
+CORE = "rtl/core/backend/mosaic_core.sv"
 BUILDER = "scripts/run_w26_moxor_cluster.py"
-TB = "sim/tb/tb_w24_top0_cluster_dma_coh.cpp"
-HISTORICAL = (CORE, CLUSTER, "rtl/core/mosaic_l2_bank.sv", "rtl/core/mosaic_l2_coh_dir.sv")
+TB = "archive/sim_prototypes/tb_w24_top0_cluster_dma_coh.cpp"
+HISTORICAL = (CORE, CLUSTER, "rtl/core/lsu_cache/mosaic_l2_bank.sv", "rtl/core/lsu_cache/mosaic_l2_coh_dir.sv")
 SUITES = ("clamp-dirty", "clamp-local", "clamp-flight", "nc-lanes", "nc-misaligned", "pbmt-width", "t4-t11", "c8")
 PAIRS = [(version, w) for version in ("before", "after") for w in (4, 2)]
 
@@ -108,7 +108,7 @@ def records(path, prefix):
 def collect(out):
     report = {"branch": output("git", "branch", "--show-current"), "before": BEFORE,
               "rtl_commit": output("git", "log", "-1", "--format=%H", "--", *HISTORICAL),
-              "bench": {p: digest(p) for p in (TB, "sim/tb/w26_nc_io.hpp", BUILDER)},
+              "bench": {p: digest(p) for p in (TB, "sim/tb/common/w26_nc_io.hpp", BUILDER)},
               "simulations": {}, "open": []}
     for v, ways in PAIRS:
         d = out / v / f"4x{ways}"

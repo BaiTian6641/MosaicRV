@@ -21,9 +21,9 @@ prep -flatten -top w27_271a_w2_hold
 async2sync
 
 [files]
-rtl/core/mosaic_pkg.sv
-rtl/core/mosaic_uop_pkg.sv
-rtl/core/mosaic_decoder.sv
+rtl/common/mosaic_pkg.sv
+rtl/common/mosaic_uop_pkg.sv
+rtl/core/frontend/mosaic_decoder.sv
 products/w4_chimera_mpu/rtl/w2_chimera_mcu_top.sv
 formal/w27_271a_w2_hold.sv
 

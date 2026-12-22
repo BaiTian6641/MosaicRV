@@ -3,7 +3,7 @@
 // w4_pod_top.sv -- Canonical MosaicRV W4 Pod Product Top
 //                  (2xW2 Split <-> 1xW4 Fused <-> D=2 MR-S-DCLS Lockstep).
 //
-// Instantiates canonical `rtl/core/mosaic_fused_dualcore.sv` in True Hardware
+// Instantiates canonical `rtl/core/backend/mosaic_fused_dualcore.sv` in True Hardware
 // Pod mode (`TRUE_POD_EN = 1'b1`, `ENABLE_TRIMODE_DCLS = 1'b1`,
 // `L0_XOR_BANK_HASH = 1'b1`, `L0_SYNC_TAG_RD = 1'b1`, `DCLS_TIME_SKEW = 2`)
 // with two live RVA23 `mosaic_core` slices, coherent Split/Merge Tile-L0
@@ -29,9 +29,9 @@ lint_off -rule PINMISSING -file "*" -match "*last_transition_cyc_o*"
 lint_off -rule PINMISSING -file "*" -match "*tma_pmu_*"
 lint_off -rule PINMISSING -file "*" -match "*tma_diag_pmu_*"
 lint_off -rule PINMISSING -file "*" -match "*chimera_*"
-lint_off -rule UNDRIVEN -file "*/rtl/core/mosaic_core.sv" -match "*vec_*_busy*"
-lint_off -rule UNUSEDSIGNAL -file "*/rtl/core/mosaic_core.sv" -match "*vec_*"
-lint_off -rule SYNCASYNCNET -file "*/rtl/core/mosaic_cfi_unit.sv" -match "*rst_n*"
+lint_off -rule UNDRIVEN -file "*/rtl/core/backend/mosaic_core.sv" -match "*vec_*_busy*"
+lint_off -rule UNUSEDSIGNAL -file "*/rtl/core/backend/mosaic_core.sv" -match "*vec_*"
+lint_off -rule SYNCASYNCNET -file "*/rtl/core/backend/mosaic_cfi_unit.sv" -match "*rst_n*"
 `verilog
 `endif
 

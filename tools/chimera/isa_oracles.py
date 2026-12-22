@@ -600,8 +600,24 @@ def check_r01(repo_root: Optional[str] = None) -> List[str]:
         r"rflags|eflags|nzcv|modrm|sib|rex|evex)\b",
         re.IGNORECASE,
     )
+    candidates = set()
+    for pat in (
+        os.path.join(repo_root, "rtl", "core", "chimera", "*.sv"),
+        os.path.join(repo_root, "rtl", "core", "chimera", "*.svh"),
+        os.path.join(repo_root, "rtl", "**", "mosaic_chimera_*.sv"),
+        os.path.join(repo_root, "rtl", "**", "mosaic_chimera_*.svh"),
+        os.path.join(repo_root, "rtl", "**", "mosaic_slot0_*.sv"),
+        os.path.join(repo_root, "archive", "rtl_legacy_chimera", "*.sv"),
+        os.path.join(repo_root, "archive", "rtl_legacy_chimera", "*.svh"),
+    ):
+        for p in glob.glob(pat, recursive=True):
+            if os.path.isfile(p):
+                candidates.add(os.path.abspath(p))
+    checked_paths = sorted(candidates)
+    if not checked_paths:
+        raise AssertionError("R01 check failed: zero Chimera RTL files discovered under rtl/!")
     violations: List[str] = []
-    for path in sorted(glob.glob(os.path.join(repo_root, "rtl", "core", "mosaic_chimera_*.sv"))):
+    for path in checked_paths:
         rel = os.path.relpath(path, repo_root)
         with open(path, "r", encoding="utf-8") as fh:
             for lno, line in enumerate(fh, 1):
@@ -610,7 +626,7 @@ def check_r01(repo_root: Optional[str] = None) -> List[str]:
                     violations.append(f"{rel}:{lno}: forbidden R01 token '{m.group(0)}' in {line.strip()}")
     if violations:
         raise AssertionError("R01 compliance violations found:\n" + "\n".join(violations))
-    return sorted(os.path.relpath(p, repo_root) for p in glob.glob(os.path.join(repo_root, "rtl", "core", "mosaic_chimera_*.sv")))
+    return [os.path.relpath(p, repo_root) for p in checked_paths]
 
 
 def sext(val: int, bits: int) -> int:

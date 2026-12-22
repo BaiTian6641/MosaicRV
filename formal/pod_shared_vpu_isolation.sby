@@ -57,5 +57,5 @@ memory_map
 opt -full
 
 [files]
-rtl/core/mosaic_pod_shared_vpu.sv
+rtl/core/fpu_vpu/mosaic_pod_shared_vpu.sv
 formal/pod_shared_vpu_isolation_harness.sv

@@ -4,7 +4,7 @@
 //                          (MR-MCU-2, Product ID 0x57324D43 "W2MC").
 //
 // High-performance 2-wide Out-of-Order MCU core wrapping canonical
-// `rtl/core/mosaic_core.sv` (`p2` W2 balanced geometry: 2-wide decode/rename/
+// `rtl/core/backend/mosaic_core.sv` (`p2` W2 balanced geometry: 2-wide decode/rename/
 // dispatch/retire, ROB=64, PRF=96, 2x8 IQ, compact 1x128b VPU) with:
 //   1. Elaboration-enforced MANDATORY VLEN=128 VPU (`VEC_ENABLE == 1` AND
 //      `VLEN >= 128` AND `MOSAIC_VEC_VLEN >= 128` -> compile-time `$error` if
@@ -18,7 +18,7 @@
 //      `chimera_inj_*` ports with literal 0-cycle native bypass (`mode_key==0`)
 //      and root warm ICG clock gate.
 //
-// Zero edits to `rtl/core/mosaic_core.sv`. Verilator `-Wall` clean.
+// Zero edits to `rtl/core/backend/mosaic_core.sv`. Verilator `-Wall` clean.
 // ============================================================================
 
 `ifndef W2_CHIMERA_MCU_TOP_SV_

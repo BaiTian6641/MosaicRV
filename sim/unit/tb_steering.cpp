@@ -6,7 +6,7 @@
 // the two clusters' integer ALUs, the shared MUL/DIV and the shared LSU, each
 // with a capability mask, an occupancy, a capacity and an execution latency --
 // and, every cycle of every phase, an independent comparison of the DUT's whole
-// output surface against the contract written in rtl/core/mosaic_steering.sv.
+// output surface against the contract written in rtl/core/backend/mosaic_steering.sv.
 // The shadow shares no code with the RTL and derives its answers from that
 // prose, so agreeing with it is evidence about the contract rather than a
 // restatement of the implementation.

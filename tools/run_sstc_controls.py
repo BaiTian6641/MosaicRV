@@ -46,21 +46,21 @@ CASE = "sstc.supervisor_timer"
 CONTROLS = [
     (None, "-", "the shipping build: a control is only evidence if this passes",
      "RESULT PASS"),
-    ("MOSAIC_CSR_MUTANT_STCE_NO_GATE", "rtl/core/mosaic_csr.sv",
+    ("MOSAIC_CSR_MUTANT_STCE_NO_GATE", "rtl/core/backend/mosaic_csr.sv",
      "menvcfg.STCE no longer gates the stimecmp access, so S-mode may read and "
      "write it with the extension disabled",
      "is an illegal instruction (cause 2)"),
-    ("MOSAIC_CSR_MUTANT_STIMECMP_TM_NO_GATE", "rtl/core/mosaic_csr.sv",
+    ("MOSAIC_CSR_MUTANT_STIMECMP_TM_NO_GATE", "rtl/core/backend/mosaic_csr.sv",
      "mcounteren.TM no longer gates the stimecmp access",
      "is an illegal instruction (cause 2)"),
-    ("MOSAIC_CSR_MUTANT_STIMECMP_NEVER_PENDING", "rtl/core/mosaic_csr.sv",
+    ("MOSAIC_CSR_MUTANT_STIMECMP_NEVER_PENDING", "rtl/core/backend/mosaic_csr.sv",
      "the comparison never becomes pending: mip.STIP is always zero",
      "mip.STIP is the level"),
-    ("MOSAIC_CSR_MUTANT_STIMECMP_STUCK_PENDING", "rtl/core/mosaic_csr.sv",
+    ("MOSAIC_CSR_MUTANT_STIMECMP_STUCK_PENDING", "rtl/core/backend/mosaic_csr.sv",
      "the comparison latches pending and never un-pends, so writing stimecmp "
      "above time no longer clears STIP",
      "mip.STIP is the level"),
-    ("MOSAIC_INTERRUPT_MUTANT_STIP_WRITABLE", "rtl/core/mosaic_interrupt.sv",
+    ("MOSAIC_INTERRUPT_MUTANT_STIP_WRITABLE", "rtl/core/backend/mosaic_interrupt.sv",
      "the Sstc lock on mip.STIP is ignored: software writes the pending bit "
      "while menvcfg.STCE is set, and the latch it leaves is visible once STCE "
      "is cleared (while STCE is set the mip read is the comparison either way)",

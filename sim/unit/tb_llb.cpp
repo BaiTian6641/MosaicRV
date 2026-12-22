@@ -47,7 +47,7 @@
 //                     unreachable, even under a reused ASID.
 //   conservation      counters, occupancy and coverage agree at rest.
 //
-// Mutant switches (also listed in rtl/core/mosaic_llb.sv):
+// Mutant switches (also listed in rtl/core/lsu_cache/mosaic_llb.sv):
 //   MOSAIC_LLB_MUTANT_STORE_NO_INVALIDATE / MMIO_HIT / RACE_STALE_HIT /
 //   ASID_SWITCH_NO_INVALIDATE / VA_KEYED
 // ============================================================================

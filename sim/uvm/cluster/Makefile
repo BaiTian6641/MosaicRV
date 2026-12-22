@@ -28,10 +28,10 @@ ifneq ($(CCACHE_LIBEXEC),)
 endif
 
 RTL_SRCS := \
-	$(REPO_ROOT)/rtl/common/mosaic_sram_1rw.sv \
-	$(REPO_ROOT)/rtl/core/mosaic_l2_xor_comp.sv \
-	$(REPO_ROOT)/rtl/core/mosaic_l2_bank.sv \
-	$(REPO_ROOT)/rtl/core/mosaic_l2_coh_dir.sv \
+	$(REPO_ROOT)/rtl/core/sram/mosaic_sram_1rw.sv \
+	$(REPO_ROOT)/rtl/core/lsu_cache/mosaic_l2_xor_comp.sv \
+	$(REPO_ROOT)/rtl/core/lsu_cache/mosaic_l2_bank.sv \
+	$(REPO_ROOT)/rtl/core/lsu_cache/mosaic_l2_coh_dir.sv \
 	$(REPO_ROOT)/products/w4_chimera_mpu/bus/w4_chimera_mpu_axi4_bridge.sv \
 	$(REPO_ROOT)/products/w4_chimera_mpu/bus/w4_chimera_mpu_tilelink_bridge.sv \
 	$(REPO_ROOT)/rtl/soc/mosaic_aclint.sv \
@@ -40,9 +40,9 @@ RTL_SRCS := \
 	$(REPO_ROOT)/rtl/soc/mosaic_imsic.sv \
 	$(REPO_ROOT)/rtl/soc/mosaic_jtag_dtm.sv \
 	$(REPO_ROOT)/rtl/soc/mosaic_debug_dm.sv \
-	$(REPO_ROOT)/rtl/core/mosaic_trimode_dcls_ctrl.sv \
-	$(REPO_ROOT)/rtl/core/mosaic_cluster_xver_ras.sv \
-	$(REPO_ROOT)/rtl/core/mosaic_coh_sentinel.sv
+	$(REPO_ROOT)/rtl/core/backend/mosaic_trimode_dcls_ctrl.sv \
+	$(REPO_ROOT)/rtl/core/backend/mosaic_cluster_xver_ras.sv \
+	$(REPO_ROOT)/rtl/core/lsu_cache/mosaic_coh_sentinel.sv
 
 UVM_SRCS := \
 	mosaic_cluster_uvm_pkg.sv \
@@ -58,7 +58,9 @@ VERILATOR_FLAGS := \
 	$(VFAST_SPLIT) -MAKEFLAGS "$(VFAST_MFLAGS)" \
 	-CFLAGS "-O1 -std=c++17" \
 	-I$(REPO_ROOT)/rtl/common \
-	-I$(REPO_ROOT)/rtl/core \
+	-I$(REPO_ROOT)/rtl/core/sram \
+	-I$(REPO_ROOT)/rtl/core/lsu_cache \
+	-I$(REPO_ROOT)/rtl/core/backend \
 	-I$(REPO_ROOT)/rtl/soc \
 	-I$(REPO_ROOT)/products/w4_chimera_mpu/bus \
 	--top-module tb_uvm_cluster_top \
@@ -100,7 +102,7 @@ mutant-check:
 	    -Wall -Wno-DECLFILENAME -j $(BUILD_JOBS) --build-jobs $(BUILD_JOBS) \
 	    $(VFAST_SPLIT) -MAKEFLAGS "$(VFAST_MFLAGS)" -CFLAGS "-O1 -std=c++17" \
 	    -D$$macro \
-	    -I$(REPO_ROOT)/rtl/common -I$(REPO_ROOT)/rtl/core -I$(REPO_ROOT)/rtl/soc \
+	    -I$(REPO_ROOT)/rtl/common -I$(REPO_ROOT)/rtl/core/sram -I$(REPO_ROOT)/rtl/core/lsu_cache -I$(REPO_ROOT)/rtl/core/backend -I$(REPO_ROOT)/rtl/soc \
 	    -I$(REPO_ROOT)/products/w4_chimera_mpu/bus \
 	    --top-module tb_uvm_cluster_top --Mdir "$$mdir" \
 	    $(RTL_SRCS) $(UVM_SRCS) tb_uvm_cluster_main.cpp >/dev/null; \

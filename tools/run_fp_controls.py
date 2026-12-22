@@ -71,7 +71,7 @@ ENGINE_CASE = "fp.engine_arbitration"
 STATE_MUTANTS = [
     (
         "MOSAIC_CORE_MUTANT_FFLAGS_EARLY",
-        "rtl/core/mosaic_core.sv",
+        "rtl/core/backend/mosaic_core.sv",
         "the operation's flags are written into the architectural fcsr when the "
         "FP unit signals done, instead of when the operation retires, so a "
         "squashed operation has already leaked its flags -- the card's fail mode",
@@ -79,27 +79,27 @@ STATE_MUTANTS = [
     ),
     (
         "MOSAIC_CORE_MUTANT_FP_NO_UNBOX",
-        "rtl/core/mosaic_fp_unit.sv",
+        "rtl/core/fpu_vpu/mosaic_fp_unit.sv",
         "an unboxed single-precision operand is treated as a number instead of "
         "the canonical quiet NaN",
         "an unboxed operand is the canonical quiet NaN",
     ),
     (
         "MOSAIC_CORE_MUTANT_FP_NO_BOX",
-        "rtl/core/mosaic_fp_unit.sv",
+        "rtl/core/fpu_vpu/mosaic_fp_unit.sv",
         "a single-precision result is not NaN-boxed on the way to the register "
         "file",
         "boxes the destination",
     ),
     (
         "MOSAIC_CSR_MUTANT_FS_NO_DIRTY",
-        "rtl/core/mosaic_csr.sv",
+        "rtl/core/backend/mosaic_csr.sv",
         "an instruction that modifies FP state does not set mstatus.FS = Dirty",
         "an FP destination write establishes FS=Dirty",
     ),
     (
         "MOSAIC_CORE_MUTANT_FP_FS_OFF_IGNORED",
-        "rtl/core/mosaic_core.sv",
+        "rtl/core/backend/mosaic_core.sv",
         "FS-Off FP instructions bypass the precise illegal-instruction traps, "
         "including the rejected MMIO load and the arithmetic retry boundary",
         "FP_FS_OFF_TRAP",
@@ -109,7 +109,7 @@ STATE_MUTANTS = [
 ENGINE_MUTANTS = [
     (
         "MOSAIC_CORE_MUTANT_FP_SQUASH_WRITES",
-        "rtl/core/mosaic_fp_unit.sv",
+        "rtl/core/fpu_vpu/mosaic_fp_unit.sv",
         "at the FP unit's own ports: a flush neither cancels the executing "
         "operation nor invalidates the held destination, so a squashed "
         "operation completes afterwards and its stale writeback is published "
@@ -123,14 +123,14 @@ ENGINE_MUTANTS = [
     ),
     (
         "MOSAIC_CORE_MUTANT_FP_EXTRA_ENGINE_DISABLED",
-        "rtl/core/mosaic_fp_unit.sv",
+        "rtl/core/fpu_vpu/mosaic_fp_unit.sv",
         "only engine 0 can receive a request, so an independent short operation "
         "cannot issue while a long division executes on that engine",
         "overlap: a second independent operation is accepted while division executes",
     ),
     (
         "MOSAIC_CORE_MUTANT_FP_RESULT_IDENTITY",
-        "rtl/core/mosaic_fp_unit.sv",
+        "rtl/core/fpu_vpu/mosaic_fp_unit.sv",
         "the result arbiter attaches engine 0's destination/boxing metadata to "
         "a result selected from another engine",
         "out-of-order fast operation: completion preserves hart, ROB/uop and PRF generations",
@@ -154,7 +154,7 @@ def build(profile: str, case_id: str, entry: dict, defines: list, build_dir: str
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]

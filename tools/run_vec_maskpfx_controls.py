@@ -54,21 +54,21 @@ DEFAULT_CASE = "rvv.mask_prefix_vstart"
 MUTANTS = [
     (
         "MOSAIC_VEC_ALU_MUTANT_MASKPFX_NO_TRAP",
-        "rtl/core/mosaic_vec_alu.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_alu.sv",
         "the rule is not implemented at all: vmsbf/vmsif/vmsof execute from a "
         "non-zero vstart instead of raising an illegal-instruction exception",
         "vstart=1: a non-zero vstart did not raise an illegal instruction",
     ),
     (
         "MOSAIC_VEC_ALU_MUTANT_MASKPFX_TRAP_VSTART0",
-        "rtl/core/mosaic_vec_alu.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_alu.sv",
         "the rule fires at vstart == 0 too, so a mask-prefix instruction that "
         "must execute normally is wrongly refused",
         "vstart=0: the instruction was refused as illegal",
     ),
     (
         "MOSAIC_VEC_ALU_MUTANT_MASKPFX_WRONG_OP",
-        "rtl/core/mosaic_vec_alu.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_alu.sv",
         "vmsof is exempted, so only two of the three mask-prefix operations "
         "raise on a non-zero vstart",
         "vmsof vstart=1: a non-zero vstart did not raise an illegal instruction",
@@ -81,21 +81,21 @@ MUTANTS = [
 MUTANTS_SEMANTICS = [
     (
         "MOSAIC_VEC_ALU_MUTANT_MASKPFX_SAME_EXPR",
-        "rtl/core/mosaic_vec_alu.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_alu.sv",
         "vmsbf and vmsif share the set-including-first expression again, so "
         "vmsbf is wrong at the first set bit of every source that has one",
         "spec-anchor vmsbf src=148 k-bit2: 1 expected 0",
     ),
     (
         "MOSAIC_VEC_ALU_MUTANT_MASKPFX_ALLZERO",
-        "rtl/core/mosaic_vec_alu.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_alu.sv",
         "an all-zero active source is cleared for vmsbf/vmsif instead of the "
         "specification's all-ones",
         "all-zero vmsbf bit15: 0 expected 1",
     ),
     (
         "MOSAIC_VEC_ALU_MUTANT_MASKPFX_POS0",
-        "rtl/core/mosaic_vec_alu.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_alu.sv",
         "vmsbf reports a bit set before the first element when element 0 is "
         "itself the first set bit (k = 0)",
         "spec-anchor vmsbf src=149 k-bit0: 1 expected 0",
@@ -107,21 +107,21 @@ MUTANTS_SEMANTICS = [
 MUTANTS_MASKED = [
     (
         "MOSAIC_VEC_ALU_MUTANT_MASKPFX_SEARCH_ALL",
-        "rtl/core/mosaic_vec_alu.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_alu.sv",
         "the search for the first set bit is over all elements instead of the "
         "active ones, so a masked-off source bit is treated as the first",
         "masked-off-before-active k=2 vmsbf bit1: 0 expected 1",
     ),
     (
         "MOSAIC_VEC_ALU_MUTANT_MASKPFX_MASKED_SRC",
-        "rtl/core/mosaic_vec_alu.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_alu.sv",
         "a masked-off source element contributes a 1 to the search instead of "
         "being ignored, so it can be the first set bit with a zero source bit",
         "masked-position k=1 vmsif bit1: 0 expected 1",
     ),
     (
         "MOSAIC_VEC_ALU_MUTANT_MASKPFX_VMA",
-        "rtl/core/mosaic_vec_alu.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_alu.sv",
         "a masked-off destination element of a mask-prefix instruction under "
         "vma=1 is written with 0 instead of the mask-agnostic all-ones",
         "vma=1 pattern=0 vmsbf bit4: 0 expected 1",
@@ -151,7 +151,7 @@ def build(entry: dict, profile: str, defines: list, build_dir: str, case_id: str
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]

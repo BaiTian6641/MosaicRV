@@ -6,7 +6,7 @@
 // Thin parameterized wrapper around `w4_pod_top.sv` (`BASE_WIDTH = 4`,
 // `PRODUCT_ID = 32'h5738_5044` ["W8PD"], `POD_L0_BANK_LINES = 128` [16 KiB
 // 2-bank `pa[6]^pa[12]` Split/Merge Tile-L0]) sharing 100% of the canonical
-// parameterized Pod RTL (`w4_pod_top.sv` -> `rtl/core/mosaic_fused_dualcore.sv`).
+// parameterized Pod RTL (`w4_pod_top.sv` -> `rtl/core/backend/mosaic_fused_dualcore.sv`).
 // ============================================================================
 
 `ifndef W8_POD_TOP_SV_

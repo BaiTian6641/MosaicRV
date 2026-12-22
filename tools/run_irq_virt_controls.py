@@ -44,18 +44,18 @@ PROFILE = "p3"
 CASE_UNIT = "hypervisor.interrupt_virtualisation"
 UNIT_TOP = "mosaic_interrupt_tb"
 UNIT_SOURCES = [
-    "rtl/core/mosaic_pkg.sv",
-    "rtl/core/mosaic_interrupt.sv",
-    "sim/tb/mosaic_interrupt_tb.sv",
+    "rtl/common/mosaic_pkg.sv",
+    "rtl/core/backend/mosaic_interrupt.sv",
+    "sim/tb/unit_sv/mosaic_interrupt_tb.sv",
     "sim/unit/tb_irq_virt.cpp",
 ]
 
 CASE_CSR = "hypervisor.csr_block"
 CSR_TOP = "mosaic_csr_tb"
 CSR_SOURCES = [
-    "rtl/core/mosaic_pkg.sv",
-    "rtl/core/mosaic_csr.sv",
-    "sim/tb/mosaic_csr_tb.sv",
+    "rtl/common/mosaic_pkg.sv",
+    "rtl/core/backend/mosaic_csr.sv",
+    "sim/tb/unit_sv/mosaic_csr_tb.sv",
     "sim/unit/tb_csr_h.cpp",
 ]
 

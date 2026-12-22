@@ -3,7 +3,7 @@
 //
 // The hypervisor extension's two-stage address translation, driven against the
 // shipped translation cache and the two-stage walker it now wraps
-// (`sim/tb/mosaic_mmu_tb.sv`, which instantiates `mosaic_tlb` -> `mosaic_ptw2`
+// (`sim/tb/unit_sv/mosaic_mmu_tb.sv`, which instantiates `mosaic_tlb` -> `mosaic_ptw2`
 // -> `mosaic_ptw` twice). The driver owns the physical PTE port.
 //
 // Source (RISC-V Privileged Spec v1.12, tag Priv-v1.12, commit

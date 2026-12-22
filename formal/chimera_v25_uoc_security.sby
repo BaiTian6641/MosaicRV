@@ -33,5 +33,5 @@ memory_map
 opt -full
 
 [files]
-rtl/core/mosaic_chimera_uop_cache.sv
+rtl/core/chimera/mosaic_chimera_uop_cache.sv
 formal/chimera_v25_uoc_security_harness.sv

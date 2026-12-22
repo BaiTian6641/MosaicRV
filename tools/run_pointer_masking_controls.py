@@ -43,7 +43,7 @@ MUTANTS = [
     (
         "MOSAIC_CORE_MUTANT_PMM_IGNORE",
         "rtl",
-        "rtl/core/mosaic_pkg.sv",
+        "rtl/common/mosaic_pkg.sv",
         "the shared ignore rule is disabled, so the enabled case's tagged load "
         "is not transformed: it stays outside the PMP-allowed RAM and faults, "
         "instead of reaching the masked word",
@@ -52,7 +52,7 @@ MUTANTS = [
     (
         "MOSAIC_CORE_MUTANT_PMM_ALWAYS",
         "rtl",
-        "rtl/core/mosaic_pkg.sv",
+        "rtl/common/mosaic_pkg.sv",
         "the shared ignore rule transforms every address regardless of PMM and "
         "privilege, so the disabled case's tagged address is masked into RAM and "
         "stops faulting",
@@ -61,7 +61,7 @@ MUTANTS = [
     (
         "MOSAIC_CORE_MUTANT_PMM_VEC_IGNORE",
         "rtl",
-        "rtl/core/mosaic_core.sv",
+        "rtl/core/backend/mosaic_core.sv",
         "only the vector LSU is handed PMM=00, so the scalar scenarios pass and "
         "the vector load's tagged base is not transformed -- the vector scenario "
         "is the first to fail",
@@ -70,7 +70,7 @@ MUTANTS = [
     (
         "MOSAIC_CSR_MUTANT_PMM_NO_WARL",
         "rtl",
-        "rtl/core/mosaic_csr.sv",
+        "rtl/core/backend/mosaic_csr.sv",
         "senvcfg.PMM accepts the reserved 01 and the unimplemented PMLEN=16 "
         "encoding 11, so a write reads back an undefined PMM",
         "writing PMM=11 (PMLEN=16, unimplemented) reads back disabled",
@@ -94,7 +94,7 @@ def build(entry: dict, defines: list, profile: str, build_dir: str) -> str:
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]

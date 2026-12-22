@@ -3,7 +3,7 @@
 //
 // The DUT is never its own oracle. Every output is compared, on every cycle of
 // every phase, against an independent C++ shadow written from the *contract*
-// documented in rtl/core/mosaic_rob.sv -- the descriptor/bitmap rule, the
+// documented in rtl/core/backend/mosaic_rob.sv -- the descriptor/bitmap rule, the
 // generation rule, the flush rule -- and not from the RTL's structure. The
 // shadow shares no code with the RTL and never looks at Verilator internals, so
 // agreeing with it is evidence about the contract rather than a restatement of

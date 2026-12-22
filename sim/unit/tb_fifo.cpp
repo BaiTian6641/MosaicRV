@@ -1,7 +1,7 @@
 // CASE=fifo.backpressure -- work package I-005.
 //
 // Drives the four `mosaic_fifo` instances (DEPTH = 1, 2, 3, 8) and the
-// `mosaic_skid_buffer` in sim/tb/mosaic_fifo_tb.sv through interleaved
+// `mosaic_skid_buffer` in sim/tb/unit_sv/mosaic_fifo_tb.sv through interleaved
 // push/pop, full, empty, stall and mid-stall reset stimulus, and checks every
 // one of them, every cycle, against an *independent* shadow model.
 //

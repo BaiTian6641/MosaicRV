@@ -7,9 +7,9 @@
 `config/contracts/event_v1.json` is the frozen V-008 interface. This tool proves
 that the three things that must agree, do:
 
-  * the SystemVerilog tap -- `rtl/core/mosaic_retire.sv`'s per-lane `ev_*` ports
+  * the SystemVerilog tap -- `rtl/core/backend/mosaic_retire.sv`'s per-lane `ev_*` ports
     (combinational, one record per acknowledged lane, up to the retire width) and
-    `sim/tb/mosaic_bringup_tb.sv`'s `c_evt_*` wrapper ports (registered, one
+    `sim/tb/unit_sv/mosaic_bringup_tb.sv`'s `c_evt_*` wrapper ports (registered, one
     record per commit);
   * the host record `sim/common/event_tap.h`'s `RetireEvent`;
   * the one serialiser `sim/common/event_codec.h`/`.cpp` -- its field list,
@@ -51,8 +51,8 @@ REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file_
 
 SCHEMA_REL = os.path.join("config", "contracts", "event_v1.json")
 CODEC_REL = os.path.join("sim", "common", "event_codec.h")
-RETIRE_REL = os.path.join("rtl", "core", "mosaic_retire.sv")
-TAP_SV_REL = os.path.join("sim", "tb", "mosaic_bringup_tb.sv")
+RETIRE_REL = os.path.join("rtl", "core", "backend", "mosaic_retire.sv")
+TAP_SV_REL = os.path.join("sim", "tb", "unit_sv", "mosaic_bringup_tb.sv")
 TAP_H_REL = os.path.join("sim", "common", "event_tap.h")
 
 # The files a negative control may mutate. They are the interface itself: the

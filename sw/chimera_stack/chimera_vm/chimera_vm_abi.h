@@ -3,8 +3,8 @@
  * sw/chimera_stack/chimera_vm/chimera_vm_abi.h
  * W4 Chimera-Omni v3.1 Phase 6A -- Domain 1: Chimera-VM Hypervisor ABI
  *
- * 100% aligned with certified W4 v3.1 RTL (`rtl/core/mosaic_csr.sv`,
- * `rtl/core/mosaic_mmu_v31.sv`, `rtl/core/mosaic_ptw.sv`) and Phase 5A
+ * 100% aligned with certified W4 v3.1 RTL (`rtl/core/backend/mosaic_csr.sv`,
+ * `rtl/core/mmu/mosaic_mmu_v31.sv`, `rtl/core/mmu/mosaic_ptw.sv`) and Phase 5A
  * <= 16 KiB Write-Locked Millicode ROM (`sw/millicode/millicode_abi.h`).
  *
  * Zero hardcoded guest opcodes (R01 == 0). Zero middle-dot characters.

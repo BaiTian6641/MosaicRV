@@ -20,7 +20,7 @@
 `default_nettype none
 
 // Lightweight formal contract stub for `mosaic_chimera_nano_mcu_fe`
-// Models exact FSM_EMIT protocol of rtl/core/mosaic_chimera_nano_mcu_fe.sv:1169-1316
+// Models exact FSM_EMIT protocol of rtl/core/chimera/mosaic_chimera_nano_mcu_fe.sv:1169-1316
 module mosaic_chimera_nano_mcu_fe #(
     parameter int unsigned XLEN                 = 64,
     parameter int unsigned EMIT_W               = 2,

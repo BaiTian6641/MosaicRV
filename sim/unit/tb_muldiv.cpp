@@ -11,7 +11,7 @@
 //     misreading of the ISA.
 //   * the TIMING AND CONTROL come from a small state machine (`ShadowMulDiv`)
 //     written from the contract documented at the top of
-//     rtl/core/mosaic_muldiv.sv: one operation in flight, ready only in idle,
+//     rtl/core/backend/mosaic_muldiv.sv: one operation in flight, ready only in idle,
 //     result held until taken, flush cancels everything and is ready next
 //     cycle. It shares no code with the RTL and holds no Verilator types.
 //

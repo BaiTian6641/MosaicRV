@@ -10,7 +10,7 @@
     "summary": "Certified W4 v2.7 (4bf5fec2) already implements full RVA23U64+RVA23S64 M/S/H/U privileges, Sv39/Sv48 4 KiB and 16 KiB paging, Svpbmt, Svadu (with Wave 26 2-beat atomic CAS lock + snoop guard), Svinval, Svnapot, Zicbom/Zicboz, Sstc (stimecmp), Sscofpmf, Zacas/Zabha/Zalasr, RVV 1.0, ACLINT, PLIC v1.0, NS16550A UART, and VirtIO-MMIO v2, proven in Verilator E2E C preflight (sim/os_bringup/linux_preflight_kernel.c stages 0-7). To boot stock Alpine Linux riscv64 6.x on VCU1525 + DDR4 cleanly, two P0 config/DTS items must be applied (expand mosaic_pa_cacheable() past 2 MiB to full DDR4 and omit unwired Smaia/Ssaia + ACLINT SSWI from DTS), plus one P1 VirtIO-MMIO fix if VirtIO-blk/net is used beyond initramfs.",
     "verified_capabilities_at_4bf5fec2": {
       "isa_string_linux_safe": "rv64imafdcv_zicbom_zicboz_zicntr_zicsr_zifencei_zihpm_zba_zbb_zbs_zacas_zabha_zalasr_svpbmt_svadu_sstc_sscofpmf",
-      "misa_advertisement": "RV64IMAFDCVB + H(bit7) + S(bit18) + U(bit20) in rtl/core/mosaic_csr.sv:206-212 when ENABLE_W22_CSRS=1 and MOSAIC_CSR_HAS_H=1",
+      "misa_advertisement": "RV64IMAFDCVB + H(bit7) + S(bit18) + U(bit20) in rtl/core/backend/mosaic_csr.sv:206-212 when ENABLE_W22_CSRS=1 and MOSAIC_CSR_HAS_H=1",
       "mmu_modes": [
         "Bare (satp.MODE=0)",
         "Sv39 (satp.MODE=8)",
@@ -39,14 +39,14 @@
       {
         "id": "W4-OS-GAP-01",
         "severity": "P0_CRITICAL_FOR_DDR4",
-        "component": "config/memory/p3.json + tools/gen_manifest.py + rtl/core/mosaic_core.sv (udtlb_cache_q)",
+        "component": "config/memory/p3.json + tools/gen_manifest.py + rtl/core/backend/mosaic_core.sv (udtlb_cache_q)",
         "finding": "config/memory/p3.json defines ram size as 2 MiB (0x8000_0000..0x801F_FFFF), so generated mosaic_cfg_pkg::mosaic_pa_cacheable(pa) returns 0 for all DDR4 PA >= 0x8020_0000 (even though w4_cluster_top.sv:514 pa_is_ram() is open-ended pa >= 0x8000_0000). This forces L1I/L1D/Tile-L0 bypass and clears udtlb_cache_q (mosaic_core.sv:24189) for the entire Linux kernel, initramfs, and page allocator.",
         "fix": "Generate the VCU1525 DDR4 build's mosaic_cfg_pkg.svh with ram.size matching the installed DDR4 window (e.g., 4 GiB 0x1_0000_0000 or 16 GiB 0x4_0000_0000 at 0x8000_0000) AND compile with -DMOSAIC_CLUSTER_SOC_MMIO so mosaic_uop_pkg::is_device_addr() covers ACLINT/PLIC/UART/VirtIO/APLIC/CSR/IMSIC."
       },
       {
         "id": "W4-OS-GAP-02",
         "severity": "P0_CRITICAL_FOR_LINUX_DTS",
-        "component": "rtl/core/mosaic_csr.sv + products/w4_chimera_mpu/cluster/w4_cluster_top.sv + sim/os_bringup/fdt_gen.py",
+        "component": "rtl/core/backend/mosaic_csr.sv + products/w4_chimera_mpu/cluster/w4_cluster_top.sv + sim/os_bringup/fdt_gen.py",
         "finding": "fdt_gen.py advertises smaia_ssaia, /soc/aplic@10010000, /soc/imsics@24000000, /soc/imsics@25000000, and ACLINT SSWI (0x0200_C000). However, mosaic_csr.sv at 4bf5fec2 does not wire AIA indirect CPU CSRs (miselect/mireg/mtopei 0x350/0x351/0x35C or siselect/sireg/stopei 0x150/0x151/0x15C; IMSIC CSR access exists only via CLUSTER_CSR MMIO at 0x1002_0030..0x1002_0040), and w4_cluster_top.sv:4308 leaves aclint_ssip_w/aclint_ssip_set_w unconnected. Advertising smaia/ssaia or ACLINT SSWI causes upstream OpenSBI / Linux 6.x irq-riscv-imsic-early to trap on illegal CSR instructions.",
         "fix": "Use w4_vcu1525_ddr4.dts (provided in this kit): omit smaia/ssaia, /soc/aplic, /soc/imsics, and aclint-sswi so OpenSBI + Alpine Linux 6.x boot cleanly on verified ACLINT MSWI/MTIMER + PLIC v1.0 + Sstc. Also omit ztso from Linux riscv,isa because mcfg_ztso (0x7C1) resets to 0 (RVWMO)."
       },
@@ -60,7 +60,7 @@
       {
         "id": "W4-OS-GAP-04",
         "severity": "P2_PERFORMANCE_NOTE_UNDER_SV39_SV48",
-        "component": "rtl/core/mosaic_core.sv (line 26818, 26859) + rtl/core/mosaic_load_queue.sv (line 301, 1584, 1647)",
+        "component": "rtl/core/backend/mosaic_core.sv (line 26818, 26859) + rtl/core/lsu_cache/mosaic_load_queue.sv (line 301, 1584, 1647)",
         "finding": "Under Sv39/Sv48 (xlate_active_c=1), mosaic_core.sv:26859 sets fast_sq_fwd_ok_i=0 -> va_synonym_guard_c=1 in mosaic_load_queue.sv:301. Consequently, non-Tile-L0 loads (!l0_fast0_c) block behind any older store in SQ (blocked_c = ... || (va_synonym_guard_c && l1_iss0_q.older_sq)) and check page-offset DW overlap [11:3] against sq_inflight_pa_i (safe for VA synonyms in 4 KiB pages, and sq_inflight_blk_all_i is 0 when fe_fast_fetch_en_i=1 and CORE_L1D_NB_EN=1 unless CMO/line-cross). Likewise, fe_lbuf fast-path prefetch is gated by !xlate_active_c/!fetch_xlate_active_c. Architecturally 100% sound, with modest IPC overhead under VM; fixing Gap-01 is essential so udtlb_cache_q stays 1 and sv_fast_fwd0_ok_c/sv_fast_fwd1_ok_c remain active.",
         "fix": "No correctness blocker for Linux boot. Fix Gap-01 first; optionally track VA-tagged or PA-tagged SQ entries later to lift va_synonym_guard_c serialization under Linux."
       },

@@ -18,7 +18,7 @@ runs it. Every mutant must:
 The two defects are the two directions the case must separate: the FP unit
 *refusing* the instruction (the advertisement would be false again) and the FP
 unit *executing* it but never committing its flags (the precise-flag rule
-broken). The mutating source is rtl/core/mosaic_core.sv: these are integration
+broken). The mutating source is rtl/core/backend/mosaic_core.sv: these are integration
 defects, not unit defects -- the unit's own defects are covered by
 tools/run_vec_fp_controls.py on CASE=rvv.fp_flags_reduction.
 
@@ -49,28 +49,28 @@ CASE_ID = "rvv.fp_core"
 MUTANTS = [
     (
         "MOSAIC_CORE_MUTANT_VEC_FP_CAPS_OFF",
-        "rtl/core/mosaic_core.sv",
+        "rtl/core/backend/mosaic_core.sv",
         "the vector-FP capability word is clear, so the wired unit refuses the "
         "family and the instruction traps illegal again",
         "no trap is taken",
     ),
     (
         "MOSAIC_CORE_MUTANT_VEC_FP_FLAGS_DROP",
-        "rtl/core/mosaic_core.sv",
+        "rtl/core/backend/mosaic_core.sv",
         "the vector-FP lane executes and writes its result, but its committed "
         "flags never reach the architectural fcsr",
         "fflags = NV|OF|NX",
     ),
     (
         "MOSAIC_CORE_MUTANT_VEC_FP_FS_OFF_IGNORED",
-        "rtl/core/mosaic_core.sv",
+        "rtl/core/backend/mosaic_core.sv",
         "the vector engine's FP half stops consulting mstatus.FS, so a vector "
         "FP macro launches and commits from FP-state-Off",
         "exactly one trap is taken",
     ),
     (
         "MOSAIC_CORE_MUTANT_VEC_SLIDE_GPR",
-        "rtl/core/mosaic_core.sv",
+        "rtl/core/backend/mosaic_core.sv",
         "FP slide reads the integer namespace, discarding real f0",
         "fp-slide-core sew32 cell0 element0",
     ),
@@ -93,7 +93,7 @@ def build(entry: dict, profile: str, defines: list, build_dir: str) -> str:
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]

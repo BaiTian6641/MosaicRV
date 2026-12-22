@@ -154,12 +154,12 @@ memory_map
 opt -full
 
 [files]
-rtl/core/mosaic_pkg.sv
-rtl/core/mosaic_alu.sv
-rtl/core/mosaic_chimera_ctrl.sv
-rtl/core/mosaic_chimera_parsevm.sv
-rtl/core/mosaic_chimera_uop_cache.sv
-rtl/core/mosaic_chimera_emitter.sv
-rtl/core/mosaic_chimera_uop_bridge.sv
-rtl/core/mosaic_chimera_vm_fetch.sv
+rtl/common/mosaic_pkg.sv
+rtl/core/backend/mosaic_alu.sv
+archive/rtl_legacy_chimera/mosaic_chimera_ctrl.sv
+archive/rtl_legacy_chimera/mosaic_chimera_parsevm.sv
+rtl/core/chimera/mosaic_chimera_uop_cache.sv
+archive/rtl_legacy_chimera/mosaic_chimera_emitter.sv
+rtl/core/chimera/mosaic_chimera_uop_bridge.sv
+archive/rtl_legacy_chimera/mosaic_chimera_vm_fetch.sv
 formal/chimera_omni_primitives.sv

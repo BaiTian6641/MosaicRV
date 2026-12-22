@@ -1397,7 +1397,7 @@
       "severity": "P0_CORRECTNESS_HARDWARE_RTL",
       "scope": "W4 Chimera-Omni v2.7 RTL (4bf5fec2) - U-mode Cacheable Self-Modifying Code / Nested JIT without FENCE.I",
       "title": "Missing L1D->L1I Hardware Coherence on Chimera cvm_uoc_coh_inv_c Pulse",
-      "rtl_location": "rtl/core/mosaic_core.sv:7367 (u_icache_path.inv_valid_i = 1'b0, inv_pa_i = 64'd0) and rtl/core/mosaic_core.sv:20338 (non-coherent write-back u_dcache_path)",
+      "rtl_location": "rtl/core/backend/mosaic_core.sv:7367 (u_icache_path.inv_valid_i = 1'b0, inv_pa_i = 64'd0) and rtl/core/backend/mosaic_core.sv:20338 (non-coherent write-back u_dcache_path)",
       "mechanism": "W4 v2.7's 16-PPN x 64-CL exact SMC filter + 512-bit folded PPN Bloom filter accurately detects every store to UOC-cached JIT code (32/32 epochs triggered cvm_uoc_coh_inv_c; 0/64 false triggers on co-resident CL 8 data writes in the same 4 KiB page) and invalidates the UOC. However, cvm_uoc_coh_inv_c does NOT clean the dirty L1D line or invalidate the stale L1I line (u_icache_path.inv_valid_i is tied to 1'b0; only RISC-V FENCE.I invokes the cf_state CF_D->CF_I flush FSM). Consequently, UOC refill immediately fetches stale Epoch-0 guest machine bytes from L1I and re-installs stale uops into the UOC.",
       "live_reproduction_evidence": {
         "expected_all_live_sig": "0x2e2b2fac3ee19f87",
@@ -1405,7 +1405,7 @@
         "a64_jit_pbmt0_sig": "0x7731915d4454e6c7",
         "x64_jit_pbmt0_sig": "0x7731915d4454e6c7",
         "coh_inv_pulses_fired": 32,
-        "why_prior_tests_missed_it": "sim/tb/tb_w27_273b_uoc_stress.cpp S4 Live SMC explicitly executed M-mode FENCE.I after patching."
+        "why_prior_tests_missed_it": "archive/sim_prototypes/tb_w27_273b_uoc_stress.cpp S4 Live SMC explicitly executed M-mode FENCE.I after patching."
       },
       "os_software_workaround_verified_live": "Mapping ONLY the RWX JIT code heap page (VA 0x3000) with RISC-V Svpbmt NC (MENVCFG.PBMTE=1, PTE[62:61]=2'b01) bypasses L1D/L1I for that page while retaining full 1024-UOC caching (99.20% AArch64 / 99.11% x86-64 UOC hit rate). Both AArch64 Nested-JIT and x86-64 Nested-JIT (Ztso=1) pass 100% bit-exact (0x2e2b2fac3ee19f87) on both HARD_SRAM=0 and HARD_SRAM=1.",
       "v3_rtl_fix": "Wire cvm_uoc_coh_inv_c to trigger either (a) targeted L1D writeback-clean + u_icache_path.inv_valid_i=1 line invalidation on coh_wr_addr_q, or (b) the existing cf_state CF_D->CF_I hardware flush FSM (zero overhead on non-SMC workloads since cvm_uoc_coh_inv_c==0). Additionally, replace full-UOC wipe with targeted 64B-cacheline / set invalidation in v3.0 to eliminate the measured 4,024c (A64) / 6,720c (x86-64 Ztso) per-patch patcher-code refill penalty."

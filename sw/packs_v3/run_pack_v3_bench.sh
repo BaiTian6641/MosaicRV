@@ -68,25 +68,26 @@ build_variant() {
     -Wno-DECLFILENAME -Wno-VARHIDDEN \
     -DNO_MESSAGE -DW4_ENFORCE_SKU_GEOM -DW4_DEFAULT_SKU_STD_PROD \
     -GUSE_ICS55_HARD_SRAM="$hard_sram" -GENABLE_TILE_L0=1 \
-    -I"$SKU_DIR/rtl" -Irtl/common -Irtl/core -Iproducts/w4_chimera_mpu/rtl \
+    -I"$SKU_DIR/rtl" -Iproducts/w4_chimera_mpu/rtl \
     -Iproducts/w4_chimera_mpu/nodes/icsprout55 \
-    -y rtl/core -y rtl/common -y products/w4_chimera_mpu/nodes/icsprout55 \
+    -f rtl/w4_v31_vlib.f -f rtl/w4_v31_legacy_vlib.f \
+    -y products/w4_chimera_mpu/nodes/icsprout55 \
     products/w4_chimera_mpu/verify/mosaic_core_lint.vlt \
     -CFLAGS "-O2 -std=c++17 -I$WT_ROOT/sw/packs_v3/generated -I$WT_ROOT/sw/millicode" \
     --top-module w4_chimera_mpu_top \
     --Mdir "$mdir" -o "sim_$tag" \
     ${extra_models[@]+"${extra_models[@]}"} \
-    rtl/core/mosaic_pkg.sv \
-    rtl/core/mosaic_uop_pkg.sv \
-    rtl/core/mosaic_htlb_pkg.sv \
+    rtl/common/mosaic_pkg.sv \
+    rtl/common/mosaic_uop_pkg.sv \
+    rtl/common/mosaic_htlb_pkg.sv \
     products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv \
     products/w4_chimera_mpu/nodes/icsprout55/w4_sram_1rw_ics55.sv \
     products/w4_chimera_mpu/nodes/icsprout55/w4_chimera_sram_ics55.sv \
     products/w4_chimera_mpu/nodes/icsprout55/w4_tile_l0_data_ics55.sv \
-    rtl/core/mosaic_ztso_snoop.sv \
-    rtl/core/mosaic_core.sv \
+    rtl/core/lsu_cache/mosaic_ztso_snoop.sv \
+    rtl/core/backend/mosaic_core.sv \
     products/w4_chimera_mpu/rtl/w4_chimera_mpu_top.sv \
-    sim/tb/tb_w4_v31_pack_v3_bench.cpp > "$OUT_ROOT/${tag}_build.log" 2>&1
+    sim/tb/w4_v31/tb_w4_v31_pack_v3_bench.cpp > "$OUT_ROOT/${tag}_build.log" 2>&1
 }
 
 echo "=== [2/5] Compiling H0 & H1 Verilator Binaries ==="

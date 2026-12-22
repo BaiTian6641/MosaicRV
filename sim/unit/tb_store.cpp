@@ -2,7 +2,7 @@
 // tb_store.cpp -- CASE=store.wrong_path_visibility, work package I-034.
 //
 // The DUT is never its own oracle. The shadow below is an independent model of
-// the *contract* documented in rtl/core/mosaic_store_queue.sv: an ordered list
+// the *contract* documented in rtl/core/lsu_cache/mosaic_store_queue.sv: an ordered list
 // of entries in program order, a pointer that separates authorised from
 // unauthorised entries, a squash that removes a suffix of the unauthorised ones,
 // and a drain that takes position 0 only when it is authorised and both its

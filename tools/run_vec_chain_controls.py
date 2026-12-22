@@ -33,7 +33,7 @@ CASE_ID = "rvv.chaining_hazards"
 MUTANTS = [
     (
         "MOSAIC_VEC_CHAIN_MUTANT_MACRO_READY",
-        "rtl/core/mosaic_vec_chain.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_chain.sv",
         "readiness is a macro-level ready bit -- one element written makes the "
         "whole producing macro look ready, so a consumer reads an element its "
         "producer has not written (the card's first fail mode)",
@@ -41,7 +41,7 @@ MUTANTS = [
     ),
     (
         "MOSAIC_VEC_CHAIN_MUTANT_STALE_PACKET",
-        "rtl/core/mosaic_vec_chain.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_chain.sv",
         "the packet identity check is dropped, so a packet from a cancelled "
         "generation is accepted by the new descriptor that took the slot (the "
         "card's second fail mode)",
@@ -49,14 +49,14 @@ MUTANTS = [
     ),
     (
         "MOSAIC_VEC_CHAIN_MUTANT_WAR_RELEASE",
-        "rtl/core/mosaic_vec_chain.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_chain.sv",
         "a WAR release fires because some other reader is free, ignoring the "
         "reader whose element read is still outstanding",
         "war A: element 4 was released while the consumer had read only",
     ),
     (
         "MOSAIC_VEC_CHAIN_MUTANT_REORDER",
-        "rtl/core/mosaic_vec_chain.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_chain.sv",
         "the forwarding path returns the neighbouring element's data, so the "
         "element-order contract inside one macro is broken",
         "order ascending: element 0 read",
@@ -80,7 +80,7 @@ def build(entry: dict, profile: str, defines: list, build_dir: str) -> str:
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]

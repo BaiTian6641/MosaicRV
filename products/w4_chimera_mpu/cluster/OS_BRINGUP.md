@@ -10,7 +10,7 @@ Self-contained, zero-external-toolchain-dependency firmware, Flattened Device Tr
 | `bootrom.S` | Multi-hart BootROM (`0x0000_0000` reset window; relocatable). Hart 0 passes DTB PA (`0x8018_0000`) in `a1` and jumps to M-mode firmware; secondary harts park in `WFI` polling `ACLINT msip[mhartid]`. |
 | `sbi_stub.S` | OpenSBI-compatible M-mode firmware (`0x8000_0000`). Configures `mtvec`, per-hart `mscratch`, `PMP`, `medeleg`/`mideleg`, `menvcfg` (`PBMTE` + `Zicbom`/`Zicboz`), enables hardware **16 KiB `PG16K` page granule via CSR `mcfg_mmu` (`0x7C2 = 1`)**, implements SBI v2.0 `BASE`/`TIME`/`IPI`/`HSM`/`DBCN` ecalls, and forwards M-mode `MTIP`/`MSIP` to S-mode `STIP`/`SSIP`. |
 | `kernel_16k_smp_stub.S` | S-mode 16 KiB-granule Sv48 SMP kernel (`0x8002_0000`) + U-mode user program (`PA 0x8003_0000 -> VA 0x4177_0000`, `L0[1500]`). Parses live DTB, constructs 4-level Sv48-PG16K page tables (`14b` offset, `11b` VPNs), enables `satp (MODE=9)` + `sfence.vma`, brings up Hart 1 via `SBI_EXT_HSM` + `SBI_EXT_IPI` + `MoXOR-L2` AMO barrier, catches S-mode timer IRQ (`scause=0x8000000000000005`), prints console output via `UART16550A`, performs live `VirtIO-MMIO v2` split-virtqueue block read + IEEE 802.3 CRC32 verification, enters U-mode via `sret`, exercises all 4 x 4 KiB sub-pages inside a single 16 KiB user page, and handles U-mode `ecall` (`scause=8`). |
-| `build_os_image.py` | Pure-Python two-pass RV64IA + Zicsr + Zifencei assembler & image packager (plus optional `--verify-gcc` cross-check against `riscv64-elf-gcc` / `riscv64-unknown-elf-gcc`). Emits raw binaries or C++17 header consumed by `sim/tb/tb_w22_os_cluster_boot.cpp`. |
+| `build_os_image.py` | Pure-Python two-pass RV64IA + Zicsr + Zifencei assembler & image packager (plus optional `--verify-gcc` cross-check against `riscv64-elf-gcc` / `riscv64-unknown-elf-gcc`). Emits raw binaries or C++17 header consumed by `sim/tb/w4_v31/tb_w22_os_cluster_boot.cpp`. |
 | `../tb/tb_w22_os_cluster_boot.cpp` | Live Verilator E2E testbench instantiating `w4_cluster_top` (`2C/2B`, `L2_WAYS=4`, `L2_SETS=32`, `ENABLE_XOR_COMP=1`, `ENABLE_XVER_RAS=1`, `RESET_PC=0`) with AXI4 BootROM+RAM, live VirtIO-MMIO v2 split-virtqueue disk backend, and live UART16550A console capture. |
 
 ## 2. Physical & Virtual Memory Map (Sv48 16 KiB Granule)
@@ -52,13 +52,13 @@ verilator --cc --exe --build -j 1 --x-assign 0 --x-initial unique \
   -GENABLE_XOR_COMP=1 -GENABLE_XVER_RAS=1 -GPOD_MODE_EN=0 -GRESET_PC=0 \
   --top-module w4_cluster_top --Mdir build/w22_os_boot/obj -o sim_w22_os_cluster_boot \
   -CFLAGS "-O1 -std=c++17 -I$(pwd)/build/w22_os_boot" \
-  rtl/core/mosaic_pkg.sv rtl/core/mosaic_uop_pkg.sv \
+  rtl/common/mosaic_pkg.sv rtl/common/mosaic_uop_pkg.sv \
   products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv \
-  rtl/core/mosaic_ztso_snoop.sv rtl/core/mosaic_core.sv \
+  rtl/core/lsu_cache/mosaic_ztso_snoop.sv rtl/core/backend/mosaic_core.sv \
   products/w4_chimera_mpu/rtl/w4_chimera_mpu_top.sv \
   products/w4_chimera_mpu/bus/w4_chimera_mpu_tilelink_bridge.sv \
   products/w4_chimera_mpu/cluster/w4_cluster_top.sv \
-  sim/tb/tb_w22_os_cluster_boot.cpp
+  sim/tb/w4_v31/tb_w22_os_cluster_boot.cpp
 ./build/w22_os_boot/obj/sim_w22_os_cluster_boot
 ```
 

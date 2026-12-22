@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // ============================================================================
 // MosaicRV W4 v4.0 -- Formal Isolation, Policy & Checkpoint Harness for
-// `rtl/core/mosaic_uvrf.sv` (`formal/w4_v40_uvrf_alias_harness.sv`)
+// `rtl/core/fpu_vpu/mosaic_uvrf.sv` (`formal/w4_v40_uvrf_alias_harness.sv`)
 // ============================================================================
 // Proves (BMC + Unbounded k-Induction + Cover + 3/3 Active Mutants KILLED):
 //   P1 (Dual-Mode Architectural Routing & Native f/v Isolation):

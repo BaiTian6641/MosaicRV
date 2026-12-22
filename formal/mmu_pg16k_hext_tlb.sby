@@ -112,9 +112,9 @@ opt -full
 [files]
 build/p3/rtl/mosaic_cfg_pkg.svh
 build/p3/rtl/mosaic_csr_pkg.svh
-rtl/core/mosaic_pkg.sv
-rtl/core/mosaic_ptw.sv
-rtl/core/mosaic_ptw2.sv
-rtl/core/mosaic_tlb.sv
-rtl/core/mosaic_pmp.sv
+rtl/common/mosaic_pkg.sv
+rtl/core/mmu/mosaic_ptw.sv
+rtl/core/mmu/mosaic_ptw2.sv
+rtl/core/mmu/mosaic_tlb.sv
+rtl/core/mmu/mosaic_pmp.sv
 formal/mmu_pg16k_hext_tlb.sv

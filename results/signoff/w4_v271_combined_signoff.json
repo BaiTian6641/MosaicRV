@@ -80,7 +80,7 @@
         "R2-P0-2 (Signed 8-bit per-ROB rob_cvm_pc_adj_q -> rob_head0_true_pc_c exact guest PC recovery on variable-length glen != 4 cold & warm branches for rob_head_replay_c and trap_epc_irq)",
         "R2-P1-1 (Removed cvm_smc_hold_fe_c from cvm_pmp_deny_rsp_c & cvm_ic_abort_rsp_c; non-faulting abort pop; gated CVM_IC_REQ -> CVM_IC_RSP with cvm_ic_req_valid_c; guarded empty-ROB clear with !cvm_win_fault_w; 0 spurious mcause=1 across KILL-4 48/48 and R2-P0-3 28/28)"
       ],
-      "permanent_smc_redteam_tb": "sim/tb/w4_largeapp_nested_jit/tb_w4_v271_smc_redteam.cpp",
+      "permanent_smc_redteam_tb": "sim/tb/w4_v31/w4_largeapp_nested_jit/tb_w4_v271_smc_redteam.cpp",
       "permanent_smc_redteam_h0_h1_byte_exact": true,
       "permanent_smc_redteam_log_lines": [
         "=== W4 v2.7.1 Permanent SMC Coherence Red-Team Regression ===",

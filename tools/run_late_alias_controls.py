@@ -4,7 +4,7 @@ load speculation and violation replay).
 
     python3 tools/run_late_alias_controls.py [--profile p0] [--only NO_LATE]
 
-Each control injects exactly one defect into rtl/core/mosaic_load_queue.sv,
+Each control injects exactly one defect into rtl/core/lsu_cache/mosaic_load_queue.sv,
 rebuilds the case from a deleted build directory, runs it, and requires exit 1
 with the named check in the failure text.
 """
@@ -28,42 +28,42 @@ CASE_ID = "lsu.late_alias_replay"
 MUTANTS = [
     (
         "MOSAIC_LQ_MUTANT_NO_LATE_ALIAS_REPLAY",
-        "rtl/core/mosaic_load_queue.sv",
+        "rtl/core/lsu_cache/mosaic_load_queue.sv",
         "late store address resolution never triggers a violation replay, so a "
         "speculative load retires stale memory bytes instead of the older store's data",
         "[aliasing-inflight] lq-result-mask: forward mask 0x00000000, expected 0x000000ff",
     ),
     (
         "MOSAIC_LQ_MUTANT_ALIAS_BYTE0_ONLY",
-        "rtl/core/mosaic_load_queue.sv",
+        "rtl/core/lsu_cache/mosaic_load_queue.sv",
         "late-alias detection checks only byte 0 of the load, missing a narrow "
         "store that resolves onto upper bytes of a wider load",
         "[partial-byte-alias] lq-result-mask: forward mask 0x00000000, expected 0x000000c0",
     ),
     (
         "MOSAIC_LQ_MUTANT_ALWAYS_REPLAY_LATE",
-        "rtl/core/mosaic_load_queue.sv",
+        "rtl/core/lsu_cache/mosaic_load_queue.sv",
         "every late older store address resolution is treated as aliasing, "
         "replaying non-aliasing speculative loads unnecessarily",
         "[non-aliasing-late] non-aliasing-no-replay: non-aliasing late store triggered an unnecessary replay",
     ),
     (
         "MOSAIC_LQ_MUTANT_REPLAY_NO_THROTTLE",
-        "rtl/core/mosaic_load_queue.sv",
+        "rtl/core/lsu_cache/mosaic_load_queue.sv",
         "a replayed load does not switch to conservative disambiguation, so "
         "staggered late store resolutions cause repeated speculative re-issue and replay",
         "[loop-prevention] loop-prev-throttled-on-s2: replayed load re-issued speculatively",
     ),
     (
         "MOSAIC_LQ_MUTANT_REPLAY_LOAD_ONLY",
-        "rtl/core/mosaic_load_queue.sv",
+        "rtl/core/lsu_cache/mosaic_load_queue.sv",
         "violation recovery only recomputes the oldest violating load without "
         "invalidating younger issued loads that captured tainted state",
         "[tainted-younger-work] lq-result-mask: forward mask 0x000000ff, expected 0x00000000",
     ),
     (
         "MOSAIC_LQ_MUTANT_NO_REPLAY_CTR",
-        "rtl/core/mosaic_load_queue.sv",
+        "rtl/core/lsu_cache/mosaic_load_queue.sv",
         "o_replay_ctr is not incremented when a late-alias violation fires",
         "[aliasing-inflight] aliasing-inflight-replay-ctr: replay counter did not increment to 1",
     ),
@@ -85,7 +85,7 @@ def build(entry: dict, defines: list, profile: str, build_dir: str) -> str:
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]

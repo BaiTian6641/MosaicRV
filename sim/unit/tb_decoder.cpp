@@ -1,6 +1,6 @@
 // CASE=decode.rv64im_reserved -- work package I-010.
 //
-// Drives rtl/core/mosaic_decoder.sv and compares every field of its
+// Drives rtl/core/frontend/mosaic_decoder.sv and compares every field of its
 // `decode_ctl_t` against an INDEPENDENT C++ reference decoder written from the
 // RISC-V ISA manual, plus named assertions about the encodings the card calls
 // out by name.
@@ -57,7 +57,7 @@
 namespace {
 
 // ------------------------------------------------------- mosaic_pkg encodings
-// Mirrors of rtl/core/mosaic_pkg.sv. The numbering is part of the contract
+// Mirrors of rtl/common/mosaic_pkg.sv. The numbering is part of the contract
 // between the decoder and the functional units, so the directed phase asserts
 // every ALU operation by number: if the package were renumbered this case fails
 // instead of silently agreeing with a renumbered decoder.

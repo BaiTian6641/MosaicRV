@@ -43,7 +43,7 @@ def classify_array(cell: str, size: int, width: int, is_fe_lbuf: bool) -> dict:
         return {
             "group": "fe_lbuf",
             "instance_path": inst_path,
-            "rtl_location": "rtl/core/mosaic_core.sv:5741-5782",
+            "rtl_location": "rtl/core/backend/mosaic_core.sv:5741-5782",
             "depth": size,
             "width": width,
             "bits": size * width,
@@ -73,7 +73,7 @@ def classify_array(cell: str, size: int, width: int, is_fe_lbuf: bool) -> dict:
         return {
             "group": "bpu_bimodal",
             "instance_path": inst_path,
-            "rtl_location": "rtl/core/mosaic_predictor.sv:731-816",
+            "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:731-816",
             "depth": size,
             "width": width,
             "bits": size * width,
@@ -106,7 +106,7 @@ def classify_array(cell: str, size: int, width: int, is_fe_lbuf: bool) -> dict:
     # 2. 2-Way BTB (2 arrays: btb_w0_sram_q, btb_w1_sram_q)
     if "btb_w0_sram_q" in clean or "btb_w1_sram_q" in clean:
         way = "w0" if "w0" in clean else "w1"
-        loc = "rtl/core/mosaic_predictor.sv:1334-1353" if way == "w0" else "rtl/core/mosaic_predictor.sv:3488-3513"
+        loc = "rtl/core/frontend/mosaic_predictor.sv:1334-1353" if way == "w0" else "rtl/core/frontend/mosaic_predictor.sv:3488-3513"
         return {
             "group": "btb_2way",
             "instance_path": inst_path,
@@ -139,7 +139,7 @@ def classify_array(cell: str, size: int, width: int, is_fe_lbuf: bool) -> dict:
         return {
             "group": "tage_6bank",
             "instance_path": inst_path,
-            "rtl_location": "rtl/core/mosaic_predictor.sv:3646-3732",
+            "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:3646-3732",
             "depth": size,
             "width": width,
             "bits": size * width,
@@ -183,7 +183,7 @@ def classify_array(cell: str, size: int, width: int, is_fe_lbuf: bool) -> dict:
         return {
             "group": "sc_3table",
             "instance_path": inst_path,
-            "rtl_location": "rtl/core/mosaic_predictor.sv:3856-4018",
+            "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:3856-4018",
             "depth": size,
             "width": width,
             "bits": size * width,
@@ -216,7 +216,7 @@ def classify_array(cell: str, size: int, width: int, is_fe_lbuf: bool) -> dict:
         return {
             "group": "loop_predictor",
             "instance_path": inst_path,
-            "rtl_location": "rtl/core/mosaic_predictor.sv:4021-4102",
+            "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:4021-4102",
             "depth": size,
             "width": width,
             "bits": size * width,
@@ -245,7 +245,7 @@ def classify_array(cell: str, size: int, width: int, is_fe_lbuf: bool) -> dict:
         return {
             "group": "ittage_tags",
             "instance_path": inst_path,
-            "rtl_location": "rtl/core/mosaic_predictor.sv:4172-4414",
+            "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:4172-4414",
             "depth": size,
             "width": width,
             "bits": size * width,
@@ -275,7 +275,7 @@ def classify_array(cell: str, size: int, width: int, is_fe_lbuf: bool) -> dict:
         return {
             "group": "ittage_targets",
             "instance_path": inst_path,
-            "rtl_location": "rtl/core/mosaic_predictor.sv:4174-4423",
+            "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:4174-4423",
             "depth": size,
             "width": width,
             "bits": size * width,
@@ -378,7 +378,7 @@ def main() -> None:
         "target_sku": "W4_STD_PROD",
         "hw_cfg_hash64": "0x75b80555d788dd1f",
         "pdk_sram_compiler": "ICsprout55 v2 `ics55_ecos_sram` (TMHDSPZ055ABA) — STRICTLY 1RW SINGLE-PORT ONLY",
-        "source_elaboration": "products/w4_chimera_mpu/fpga/aws_f2/vu47p_post_opt_sizing.json (post_opt) + RTL line-by-line audit of rtl/core/mosaic_core.sv & rtl/core/mosaic_predictor.sv",
+        "source_elaboration": "products/w4_chimera_mpu/fpga/aws_f2/vu47p_post_opt_sizing.json (post_opt) + RTL line-by-line audit of rtl/core/backend/mosaic_core.sv & rtl/core/frontend/mosaic_predictor.sv",
         "summary": {
             "total_audited_arrays": len(entries),
             "fe_lbuf_arrays": 4,
@@ -444,7 +444,7 @@ def main() -> None:
         "- **Target:** `w4_chimera_mpu_top` (`SKU=W4_STD_PROD`, `hw_cfg_hash64=0x75b80555d788dd1f`, `SYNC_PRED_SRAM=1`, `CORE_FE_LBUF_LINES=4`).",
         "- **Official 55nm SRAM Library Audited:** `/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros/` (`TMHDSPZ055ABA` — all 12 delivered macros are **strictly `1RW` single-port** `CLK/CEB/GWEB/A/D/Q`; **zero** `1R1W` SDP or `2RW` dual-port compilers are included).",
         "- **Total Audited Post-Phase-2 Sync Arrays:** **`48` arrays (`571,840` bits / `69.8047 KiB`)**:",
-        "  - **`4 / 48` (`fe_lbuf`, `144,384` bits / `17.6250 KiB`, `25.25%` of bits): GENUINE `1RW` SINGLE-PORT — DIRECTLY MAPPABLE to `ics55_ecos_sram`** (mutually exclusive `if (bk_sram_we*_c) ... else if (bk_sram_re*_c) ...` sharing a single address `bk_addr_c` in `rtl/core/mosaic_core.sv:5741-5782`). Requires `20` macros (`16x 64x128_m4_ww + 4x 64x64_m4_ww = 0.3547 mm²` bare) — exposing that the legacy Run 3A shell's `4x 32x128_m4_vt2` (`2 KiB`, `0.0693 mm²`) reservation was undersized by `8.8x`.",
+        "  - **`4 / 48` (`fe_lbuf`, `144,384` bits / `17.6250 KiB`, `25.25%` of bits): GENUINE `1RW` SINGLE-PORT — DIRECTLY MAPPABLE to `ics55_ecos_sram`** (mutually exclusive `if (bk_sram_we*_c) ... else if (bk_sram_re*_c) ...` sharing a single address `bk_addr_c` in `rtl/core/backend/mosaic_core.sv:5741-5782`). Requires `20` macros (`16x 64x128_m4_ww + 4x 64x64_m4_ww = 0.3547 mm²` bare) — exposing that the legacy Run 3A shell's `4x 32x128_m4_vt2` (`2 KiB`, `0.0693 mm²`) reservation was undersized by `8.8x`.",
         "  - **`44 / 48` (`mosaic_predictor`, `427,456` bits / `52.1797 KiB`, `74.75%` of bits): TRUE `1R1W` SIMPLE DUAL-PORT (SDP) — CANNOT MAP DIRECTLY to `1RW` `ics55_ecos_sram` AS-IS!** Despite `_1rw` generate-block names (`g_bpu_pack8_sync_1rw`, `g_btb_w0_sync_1rw`, `g_wt_sync_1rw`, `g_wt_bank_1rw`), every single array executes two independent `if (we)` and `if (re)` statements with **simultaneous distinct read and write addresses** on the same `posedge clk`. This maps cleanly to FPGA simple dual-port (SDP) block RAMs, but on 55nm ASIC requires EITHER:",
         "    1. **1RW RTL Refactor (Path A/B):** Read-priority + 1-to-2-entry write-deferral buffer w/ CAM bypass on `q`/`q2`, 2-cycle non-pipelined RMW on `_u` (eliminating same-cycle R/W), 1-bit TAGE/BTB/ITTAGE tag trim for exact `64b`/`128b` widths, and clock-gated latch-SCM for tiny `<=4 Kbit` SC/LP/ITT-tag arrays -> **`21–28` official `1RW` macros (`0.295–0.405 mm²` bare) + `~0.085 mm²` SCM**, `<0.15%–0.35%` IPC impact, `1`-cycle read latency preserved.",
         "    2. **Foundry 55nm `2PRF` (`1R1W`) SRAM Compiler (Path C):** License two-port register-file (`1R1W`) compiler from foundry matching the exact 44-array RTL port contract (`0` RTL changes, `0.00%` IPC impact, `~0.58 mm²` bare at `~1.45x` bitcell density vs `1RW`).",

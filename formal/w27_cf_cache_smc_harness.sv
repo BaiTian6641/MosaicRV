@@ -2,7 +2,7 @@
 // w27_cf_cache_smc_harness -- SymbiYosys formal verification harness for:
 //   (A) Wave 27 Phase 1B Fix 1: Exact 16-PPN x 64-CL + 512-bit Folded
 //       Physical-Page Bloom Filter (`ppn[8:0] ^ ppn[17:9]`) + 1-cycle
-//       `cvm_hi_ppn_pend_q` SMC Coherence Filter (`rtl/core/mosaic_core.sv`).
+//       `cvm_hi_ppn_pend_q` SMC Coherence Filter (`rtl/core/backend/mosaic_core.sv`).
 //       Proves:
 //         P1_SMC_INV:   Ghost-witness inductive invariant across ALL fills,
 //                       hi-PPN cross-page fills, back-to-back hi-PPN spills,
@@ -17,7 +17,7 @@
 //
 //   (B) Wave 27 Phase 1A/1B: 2-Way Linear-Probe CF-Cache Fail-Closed
 //       `FAULT_CF_CACHE_MISS` (`8'd28` -> `scause=22` virtual-instruction trap)
-//       matching `rtl/core/mosaic_chimera_v2_fe.sv` + `mosaic_chimera_emitter.sv`
+//       matching `archive/rtl_legacy_chimera/mosaic_chimera_v2_fe.sv` + `mosaic_chimera_emitter.sv`
 //       + `mosaic_chimera_uop_bridge.sv`.
 //       Proves:
 //         P4_CF_FAIL_CLOSED: Any lookup missing the 2-way CF-Cache (unmapped key,
@@ -90,7 +90,7 @@ module w27_cf_cache_smc_harness #(
   wire [63:0] rec_cl_mask_w = (64'd1 << rec_cl_a_i) |
                               (rec_has_cl_b_i ? (64'd1 << (rec_cl_a_i + 6'd1)) : 64'd0);
 
-  // Store cacheline span decode (identical to rtl/core/mosaic_core.sv:34812)
+  // Store cacheline span decode (identical to rtl/core/backend/mosaic_core.sv:34812)
   wire       coh_cl_cross_w   = (({1'b0, coh_wr_addr_i[5:0]} +
                                   {3'd0, (coh_wr_bytes_i != 4'd0) ? (coh_wr_bytes_i - 4'd1) : 4'd7}) >= 7'd64);
   wire [5:0] coh_cl0_w        = coh_wr_addr_i[11:6];

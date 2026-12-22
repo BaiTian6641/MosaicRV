@@ -1,9 +1,9 @@
 // ============================================================================
 // tb_iq.cpp -- CASE=iq.wakeup_insert_select, work package I-022.
 //
-// Drives the two `mosaic_iq` instances in sim/tb/mosaic_iq_tb.sv and checks
+// Drives the two `mosaic_iq` instances in sim/tb/unit_sv/mosaic_iq_tb.sv and checks
 // every one of them, every cycle, against an *independent* shadow model written
-// from the prose contract at the top of rtl/core/mosaic_iq.sv.
+// from the prose contract at the top of rtl/core/backend/mosaic_iq.sv.
 //
 // ------------------------------------------------ independence of the model
 //

@@ -3,7 +3,7 @@
 // formal/w27_272b_wcb_core.sv -- Wave 27 Phase 27.2 Track 27.2B Formal Proof
 //
 // Proves the core-level `mosaic_wcb` integration contract used in
-// `rtl/core/mosaic_core.sv` (`W27_CORE_WCB_EN = 1`):
+// `rtl/core/backend/mosaic_core.sv` (`W27_CORE_WCB_EN = 1`):
 //   1. Byte-exact 3-level refinement across WCB -> In-Flight L1D Beat -> L1D:
 //      `{WCB overlay > In-Flight Beat overlay > L1D} == ref_mem` for EVERY byte.
 //   2. Dual younger-load snoop ports (`ld_snoop_*` and `ld_snoop2_*`) forward

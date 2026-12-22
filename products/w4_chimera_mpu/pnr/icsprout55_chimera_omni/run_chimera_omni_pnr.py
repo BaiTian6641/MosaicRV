@@ -959,7 +959,7 @@ def main() -> int:
         "vm_fetch": dict(
             key="vm_fetch",
             design_name="mosaic_chimera_vm_fetch",
-            sv_files=["rtl/core/mosaic_chimera_vm_fetch.sv"],
+            sv_files=["archive/rtl_legacy_chimera/mosaic_chimera_vm_fetch.sv"],
             params=["-GBEAT_BYTES=8", "-GQUEUE_BYTES=32", "-GPIPE_ALIGN_OUT=1"],
             macros=[],
             expected_counts={},
@@ -969,7 +969,7 @@ def main() -> int:
         "aux6_rename": dict(
             key="aux6_rename",
             design_name="mosaic_aux6_rename",
-            sv_files=["rtl/core/mosaic_aux6_rename.sv"],
+            sv_files=["rtl/core/backend/mosaic_aux6_rename.sv"],
             params=["-GPHYS_AUX_N=16", "-GBR_CKPTS=8", "-GNUM_THREADS=1", "-GALLOC_W=4", "-GRET_W=4", "-GWB_PORTS=1", "-GPIPE_FREE_HEAD=1"],
             macros=[],
             expected_counts={},
@@ -981,7 +981,7 @@ def main() -> int:
             design_name="mosaic_chimera_uop_cache",
             sv_files=[
                 "products/w4_chimera_mpu/nodes/icsprout55/w4_chimera_sram_ics55.sv",
-                "rtl/core/mosaic_chimera_uop_cache.sv",
+                "rtl/core/chimera/mosaic_chimera_uop_cache.sv",
             ],
             params=[
                 "-GENTRIES=512",
@@ -1000,10 +1000,10 @@ def main() -> int:
             key="parsevm_p4",
             design_name="mosaic_chimera_parsevm",
             sv_files=[
-                "rtl/core/mosaic_pkg.sv",
-                "rtl/core/mosaic_uop_pkg.sv",
+                "rtl/common/mosaic_pkg.sv",
+                "rtl/common/mosaic_uop_pkg.sv",
                 "products/w4_chimera_mpu/nodes/icsprout55/w4_chimera_sram_ics55.sv",
-                "rtl/core/mosaic_chimera_parsevm.sv",
+                "archive/rtl_legacy_chimera/mosaic_chimera_parsevm.sv",
             ],
             params=[
                 "-GLUT_ENTRIES=256",

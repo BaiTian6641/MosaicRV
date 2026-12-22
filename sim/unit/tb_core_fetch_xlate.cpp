@@ -5,7 +5,7 @@
 //
 // Sv39 is advertised in the p1/p2/p3 ISA strings, but instruction fetch appears
 // not to be translated: the I-cache request carries the virtual PC
-// (rtl/core/mosaic_core.sv `ic_cpu_req.addr = fetch_next_pc`), the page-table
+// (rtl/core/backend/mosaic_core.sv `ic_cpu_req.addr = fetch_next_pc`), the page-table
 // walker serves stores and loads only (`ptw_xl_req_valid = !ptw_busy_q &&
 // (st_req_valid || lq_xl_req_valid)`), and no fetch-side TLB exists.
 //

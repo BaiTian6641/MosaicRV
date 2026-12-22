@@ -75,9 +75,9 @@ def extract(src):
 
 def lanes():
     # Combinational production LSU paths, specialized to a single scalar beat.
-    pkg = (ROOT / "rtl/core/mosaic_pkg.sv").read_text()
-    uop = (ROOT / "rtl/core/mosaic_uop_pkg.sv").read_text()
-    lsu = (ROOT / "rtl/core/mosaic_lsu_endpoint.sv").read_text()
+    pkg = (ROOT / "rtl/common/mosaic_pkg.sv").read_text()
+    uop = (ROOT / "rtl/common/mosaic_uop_pkg.sv").read_text()
+    lsu = (ROOT / "rtl/core/lsu_cache/mosaic_lsu_endpoint.sv").read_text()
     return ("package mosaic_pkg;\n" +
             block(pkg, "  localparam logic [2:0] SZ_BYTE", "SZ_DBL  = 3'd3;", inclusive=True) +
             "endpackage\nmodule nc_lanes;\n  localparam XLEN=64;\n" +

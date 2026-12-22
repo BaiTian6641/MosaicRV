@@ -6,7 +6,7 @@
 // STOP_ADMIT -> DRAIN -> ACK -> PUBLISH -> RESUME. The DUT is never its own
 // oracle. Every combinational answer, every registered state bit and every
 // counter is compared against an independent C++ shadow written from the
-// *contract* documented in rtl/core/mosaic_owner_fsm.sv -- not from the RTL's
+// *contract* documented in rtl/core/lsu_cache/mosaic_owner_fsm.sv -- not from the RTL's
 // structure.
 //
 // The shadow's independent representation is deliberate, and it is where most of

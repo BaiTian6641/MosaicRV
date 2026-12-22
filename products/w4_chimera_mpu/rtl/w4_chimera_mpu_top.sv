@@ -1,8 +1,8 @@
 // ============================================================================
 // w4_chimera_mpu_top.sv -- Canonical MosaicRV W4-Chimera-MPU Product Core Top.
 //
-// Instantiates canonical `rtl/core/mosaic_core.sv` with mandatory RVV 1.0
-// (`VEC_ENABLE = 1'b1`) alongside a live `rtl/core/mosaic_ztso_snoop.sv`
+// Instantiates canonical `rtl/core/backend/mosaic_core.sv` with mandatory RVV 1.0
+// (`VEC_ENABLE = 1'b1`) alongside a live `rtl/core/lsu_cache/mosaic_ztso_snoop.sv`
 // dynamic Ztso load-load snoop-violation replay engine, an active-low reset
 // synchronizer, clean native instruction/data master ports, CLINT/PLIC/IMSIC
 // interrupt inputs, and RVFI/debug/telemetry observation ports.
@@ -466,7 +466,7 @@ module w4_chimera_mpu_top #(
 
   // ----------------------------------------- Canonical mosaic_core Instance
   // Mandatory RVV 1.0 (VEC_ENABLE = 1'b1). u_fetch already instantiates with
-  // ENABLE_PRED = 1'b0 inside canonical rtl/core/mosaic_core.sv.
+  // ENABLE_PRED = 1'b0 inside canonical rtl/core/backend/mosaic_core.sv.
   /* verilator lint_off PINCONNECTEMPTY */
   mosaic_core #(
       .HART_ID             (HART_ID),

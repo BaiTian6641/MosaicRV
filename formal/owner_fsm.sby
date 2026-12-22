@@ -146,4 +146,4 @@ endmodule
 
 [files]
 build/p0/rtl/mosaic_cfg_pkg.svh
-rtl/core/mosaic_owner_fsm.sv
+rtl/core/lsu_cache/mosaic_owner_fsm.sv

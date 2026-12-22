@@ -33,7 +33,7 @@ derivation against an independent model of RVV.
 
 ## The machine these programs target
 
-The delivered vector engine is the one `rtl/core/mosaic_core.sv` wires today.
+The delivered vector engine is the one `rtl/core/backend/mosaic_core.sv` wires today.
 Its capability word `VEC_ALU_CAPS` advertises **sixteen** of the seventeen ALU
 families — `ADDSUB` (0), `WIDE` (1), `MUL` (2), `MULW` (3), `SHIFT` (4),
 `LOGIC` (6), `MINMAX` (7), `CMP` (8), `SAT` (9), `MASKLOG` (10), `MASKPFX` (11),

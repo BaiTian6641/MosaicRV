@@ -19,7 +19,7 @@ import subprocess
 import run_unit
 
 CASE = "muldiv.engine_arbitration"
-SOURCE = "rtl/core/mosaic_md_unit.sv"
+SOURCE = "rtl/core/backend/mosaic_md_unit.sv"
 CONTROLS = (
     (
         "MOSAIC_CORE_MUTANT_MD_EXTRA_ENGINE_DISABLED",

@@ -43,7 +43,7 @@ CASE_ID = "rvv.descriptor_legality"
 MUTANTS = [
     (
         "MOSAIC_VEC_MUTANT_ILLEGAL_ACCEPTED",
-        "rtl/core/mosaic_vec_desc.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_desc.sv",
         "a widening configuration whose destination EMUL exceeds 8 is accepted, "
         "so a combination the legality matrix calls illegal gets a legal verdict "
         "and an instruction the profile does not implement would execute",
@@ -51,7 +51,7 @@ MUTANTS = [
     ),
     (
         "MOSAIC_VEC_MUTANT_LOSE_PROGRESS",
-        "rtl/core/mosaic_vec_desc.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_desc.sv",
         "every element completion is dropped from the bitmap, so the descriptor "
         "loses progress and a restart would redo committed elements -- the "
         "descriptor cannot say what actually retired",
@@ -59,7 +59,7 @@ MUTANTS = [
     ),
     (
         "MOSAIC_VEC_MUTANT_LANE_VLEN",
-        "rtl/core/mosaic_vec_desc.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_desc.sv",
         "the runtime lane quota leaks into the architectural VLEN, so changing "
         "the number of physical lanes changes the ISA -- a lane resize must "
         "change throughput only",
@@ -84,7 +84,7 @@ def build(entry: dict, profile: str, defines: list, build_dir: str) -> str:
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]

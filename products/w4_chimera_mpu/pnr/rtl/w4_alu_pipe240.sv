@@ -3,9 +3,9 @@
 // for MosaicRV W4-Chimera-MPU 130nm High-Frequency P&R Closure
 // (`Sky130HD >= 240 MHz` & `IHP SG13G2 >= 300 MHz`).
 //
-// 100% bit-exact functional equivalent to canonical `rtl/core/mosaic_alu.sv`
+// 100% bit-exact functional equivalent to canonical `rtl/core/backend/mosaic_alu.sv`
 // across all RV64I + Zba + Zbb + Zbc + Zbs + Zbkb + Zbkx + Zicond + Chimera
-// aux6 flag-tap operations, while keeping `rtl/core/mosaic_alu.sv` untouched.
+// aux6 flag-tap operations, while keeping `rtl/core/backend/mosaic_alu.sv` untouched.
 //
 // 2-Stage II=1 Split-Pipeline Microarchitecture (~10-11 gate levels / stage):
 //   Stage 1 (Inputs -> s1_*_q):

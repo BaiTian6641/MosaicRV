@@ -55,28 +55,28 @@ MUTANTS = {
     "core.zfhmin_program": [
         (
             "MOSAIC_FPU_MUTANT_FMV_X_H_NOEXT",
-            "rtl/core/mosaic_fpu.sv",
+            "rtl/core/fpu_vpu/mosaic_fpu.sv",
             "fmv.x.h zero-extends instead of sign-extending, so a negative half "
             "loses its sign",
             "fmv.x.h x10, f2",
         ),
         (
             "MOSAIC_FPU_MUTANT_CVT_H_ALWAYS_RNE",
-            "rtl/core/mosaic_fpu.sv",
+            "rtl/core/fpu_vpu/mosaic_fpu.sv",
             "the narrowing half conversion ignores the instruction's rm field "
             "and always rounds to nearest-ties-to-even",
             "fcvt.h.s f3, f21, rup",
         ),
         (
             "MOSAIC_CORE_MUTANT_FP_HALF_NOBOX",
-            "rtl/core/mosaic_core.sv",
+            "rtl/core/backend/mosaic_core.sv",
             "an flh's 16-bit result is not NaN-boxed, so the f-register holds a "
             "value the register-file rule itself reads back as a half NaN",
             "flh f1, 0(x9)",
         ),
         (
             "MOSAIC_CORE_MUTANT_FP_RM_RESERVED_LEGAL",
-            "rtl/core/mosaic_core.sv",
+            "rtl/core/backend/mosaic_core.sv",
             "the reserved rounding modes 101/110 are accepted, so a form whose "
             "rm field names one executes instead of being refused",
             "fcvt.s.h rm=101",
@@ -85,48 +85,48 @@ MUTANTS = {
     "core.zfa_program": [
         (
             "MOSAIC_FPU_MUTANT_FLEQ_SIGNALLING",
-            "rtl/core/mosaic_fpu.sv",
+            "rtl/core/fpu_vpu/mosaic_fpu.sv",
             "fleq/fltq raise NV for *any* NaN operand, the way fle/flt do, "
             "instead of only for a signalling NaN",
             "after fleq.s x25, qNaN, 1.0",
         ),
         (
             "MOSAIC_FPU_MUTANT_FMINM_NAN",
-            "rtl/core/mosaic_fpu.sv",
+            "rtl/core/fpu_vpu/mosaic_fpu.sv",
             "fminm/fmaxm return the non-NaN operand when one input is NaN, "
             "exactly like fmin/fmax, instead of the canonical NaN",
             "fminm.s f23, qNaN, 1.0",
         ),
         (
             "MOSAIC_FPU_MUTANT_MINM_ZERO_SIGN",
-            "rtl/core/mosaic_fpu.sv",
+            "rtl/core/fpu_vpu/mosaic_fpu.sv",
             "the signed-zero rule of fminm/fmaxm is swapped, so fminm(+0,-0) "
             "returns +0 and fmaxm returns -0",
             "fminm.s f27, +0, -0",
         ),
         (
             "MOSAIC_FPU_MUTANT_FLI_WRONG",
-            "rtl/core/mosaic_fpu.sv",
+            "rtl/core/fpu_vpu/mosaic_fpu.sv",
             "fli.s entry 9 is the wrong constant (0.375 for 0.3125)",
             "fli.s f3, 0.3125",
         ),
         (
             "MOSAIC_FPU_MUTANT_CVTMOD_SATURATE",
-            "rtl/core/mosaic_fpu.sv",
+            "rtl/core/fpu_vpu/mosaic_fpu.sv",
             "fcvtmod.w.d saturates like fcvt.w.d instead of taking the low 32 "
             "bits of the unbounded result",
             "fcvtmod.w.d x10, 2^31",
         ),
         (
             "MOSAIC_FPU_MUTANT_ROUND_NX",
-            "rtl/core/mosaic_fpu.sv",
+            "rtl/core/fpu_vpu/mosaic_fpu.sv",
             "fround sets NX whenever the input was inexact, exactly like "
             "froundnx, instead of never",
             "after fround.s f8, 1.5, rne",
         ),
         (
             "MOSAIC_CORE_MUTANT_FP_RM_RESERVED_LEGAL",
-            "rtl/core/mosaic_core.sv",
+            "rtl/core/backend/mosaic_core.sv",
             "the reserved rounding modes 101/110 are accepted, so fround.s with "
             "rm=101 executes instead of being refused",
             "fround.s rm=101",
@@ -170,7 +170,7 @@ def _verilator_command(entry: dict, defines: list, profile: str,
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]

@@ -45,11 +45,11 @@ build_and_run() {
     "$N/w4_sram_1rw_ics55.sv" \
     "$N/w4_l1i_data_ics55.sv" \
     "$N/w4_l1d_data_ics55.sv" \
-    rtl/core/mosaic_cache_bank.sv \
-    rtl/core/mosaic_cache.sv \
-    rtl/core/mosaic_icache.sv \
+    rtl/core/lsu_cache/mosaic_cache_bank.sv \
+    rtl/core/lsu_cache/mosaic_cache.sv \
+    rtl/core/frontend/mosaic_icache.sv \
     "$N/tb_w24_ics55_sram_top.sv" \
-    sim/tb/tb_w24_ics55_sram_wrappers.cpp > "$OUT_ROOT/${tag}_build.log" 2>&1
+    archive/sim_prototypes/tb_w24_ics55_sram_wrappers.cpp > "$OUT_ROOT/${tag}_build.log" 2>&1
 
   set +e
   "$mdir/sim_$tag" > "$OUT_ROOT/${tag}_run.log" 2>&1

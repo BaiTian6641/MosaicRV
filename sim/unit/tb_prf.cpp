@@ -3,7 +3,7 @@
 //
 // The DUT is never its own oracle. Every output and every piece of stored state
 // is compared against an independent C++ shadow written from the *contract*
-// documented in rtl/core/mosaic_prf.sv -- not from the RTL's structure. The
+// documented in rtl/core/backend/mosaic_prf.sv -- not from the RTL's structure. The
 // shadow holds its own per-bank storage, its own validity bits, its own
 // generation and data words and its own counters, and it derives the bank/row
 // decode, the bank arbitration, the write-through rule, the admission rule and

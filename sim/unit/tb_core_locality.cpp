@@ -3,9 +3,9 @@
 //
 // The DUT is the integrated core (the same `mosaic_core_tb` every core case
 // drives) with the data cache enabled and the two locality structures wired into
-// its line port: the clean-copy locality buffer (rtl/core/mosaic_llb.sv) and the
-// bounded prefetcher (rtl/core/mosaic_prefetch.sv), through
-// rtl/core/mosaic_locality_path.sv, inside rtl/core/mosaic_l1_cache_path.sv.
+// its line port: the clean-copy locality buffer (rtl/core/lsu_cache/mosaic_llb.sv) and the
+// bounded prefetcher (rtl/core/lsu_cache/mosaic_prefetch.sv), through
+// rtl/core/lsu_cache/mosaic_locality_path.sv, inside rtl/core/lsu_cache/mosaic_l1_cache_path.sv.
 //
 // ---------------------------------------------------------------- the phases
 //

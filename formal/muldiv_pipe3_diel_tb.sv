@@ -1,5 +1,5 @@
 // Formal harness for Wave 26 W26-2: 3-stage II=1 pipelined 64x64 multiplier
-// (`rtl/core/mosaic_muldiv.sv`, PIPE_MUL_EN = 1).
+// (`rtl/core/backend/mosaic_muldiv.sv`, PIPE_MUL_EN = 1).
 //
 // Proves:
 //   1. `FORMAL_DIEL_CTRL` (bmc + unbounded `abc pdr` prove + cover):

@@ -46,7 +46,7 @@ opt -full
 
 [files]
 rtl/common/mosaic_icg.sv
-rtl/common/mosaic_sram_1rw.sv
-rtl/core/mosaic_l2_xor_comp.sv
-rtl/core/mosaic_l2_bank.sv
+rtl/core/sram/mosaic_sram_1rw.sv
+rtl/core/lsu_cache/mosaic_l2_xor_comp.sv
+rtl/core/lsu_cache/mosaic_l2_bank.sv
 formal/l2_wb_containment_props.svh

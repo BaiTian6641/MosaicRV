@@ -2,7 +2,7 @@
 
 - **Generated:** `2026-12-05T10:10:23Z`
 - **Git SHA:** `62cb4357`
-- **Yosys Version:** `Yosys 0.69+post (git sha1 143eb14f9cc55d6f8927e68523b0c9d2166ed02c)` (`workers=1`, `OMP_NUM_THREADS=1`, 0 `$dlatch` / 0 `$mod` / **1 pre-existing `$div` finding(s)**: `$div` @ `rtl/core/mosaic_vec_lsu.sv:760.42-760.66`)
+- **Yosys Version:** `Yosys 0.69+post (git sha1 143eb14f9cc55d6f8927e68523b0c9d2166ed02c)` (`workers=1`, `OMP_NUM_THREADS=1`, 0 `$dlatch` / 0 `$mod` / **1 pre-existing `$div` finding(s)**: `$div` @ `rtl/core/fpu_vpu/mosaic_vec_lsu.sv:760.42-760.66`)
 - **Top Target:** `w4_chimera_mpu_top` (`SKU=W4_STD_PROD`, `ENABLE_PG16K=1`, `PMM_PMLEN16_EN=1`, `ENABLE_CHIMERA_VM_FETCH=1`, `ICG_EN=0`)
 
 ## 1. Full `W4_STD_PROD` Top-Level Hierarchical ASIC Census (Real Host Yosys Liberty Mapping)

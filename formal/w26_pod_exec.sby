@@ -22,5 +22,5 @@ w4: chparam -set K 1 w26_pod_exec
 prep -flatten -top w26_pod_exec
 
 [files]
-../rtl/core/mosaic_pod_exec.svh
+../rtl/core/backend/mosaic_pod_exec.svh
 w26_pod_exec.sv

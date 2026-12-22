@@ -1,7 +1,7 @@
 // ============================================================================
 // tb_w4_amo_unit_pipe240_top.sv -- Bit-exact Verilator equivalence harness
 // comparing `w4_amo_unit_pipe240` (15-FO4 pipelined Zacas CAS FSM) against
-// canonical `rtl/core/mosaic_amo_unit.sv` across all sizes (B/H/W/D/Q),
+// canonical `rtl/core/lsu_cache/mosaic_amo_unit.sv` across all sizes (B/H/W/D/Q),
 // byte lanes, hit/miss, misalignment, PMP deny, and bus faults.
 // ============================================================================
 

@@ -15,7 +15,7 @@
 //      export/scrub/import barriers, and atomically installs new owner hart,
 //      target mask, incremented epoch, and `reshape_gen_o`.
 //   3. Coherent External DMA Hook: translates external DMA writes into
-//      `OP_DMA_WRITE` (`3'd3`) requests for `rtl/core/mosaic_coherence_dir.sv`.
+//      `OP_DMA_WRITE` (`3'd3`) requests for `rtl/core/lsu_cache/mosaic_coherence_dir.sv`.
 
 `default_nettype none
 `resetall

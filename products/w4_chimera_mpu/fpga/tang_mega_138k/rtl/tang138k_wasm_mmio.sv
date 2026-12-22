@@ -2,9 +2,9 @@
 // ============================================================================
 // tang138k_wasm_mmio.sv -- Wishbone B4 MMIO Bridge (`0x1001_0000`) to the
 // Canonical Wave 14A Chimera v2 Hardware WebAssembly Engine:
-//   * `rtl/core/mosaic_chimera_ctrl.sv`    (CHM4 Pack Lifecycle & Dynamic Ztso)
-//   * `rtl/core/mosaic_chimera_parsevm.sv` (256-Entry 1RW SRAM LUT + LEB128 ParseVM)
-//   * `rtl/core/mosaic_chimera_emitter.sv` (4-Wide Stack-RAT + 66-bit Bounds Guard)
+//   * `archive/rtl_legacy_chimera/mosaic_chimera_ctrl.sv`    (CHM4 Pack Lifecycle & Dynamic Ztso)
+//   * `archive/rtl_legacy_chimera/mosaic_chimera_parsevm.sv` (256-Entry 1RW SRAM LUT + LEB128 ParseVM)
+//   * `archive/rtl_legacy_chimera/mosaic_chimera_emitter.sv` (4-Wide Stack-RAT + 66-bit Bounds Guard)
 //
 // Zero duplicated Chimera RTL: instantiates the canonical Wave 14A modules
 // directly so bare-metal firmware on Tang Mega 138K can dynamically load

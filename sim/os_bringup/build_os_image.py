@@ -21,7 +21,7 @@ Outputs either:
   - Raw binary images (`--out-dir <dir>`): `bootrom.bin`, `sbi.bin`,
     `kernel.bin`, `user.bin`, `cluster.dtb`, `virtio_disk.bin`, `manifest.json`
   - Self-contained C++17 header (`--emit-cpp-header <path.h>`) consumed by
-    `sim/tb/tb_w22_os_cluster_boot.cpp`.
+    `sim/tb/w4_v31/tb_w22_os_cluster_boot.cpp`.
 """
 
 from __future__ import annotations

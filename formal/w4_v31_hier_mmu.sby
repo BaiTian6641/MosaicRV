@@ -84,10 +84,10 @@ memory_map
 opt -full
 
 [files]
-rtl/core/mosaic_pkg.sv
-rtl/core/mosaic_htlb_pkg.sv
+rtl/common/mosaic_pkg.sv
+rtl/common/mosaic_htlb_pkg.sv
 products/w4_chimera_mpu/nodes/icsprout55/w4_sram_1rw_ics55.sv
-rtl/core/mosaic_l1_tlb.sv
-rtl/core/mosaic_l2_stlb.sv
-rtl/core/mosaic_hier_mmu.sv
+rtl/core/mmu/mosaic_l1_tlb.sv
+rtl/core/mmu/mosaic_l2_stlb.sv
+rtl/core/mmu/mosaic_hier_mmu.sv
 formal/w4_v31_hier_mmu.sv

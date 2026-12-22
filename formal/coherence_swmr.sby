@@ -151,4 +151,4 @@ module coherence_swmr_top (
 endmodule
 
 [files]
-rtl/core/mosaic_coherence_dir.sv
+rtl/core/lsu_cache/mosaic_coherence_dir.sv

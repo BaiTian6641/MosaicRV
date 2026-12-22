@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "profile": "p1",
-  "source": "docs/implementation-plan.md#I-076 (PMU and event consistency) mapped onto rtl/core/mosaic_core.sv's observation points; measured by tests/unit/registry.json cases pmu.trace_accounting (debug counters) and pmu.zihpm_counts (the CSR-visible Zihpm counters). Widths are the RTL port widths; the p1 build's cache geometry (64 B line, 32 sets, 4 ways) is what the MPKI hand count uses.",
+  "source": "docs/implementation-plan.md#I-076 (PMU and event consistency) mapped onto rtl/core/backend/mosaic_core.sv's observation points; measured by tests/unit/registry.json cases pmu.trace_accounting (debug counters) and pmu.zihpm_counts (the CSR-visible Zihpm counters). Widths are the RTL port widths; the p1 build's cache geometry (64 B line, 32 sets, 4 ways) is what the MPKI hand count uses.",
   "comment": "CSR-visible rows are architectural in the sense that a program reads them through a CSR; a row whose reference_comparable is false is still implementation observability (a cache event an ISA reference cannot reproduce). The Zihpm mapping is the csr field of the five demand-event rows: hpmcounter3..7 count them in this file's declaration order. Every remaining hpmcounter (8..31) is unimplemented and reads the ISA's read-only zero shadow, which is why those rows are absent.",
   "counters": [
     {

@@ -1,9 +1,9 @@
 // ============================================================================
 // tb_remote.cpp -- CASE=remote.kill_with_delayed_response, work package I-028.
 //
-// Drives sim/tb/mosaic_remote_link_tb.sv and checks every cycle against an
+// Drives sim/tb/unit_sv/mosaic_remote_link_tb.sv and checks every cycle against an
 // *independent* shadow model written from the prose contract at the top of
-// rtl/core/mosaic_remote_link.sv.
+// rtl/core/backend/mosaic_remote_link.sv.
 //
 // ------------------------------------------------ independence of the model
 //

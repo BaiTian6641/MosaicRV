@@ -108,7 +108,7 @@
 // ----------------------------------------------------------- the peripherals
 //
 // * **RAM** -- a byte-strobed synchronous read/write array, no reset on the
-//   storage (the same reset contract as `rtl/common/mosaic_ram.sv`: validity is
+//   storage (the same reset contract as `rtl/core/sram/mosaic_ram.sv`: validity is
 //   the consumer's). One access per two cycles per slave, the conservative
 //   start the plan asks for.
 // * **boot ROM** -- loaded through a dedicated load port (a mask ROM behind a
@@ -345,7 +345,7 @@ module mosaic_soc #(
   endfunction
 
   // ----------------------------------------------------------- the RAM / ROM
-  // No reset on the storage, matching rtl/common/mosaic_ram.sv: a consumer must
+  // No reset on the storage, matching rtl/core/sram/mosaic_ram.sv: a consumer must
   // write before it reads. The read is registered at the dispatch edge, which is
   // what makes it a synchronous RAM rather than a combinational mux.
   logic [63:0] ram [RAM_WORDS];
@@ -806,7 +806,7 @@ module mosaic_soc #(
       uart_tx_data_q   <= 8'd0;
       rr_q             <= 1'b0;
       // No reset branch for `ram` / `rom`: storage without a reset, exactly as
-      // rtl/common/mosaic_ram.sv. Only written/loaded entries are ever read.
+      // rtl/core/sram/mosaic_ram.sv. Only written/loaded entries are ever read.
     end else begin
       // ---------------------------------------------------------- accept
       if (accept_c) begin

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // ============================================================================
 // MosaicRV W4 v3.0 — Formal Security & Isolation Harness for
-// `rtl/core/mosaic_chimera_l2_uoc.sv` (`formal/w4_v30_l2_uoc_sec_harness.sv`)
+// `rtl/core/chimera/mosaic_chimera_l2_uoc.sv` (`formal/w4_v30_l2_uoc_sec_harness.sv`)
 // ============================================================================
 // Proves (BMC + Unbounded k-Induction + Cover + 3 Active Mutants KILLED):
 //   P1 (Layer 1 Boot-Lock & Region):

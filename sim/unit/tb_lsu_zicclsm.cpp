@@ -1,8 +1,8 @@
 // ============================================================================
 // tb_lsu_zicclsm.cpp -- CASE=lsu.misaligned_access.
 //
-// The DUT is `rtl/core/mosaic_lsu_endpoint.sv`, driven through the wrapper
-// `sim/tb/mosaic_lsu_endpoint_tb.sv`. This file is the independent check of one
+// The DUT is `rtl/core/lsu_cache/mosaic_lsu_endpoint.sv`, driven through the wrapper
+// `sim/tb/unit_sv/mosaic_lsu_endpoint_tb.sv`. This file is the independent check of one
 // clause:
 //
 //   Ratified RVA23 v1.0 (rva23-profile.adoc):

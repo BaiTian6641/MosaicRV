@@ -46,5 +46,5 @@ bmc: opt -fast
 bmc: setundef -anyseq
 
 [files]
-rtl/core/mosaic_postdec_mpp.sv
+rtl/core/lsu_cache/mosaic_postdec_mpp.sv
 formal/w4_v30_postdec_mpp_sec_harness.sv

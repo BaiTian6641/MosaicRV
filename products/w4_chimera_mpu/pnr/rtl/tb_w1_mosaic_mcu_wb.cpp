@@ -2,7 +2,7 @@
 // ============================================================================
 // tb_w1_mosaic_mcu_wb.cpp -- Live Wishbone B4 Boot + Bit-Exact Differential
 // Verification Testbench for `w1_mosaic_mcu_wb_macro` vs. Canonical
-// `rtl/core/mosaic_bringup_core.sv`.
+// `rtl/core/backend/mosaic_bringup_core.sv`.
 //
 // Proves:
 //   1. Live RV64IM+Zicsr execution over real 64-bit Wishbone B4 Pipelined bus
@@ -15,7 +15,7 @@
 //        - Sub-word SB/SH/SW/SD & LB/LBU/LH/LHU/LW/LWU/LD at all offsets
 //        - M-mode CSRs (mtvec/mscratch/mstatus/misa) + ECALL trap + MRET
 //   2. 100% bit-exact architectural retire stream equivalence against
-//      canonical `rtl/core/mosaic_bringup_core.sv` (PC, insn, trap, rd, val,
+//      canonical `rtl/core/backend/mosaic_bringup_core.sv` (PC, insn, trap, rd, val,
 //      cause) AND byte-exact RAM state match (`0` mismatches).
 //   3. Strict Wishbone B4 protocol assertions (`STB => CYC`, payload stability
 //      during `STALL`).

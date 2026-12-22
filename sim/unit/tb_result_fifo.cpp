@@ -3,7 +3,7 @@
 //
 // The DUT is never its own oracle. Every output and every piece of state is
 // compared against an independent C++ shadow written from the *contract*
-// documented in rtl/core/mosaic_result_fifo.sv -- not from the RTL's structure.
+// documented in rtl/common/mosaic_result_fifo.sv -- not from the RTL's structure.
 // The shadow is an ordinary ordered queue with its own counters; it derives the
 // kill predicate, the fixed-priority producer arbitration, the refusal of a push
 // with no free slot, the compaction on kill and the conservation identity from

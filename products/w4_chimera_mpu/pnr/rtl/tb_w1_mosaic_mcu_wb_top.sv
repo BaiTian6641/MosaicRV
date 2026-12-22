@@ -3,7 +3,7 @@
 // tb_w1_mosaic_mcu_wb_top.sv -- Dual-Core Verilator Verification Harness:
 //   1. DUT: `w1_mosaic_mcu_wb_macro` (5-stage canonical RV64IM+Zicsr MCU +
 //      64-bit Wishbone B4 Master + Chimera v2 Ctrl + CLINT/PLIC IRQ)
-//   2. REF: Canonical `rtl/core/mosaic_bringup_core.sv` (ISA golden model)
+//   2. REF: Canonical `rtl/core/backend/mosaic_bringup_core.sv` (ISA golden model)
 // ============================================================================
 
 `default_nettype none

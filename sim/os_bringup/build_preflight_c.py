@@ -7,7 +7,7 @@ Build script for the real C Supervisor Micro-Kernel (`linux_preflight_kernel.c`
 Compiles with `-march=rv64imac_zicsr_zifencei_zicbom_zacas_sstc -mabi=lp64 -O2
 -ffreestanding -nostdlib`, extracts `.text`/`.rodata`/`.data` (@ 0x8002_0000)
 and `.user_tasks` (@ PA 0x8003_0000, VMA 0x4177_0000), and emits a C++17 header
-for `sim/tb/tb_w22_os_cluster_boot.cpp` (`--preflight-4k` / `--preflight-16k`).
+for `sim/tb/w4_v31/tb_w22_os_cluster_boot.cpp` (`--preflight-4k` / `--preflight-16k`).
 """
 
 from __future__ import annotations

@@ -30,9 +30,9 @@ prep -flatten -top w27_271a_autofill
 
 [files]
 rtl/common/mosaic_icg.sv
-rtl/core/mosaic_chimera_emit_policy.svh
-rtl/core/mosaic_chimera_uop_cache.sv
-rtl/core/mosaic_chimera_peephole.sv
-rtl/core/mosaic_chimera_l2_uoc.sv
-rtl/core/mosaic_chimera_v25_fe.sv
+archive/rtl_legacy_chimera/mosaic_chimera_emit_policy.svh
+rtl/core/chimera/mosaic_chimera_uop_cache.sv
+archive/rtl_legacy_chimera/mosaic_chimera_peephole.sv
+rtl/core/chimera/mosaic_chimera_l2_uoc.sv
+archive/rtl_legacy_chimera/mosaic_chimera_v25_fe.sv
 formal/w27_271a_autofill.sv

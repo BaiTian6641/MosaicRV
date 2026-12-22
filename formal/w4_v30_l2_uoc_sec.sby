@@ -52,5 +52,5 @@ bmc: opt -fast
 bmc: setundef -anyseq
 
 [files]
-rtl/core/mosaic_chimera_l2_uoc.sv
+rtl/core/chimera/mosaic_chimera_l2_uoc.sv
 formal/w4_v30_l2_uoc_sec_harness.sv

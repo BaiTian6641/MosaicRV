@@ -1710,10 +1710,10 @@ def _write_selftest_control(sandbox: "Sandbox", per_entry_exit: bool = True,
     """Write a fully-formed control record into the sandbox whose design
     identity is recomputed from the sandbox tree itself, so the ONLY defect is
     the one a control then mutates. `source_prehash_drift` records the
-    pre-edit digest of rtl/core/mosaic_alu.sv while the (post-edit) design
+    pre-edit digest of rtl/core/backend/mosaic_alu.sv while the (post-edit) design
     identity still matches, isolating the source-drift check."""
     profile = "p1"
-    source_rel = "rtl/core/mosaic_alu.sv"
+    source_rel = "rtl/core/backend/mosaic_alu.sv"
     source_path = os.path.join(sandbox.root, source_rel)
     pre_digest = sha256_file(source_path)
     if source_prehash_drift:

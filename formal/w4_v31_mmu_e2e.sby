@@ -93,14 +93,14 @@ opt -full
 
 [files]
 build/p3/rtl/mosaic_cfg_pkg.svh
-rtl/core/mosaic_pkg.sv
-rtl/core/mosaic_htlb_pkg.sv
-rtl/core/mosaic_pmask.sv
+rtl/common/mosaic_pkg.sv
+rtl/common/mosaic_htlb_pkg.sv
+rtl/core/mmu/mosaic_pmask.sv
 products/w4_chimera_mpu/nodes/icsprout55/w4_sram_1rw_ics55.sv
-rtl/core/mosaic_l1_tlb.sv
-rtl/core/mosaic_l2_stlb.sv
-rtl/core/mosaic_hier_mmu.sv
-rtl/core/mosaic_ptw.sv
-rtl/core/mosaic_ptw2.sv
-rtl/core/mosaic_mmu_v31.sv
+rtl/core/mmu/mosaic_l1_tlb.sv
+rtl/core/mmu/mosaic_l2_stlb.sv
+rtl/core/mmu/mosaic_hier_mmu.sv
+rtl/core/mmu/mosaic_ptw.sv
+rtl/core/mmu/mosaic_ptw2.sv
+rtl/core/mmu/mosaic_mmu_v31.sv
 formal/w4_v31_mmu_e2e.sv

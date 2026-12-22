@@ -37,7 +37,7 @@ import pack_compiler  # noqa: E402
 MASK32 = 0xFFFFFFFF
 MASK64 = 0xFFFFFFFFFFFFFFFF
 
-# Hardware emitter template kinds (rtl/core/mosaic_chimera_emitter.sv)
+# Hardware emitter template kinds (archive/rtl_legacy_chimera/mosaic_chimera_emitter.sv)
 TPL_NOP = 0
 TPL_ALU = 6
 TPL_MULDIV = 7
@@ -55,7 +55,7 @@ MSZ_2B = 1
 MSZ_4B = 2
 MSZ_8B = 3
 
-# Native ALU/MD/BR/MEM/AMO subop codes matching sim/tb/tb_chimera_v2_wasm_bench.cpp
+# Native ALU/MD/BR/MEM/AMO subop codes matching archive/sim_prototypes/tb_chimera_v2_wasm_bench.cpp
 ALU_OP_CODE = {
     "ALU_ADD": 0, "ALU_SUB": 1, "ALU_SLL": 2, "ALU_SLT": 3, "ALU_SLTU": 4,
     "ALU_XOR": 5, "ALU_SRL": 6, "ALU_SRA": 7, "ALU_OR": 8, "ALU_AND": 9,

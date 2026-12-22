@@ -124,45 +124,45 @@ def detect_lima_vm() -> str:
     )
 
 
-PKG_SRCS = [R("rtl/core/mosaic_pkg.sv"), R("rtl/core/mosaic_uop_pkg.sv")]
+PKG_SRCS = [R("rtl/common/mosaic_pkg.sv"), R("rtl/common/mosaic_uop_pkg.sv")]
 VEC_POOL_SRCS = PKG_SRCS + [
-    R("rtl/core/mosaic_fpu.sv"),
-    R("rtl/core/mosaic_vec_alu.sv"),
-    R("rtl/core/mosaic_vec_fp.sv"),
-    R("rtl/core/mosaic_vpu_pipe128.sv"),
-    R("rtl/core/mosaic_vec_exec_pool.sv"),
+    R("rtl/core/fpu_vpu/mosaic_fpu.sv"),
+    R("rtl/core/fpu_vpu/mosaic_vec_alu.sv"),
+    R("rtl/core/fpu_vpu/mosaic_vec_fp.sv"),
+    R("rtl/core/fpu_vpu/mosaic_vpu_pipe128.sv"),
+    R("rtl/core/fpu_vpu/mosaic_vec_exec_pool.sv"),
 ]
 L1_SRCS = PKG_SRCS + [
-    R("rtl/core/mosaic_cache_bank.sv"),
-    R("rtl/core/mosaic_cache.sv"),
-    R("rtl/core/mosaic_mshr.sv"),
-    R("rtl/core/mosaic_cache_line_bridge.sv"),
-    R("rtl/core/mosaic_llb.sv"),
-    R("rtl/core/mosaic_prefetch.sv"),
-    R("rtl/core/mosaic_locality_path.sv"),
-    R("rtl/core/mosaic_l1_cache_path.sv"),
+    R("rtl/core/lsu_cache/mosaic_cache_bank.sv"),
+    R("rtl/core/lsu_cache/mosaic_cache.sv"),
+    R("rtl/core/lsu_cache/mosaic_mshr.sv"),
+    R("rtl/core/lsu_cache/mosaic_cache_line_bridge.sv"),
+    R("rtl/core/lsu_cache/mosaic_llb.sv"),
+    R("rtl/core/lsu_cache/mosaic_prefetch.sv"),
+    R("rtl/core/lsu_cache/mosaic_locality_path.sv"),
+    R("rtl/core/lsu_cache/mosaic_l1_cache_path.sv"),
 ]
 V25_SRCS = [
-    R("rtl/core/mosaic_pkg.sv"),
-    R("rtl/core/mosaic_chimera_ctrl.sv"),
-    R("rtl/core/mosaic_chimera_cbc.sv"),
-    R("rtl/core/mosaic_chimera_parsevm.sv"),
-    R("rtl/core/mosaic_chimera_emitter.sv"),
-    R("rtl/core/mosaic_chimera_v2_fe.sv"),
-    R("rtl/core/mosaic_chimera_uop_cache.sv"),
-    R("rtl/core/mosaic_chimera_l2_uoc.sv"),
-    R("rtl/core/mosaic_chimera_peephole.sv"),
-    R("rtl/core/mosaic_chimera_v25_fe.sv"),
+    R("rtl/common/mosaic_pkg.sv"),
+    R("archive/rtl_legacy_chimera/mosaic_chimera_ctrl.sv"),
+    R("archive/rtl_legacy_chimera/mosaic_chimera_cbc.sv"),
+    R("archive/rtl_legacy_chimera/mosaic_chimera_parsevm.sv"),
+    R("archive/rtl_legacy_chimera/mosaic_chimera_emitter.sv"),
+    R("archive/rtl_legacy_chimera/mosaic_chimera_v2_fe.sv"),
+    R("rtl/core/chimera/mosaic_chimera_uop_cache.sv"),
+    R("rtl/core/chimera/mosaic_chimera_l2_uoc.sv"),
+    R("archive/rtl_legacy_chimera/mosaic_chimera_peephole.sv"),
+    R("archive/rtl_legacy_chimera/mosaic_chimera_v25_fe.sv"),
 ]
 DISP_SRCS = PKG_SRCS + [
-    R("rtl/core/mosaic_owner_fsm.sv"),
-    R("rtl/core/mosaic_steering.sv"),
-    R("rtl/core/mosaic_dispatch.sv"),
+    R("rtl/core/lsu_cache/mosaic_owner_fsm.sv"),
+    R("rtl/core/backend/mosaic_steering.sv"),
+    R("rtl/core/backend/mosaic_dispatch.sv"),
 ]
 TLB_SRCS = PKG_SRCS + [
-    R("rtl/core/mosaic_ptw.sv"),
-    R("rtl/core/mosaic_ptw2.sv"),
-    R("rtl/core/mosaic_tlb.sv"),
+    R("rtl/core/mmu/mosaic_ptw.sv"),
+    R("rtl/core/mmu/mosaic_ptw2.sv"),
+    R("rtl/core/mmu/mosaic_tlb.sv"),
 ]
 
 # Design catalog:
@@ -183,7 +183,7 @@ DESIGNS = [
         "run_sta": False,
         "std_mult": 1,
         "c130_mult": 0,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_rename.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/backend/mosaic_rename.sv")],
         "params": ["LANES=8", "COMMIT_LANES=8", "EXTRA_WB=2", "NUM_BR_CKPT=16", "PIPE_RENAME=1"],
     },
     {
@@ -198,7 +198,7 @@ DESIGNS = [
         "run_sta": False,
         "std_mult": 0,
         "c130_mult": 0,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_rename.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/backend/mosaic_rename.sv")],
         "params": ["LANES=8", "COMMIT_LANES=8", "EXTRA_WB=2", "NUM_BR_CKPT=8", "PIPE_RENAME=1"],
     },
     {
@@ -213,7 +213,7 @@ DESIGNS = [
         "run_sta": True,
         "std_mult": 0,
         "c130_mult": 0,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_rename.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/backend/mosaic_rename.sv")],
         "params": ["LANES=8", "COMMIT_LANES=8", "EXTRA_WB=2", "NUM_BR_CKPT=4", "PIPE_RENAME=1"],
     },
     {
@@ -228,7 +228,7 @@ DESIGNS = [
         "run_sta": True,
         "std_mult": 0,
         "c130_mult": 1,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_rename.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/backend/mosaic_rename.sv")],
         "params": ["LANES=8", "COMMIT_LANES=8", "EXTRA_WB=2", "NUM_BR_CKPT=4", "PIPE_RENAME=1"],
     },
     {
@@ -273,7 +273,7 @@ DESIGNS = [
         "run_sta": True,
         "std_mult": 1,
         "c130_mult": 0,
-        "srcs": [R("rtl/core/mosaic_pkg.sv"), R("rtl/core/mosaic_idec_queue.sv")],
+        "srcs": [R("rtl/common/mosaic_pkg.sv"), R("rtl/core/frontend/mosaic_idec_queue.sv")],
         "params": ["DEPTH=32", "PUSH_W=4", "POP_W=4", "XLEN=64", "OBS_W=8"],
     },
     {
@@ -288,7 +288,7 @@ DESIGNS = [
         "run_sta": True,
         "std_mult": 0,
         "c130_mult": 1,
-        "srcs": [R("rtl/core/mosaic_pkg.sv"), R("rtl/core/mosaic_idec_queue.sv")],
+        "srcs": [R("rtl/common/mosaic_pkg.sv"), R("rtl/core/frontend/mosaic_idec_queue.sv")],
         "params": ["DEPTH=16", "PUSH_W=4", "POP_W=4", "XLEN=64", "OBS_W=0"],
     },
     # --- Group B: Core Queue / Window Pruning (W4_STD vs W4_130NM) ---
@@ -304,7 +304,7 @@ DESIGNS = [
         "run_sta": False,
         "std_mult": 1,
         "c130_mult": 0,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_rob.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/backend/mosaic_rob.sv")],
         "params": ["ALLOC_LANES=4", "RET_LANES=4", "EXTRA_CMP=6"],
     },
     {
@@ -319,7 +319,7 @@ DESIGNS = [
         "run_sta": True,
         "std_mult": 0,
         "c130_mult": 1,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_rob.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/backend/mosaic_rob.sv")],
         "params": ["ALLOC_LANES=4", "RET_LANES=4", "EXTRA_CMP=6"],
     },
     {
@@ -334,7 +334,7 @@ DESIGNS = [
         "run_sta": False,
         "std_mult": 1,
         "c130_mult": 0,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_prf.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/backend/mosaic_prf.sv")],
         "params": ["BANK_LOCAL_RD=1", "DUAL_RD=1"],
     },
     {
@@ -349,7 +349,7 @@ DESIGNS = [
         "run_sta": True,
         "std_mult": 0,
         "c130_mult": 1,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_prf.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/backend/mosaic_prf.sv")],
         "params": ["BANK_LOCAL_RD=1", "DUAL_RD=1"],
     },
     {
@@ -364,7 +364,7 @@ DESIGNS = [
         "run_sta": False,
         "std_mult": 2,
         "c130_mult": 0,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_iq.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/backend/mosaic_iq.sv")],
         "params": ["EXTRA_WU=11", "FUS_ALU_ANY_LANE=1"],
     },
     {
@@ -379,7 +379,7 @@ DESIGNS = [
         "run_sta": True,
         "std_mult": 0,
         "c130_mult": 2,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_iq.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/backend/mosaic_iq.sv")],
         "params": ["EXTRA_WU=11", "FUS_ALU_ANY_LANE=1"],
     },
     {
@@ -394,7 +394,7 @@ DESIGNS = [
         "run_sta": False,
         "std_mult": 1,
         "c130_mult": 0,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_load_queue.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/lsu_cache/mosaic_load_queue.sv")],
         "params": [],
     },
     {
@@ -409,7 +409,7 @@ DESIGNS = [
         "run_sta": True,
         "std_mult": 0,
         "c130_mult": 1,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_load_queue.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/lsu_cache/mosaic_load_queue.sv")],
         "params": [],
     },
     {
@@ -424,7 +424,7 @@ DESIGNS = [
         "run_sta": False,
         "std_mult": 1,
         "c130_mult": 0,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_store_queue.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/lsu_cache/mosaic_store_queue.sv")],
         "params": [],
     },
     {
@@ -439,7 +439,7 @@ DESIGNS = [
         "run_sta": True,
         "std_mult": 0,
         "c130_mult": 1,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_store_queue.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/lsu_cache/mosaic_store_queue.sv")],
         "params": [],
     },
     {
@@ -485,7 +485,7 @@ DESIGNS = [
         "run_sta": False,
         "std_mult": 1,
         "c130_mult": 0,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_lt_classifier.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/lsu_cache/mosaic_lt_classifier.sv")],
         "params": ["NUM_CLUSTERS=2", "PRF_ENTRIES=160", "CRIT_TBL_ENTRIES=64"],
     },
     {
@@ -500,7 +500,7 @@ DESIGNS = [
         "run_sta": False,
         "std_mult": 1,
         "c130_mult": 0,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_tile_rc.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/lsu_cache/mosaic_tile_rc.sv")],
         "params": ["ENTRIES=16", "HART_W=2", "DATA_W=64"],
     },
     {
@@ -515,7 +515,7 @@ DESIGNS = [
         "run_sta": False,
         "std_mult": 1,
         "c130_mult": 0,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_dataflow_fusion.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/backend/mosaic_dataflow_fusion.sv")],
         "params": ["MAX_MEMBERS=3", "PKT_SLOTS=8"],
     },
     {
@@ -530,7 +530,7 @@ DESIGNS = [
         "run_sta": False,
         "std_mult": 1,
         "c130_mult": 0,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_mpp_gate.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/lsu_cache/mosaic_mpp_gate.sv")],
         "params": [],
     },
     {
@@ -545,7 +545,7 @@ DESIGNS = [
         "run_sta": False,
         "std_mult": 1,
         "c130_mult": 0,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_preview_token.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/backend/mosaic_preview_token.sv")],
         "params": [],
     },
     {
@@ -560,7 +560,7 @@ DESIGNS = [
         "run_sta": False,
         "std_mult": 1,
         "c130_mult": 0,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_imc.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/backend/mosaic_imc.sv")],
         "params": [],
     },
     {
@@ -575,7 +575,7 @@ DESIGNS = [
         "run_sta": False,
         "std_mult": 1,
         "c130_mult": 0,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_tile_l0_bank.sv"), R("rtl/core/mosaic_tile_l0.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/lsu_cache/mosaic_tile_l0_bank.sv"), R("rtl/core/lsu_cache/mosaic_tile_l0.sv")],
         "params": ["SETS=64", "WAYS=4", "LINES_PER_PAGE=32", "BANKED_EN=1", "SYNC_DATA_RD=1", "NUM_BANKS=4"],
     },
     {
@@ -590,7 +590,7 @@ DESIGNS = [
         "run_sta": False,
         "std_mult": 1,
         "c130_mult": 0,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_shadow_dvr.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/backend/mosaic_shadow_dvr.sv")],
         "params": ["WINDOW_N=32", "LANES=4", "MAX_OUTSTANDING=8", "REGS_N=32"],
     },
     {
@@ -605,7 +605,7 @@ DESIGNS = [
         "run_sta": False,
         "std_mult": 1,
         "c130_mult": 0,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_vec_rep.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/fpu_vpu/mosaic_vec_rep.sv")],
         "params": ["MAX_ELEMS=16"],
     },
     {
@@ -620,7 +620,7 @@ DESIGNS = [
         "run_sta": False,
         "std_mult": 1,
         "c130_mult": 0,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_bottleneck_ctrl.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/backend/mosaic_bottleneck_ctrl.sv")],
         "params": [],
     },
     # --- Group D: Remaining Core Blocks for Complete Bottom-Up Ledger ---
@@ -636,7 +636,7 @@ DESIGNS = [
         "run_sta": True,
         "std_mult": 1,
         "c130_mult": 1,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_wb_arbiter.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/backend/mosaic_wb_arbiter.sv")],
         "params": ["SOURCES=14", "EXTRA_WB=2", "EXTRA_RQ=9"],
     },
     {
@@ -651,7 +651,7 @@ DESIGNS = [
         "run_sta": False,
         "std_mult": 1,
         "c130_mult": 1,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_pmp.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/mmu/mosaic_pmp.sv")],
         "params": [],
     },
     {
@@ -666,7 +666,7 @@ DESIGNS = [
         "run_sta": True,
         "std_mult": 1,
         "c130_mult": 1,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_csr.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/backend/mosaic_csr.sv")],
         "params": [],
     },
     {
@@ -681,7 +681,7 @@ DESIGNS = [
         "run_sta": False,
         "std_mult": 4,
         "c130_mult": 4,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_decoder.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/frontend/mosaic_decoder.sv")],
         "params": [],
     },
     {
@@ -696,7 +696,7 @@ DESIGNS = [
         "run_sta": False,
         "std_mult": 4,
         "c130_mult": 4,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_alu.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/backend/mosaic_alu.sv")],
         "params": ["XLEN=64"],
     },
     {
@@ -711,7 +711,7 @@ DESIGNS = [
         "run_sta": False,
         "std_mult": 2,
         "c130_mult": 2,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_muldiv.sv"), R("rtl/core/mosaic_md_unit.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/backend/mosaic_muldiv.sv"), R("rtl/core/backend/mosaic_md_unit.sv")],
         "params": [],
     },
     {
@@ -726,7 +726,7 @@ DESIGNS = [
         "run_sta": True,
         "std_mult": 1,
         "c130_mult": 1,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_fpu.sv"), R("rtl/core/mosaic_fp_unit.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/fpu_vpu/mosaic_fpu.sv"), R("rtl/core/fpu_vpu/mosaic_fp_unit.sv")],
         "params": ["FAST_DIV_SQRT=1", "PIPE_FMA_DEEP=1"],
     },
     {
@@ -741,7 +741,7 @@ DESIGNS = [
         "run_sta": False,
         "std_mult": 1,
         "c130_mult": 1,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_amo_alu.sv"), R("rtl/core/mosaic_amo_unit.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/lsu_cache/mosaic_amo_alu.sv"), R("rtl/core/lsu_cache/mosaic_amo_unit.sv")],
         "params": [],
     },
     {
@@ -756,7 +756,7 @@ DESIGNS = [
         "run_sta": False,
         "std_mult": 1,
         "c130_mult": 1,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_predictor.sv"), R("rtl/core/mosaic_fetch.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/frontend/mosaic_predictor.sv"), R("rtl/core/frontend/mosaic_fetch.sv")],
         "params": ["ENABLE_PRED=0"],
     },
     {
@@ -771,7 +771,7 @@ DESIGNS = [
         "run_sta": True,
         "std_mult": 1,
         "c130_mult": 1,
-        "srcs": [R("rtl/core/mosaic_pkg.sv"), R("rtl/core/mosaic_predictor.sv")],
+        "srcs": [R("rtl/common/mosaic_pkg.sv"), R("rtl/core/frontend/mosaic_predictor.sv")],
         "params": ["ENABLE_TAGE=1", "WIDE_PRED=1", "MCU_PRED=0"],
     },
     {
@@ -786,7 +786,7 @@ DESIGNS = [
         "run_sta": False,
         "std_mult": 1,
         "c130_mult": 1,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_vrf.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/fpu_vpu/mosaic_vrf.sv")],
         "params": ["VLEN=128", "ELEN=64", "VREGS=32", "BANK_W=32", "BANKS=32", "LANES_MAX=1", "RD_PORTS=2", "WR_PORTS=1", "RD_LATENCY=1"],
     },
     {
@@ -802,7 +802,7 @@ DESIGNS = [
         "allow_divmod": True,
         "std_mult": 1,
         "c130_mult": 1,
-        "srcs": PKG_SRCS + [R("rtl/core/mosaic_vec_lsu.sv")],
+        "srcs": PKG_SRCS + [R("rtl/core/fpu_vpu/mosaic_vec_lsu.sv")],
         "params": ["VLEN=128", "ELEN=64", "NLSM=8"],
     },
     {
@@ -892,7 +892,7 @@ DESIGNS = [
         "run_sta": False,
         "std_mult": 1,
         "c130_mult": 1,
-        "srcs": [R("rtl/core/mosaic_ztso_snoop.sv")],
+        "srcs": [R("rtl/core/lsu_cache/mosaic_ztso_snoop.sv")],
         "params": [],
     },
     # --- Group E: Chimera v2.5 Frontend (W4_130NM Target Configuration) ---
@@ -1216,11 +1216,11 @@ def measure_inline_unconv_diff() -> dict:
         "-y",
         R("rtl/common"),
         R("products/w4_chimera_mpu/verify/mosaic_core_lint.vlt"),
-        R("rtl/core/mosaic_pkg.sv"),
-        R("rtl/core/mosaic_uop_pkg.sv"),
+        R("rtl/common/mosaic_pkg.sv"),
+        R("rtl/common/mosaic_uop_pkg.sv"),
         R("products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv"),
-        R("rtl/core/mosaic_ztso_snoop.sv"),
-        R("rtl/core/mosaic_core.sv"),
+        R("rtl/core/lsu_cache/mosaic_ztso_snoop.sv"),
+        R("rtl/core/backend/mosaic_core.sv"),
         R("products/w4_chimera_mpu/rtl/w4_chimera_mpu_top.sv"),
     ]
     p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // ============================================================================
 // MosaicRV W4 v3.0 — Full 64-Bit Unconstrained Formal Equivalence &
-// Precise-Exception Harness for `rtl/core/mosaic_chimera_peephole.sv`
+// Precise-Exception Harness for `archive/rtl_legacy_chimera/mosaic_chimera_peephole.sv`
 // (`formal/w4_v30_peephole_equiv_harness.sv`)
 // ============================================================================
 // Proves 100% FULL 64-BIT architectural & precise-exception equivalence on the

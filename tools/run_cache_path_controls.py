@@ -45,7 +45,7 @@ CASE_ID = "cache.integrated_path"
 MUTANTS = [
     (
         "MOSAIC_CACHE_MUTANT_FENCEI_NO_FLUSH",
-        os.path.join("rtl", "core", "mosaic_core.sv"),
+        os.path.join("rtl", "core", "backend", "mosaic_core.sv"),
         "FENCE.I writes the data cache back but never invalidates the instruction "
         "cache, so the front end keeps executing the line it already holds -- the "
         "card's 'FENCE.I that does not invalidate the instruction cache'",
@@ -53,7 +53,7 @@ MUTANTS = [
     ),
     (
         "MOSAIC_CACHE_MUTANT_DEVICE_CACHED",
-        os.path.join("rtl", "core", "mosaic_l1_cache_path.sv"),
+        os.path.join("rtl", "core", "lsu_cache", "mosaic_l1_cache_path.sv"),
         "the platform map's cacheability rule is ignored, so a UART access is read "
         "as part of a cache line and installed -- the card's 'a device access that "
         "was cached'",
@@ -61,14 +61,14 @@ MUTANTS = [
     ),
     (
         "MOSAIC_CACHE_MUTANT_DIRTY_DROP",
-        os.path.join("rtl", "core", "mosaic_cache.sv"),
+        os.path.join("rtl", "core", "lsu_cache", "mosaic_cache.sv"),
         "a dirty line's eviction is issued with zeroed data, so the dirty bytes "
         "never reach memory -- the card's 'an eviction loses dirty bytes'",
         "cache-on and cache-off leave the same four signature words",
     ),
     (
         "MOSAIC_CACHE_MUTANT_FAULT_VALID",
-        os.path.join("rtl", "core", "mosaic_cache.sv"),
+        os.path.join("rtl", "core", "lsu_cache", "mosaic_cache.sv"),
         "a refill that faulted is still installed as valid, so the next access "
         "hits a line the memory never delivered -- the card's 'an error refill "
         "marked valid'",
@@ -93,7 +93,7 @@ def build(entry: dict, defines: list, build_dir: str) -> str:
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", PROFILE, "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", PROFILE, "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]

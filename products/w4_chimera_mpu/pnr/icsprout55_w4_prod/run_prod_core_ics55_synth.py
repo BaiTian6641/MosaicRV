@@ -104,7 +104,7 @@ def ensure_sku_manifest() -> Path:
 def collect_rtl_files() -> list[str]:
     core_svs = sorted(
         str(p.relative_to(REPO_ROOT))
-        for p in (REPO_ROOT / "rtl" / "core").glob("*.sv")
+        for p in (REPO_ROOT / "rtl" / "core").rglob("*.sv")
         if p.name not in ("mosaic_pkg.sv", "mosaic_uop_pkg.sv", "mosaic_htlb_pkg.sv", "mosaic_icg.sv")
     )
     common_svs = sorted(
@@ -116,17 +116,17 @@ def collect_rtl_files() -> list[str]:
         "products/w4_chimera_mpu/nodes/icsprout55/w4_tile_l0_data_ics55.sv",
     ]
     top_svs = [
-        "rtl/core/mosaic_pkg.sv",
-        "rtl/core/mosaic_uop_pkg.sv",
-        "rtl/core/mosaic_htlb_pkg.sv",
+        "rtl/common/mosaic_pkg.sv",
+        "rtl/common/mosaic_uop_pkg.sv",
+        "rtl/common/mosaic_htlb_pkg.sv",
         "products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv",
         "products/w4_chimera_mpu/rtl/w4_chimera_mpu_top.sv",
     ]
     # Put packages first, then common, wrappers, core modules, product top
     ordered = [
-        "rtl/core/mosaic_pkg.sv",
-        "rtl/core/mosaic_uop_pkg.sv",
-        "rtl/core/mosaic_htlb_pkg.sv",
+        "rtl/common/mosaic_pkg.sv",
+        "rtl/common/mosaic_uop_pkg.sv",
+        "rtl/common/mosaic_htlb_pkg.sv",
         "products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv",
     ] + common_svs + wrapper_svs + core_svs + [
         "products/w4_chimera_mpu/rtl/w4_chimera_mpu_top.sv",
@@ -178,15 +178,16 @@ read_liberty -lib {yosys_lib}"""
             f"--unroll-limit=65536 "
             f"-DSYNTHESIS -DW4_ENFORCE_SKU_GEOM -DW4_DEFAULT_SKU_STD_PROD "
             f"-GUSE_ICS55_HARD_SRAM=1 -GENABLE_TILE_L0=1 -GSYNC_PRED_SRAM=1 -GICG_EN=0 "
-            f"-I{sku_rtl} -Irtl/common -Irtl/core -Iproducts/w4_chimera_mpu/rtl "
+            f"-I{sku_rtl} -Iproducts/w4_chimera_mpu/rtl "
             f"-Iproducts/w4_chimera_mpu/nodes/icsprout55 "
-            f"-Y .sv -y rtl/core -y rtl/common -y products/w4_chimera_mpu/nodes/icsprout55 "
+            f"-f rtl/w4_v31_vlib.f -f rtl/w4_v31_legacy_vlib.f "
+            f"-Y .sv -y products/w4_chimera_mpu/nodes/icsprout55 "
             f"--top w4_chimera_mpu_top "
-            f"rtl/core/mosaic_pkg.sv rtl/core/mosaic_uop_pkg.sv rtl/core/mosaic_htlb_pkg.sv "
+            f"rtl/common/mosaic_pkg.sv rtl/common/mosaic_uop_pkg.sv rtl/common/mosaic_htlb_pkg.sv "
             f"products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv "
             f"products/w4_chimera_mpu/nodes/icsprout55/w4_sram_1rw_ics55.sv "
             f"products/w4_chimera_mpu/nodes/icsprout55/w4_tile_l0_data_ics55.sv "
-            f"rtl/core/mosaic_ztso_snoop.sv rtl/core/mosaic_core.sv "
+            f"rtl/core/lsu_cache/mosaic_ztso_snoop.sv rtl/core/backend/mosaic_core.sv "
             f"products/w4_chimera_mpu/rtl/w4_chimera_mpu_top.sv"
         )
         ys_head = f"""{read_libs_str}

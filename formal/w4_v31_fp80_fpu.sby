@@ -166,10 +166,10 @@ endpackage
 `endif
 
 [files]
-rtl/core/mosaic_pkg.sv
-rtl/core/mosaic_uop_pkg.sv
-rtl/core/mosaic_fpu_numeric.svh
-rtl/core/mosaic_fpu.sv
-rtl/core/mosaic_muldiv.sv
-rtl/core/mosaic_md_unit.sv
+rtl/common/mosaic_pkg.sv
+rtl/common/mosaic_uop_pkg.sv
+rtl/core/fpu_vpu/mosaic_fpu_numeric.svh
+rtl/core/fpu_vpu/mosaic_fpu.sv
+rtl/core/backend/mosaic_muldiv.sv
+rtl/core/backend/mosaic_md_unit.sv
 formal/w4_v31_fp80_fpu.sv

@@ -382,6 +382,6 @@ module chimera_security_top (
 endmodule
 
 [files]
-rtl/core/mosaic_pkg.sv
-rtl/core/mosaic_chimera_cbc.sv
-rtl/core/mosaic_chimera_microvm.sv
+rtl/common/mosaic_pkg.sv
+archive/rtl_legacy_chimera/mosaic_chimera_cbc.sv
+archive/rtl_legacy_chimera/mosaic_chimera_microvm.sv

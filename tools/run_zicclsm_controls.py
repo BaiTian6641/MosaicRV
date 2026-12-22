@@ -10,7 +10,7 @@ cannot observe is reported NOT MET by name rather than quietly counted as
 passing. The case is profile p1 (RAM is cacheable there; p0's frozen policy
 traps), so the build uses `build/p1`.
 
-The mutants are RTL mutations of `rtl/core/mosaic_lsu_endpoint.sv`:
+The mutants are RTL mutations of `rtl/core/lsu_cache/mosaic_lsu_endpoint.sv`:
 
   * `MOSAIC_LSU_MUTANT_TRAP_ALL_MISALIGN` -- Zicclsm's support is removed and
     every misaligned access traps, exactly the blanket refusal the clause
@@ -87,7 +87,7 @@ def build(entry: dict, case_id: str, defines: list, build_dir: str) -> str:
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", PROFILE, "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", PROFILE, "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]

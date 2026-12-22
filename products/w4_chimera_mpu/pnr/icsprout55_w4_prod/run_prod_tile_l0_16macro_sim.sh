@@ -63,16 +63,16 @@ build_variant() {
     --top-module w4_chimera_mpu_top \
     --Mdir "$mdir" -o "sim_$tag" \
     ${extra_models[@]+"${extra_models[@]}"} \
-    rtl/core/mosaic_pkg.sv \
-    rtl/core/mosaic_uop_pkg.sv \
+    rtl/common/mosaic_pkg.sv \
+    rtl/common/mosaic_uop_pkg.sv \
     products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv \
     products/w4_chimera_mpu/nodes/icsprout55/w4_sram_1rw_ics55.sv \
     products/w4_chimera_mpu/nodes/icsprout55/w4_chimera_sram_ics55.sv \
     products/w4_chimera_mpu/nodes/icsprout55/w4_tile_l0_data_ics55.sv \
-    rtl/core/mosaic_ztso_snoop.sv \
-    rtl/core/mosaic_core.sv \
+    rtl/core/lsu_cache/mosaic_ztso_snoop.sv \
+    rtl/core/backend/mosaic_core.sv \
     products/w4_chimera_mpu/rtl/w4_chimera_mpu_top.sv \
-    sim/tb/tb_w24_prod_tile_l0_16macro.cpp > "$OUT_ROOT/${tag}_build.log" 2>&1
+    archive/sim_prototypes/tb_w24_prod_tile_l0_16macro.cpp > "$OUT_ROOT/${tag}_build.log" 2>&1
 }
 
 build_variant "hard16" 1

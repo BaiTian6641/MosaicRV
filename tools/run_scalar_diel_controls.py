@@ -22,7 +22,7 @@ import run_unit  # noqa: E402
 
 CASE_ID = "diel.scalar_core"
 DEFINE = "MOSAIC_MULDIV_MUTANT_DATA_EARLYOUT"
-SOURCE = "rtl/core/mosaic_muldiv.sv"
+SOURCE = "rtl/core/backend/mosaic_muldiv.sv"
 CHECK = "CHECK FAILED: scalar-diel latency invariant mul "
 ROOT = run_unit.REPO_ROOT
 

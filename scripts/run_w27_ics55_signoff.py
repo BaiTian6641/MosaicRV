@@ -383,7 +383,7 @@ read_slang --std 1800-2017 --single-unit --unroll-limit=65536 -DSYNTHESIS -DSYNT
   -GUOC_WAY4_HI_XOR_EN={xor_en} \\
   --top mosaic_chimera_uop_cache \\
   products/w4_chimera_mpu/nodes/icsprout55/w4_chimera_sram_ics55.sv \\
-  rtl/core/mosaic_chimera_uop_cache.sv
+  rtl/core/chimera/mosaic_chimera_uop_cache.sv
 hierarchy -check -top mosaic_chimera_uop_cache
 proc
 chformal -remove
@@ -1256,7 +1256,7 @@ read_liberty -lib {ylib}
 read_slang --std 1800-2017 --single-unit --libraries-inherit-macros --unroll-limit=65536 \\
   -DSYNTHESIS -DSYNTH_ICSPROUT55 -GDATA_W=64 -GDEPTH=256 -GNUM_WAYS=4 -GDATA_PACK_WAY_INTO_ADDR=0 \\
   -GBYTE_WE_EN=1 -GECC_EN=1 -GICG_EN=1 -Irtl/common --top mosaic_sram_1rw \\
-  rtl/common/mosaic_icg.sv rtl/common/mosaic_sram_1rw.sv
+  rtl/common/mosaic_icg.sv rtl/core/sram/mosaic_sram_1rw.sv
 hierarchy -check -top mosaic_sram_1rw
 proc; chformal -remove; opt -fast
 memory -nomap; opt_clean
@@ -1474,39 +1474,39 @@ def run_synth_cores(max_workers: int = 3, targets_filter: list[str] | None = Non
 
     w4_files = [
         "rtl/common/mosaic_icg.sv",
-        "rtl/core/mosaic_pkg.sv",
-        "rtl/core/mosaic_uop_pkg.sv",
+        "rtl/common/mosaic_pkg.sv",
+        "rtl/common/mosaic_uop_pkg.sv",
         "products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv",
         "products/w4_chimera_mpu/nodes/icsprout55/w4_sram_1rw_ics55.sv",
         "products/w4_chimera_mpu/nodes/icsprout55/w4_tile_l0_data_ics55.sv",
         "products/w4_chimera_mpu/nodes/icsprout55/w4_chimera_sram_ics55.sv",
-        "rtl/core/mosaic_ztso_snoop.sv",
-        "rtl/core/mosaic_core.sv",
+        "rtl/core/lsu_cache/mosaic_ztso_snoop.sv",
+        "rtl/core/backend/mosaic_core.sv",
         "products/w4_chimera_mpu/rtl/w4_chimera_mpu_top.sv",
     ]
     w8_files = [
         "rtl/common/mosaic_icg.sv",
-        "rtl/core/mosaic_pkg.sv",
-        "rtl/core/mosaic_uop_pkg.sv",
+        "rtl/common/mosaic_pkg.sv",
+        "rtl/common/mosaic_uop_pkg.sv",
         "products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv",
-        "rtl/core/mosaic_core.sv",
-        "rtl/core/mosaic_fused_dualcore.sv",
+        "rtl/core/backend/mosaic_core.sv",
+        "rtl/core/backend/mosaic_fused_dualcore.sv",
         "products/w4_chimera_mpu/rtl/w4_pod_top.sv",
         "products/w4_chimera_mpu/rtl/w8_pod_top.sv",
     ]
     w2_files = [
         "rtl/common/mosaic_icg.sv",
-        "rtl/core/mosaic_pkg.sv",
-        "rtl/core/mosaic_uop_pkg.sv",
+        "rtl/common/mosaic_pkg.sv",
+        "rtl/common/mosaic_uop_pkg.sv",
         "products/w4_chimera_mpu/nodes/icsprout55/w4_sram_1rw_ics55.sv",
-        "rtl/core/mosaic_chimera_nano_mcu_fe.sv",
-        "rtl/core/mosaic_core.sv",
+        "rtl/core/chimera/mosaic_chimera_nano_mcu_fe.sv",
+        "rtl/core/backend/mosaic_core.sv",
         "products/w4_chimera_mpu/rtl/w2_chimera_mcu_top.sv",
     ]
     l2_files = [
         "rtl/common/mosaic_icg.sv",
-        "rtl/core/mosaic_pkg.sv",
-        "rtl/core/mosaic_l2_coh_dir.sv",
+        "rtl/common/mosaic_pkg.sv",
+        "rtl/core/lsu_cache/mosaic_l2_coh_dir.sv",
     ]
 
     core_specs: dict[str, dict[str, Any]] = {
@@ -1995,7 +1995,7 @@ def run_blocks_bc_sta(
             "top": "mosaic_wcb",
             "sku": "w4_i64_d64",
             "params": ["-GWCB_ENTRIES=4", "-GPA_W=56", "-GBEAT_DRAIN_EN=1", "-GLINE_WORDS=8", "-GIDLE_THRESH=8"],
-            "files": ["rtl/core/mosaic_wcb.sv"],
+            "files": ["rtl/core/lsu_cache/mosaic_wcb.sv"],
             "macros": [],
             "clk_port": "clk",
             "period_ns": 2.500,
@@ -2008,9 +2008,9 @@ def run_blocks_bc_sta(
             "sku": "w4_i64_d64",
             "params": ["-GSETS=256", "-GWAYS=4", "-GSYNC_TAG_EN=1", "-GUSE_ICS55_HARD_SRAM=1", "-GLINE_BITS=512"],
             "files": [
-                "rtl/core/mosaic_pkg.sv",
+                "rtl/common/mosaic_pkg.sv",
                 "products/w4_chimera_mpu/nodes/icsprout55/w4_sram_1rw_ics55.sv",
-                "rtl/core/mosaic_mshr.sv",
+                "rtl/core/lsu_cache/mosaic_mshr.sv",
             ],
             "macros": ["ics55_ecos_sram_256x128_m4", "ics55_ecos_sram_256x64_m4_ww"],
             "clk_port": "clk",
@@ -2024,9 +2024,9 @@ def run_blocks_bc_sta(
             "sku": "w4_i32_d64",
             "params": ["-GSETS=256", "-GWAYS=2", "-GSYNC_TAG_EN=1", "-GUSE_ICS55_HARD_SRAM=1", "-GLINE_BITS=512"],
             "files": [
-                "rtl/core/mosaic_pkg.sv",
+                "rtl/common/mosaic_pkg.sv",
                 "products/w4_chimera_mpu/nodes/icsprout55/w4_sram_1rw_ics55.sv",
-                "rtl/core/mosaic_mshr.sv",
+                "rtl/core/lsu_cache/mosaic_mshr.sv",
             ],
             "macros": ["ics55_ecos_sram_256x128_m4", "ics55_ecos_sram_256x64_m4_ww"],
             "clk_port": "clk",
@@ -2040,9 +2040,9 @@ def run_blocks_bc_sta(
             "sku": "w4_i64_d64",
             "params": ["-GBANK_SETS=128", "-GWAYS=4", "-GUSE_ICS55_HARD_SRAM=1", "-GUSE_ICS55_TAG_SRAM=1"],
             "files": [
-                "rtl/core/mosaic_pkg.sv",
+                "rtl/common/mosaic_pkg.sv",
                 "products/w4_chimera_mpu/nodes/icsprout55/w4_sram_1rw_ics55.sv",
-                "rtl/core/mosaic_cache_bank.sv",
+                "rtl/core/lsu_cache/mosaic_cache_bank.sv",
             ],
             "macros": ["ics55_ecos_sram_128x64_m4_vt2", "ics55_ecos_sram_128x32_m4_ww"],
             "clk_port": "clk",
@@ -2056,9 +2056,9 @@ def run_blocks_bc_sta(
             "sku": "w4_i32_d32",
             "params": ["-GBANK_SETS=128", "-GWAYS=2", "-GUSE_ICS55_HARD_SRAM=1", "-GUSE_ICS55_TAG_SRAM=1"],
             "files": [
-                "rtl/core/mosaic_pkg.sv",
+                "rtl/common/mosaic_pkg.sv",
                 "products/w4_chimera_mpu/nodes/icsprout55/w4_sram_1rw_ics55.sv",
-                "rtl/core/mosaic_cache_bank.sv",
+                "rtl/core/lsu_cache/mosaic_cache_bank.sv",
             ],
             "macros": ["ics55_ecos_sram_128x64_m4_vt2", "ics55_ecos_sram_128x32_m4_ww"],
             "clk_port": "clk",
@@ -2073,7 +2073,7 @@ def run_blocks_bc_sta(
             "params": ["-GEMIT_W=2", "-GUOC_ENTRIES=32", "-GUSE_ICS55_HARD_SRAM=1", "-GICG_EN=1"],
             "files": [
                 "rtl/common/mosaic_icg.sv",
-                "rtl/core/mosaic_chimera_nano_mcu_fe.sv",
+                "rtl/core/chimera/mosaic_chimera_nano_mcu_fe.sv",
             ],
             "macros": ["ics55_ecos_sram_256x64_m4_ww"],
             "clk_port": "clk_i",
@@ -2091,8 +2091,8 @@ def run_blocks_bc_sta(
             ],
             "files": [
                 "rtl/common/mosaic_icg.sv",
-                "rtl/core/mosaic_pkg.sv",
-                "rtl/core/mosaic_l2_bank.sv",
+                "rtl/common/mosaic_pkg.sv",
+                "rtl/core/lsu_cache/mosaic_l2_bank.sv",
             ],
             "macros": [],
             "no_implicit_memories": True,
@@ -2107,7 +2107,7 @@ def run_blocks_bc_sta(
             "top": "mosaic_tile_l0_pod_coh",
             "sku": "w8_pod",
             "params": ["-GBANK_LINES=128", "-GLINE_WORDS=8", "-GPA_W=64", "-GSYNC_DATA_RD=1"],
-            "files": ["rtl/core/mosaic_tile_l0_pod_coh.sv"],
+            "files": ["rtl/core/lsu_cache/mosaic_tile_l0_pod_coh.sv"],
             "macros": [],
             "no_implicit_memories": True,
             "cut_pod_l0_512": True,
@@ -2121,7 +2121,7 @@ def run_blocks_bc_sta(
             "top": "mosaic_store_queue",
             "sku": "w4_i64_d64",
             "params": [],
-            "files": ["rtl/core/mosaic_pkg.sv", "rtl/core/mosaic_uop_pkg.sv", "rtl/core/mosaic_store_queue.sv"],
+            "files": ["rtl/common/mosaic_pkg.sv", "rtl/common/mosaic_uop_pkg.sv", "rtl/core/lsu_cache/mosaic_store_queue.sv"],
             "macros": [],
             "no_implicit_memories": True,
             "clk_port": "clk",
@@ -2134,7 +2134,7 @@ def run_blocks_bc_sta(
             "top": "mosaic_load_queue",
             "sku": "w4_i64_d64",
             "params": [],
-            "files": ["rtl/core/mosaic_pkg.sv", "rtl/core/mosaic_uop_pkg.sv", "rtl/core/mosaic_load_queue.sv"],
+            "files": ["rtl/common/mosaic_pkg.sv", "rtl/common/mosaic_uop_pkg.sv", "rtl/core/lsu_cache/mosaic_load_queue.sv"],
             "macros": [],
             "no_implicit_memories": True,
             "clk_port": "clk",
@@ -2147,7 +2147,7 @@ def run_blocks_bc_sta(
             "top": "mosaic_rename",
             "sku": "w4_i64_d64",
             "params": ["-GLANES=4", "-GCOMMIT_LANES=4", "-GNUM_BR_CKPT=8", "-GPIPE_RENAME=1"],
-            "files": ["rtl/core/mosaic_pkg.sv", "rtl/core/mosaic_uop_pkg.sv", "rtl/core/mosaic_rename.sv"],
+            "files": ["rtl/common/mosaic_pkg.sv", "rtl/common/mosaic_uop_pkg.sv", "rtl/core/backend/mosaic_rename.sv"],
             "macros": [],
             "no_implicit_memories": True,
             "clk_port": "clk",
@@ -2160,7 +2160,7 @@ def run_blocks_bc_sta(
             "top": "mosaic_rob",
             "sku": "w4_i64_d64",
             "params": ["-GALLOC_LANES=4", "-GRET_LANES=4"],
-            "files": ["rtl/core/mosaic_pkg.sv", "rtl/core/mosaic_uop_pkg.sv", "rtl/core/mosaic_rob.sv"],
+            "files": ["rtl/common/mosaic_pkg.sv", "rtl/common/mosaic_uop_pkg.sv", "rtl/core/backend/mosaic_rob.sv"],
             "macros": [],
             "no_implicit_memories": True,
             "clk_port": "clk",
@@ -2174,9 +2174,9 @@ def run_blocks_bc_sta(
             "sku": "w4_i64_d64",
             "params": ["-GSETS=256", "-GWAYS=4", "-GSYNC_TAG_EN=1", "-GUSE_ICS55_HARD_SRAM=1", "-GLINE_BITS=512"],
             "files": [
-                "rtl/core/mosaic_pkg.sv",
+                "rtl/common/mosaic_pkg.sv",
                 "products/w4_chimera_mpu/nodes/icsprout55/w4_sram_1rw_ics55.sv",
-                "rtl/core/mosaic_mshr.sv",
+                "rtl/core/lsu_cache/mosaic_mshr.sv",
             ],
             "macros": ["ics55_ecos_sram_256x128_m4", "ics55_ecos_sram_256x64_m4_ww"],
             "clk_port": "clk",
@@ -2190,9 +2190,9 @@ def run_blocks_bc_sta(
             "sku": "w4_i32_d64",
             "params": ["-GSETS=256", "-GWAYS=2", "-GSYNC_TAG_EN=1", "-GUSE_ICS55_HARD_SRAM=1", "-GLINE_BITS=512"],
             "files": [
-                "rtl/core/mosaic_pkg.sv",
+                "rtl/common/mosaic_pkg.sv",
                 "products/w4_chimera_mpu/nodes/icsprout55/w4_sram_1rw_ics55.sv",
-                "rtl/core/mosaic_mshr.sv",
+                "rtl/core/lsu_cache/mosaic_mshr.sv",
             ],
             "macros": ["ics55_ecos_sram_256x128_m4", "ics55_ecos_sram_256x64_m4_ww"],
             "clk_port": "clk",
@@ -2207,7 +2207,7 @@ def run_blocks_bc_sta(
             "params": ["-GEMIT_W=2", "-GUOC_ENTRIES=32", "-GUSE_ICS55_HARD_SRAM=1", "-GICG_EN=1"],
             "files": [
                 "rtl/common/mosaic_icg.sv",
-                "rtl/core/mosaic_chimera_nano_mcu_fe.sv",
+                "rtl/core/chimera/mosaic_chimera_nano_mcu_fe.sv",
             ],
             "macros": ["ics55_ecos_sram_256x64_m4_ww"],
             "clk_port": "clk_i",

@@ -250,21 +250,21 @@ set inc_dirs [list \
 ]
 
 set rtl_files [list \
-    [file join $repo_root "rtl/core/mosaic_pkg.sv"] \
+    [file join $repo_root "rtl/common/mosaic_pkg.sv"] \
     [file join $repo_root "rtl/common/mosaic_icg.sv"] \
-    [file join $repo_root "rtl/core/mosaic_decoder.sv"] \
-    [file join $repo_root "rtl/core/mosaic_alu.sv"] \
-    [file join $repo_root "rtl/core/mosaic_branch_cmp.sv"] \
-    [file join $repo_root "rtl/core/mosaic_branch_target.sv"] \
-    [file join $repo_root "rtl/core/mosaic_muldiv.sv"] \
-    [file join $repo_root "rtl/core/mosaic_amo_alu.sv"] \
-    [file join $repo_root "rtl/core/mosaic_ptw.sv"] \
-    [file join $repo_root "rtl/core/mosaic_ptw2.sv"] \
-    [file join $repo_root "rtl/core/mosaic_tlb.sv"] \
-    [file join $repo_root "rtl/core/mosaic_pmp.sv"] \
-    [file join $repo_root "rtl/core/mosaic_chimera_nano_mcu_fe.sv"] \
-    [file join $repo_root "rtl/core/mosaic_tile_l0_bank.sv"] \
-    [file join $repo_root "rtl/core/mosaic_tile_l0.sv"] \
+    [file join $repo_root "rtl/core/frontend/mosaic_decoder.sv"] \
+    [file join $repo_root "rtl/core/backend/mosaic_alu.sv"] \
+    [file join $repo_root "rtl/core/frontend/mosaic_branch_cmp.sv"] \
+    [file join $repo_root "rtl/core/frontend/mosaic_branch_target.sv"] \
+    [file join $repo_root "rtl/core/backend/mosaic_muldiv.sv"] \
+    [file join $repo_root "rtl/core/lsu_cache/mosaic_amo_alu.sv"] \
+    [file join $repo_root "rtl/core/mmu/mosaic_ptw.sv"] \
+    [file join $repo_root "rtl/core/mmu/mosaic_ptw2.sv"] \
+    [file join $repo_root "rtl/core/mmu/mosaic_tlb.sv"] \
+    [file join $repo_root "rtl/core/mmu/mosaic_pmp.sv"] \
+    [file join $repo_root "rtl/core/chimera/mosaic_chimera_nano_mcu_fe.sv"] \
+    [file join $repo_root "rtl/core/lsu_cache/mosaic_tile_l0_bank.sv"] \
+    [file join $repo_root "rtl/core/lsu_cache/mosaic_tile_l0.sv"] \
     [file join $w15_dir "rtl/mcu_core/mcu_core_pkg.sv"] \
     [file join $w15_dir "rtl/mcu_core/mcu_amo_alu.sv"] \
     [file join $w15_dir "rtl/mcu_core/mcu_muldiv_dsp.sv"] \

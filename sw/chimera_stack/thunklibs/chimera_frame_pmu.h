@@ -4,7 +4,7 @@
  * W4 Chimera-Omni v3.1 Phase 6A -- Domain 3: ChimeraFrame Hardware PMU &
  * UEXIT Deoptimization Profiler Header (`0xDC0..0xDC1`, `0x800..0x804`)
  *
- * Exact bitfield contract from `rtl/core/mosaic_core.sv`:
+ * Exact bitfield contract from `rtl/core/backend/mosaic_core.sv`:
  *   0xDC0 (`schimera_v31_stat`, S/M RO):
  *     [15:0]  d3_fused_ctr      (D3 macro-fusion count)
  *     [31:16] d3_elided_ctr     (D3 move/nop elision count)

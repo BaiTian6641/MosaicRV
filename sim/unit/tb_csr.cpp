@@ -3,7 +3,7 @@
 //
 // The DUT is never its own oracle. Every output and every architectural CSR is
 // compared against an independent C++ shadow written from the contract in the
-// header of rtl/core/mosaic_csr.sv -- the boundary priority, the mstatus
+// header of rtl/core/backend/mosaic_csr.sv -- the boundary priority, the mstatus
 // transitions, the WARL canonicalisation, the counter arithmetic and the
 // read/write port rules -- not from the RTL's structure. The shadow holds its
 // own register file and derives every next state from that prose.

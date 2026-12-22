@@ -531,6 +531,6 @@ endmodule
 [files]
 build/p3/rtl/mosaic_cfg_pkg.svh
 build/p3/rtl/mosaic_csr_pkg.svh
-rtl/core/mosaic_pkg.sv
-rtl/core/mosaic_pmp.sv
-rtl/core/mosaic_chimera_vm_fetch.sv
+rtl/common/mosaic_pkg.sv
+rtl/core/mmu/mosaic_pmp.sv
+archive/rtl_legacy_chimera/mosaic_chimera_vm_fetch.sv

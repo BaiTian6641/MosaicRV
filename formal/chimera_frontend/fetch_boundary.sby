@@ -39,8 +39,8 @@ tail_witness: read_slang --single-unit -I. --top fetch_boundary -DTAIL mosaic_ch
 prep -flatten -top fetch_boundary
 
 [files]
-rtl/core/mosaic_chimera_vm_fetch.sv
-rtl/core/mosaic_chimera_parsevm.sv
+archive/rtl_legacy_chimera/mosaic_chimera_vm_fetch.sv
+archive/rtl_legacy_chimera/mosaic_chimera_parsevm.sv
 formal/chimera_frontend/fetch_boundary.sv
 
 [file wasm_image.svh]

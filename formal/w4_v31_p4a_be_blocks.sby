@@ -92,8 +92,8 @@ prove_dflags: setundef -zero -params
 prove_dflags: setundef -init -zero
 
 [files]
-rtl/core/mosaic_pkg.sv
-rtl/core/mosaic_dual_flags_rename.sv
-rtl/core/mosaic_alu.sv
-rtl/core/mosaic_csa_agu.sv
+rtl/common/mosaic_pkg.sv
+rtl/core/backend/mosaic_dual_flags_rename.sv
+rtl/core/backend/mosaic_alu.sv
+rtl/core/backend/mosaic_csa_agu.sv
 formal/w4_v31_p4a_be_blocks.sv

@@ -20,5 +20,5 @@ bmc_single: chparam -set COLD_SHADOW_BANK_EN 0 w27_271b_ctrl_handshake
 prep -top w27_271b_ctrl_handshake
 
 [files]
-rtl/core/mosaic_chimera_ctrl.sv
+archive/rtl_legacy_chimera/mosaic_chimera_ctrl.sv
 formal/w27_271b_ctrl_handshake.sv

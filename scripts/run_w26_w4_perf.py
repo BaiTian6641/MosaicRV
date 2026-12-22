@@ -43,8 +43,8 @@ def main():
         "-y", "rtl/common", "-y", "rtl/soc", "-y", PRODUCT / "rtl", "-y", PRODUCT / "cluster",
         PRODUCT / "verify/mosaic_core_lint.vlt", "--top-module", "w4_pod_top", "--Mdir", obj,
         *(f"-G{key}={int(val)}" for key, val in generics.items()), "-CFLAGS", "-std=c++17 -O1",
-        "rtl/core/mosaic_pkg.sv", "rtl/core/mosaic_uop_pkg.sv", PRODUCT / "rtl/w4_chimera_mpu_pkg.sv",
-        "rtl/core/mosaic_core.sv", PRODUCT / "rtl/w4_pod_top.sv", root / "sim/tb/tb_w25_5_perf_profiler.cpp",
+        "rtl/common/mosaic_pkg.sv", "rtl/common/mosaic_uop_pkg.sv", PRODUCT / "rtl/w4_chimera_mpu_pkg.sv",
+        "rtl/core/backend/mosaic_core.sv", PRODUCT / "rtl/w4_pod_top.sv", root / "archive/sim_prototypes/tb_w25_5_perf_profiler.cpp",
     ], cwd=root, check=True)
     verfiles = (obj / "Vw4_pod_top__verFiles.dat").read_text()
     inputs = [Path(name) for name in re.findall(r'^S .*"([^"]+\.svh?)"$', verfiles, re.MULTILINE)]

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // ============================================================================
 // MosaicRV W4 Chimera-Omni v3.1 Phase 3B -- Formal Verification Harness for
-// Asymmetric 4-Lane Sliced UVRF (`rtl/core/mosaic_uvrf.sv`)
+// Asymmetric 4-Lane Sliced UVRF (`rtl/core/fpu_vpu/mosaic_uvrf.sv`)
 // (`formal/w4_v31_uvrf_4lane_harness.sv`)
 // ============================================================================
 // Proves (Unbounded k-Induction + Multi-Lane 128b/256b BMC + Cover + 4/4 Mutants):

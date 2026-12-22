@@ -9,8 +9,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PRODUCT = Path("products/w4_chimera_mpu")
 TARGETS = (
-    ("w2_pod_top", PRODUCT / "rtl/w2_pod_top.sv", "sim/tb/tb_w25_5_mcu_family.cpp"),
-    ("mosaic_pod_shared_vpu", Path("rtl/core/mosaic_pod_shared_vpu.sv"), "sim/tb/tb_w26_pod_vpu_delivery.cpp"),
+    ("w2_pod_top", PRODUCT / "rtl/w2_pod_top.sv", "archive/sim_prototypes/tb_w25_5_mcu_family.cpp"),
+    ("mosaic_pod_shared_vpu", Path("rtl/core/fpu_vpu/mosaic_pod_shared_vpu.sv"), "archive/sim_prototypes/tb_w26_pod_vpu_delivery.cpp"),
 )
 SUITES = ("pod_shared_vpu_isolation", "trimode_dcls_safety")
 
@@ -40,7 +40,7 @@ def main():
         "sby": subprocess.check_output(["sby", "--version"], text=True).strip(),
         "simulations": {}, "formal": {},
     }
-    sources = {Path(__file__).resolve(), ROOT / "rtl/core/mosaic_trimode_dcls_ctrl.sv"}
+    sources = {Path(__file__).resolve(), ROOT / "rtl/core/backend/mosaic_trimode_dcls_ctrl.sv"}
     for top, rtl, tb in TARGETS:
         obj = out / top
         cmd = ["verilator", "--cc", "--exe", "--build", "-j", str(args.jobs), "-Wno-fatal",
@@ -49,7 +49,7 @@ def main():
                "-y", PRODUCT / "rtl", "-y", PRODUCT / "cluster", "--top-module", top, "--Mdir", obj]
         if top == "w2_pod_top":
             cmd.extend(["-CFLAGS", "-O1 -std=c++17 -DTARGET_W2_POD"])
-        cmd.extend(["rtl/core/mosaic_pkg.sv", "rtl/core/mosaic_uop_pkg.sv", rtl, ROOT / tb])
+        cmd.extend(["rtl/common/mosaic_pkg.sv", "rtl/common/mosaic_uop_pkg.sv", rtl, ROOT / tb])
         with (out / f"{top}_build.log").open("w") as log:
             subprocess.run(cmd, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, check=True)
         output = subprocess.check_output([obj / f"V{top}"], cwd=ROOT, stderr=subprocess.STDOUT, text=True)

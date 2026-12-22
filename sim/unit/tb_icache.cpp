@@ -1,5 +1,5 @@
 // ============================================================================
-// tb_icache.cpp -- Unit verification for `rtl/core/mosaic_icache.sv`
+// tb_icache.cpp -- Unit verification for `rtl/core/frontend/mosaic_icache.sv`
 //
 // Exercises:
 //   1. Cold reset state & zeroed counters

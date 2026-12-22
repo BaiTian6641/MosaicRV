@@ -3,7 +3,7 @@
 //
 // The DUT is never its own oracle. Every output is compared against an
 // independent C++ shadow written from the *contract* documented in
-// rtl/core/mosaic_predictor.sv, not from the RTL's structure. The shadow holds
+// rtl/core/frontend/mosaic_predictor.sv, not from the RTL's structure. The shadow holds
 // its own bimodal table, BTB and stack and derives the index, the tag check,
 // the saturating counter and the saturating RAS push from that prose. It shares
 // no code with the RTL and never looks at Verilator internals, so agreeing with

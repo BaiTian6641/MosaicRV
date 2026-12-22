@@ -15,7 +15,7 @@
 //
 // WHAT IS DRIVEN, AND WHERE THE EXPECTATION COMES FROM
 // ---------------------------------------------------
-// The DUT is `mosaic_bringup_core` through `sim/tb/mosaic_bringup_tb.sv`, the
+// The DUT is `mosaic_bringup_core` through `sim/tb/unit_sv/mosaic_bringup_tb.sv`, the
 // same pair the registered I-008 case uses.  The expectation is *not* read from
 // the DUT and *not* read from a reference stream: it is read from
 //   * the configuration (config/profiles/p0.json, config/csr/mode_m.json,

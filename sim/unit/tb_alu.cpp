@@ -3,14 +3,14 @@
 // Three units under test, all purely combinational, all checked against reference
 // models written independently of the RTL:
 //
-//   * rtl/core/mosaic_alu.sv           -- all `mosaic_pkg::alu_op_e`
+//   * rtl/core/backend/mosaic_alu.sv           -- all `mosaic_pkg::alu_op_e`
 //                                         encodings: add/sub/shift/compare/logic,
 //                                         the RV64 word forms, ALU_PASSB,
 //                                         Zicond, Zba/Zbb/Zbs and the Zimop
 //                                         zero-write;
-//   * rtl/core/mosaic_branch_target.sv -- link value, taken/not-taken target,
+//   * rtl/core/frontend/mosaic_branch_target.sv -- link value, taken/not-taken target,
 //                                         and "does control transfer";
-//   * rtl/core/mosaic_branch_cmp.sv    -- the BEQ/BNE/BLT/BGE/BLTU/BGEU
+//   * rtl/core/frontend/mosaic_branch_cmp.sv    -- the BEQ/BNE/BLT/BGE/BLTU/BGEU
 //                                         comparison that feeds `branch_taken`.
 //
 // The ALU is swept over the full 2x2 matrix of a 20-value boundary operand set,
@@ -61,7 +61,7 @@
 
 namespace {
 
-// The `mosaic_pkg::alu_op_e` encodings, transcribed from rtl/core/mosaic_pkg.sv.
+// The `mosaic_pkg::alu_op_e` encodings, transcribed from rtl/common/mosaic_pkg.sv.
 // I-010 verifies the same numbering from the RTL side; this file cannot import a
 // SystemVerilog package, so the transcription is the one thing the two sides
 // must agree on by inspection.

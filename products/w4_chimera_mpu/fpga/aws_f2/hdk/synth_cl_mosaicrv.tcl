@@ -107,9 +107,9 @@ set INC_DIRS [list \
 
 # Read core packages + canonical RTL + cl_mosaicrv F2 shell wrapper
 read_verilog -sv "${CL_DIR}/hdk/cl_mosaicrv_defines.vh"
-read_verilog -sv "${REPO_DIR}/rtl/core/mosaic_pkg.sv"
-read_verilog -sv "${REPO_DIR}/rtl/core/mosaic_uop_pkg.sv"
-read_verilog -sv "${REPO_DIR}/rtl/core/mosaic_htlb_pkg.sv"
+read_verilog -sv "${REPO_DIR}/rtl/common/mosaic_pkg.sv"
+read_verilog -sv "${REPO_DIR}/rtl/common/mosaic_uop_pkg.sv"
+read_verilog -sv "${REPO_DIR}/rtl/common/mosaic_htlb_pkg.sv"
 read_verilog -sv "${PROD_DIR}/rtl/w4_chimera_mpu_pkg.sv"
 
 foreach f [lsort [glob -nocomplain "${REPO_DIR}/rtl/common/*.sv"]] {

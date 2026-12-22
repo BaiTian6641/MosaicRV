@@ -4,7 +4,7 @@
 // The four mandatory RVA23S64 S-mode MMU extensions that I-045/I-046 did not
 // implement: **Svade**, **Svpbmt**, **Svinval**, **Svnapot**. Each is driven
 // against the standalone walker and the standalone translation cache
-// (`sim/tb/mosaic_mmu_tb.sv`), whose PTE port this driver owns: it builds the
+// (`sim/tb/unit_sv/mosaic_mmu_tb.sv`), whose PTE port this driver owns: it builds the
 // page tables in a physical-memory model, serves every PTE read, and reads the
 // tables back to prove what the walk did or did not write.
 //

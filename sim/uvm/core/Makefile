@@ -43,14 +43,16 @@ CORE_ALL_RTL := $(shell find $(CORE_RTL_DIR) $(COMM_RTL_DIR) -type f \( -name '*
 SKU_DEPS     := $(PROD_DIR)/sku/w4_chimera_mpu_std_prod.json $(PROD_DIR)/scripts/gen_product_manifest.py
 
 SKU_DEFS     := -DW4_ENFORCE_SKU_GEOM -DW4_DEFAULT_SKU_STD_PROD
-INC_FLAGS    := $(SKU_DEFS) -I$(GEN_RTL_DIR) -I$(COMM_RTL_DIR) -I$(CORE_RTL_DIR) \
+CORE_SUBDIRS := $(CORE_RTL_DIR)/sram $(CORE_RTL_DIR)/frontend $(CORE_RTL_DIR)/chimera $(CORE_RTL_DIR)/mmu $(CORE_RTL_DIR)/backend $(CORE_RTL_DIR)/fpu_vpu $(CORE_RTL_DIR)/lsu_cache
+LEGACY_RTL_DIR := $(REPO_ROOT)/archive/rtl_legacy_chimera
+INC_FLAGS    := $(SKU_DEFS) -I$(GEN_RTL_DIR) -I$(COMM_RTL_DIR) $(addprefix -I,$(CORE_SUBDIRS)) -I$(LEGACY_RTL_DIR) \
                 -I$(PROD_DIR)/rtl -I$(UVM_ROOT) -I.
-VLIB_FLAGS   := -y $(CORE_RTL_DIR) -y $(COMM_RTL_DIR)
+VLIB_FLAGS   := -y $(COMM_RTL_DIR) $(addprefix -y ,$(CORE_SUBDIRS)) -y $(LEGACY_RTL_DIR)
 CORE_VLT     := $(PROD_DIR)/verify/mosaic_core_lint.vlt
 
-CORE_PKGS    := $(CORE_RTL_DIR)/mosaic_pkg.sv $(CORE_RTL_DIR)/mosaic_uop_pkg.sv
+CORE_PKGS    := $(REPO_ROOT)/rtl/common/mosaic_pkg.sv $(REPO_ROOT)/rtl/common/mosaic_uop_pkg.sv
 PROD_PKG     := $(PROD_DIR)/rtl/w4_chimera_mpu_pkg.sv
-CORE_VENTRY  := $(CORE_RTL_DIR)/mosaic_ztso_snoop.sv $(CORE_RTL_DIR)/mosaic_core.sv
+CORE_VENTRY  := $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_ztso_snoop.sv $(REPO_ROOT)/rtl/core/backend/mosaic_core.sv
 PROD_TOP     := $(PROD_DIR)/rtl/w4_chimera_mpu_top.sv
 
 UVM_SV_SRCS  := $(UVM_ROOT)/mosaic_uvm_pkg.sv \

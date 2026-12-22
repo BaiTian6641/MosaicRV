@@ -105,14 +105,14 @@ memory_map
 opt -full
 
 [files]
-rtl/core/mosaic_pkg.sv
-rtl/core/mosaic_uop_pkg.sv
-rtl/core/mosaic_store_queue.sv
-rtl/core/mosaic_rob.sv
-rtl/core/mosaic_iq.sv
-rtl/core/mosaic_rename.sv
-rtl/core/mosaic_smt_shared_ctrl.sv
-rtl/core/mosaic_dual_fe_arb.sv
+rtl/common/mosaic_pkg.sv
+rtl/common/mosaic_uop_pkg.sv
+rtl/core/lsu_cache/mosaic_store_queue.sv
+rtl/core/backend/mosaic_rob.sv
+rtl/core/backend/mosaic_iq.sv
+rtl/core/backend/mosaic_rename.sv
+rtl/core/backend/mosaic_smt_shared_ctrl.sv
+rtl/core/frontend/mosaic_dual_fe_arb.sv
 formal/smt_tid_isolation.sv
 
 [file mosaic_cfg_pkg.svh]

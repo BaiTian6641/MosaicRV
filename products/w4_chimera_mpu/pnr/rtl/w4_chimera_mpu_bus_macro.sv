@@ -19,9 +19,9 @@
 //      purely from `!cmd_valid_q`) isolating primary SOUTH inputs from all 7
 //      internal subsystems.
 //   2. 15-FO4 2-stage II=1 split-pipeline ALU (`w4_alu_pipe240.sv`, 100% bit-
-//      exact vs `rtl/core/mosaic_alu.sv`): 32b+32b carry-select adder pre-sum,
+//      exact vs `rtl/core/backend/mosaic_alu.sv`): 32b+32b carry-select adder pre-sum,
 //      split 3+3 funnel shifter, split LZC/CPOP trees, and parallel lane-exact
-//      registered zero detection (keeping `rtl/core/mosaic_alu.sv` untouched).
+//      registered zero detection (keeping `rtl/core/backend/mosaic_alu.sv` untouched).
 //   3. 14-FO4 deeply-pipelined 4-bank Ztso (`w4_ztso_snoop_banked.sv`):
 //      split half-tag compare (Stage 1) -> per-bank 4-entry parallel oldest
 //      select (Stage 2) -> 4-way global oldest ROB select (Stage 3), preserving

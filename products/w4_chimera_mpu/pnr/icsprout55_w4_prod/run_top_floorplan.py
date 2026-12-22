@@ -828,8 +828,8 @@ verilator --cc --exe --build --trace --trace-max-array 128 --trace-max-width 512
   -I{sku_dir}/rtl -Irtl/common -Irtl/core -Iproducts/w4_chimera_mpu/rtl -Iproducts/w4_chimera_mpu/bus -Iproducts/w4_chimera_mpu/nodes/icsprout55 \
   -y rtl/core -y rtl/common -y products/w4_chimera_mpu/nodes/icsprout55 products/w4_chimera_mpu/verify/mosaic_core_lint.vlt \
   -CFLAGS "-O1 -std=c++17 -I{REPO_ROOT}/products/w4_chimera_mpu/verify -I{sku_dir}/sim" \
-  rtl/core/mosaic_pkg.sv rtl/core/mosaic_uop_pkg.sv products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv \
-  rtl/core/mosaic_ztso_snoop.sv rtl/core/mosaic_core.sv products/w4_chimera_mpu/rtl/w4_chimera_mpu_top.sv \
+  rtl/common/mosaic_pkg.sv rtl/common/mosaic_uop_pkg.sv products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv \
+  rtl/core/lsu_cache/mosaic_ztso_snoop.sv rtl/core/backend/mosaic_core.sv products/w4_chimera_mpu/rtl/w4_chimera_mpu_top.sv \
   products/w4_chimera_mpu/bus/w4_chimera_mpu_axi4_bridge.sv products/w4_chimera_mpu/bus/w4_chimera_mpu_axi4_top.sv \
   products/w4_chimera_mpu/pnr/icsprout55_w4_prod/tb_w4_vcd_power.cpp
 """

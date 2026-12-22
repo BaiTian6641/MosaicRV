@@ -30,21 +30,21 @@ VLT_INCS := \
   -I$(abspath rtl)
 
 RTL_SRCS := \
-  $(REPO_ROOT)/rtl/core/mosaic_pkg.sv \
+  $(REPO_ROOT)/rtl/common/mosaic_pkg.sv \
   $(REPO_ROOT)/rtl/common/mosaic_icg.sv \
-  $(REPO_ROOT)/rtl/core/mosaic_decoder.sv \
-  $(REPO_ROOT)/rtl/core/mosaic_alu.sv \
-  $(REPO_ROOT)/rtl/core/mosaic_branch_cmp.sv \
-  $(REPO_ROOT)/rtl/core/mosaic_branch_target.sv \
-  $(REPO_ROOT)/rtl/core/mosaic_muldiv.sv \
-  $(REPO_ROOT)/rtl/core/mosaic_amo_alu.sv \
-  $(REPO_ROOT)/rtl/core/mosaic_ptw.sv \
-  $(REPO_ROOT)/rtl/core/mosaic_ptw2.sv \
-  $(REPO_ROOT)/rtl/core/mosaic_tlb.sv \
-  $(REPO_ROOT)/rtl/core/mosaic_pmp.sv \
-  $(REPO_ROOT)/rtl/core/mosaic_chimera_nano_mcu_fe.sv \
-  $(REPO_ROOT)/rtl/core/mosaic_tile_l0_bank.sv \
-  $(REPO_ROOT)/rtl/core/mosaic_tile_l0.sv \
+  $(REPO_ROOT)/rtl/core/frontend/mosaic_decoder.sv \
+  $(REPO_ROOT)/rtl/core/backend/mosaic_alu.sv \
+  $(REPO_ROOT)/rtl/core/frontend/mosaic_branch_cmp.sv \
+  $(REPO_ROOT)/rtl/core/frontend/mosaic_branch_target.sv \
+  $(REPO_ROOT)/rtl/core/backend/mosaic_muldiv.sv \
+  $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_amo_alu.sv \
+  $(REPO_ROOT)/rtl/core/mmu/mosaic_ptw.sv \
+  $(REPO_ROOT)/rtl/core/mmu/mosaic_ptw2.sv \
+  $(REPO_ROOT)/rtl/core/mmu/mosaic_tlb.sv \
+  $(REPO_ROOT)/rtl/core/mmu/mosaic_pmp.sv \
+  $(REPO_ROOT)/rtl/core/chimera/mosaic_chimera_nano_mcu_fe.sv \
+  $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_tile_l0_bank.sv \
+  $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_tile_l0.sv \
   $(W15_DIR)/rtl/mcu_core/mcu_core_pkg.sv \
   $(W15_DIR)/rtl/mcu_core/mcu_amo_alu.sv \
   $(W15_DIR)/rtl/mcu_core/mcu_muldiv_dsp.sv \

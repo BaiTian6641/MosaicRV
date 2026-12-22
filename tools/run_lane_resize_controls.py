@@ -40,7 +40,7 @@ CASE_ID = "rvv.lane_resize_boundary"
 MUTANTS = [
     (
         "MOSAIC_LANE_MUTANT_DISCARD_REST",
-        "rtl/core/mosaic_core.sv",
+        "rtl/core/backend/mosaic_core.sv",
         "a shrinking resize is read as discarding the elements the closed lanes "
         "still owed: every element whose launch-time plan lane the smaller quota "
         "no longer covers has its destination write dropped, so the result loses "
@@ -49,14 +49,14 @@ MUTANTS = [
     ),
     (
         "MOSAIC_LANE_MUTANT_VLEN_LEAK",
-        "rtl/core/mosaic_core.sv",
+        "rtl/core/backend/mosaic_core.sv",
         "the runtime lane quota leaks into the architectural VLEN, so `vlenb` "
         "reads 16 + quota and moves with the resize",
         "vlenb is 16",
     ),
     (
         "MOSAIC_LANE_MUTANT_MID_MACRO",
-        "rtl/core/mosaic_lane_broker.sv",
+        "rtl/core/backend/mosaic_lane_broker.sv",
         "the requested share takes effect the cycle it is presented, without the "
         "drain, so a resize requested inside a macro is visible while that macro "
         "is still running",
@@ -64,7 +64,7 @@ MUTANTS = [
     ),
     (
         "MOSAIC_OWNER_MUTANT_NO_ACK",
-        "rtl/core/mosaic_owner_fsm.sv",
+        "rtl/core/lsu_cache/mosaic_owner_fsm.sv",
         "the new quota is published as soon as the drain looks complete, without "
         "waiting for the engine's acknowledgement that the old quota's lane state "
         "is quiesced",
@@ -89,7 +89,7 @@ def build(entry: dict, profile: str, defines: list, build_dir: str) -> str:
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]

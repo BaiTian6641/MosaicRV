@@ -108,9 +108,9 @@ mutant_alu_csa_drop_carry: setundef -zero -init
 build/p3/rtl/mosaic_cfg_pkg.svh
 build/p3/rtl/mosaic_csr_pkg.svh
 build/p3/rtl/mosaic_id_pkg.svh
-rtl/core/mosaic_pkg.sv
-rtl/core/mosaic_vec_cfg.sv
-rtl/core/mosaic_vec_lsu.sv
-rtl/core/mosaic_vpu_pipe128.sv
-rtl/core/mosaic_vec_alu.sv
+rtl/common/mosaic_pkg.sv
+rtl/core/fpu_vpu/mosaic_vec_cfg.sv
+rtl/core/fpu_vpu/mosaic_vec_lsu.sv
+rtl/core/fpu_vpu/mosaic_vpu_pipe128.sv
+rtl/core/fpu_vpu/mosaic_vec_alu.sv
 formal/vec_vlen_256_512_accel.sv

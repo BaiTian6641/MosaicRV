@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Build & run official ICsprout55 v2 64x128_m4 Verilog behavioral-model testbench
-# (`sim/tb/tb_w24_tile_l0_ics55_opt.cpp`) + 2 mandatory fail-closed negative controls:
+# (`archive/sim_prototypes/tb_w24_tile_l0_ics55_opt.cpp`) + 2 mandatory fail-closed negative controls:
 #   (a) -DMOSAIC_L0_ICS55_MUTANT_BAD_WEB (inverted WEB write-mask polarity -> MUST FAIL)
 #   (b) -DMOSAIC_L0_ICS55_MUTANT_BAD_LAT (+1 cycle read latency -> MUST FAIL)
 
@@ -29,9 +29,9 @@ mkdir -p "${BUILD_BASE}"
 VLT="${SCRIPT_DIR}/ics55_sram_vendor.vlt"
 TOP_SV="${SCRIPT_DIR}/tb_w24_tile_l0_ics55_opt_top.sv"
 WRAP_SV="${REPO_ROOT}/products/w4_chimera_mpu/nodes/icsprout55/w4_tile_l0_data_ics55.sv"
-BANK_SV="${REPO_ROOT}/rtl/core/mosaic_tile_l0_bank.sv"
-L0_SV="${REPO_ROOT}/rtl/core/mosaic_tile_l0.sv"
-TB_CPP="${REPO_ROOT}/sim/tb/tb_w24_tile_l0_ics55_opt.cpp"
+BANK_SV="${REPO_ROOT}/rtl/core/lsu_cache/mosaic_tile_l0_bank.sv"
+L0_SV="${REPO_ROOT}/rtl/core/lsu_cache/mosaic_tile_l0.sv"
+TB_CPP="${REPO_ROOT}/archive/sim_prototypes/tb_w24_tile_l0_ics55_opt.cpp"
 
 run_case() {
   local name="$1"

@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-TB = ROOT / "sim/tb/tb_w26_mul_bpu_unit.cpp"
+TB = ROOT / "archive/sim_prototypes/tb_w26_mul_bpu_unit.cpp"
 
 
 def run(args):
@@ -37,7 +37,7 @@ def main():
         run(["verilator", "--cc", "--exe", "--build", "-j", "2", "-Wno-fatal",
              f"-I{rtl}", "-Irtl/common", "-Irtl/core", "-y", "rtl/core", "-y", "rtl/common",
              "--top-module", "mosaic_md_unit", "--Mdir", obj, "-CFLAGS", " ".join(flags),
-             "rtl/core/mosaic_pkg.sv", "rtl/core/mosaic_uop_pkg.sv", "rtl/core/mosaic_md_unit.sv", TB])
+             "rtl/common/mosaic_pkg.sv", "rtl/common/mosaic_uop_pkg.sv", "rtl/core/backend/mosaic_md_unit.sv", TB])
         run([obj / "Vmosaic_md_unit"])
 
 

@@ -186,4 +186,4 @@ module tile_rc_top (
 endmodule
 
 [files]
-rtl/core/mosaic_tile_rc.sv
+rtl/core/lsu_cache/mosaic_tile_rc.sv

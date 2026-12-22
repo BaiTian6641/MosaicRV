@@ -418,6 +418,6 @@ module tile_l0_security_top (
 endmodule
 
 [files]
-rtl/core/mosaic_tile_l0_bank.sv
-rtl/core/mosaic_tile_l0.sv
+rtl/core/lsu_cache/mosaic_tile_l0_bank.sv
+rtl/core/lsu_cache/mosaic_tile_l0.sv
 products/w4_chimera_mpu/nodes/icsprout55/w4_tile_l0_data_ics55.sv

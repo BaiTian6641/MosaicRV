@@ -44,35 +44,35 @@ CASE_ID = "rvv.fp_flags_reduction"
 MUTANTS = [
     (
         "MOSAIC_VEC_FP_MUTANT_INACTIVE_FLAG",
-        "rtl/core/mosaic_vec_fp.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_fp.sv",
         "a masked-off element still computes and its flags are merged, so an "
         "inactive element pollutes the macro's fflags",
         "masked-snan inactive",
     ),
     (
         "MOSAIC_VEC_FP_MUTANT_EARLY_COMMIT",
-        "rtl/core/mosaic_vec_fp.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_fp.sv",
         "the macro's flags become architectural when the packet completes "
         "instead of when it retires -- the premature-flag fail mode",
         "became architectural before",
     ),
     (
         "MOSAIC_VEC_FP_MUTANT_REDUCE_REASSOC",
-        "rtl/core/mosaic_vec_fp.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_fp.sv",
         "an ordered reduction folds its elements in descending order, a "
         "reassociation the specification does not allow",
         "fold order was not ascending",
     ),
     (
         "MOSAIC_VEC_FP_MUTANT_RM_IGNORE",
-        "rtl/core/mosaic_vec_fp.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_fp.sv",
         "the rounding mode is ignored and every operation rounds to "
         "nearest-even, so a tie is rounded the wrong way",
         "round frm3",
     ),
     (
         "MOSAIC_VEC_FP_MUTANT_FMA_THIRD_SRC",
-        "rtl/core/mosaic_vec_fp.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_fp.sv",
         "the fused third source's role is swapped -- accumulate forms take "
         "vs2 as the addend and madd forms take the old destination -- so "
         "every family-11 element fuses the wrong addend",
@@ -80,21 +80,21 @@ MUTANTS = [
     ),
     (
         "MOSAIC_VEC_FP_MUTANT_FMA_SIGN_PERM",
-        "rtl/core/mosaic_vec_fp.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_fp.sv",
         "the two accumulate-subtract forms exchange their sign permutations "
         "-- vfmsac is answered as vfnmsub and vfnmsac as vfmsac",
         "fma op2.vv",
     ),
     (
         "MOSAIC_VEC_FP_MUTANT_MERGE_MASK_INV",
-        "rtl/core/mosaic_vec_fp.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_fp.sv",
         "vfmerge selects the inverted mask bit, copying the scalar where v0 "
         "says vs2 and vice versa",
         "misc op1.vf",
     ),
     (
         "MOSAIC_VEC_FP_MUTANT_MOVE_BOX_DROP",
-        "rtl/core/mosaic_vec_fp.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_fp.sv",
         "vfmv.f.s publishes the element without the destination scalar's NaN "
         "box, so the scalar destination receives a value the register-file "
         "rule itself would read back as the canonical NaN",
@@ -102,14 +102,14 @@ MUTANTS = [
     ),
     (
         "MOSAIC_VEC_FP_MUTANT_REC7_RSQRT_SWAP",
-        "rtl/core/mosaic_vec_fp.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_fp.sv",
         "vfrec7.v is answered with vfrsqrt7's datapath, so every "
         "reciprocal-estimate element carries the wrong estimate table",
         "misc op5",
     ),
     (
         "MOSAIC_VEC_FP_MUTANT_WIDE_SUB_SWAP",
-        "rtl/core/mosaic_vec_fp.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_fp.sv",
         "the widening subtract's operands are inverted -- vfwsub and "
         "vfwsub.w answer vs1-vs2 instead of vs2-vs1 -- so every "
         "negative-exactness element flips sign",
@@ -117,20 +117,20 @@ MUTANTS = [
     ),
     (
         "MOSAIC_VEC_FP_MUTANT_ROD_RTZ",
-        "rtl/core/mosaic_vec_fp.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_fp.sv",
         "vfncvt.rod.f.f.w answers plain round-toward-zero, dropping the odd "
         "bit that distinguishes round-to-odd from every rounding mode",
         "fpelem narrow op7",
     ),
     (
         "MOSAIC_VEC_FP_MUTANT_SLIDE_SOURCE_CURRENT",
-        "rtl/core/mosaic_vec_fp.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_fp.sv",
         "FP slide reads the current source element rather than its neighbor",
         "fp-slide misc op7.vf",
     ),
     (
         "MOSAIC_VEC_FP_MUTANT_SLIDE_SCALAR_AT_VSTART",
-        "rtl/core/mosaic_vec_fp.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_fp.sv",
         "FP slide-up incorrectly inserts the scalar at nonzero vstart",
         "fp-slide misc op7.vf",
     ),
@@ -153,7 +153,7 @@ def build(entry: dict, profile: str, defines: list, build_dir: str) -> str:
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]

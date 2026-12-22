@@ -60,10 +60,15 @@ def include_dirs(profile: str) -> list:
     return [
         os.path.join(REPO_ROOT, "build", profile, "rtl"),
         os.path.join(RTL_ROOT, "common"),
-        os.path.join(RTL_ROOT, "core"),
-        os.path.join(RTL_ROOT, "fabric"),
-        os.path.join(RTL_ROOT, "vector"),
+        os.path.join(RTL_ROOT, "core", "sram"),
+        os.path.join(RTL_ROOT, "core", "frontend"),
+        os.path.join(RTL_ROOT, "core", "chimera"),
+        os.path.join(RTL_ROOT, "core", "mmu"),
+        os.path.join(RTL_ROOT, "core", "backend"),
+        os.path.join(RTL_ROOT, "core", "fpu_vpu"),
+        os.path.join(RTL_ROOT, "core", "lsu_cache"),
         os.path.join(RTL_ROOT, "soc"),
+        os.path.join(REPO_ROOT, "archive", "rtl_legacy_chimera"),
     ]
 
 

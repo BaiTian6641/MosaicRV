@@ -3,7 +3,7 @@
 //
 // Two things are checked here, and they are deliberately separate:
 //
-//   1. **The walker itself**, driven directly. `sim/tb/mosaic_core_tb.sv`
+//   1. **The walker itself**, driven directly. `sim/tb/unit_sv/mosaic_core_tb.sv`
 //      instantiates a second DUT beside the core -- the standalone
 //      `mosaic_ptw` -- whose PTE port this driver owns: it builds the page
 //      tables in a physical memory model, serves the walker's reads, and can

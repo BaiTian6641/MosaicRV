@@ -37,17 +37,17 @@ sys.path.insert(0, str(MODULE_DIR))
 import common_ics55 as c  # noqa: E402
 
 FE_RTL_FILES = [
-    "rtl/core/mosaic_pkg.sv",
-    "rtl/core/mosaic_uop_pkg.sv",
-    "rtl/core/mosaic_chimera_ctrl.sv",
-    "rtl/core/mosaic_chimera_cbc.sv",
-    "rtl/core/mosaic_chimera_parsevm.sv",
-    "rtl/core/mosaic_chimera_emitter.sv",
-    "rtl/core/mosaic_chimera_v2_fe.sv",
-    "rtl/core/mosaic_chimera_uop_cache.sv",
-    "rtl/core/mosaic_chimera_l2_uoc.sv",
-    "rtl/core/mosaic_chimera_peephole.sv",
-    "rtl/core/mosaic_chimera_v25_fe.sv",
+    "rtl/common/mosaic_pkg.sv",
+    "rtl/common/mosaic_uop_pkg.sv",
+    "archive/rtl_legacy_chimera/mosaic_chimera_ctrl.sv",
+    "archive/rtl_legacy_chimera/mosaic_chimera_cbc.sv",
+    "archive/rtl_legacy_chimera/mosaic_chimera_parsevm.sv",
+    "archive/rtl_legacy_chimera/mosaic_chimera_emitter.sv",
+    "archive/rtl_legacy_chimera/mosaic_chimera_v2_fe.sv",
+    "rtl/core/chimera/mosaic_chimera_uop_cache.sv",
+    "rtl/core/chimera/mosaic_chimera_l2_uoc.sv",
+    "archive/rtl_legacy_chimera/mosaic_chimera_peephole.sv",
+    "archive/rtl_legacy_chimera/mosaic_chimera_v25_fe.sv",
 ]
 
 CONFIGS = {

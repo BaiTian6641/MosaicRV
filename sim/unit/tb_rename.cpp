@@ -4,7 +4,7 @@
 //
 // The DUT is never its own oracle. Every output and every piece of internal
 // state is compared against an independent C++ shadow written from the
-// *contract* documented in rtl/core/mosaic_rename.sv -- not from the RTL's
+// *contract* documented in rtl/core/backend/mosaic_rename.sv -- not from the RTL's
 // structure. The shadow holds its own committed map, speculative map, free set,
 // generation table, written flags, rotation point and undo journal, and derives
 // the rotating allocation scan, the generation step, the ownership rules and
@@ -295,7 +295,7 @@ struct Outputs {
 // ------------------------------------------------------------------ the shadow
 //
 // An independent model of the documented contract. Every field below has a
-// counterpart in the header prose of rtl/core/mosaic_rename.sv; none of them was
+// counterpart in the header prose of rtl/core/backend/mosaic_rename.sv; none of them was
 // obtained by reading RTL. The free set is a `std::vector<bool>` scanned in
 // rotation order rather than a bitmap with a priority encoder, and the journal is
 // a `std::vector<Dest>` walked oldest-first, so a bug in the RTL's scan, its
@@ -1362,7 +1362,7 @@ class Harness {
 
     // The generation table is compared **only where `gen_valid` holds**, and that
     // is the whole contract rather than a convenience. The array is deliberately
-    // never reset -- that is the rtl/common/mosaic_ram.sv rule, and it is why
+    // never reset -- that is the rtl/core/sram/mosaic_ram.sv rule, and it is why
     // `gen_valid` exists at all -- so an entry no allocation has touched holds
     // whatever the silicon powered up with. A C++ model cannot mirror power-up
     // contents, so comparing the whole table would be comparing undefined data and

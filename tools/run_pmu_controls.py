@@ -43,7 +43,7 @@ MUTANTS = [
     (
         "MOSAIC_PMU_MUTANT_DOUBLE_COMMIT",
         "rtl",
-        "rtl/core/mosaic_core.sv",
+        "rtl/core/backend/mosaic_core.sv",
         "every redirect adds one to the committed-instruction counter, as if a "
         "squashed or replayed uop had retired: the retire-domain check must catch "
         "the double count",
@@ -77,7 +77,7 @@ def build(entry: dict, defines: list, profile: str, build_dir: str) -> str:
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]

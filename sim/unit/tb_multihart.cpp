@@ -126,7 +126,7 @@ std::string Dec(uint64_t v) { return std::to_string(v); }
 
 // ------------------------------------------------------------- physical layout
 constexpr uint64_t kRamBase = MOSAIC_RAM_BASE;              // 0x8000_0000
-// The two harts' reset PCs, matching sim/tb/mosaic_multihart_tb.sv.
+// The two harts' reset PCs, matching sim/tb/unit_sv/mosaic_multihart_tb.sv.
 constexpr uint64_t kH0Pc     = 0x80002000ull;
 constexpr uint64_t kH1Pc     = 0x80004000ull;
 constexpr uint64_t kH0S      = kH0Pc + 0x100;               // hart 0 S-mode entry

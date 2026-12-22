@@ -66,12 +66,12 @@ REPO_ROOT = run_unit.REPO_ROOT
 DISPATCH_ENTRY = {
     "top": "mosaic_dispatch_tb",
     "rtl": [
-        "rtl/core/mosaic_pkg.sv",
-        "rtl/core/mosaic_uop_pkg.sv",
-        "rtl/core/mosaic_decoder.sv",
-        "rtl/core/mosaic_dispatch.sv",
+        "rtl/common/mosaic_pkg.sv",
+        "rtl/common/mosaic_uop_pkg.sv",
+        "rtl/core/frontend/mosaic_decoder.sv",
+        "rtl/core/backend/mosaic_dispatch.sv",
     ],
-    "sv": ["sim/tb/mosaic_dispatch_tb.sv"],
+    "sv": ["sim/tb/unit_sv/mosaic_dispatch_tb.sv"],
     "cpp": ["sim/unit/tb_dispatch.cpp"],
     "max_cycles": 200000,
 }
@@ -155,7 +155,7 @@ def build(entry: dict, defines: list, include_dir: str, build_dir: str,
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % include_dir]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", "p0", "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]
     cmd += ["-CFLAGS", "-I%s" % os.path.join(REPO_ROOT, "build", "p0", "sim")]

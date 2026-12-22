@@ -49,42 +49,42 @@ CASE_ID = "rvv.fp_half_conversions"
 MUTANTS = [
     (
         "MOSAIC_FPU_MUTANT_TININESS_BEFORE",
-        "rtl/core/mosaic_fpu.sv",
+        "rtl/core/fpu_vpu/mosaic_fpu.sv",
         "tininess is tested before rounding, so an inexact conversion that "
         "rounds up to the minimum normal half incorrectly raises UF",
         "zvfhmin min-normal",
     ),
     (
         "MOSAIC_VEC_FP_MUTANT_HALF_SRC_SINGLE",
-        "rtl/core/mosaic_vec_fp.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_fp.sv",
         "the widening half conversion reads a single-precision source instead "
         "of a half, so f16 -> f32 is answered with the f32 -> f64 promotion",
         "fpelem wide op4 sew16",
     ),
     (
         "MOSAIC_VEC_FP_MUTANT_HALF_NARROW_RNE",
-        "rtl/core/mosaic_vec_fp.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_fp.sv",
         "the narrowing half conversion ignores the rounding mode and always "
         "rounds to nearest-even, so an RUP/RTZ/RDN/RMM f32 -> f16 is wrong",
         "zvfhmin min-normal",
     ),
     (
         "MOSAIC_VEC_FP_MUTANT_HALF_ARITH_LEGAL",
-        "rtl/core/mosaic_vec_fp.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_fp.sv",
         "every SEW=16 floating-point operation becomes legal, not only the two "
         "Zvfhmin conversion forms",
         "zvfhmin legality",
     ),
     (
         "MOSAIC_VEC_FP_MUTANT_INACTIVE_FLAG",
-        "rtl/core/mosaic_vec_fp.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_fp.sv",
         "a masked-off element still computes and its flags are merged, so an "
         "inactive half sNaN pollutes the macro's fflags",
         "zvfhmin masked inactive",
     ),
     (
         "MOSAIC_VEC_FP_MUTANT_EARLY_COMMIT",
-        "rtl/core/mosaic_vec_fp.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_fp.sv",
         "the macro's flags become architectural when the packet completes "
         "instead of when it retires -- the premature-flag fail mode",
         "zvfhmin commit",
@@ -118,7 +118,7 @@ def build(entry: dict, profile: str, defines: list, build_dir: str) -> str:
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]

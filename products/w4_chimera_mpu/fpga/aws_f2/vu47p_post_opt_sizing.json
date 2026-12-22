@@ -5,8 +5,8 @@
   "yosys_version": "Yosys 0.69+post (git sha1 143eb14f9cc55d6f8927e68523b0c9d2166ed02c, Release, AppleClang clang++ 21.0.0.21000101)",
   "methodology": "Strictly host-only Yosys read_slang (--keep-hierarchy --no-implicit-memories) with OMP_NUM_THREADS=1. FPGA sizing uses identical two-step synth_xilinx -family xcup -uram -noiopad -noclkbuf -nosrl + abc -lut 6 and recursive whitebox leaf counting as S4 baseline (w4_std_prod_synth_and_fpga_budget.json). ASIC sizing uses ICsprout55_9TSVT (tt_v1p2_25c_basic_nldm.lib, NAND2X1_9TSVT=1.44 um^2) on BOTH baseline (HEAD @ 5398efce) and post-opt RTL after identical sync-$mem_v2 cut (RD_CLK_ENABLE=1'1|2'b11|4'b1111).",
   "optimizations_applied": [
-    "fe_lbuf (`rtl/core/mosaic_core.sv` g_fe_lbuf_sram.g_sram_bk[0:1].bk_mem0/1): added (* ram_style = \"block\" *) and canonical reset-free 1RW synchronous template (4x 64x564b = 144,384 bits = 17.625 KiB).",
-    "mosaic_predictor (`rtl/core/mosaic_predictor.sv` + `rtl/core/mosaic_core.sv` + `products/w4_chimera_mpu/rtl/w4_chimera_mpu_top.sv`): enabled SYNC_PRED_SRAM=1 default on SKU_STD_PROD (preserving default 0 on p0..p3 & W4_STD), using conflict-free 1R1W SDP sync BRAM/SRAM tables (q/q2/upd replicated 1R1W SDP + 1-upd/cyc pipelined RMW) + zero-bubble F0/F1 LB & 2-way 128-set BPC alignment."
+    "fe_lbuf (`rtl/core/backend/mosaic_core.sv` g_fe_lbuf_sram.g_sram_bk[0:1].bk_mem0/1): added (* ram_style = \"block\" *) and canonical reset-free 1RW synchronous template (4x 64x564b = 144,384 bits = 17.625 KiB).",
+    "mosaic_predictor (`rtl/core/frontend/mosaic_predictor.sv` + `rtl/core/backend/mosaic_core.sv` + `products/w4_chimera_mpu/rtl/w4_chimera_mpu_top.sv`): enabled SYNC_PRED_SRAM=1 default on SKU_STD_PROD (preserving default 0 on p0..p3 & W4_STD), using conflict-free 1R1W SDP sync BRAM/SRAM tables (q/q2/upd replicated 1R1W SDP + 1-upd/cyc pipelined RMW) + zero-bubble F0/F1 LB & 2-way 128-set BPC alignment."
   ],
   "axi4_top_hygiene": {
     "top": "w4_chimera_mpu_axi4_top",

@@ -60,8 +60,8 @@ def check_case(name, out, jobs):
             "-y", "rtl/core", "-y", "rtl/common", "-y", "rtl/soc",
             "-y", PROD / "rtl", "-y", PROD / "cluster", PROD / "verify/mosaic_core_lint.vlt",
             "--top-module", top, "--Mdir", obj, *[f"-G{k}={v}" for k, v in params.items()],
-            "-CFLAGS", "-O1 -std=c++17", "rtl/core/mosaic_pkg.sv", "rtl/core/mosaic_uop_pkg.sv",
-            PROD / "rtl/w4_chimera_mpu_pkg.sv", "rtl/core/mosaic_core.sv", PROD / "rtl" / (top + ".sv"), tb]
+            "-CFLAGS", "-O1 -std=c++17", "rtl/common/mosaic_pkg.sv", "rtl/common/mosaic_uop_pkg.sv",
+            PROD / "rtl/w4_chimera_mpu_pkg.sv", "rtl/core/backend/mosaic_core.sv", PROD / "rtl" / (top + ".sv"), tb]
     run(argv, log("build"))
     exe = obj / ("V" + top)
     tr = folder / (name + "_transition.json")
@@ -90,7 +90,7 @@ def check_case(name, out, jobs):
     if (len({r["transition"] for r in transitions}) != 6 or sum(r["dirty_wb_l1d_lines_verified"]
             for r in transitions) != 65 or any(not r["passed"] or r["lost_stores"] for r in transitions)):
         raise RuntimeError("Incomplete transition coverage")
-    deps = {tb, ROOT / "sim/tb/tb_w4_pod_elf.cpp"}
+    deps = {tb, ROOT / "sim/tb/w4_v31/tb_w4_pod_elf.cpp"}
     gen = {}
     for line in (obj / ("V" + top + "__verFiles.dat")).read_text().splitlines():
         if line.startswith("S "):
@@ -101,7 +101,7 @@ def check_case(name, out, jobs):
                 deps.add(path)
             elif path.is_relative_to(ROOT):
                 raise RuntimeError(f"Elaborated source absent from capture: {path}")
-    if len(deps) < 80 or ROOT / "rtl/core/mosaic_fused_dualcore.sv" not in deps:
+    if len(deps) < 80 or ROOT / "rtl/core/backend/mosaic_fused_dualcore.sv" not in deps:
         raise RuntimeError("Missing elaborated RTL dependencies")
     for path in deps:
         if inputs[path] != digest(path):

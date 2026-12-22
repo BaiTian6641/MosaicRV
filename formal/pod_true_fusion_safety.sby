@@ -38,7 +38,7 @@ memory_map
 opt -full
 
 [files]
-rtl/core/mosaic_core_fusion.sv
-rtl/core/mosaic_trimode_dcls_ctrl.sv
-rtl/core/mosaic_tile_l0_pod_coh.sv
+rtl/core/backend/mosaic_core_fusion.sv
+rtl/core/backend/mosaic_trimode_dcls_ctrl.sv
+rtl/core/lsu_cache/mosaic_tile_l0_pod_coh.sv
 formal/pod_true_fusion_safety.sv

@@ -33,7 +33,7 @@ CASE_ID = "rvv.partial_fault_restart"
 MUTANTS = [
     (
         "MOSAIC_VEC_RESTART_MUTANT_WHOLE_TRAP",
-        "rtl/core/mosaic_vec_restart.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_restart.sv",
         "a fault at element k is reported for the whole macro with vstart reset "
         "to zero instead of the faulting element's index, so the restart cannot "
         "resume (the card's first fail mode)",
@@ -41,7 +41,7 @@ MUTANTS = [
     ),
     (
         "MOSAIC_VEC_RESTART_MUTANT_REDO_COMMITTED",
-        "rtl/core/mosaic_vec_restart.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_restart.sv",
         "the restart point is forced to zero, so a re-execution re-performs an "
         "element that already took effect and duplicates an irreversible store "
         "side effect",
@@ -49,21 +49,21 @@ MUTANTS = [
     ),
     (
         "MOSAIC_VEC_RESTART_MUTANT_FOF_TRAPS",
-        "rtl/core/mosaic_vec_restart.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_restart.sv",
         "a fault-only-first load raises the fault on a later element instead of "
         "shortening vl",
         "fof later fault",
     ),
     (
         "MOSAIC_VEC_RESTART_MUTANT_VSTART_OFF_BY_ONE",
-        "rtl/core/mosaic_vec_restart.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_restart.sv",
         "vstart is the element after the faulting one, so the restart skips an "
         "element",
         "vstart",
     ),
     (
         "MOSAIC_VEC_RESTART_MUTANT_EARLY_RETIRE",
-        "rtl/core/mosaic_vec_restart.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_restart.sv",
         "the macro is called complete when the last request has been offered, "
         "before the responses drained (the card's second fail mode)",
         "retire-gate",
@@ -87,7 +87,7 @@ def build(entry: dict, profile: str, defines: list, build_dir: str) -> str:
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]

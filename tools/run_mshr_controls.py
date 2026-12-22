@@ -40,7 +40,7 @@ import run_unit  # noqa: E402
 
 REPO_ROOT = run_unit.REPO_ROOT
 CASE_ID = "cache.mshr_nonblocking"
-SOURCE = os.path.join("rtl", "core", "mosaic_mshr.sv")
+SOURCE = os.path.join("rtl", "core", "lsu_cache", "mosaic_mshr.sv")
 
 # Each mutant: the define, the defect it injects, and the text of the first
 # failure the mutation must produce.
@@ -85,7 +85,7 @@ def build(entry: dict, defines: list, build_dir: str) -> str:
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", "p0", "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", "p0", "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]

@@ -5,7 +5,7 @@
 // value the RAM returns is compared against an independent C++ shadow array
 // with little-endian byte packing, maintained from the stimulus this file
 // generated. The shadow models the *contract* documented in
-// rtl/common/mosaic_ram.sv, not the RTL:
+// rtl/core/sram/mosaic_ram.sv, not the RTL:
 //
 //   * a read issued in cycle N returns the array as it was at the START of
 //     cycle N -- so a same-address same-cycle write is read-first, byte by
@@ -29,7 +29,7 @@
 
 namespace {
 
-// Geometry mirrored by sim/tb/mosaic_ram_tb.sv. The wrapper fails to
+// Geometry mirrored by sim/tb/unit_sv/mosaic_ram_tb.sv. The wrapper fails to
 // elaborate if the two ever disagree, so these constants cannot silently drift
 // away from the DUT.
 constexpr int      kDataWidth = 64;

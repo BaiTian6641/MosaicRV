@@ -97,12 +97,12 @@ def build_config(cfg_name: str, a_en: int, b_en: int, out_dir: Path, sku_dir: Pa
         f"-DW27_CONFLICT_ST_ARB_EN_OVERRIDE={a_en}",
         f"-DW27_CORE_WCB_EN_OVERRIDE={b_en}",
         "-CFLAGS", "-std=c++17 -O2",
-        str(ROOT / "rtl/core/mosaic_pkg.sv"),
-        str(ROOT / "rtl/core/mosaic_uop_pkg.sv"),
+        str(ROOT / "rtl/common/mosaic_pkg.sv"),
+        str(ROOT / "rtl/common/mosaic_uop_pkg.sv"),
         str(ROOT / PRODUCT / "rtl/w4_chimera_mpu_pkg.sv"),
-        str(ROOT / "rtl/core/mosaic_core.sv"),
+        str(ROOT / "rtl/core/backend/mosaic_core.sv"),
         str(ROOT / PRODUCT / "rtl/w4_pod_top.sv"),
-        str(ROOT / "sim/tb/tb_w27_272b_profile.cpp"),
+        str(ROOT / "archive/sim_prototypes/tb_w27_272b_profile.cpp"),
     ]
     print(f"[BUILD] {cfg_name} (A={a_en}, B={b_en}) -> {obj}", flush=True)
     subprocess.run(cmd, cwd=ROOT, env=ccache_env(), check=True)

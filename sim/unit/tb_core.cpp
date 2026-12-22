@@ -6,7 +6,7 @@
 // cluster with one ALU and one branch resolver each, cluster 0's queue also
 // routing to the shared iterative MUL/DIV -> the writeback arbiter -> the ROB
 // -> in-order retire over generated-width lanes. The wrapper
-// `sim/tb/mosaic_core_tb.sv` flattens the core and adds a standalone
+// `sim/tb/unit_sv/mosaic_core_tb.sv` flattens the core and adds a standalone
 // `mosaic_redirect_arb` the driver also exercises. Every per-cluster
 // observation is an array indexed by the elaborated cluster count, so the case
 // runs unchanged on the one-, two-, three- and four-cluster builds.

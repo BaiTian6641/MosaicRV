@@ -116,7 +116,7 @@ std::string Dec(uint64_t v) { return std::to_string(v); }
 
 // ------------------------------------------------------------- physical layout
 constexpr uint64_t kRamBase = MOSAIC_RAM_BASE;   // 0x8000_0000
-// Both harts reset here (matching sim/tb/mosaic_multihart_ctx_tb.sv).
+// Both harts reset here (matching sim/tb/unit_sv/mosaic_multihart_ctx_tb.sv).
 constexpr uint64_t kSamePc  = 0x80002000ull;
 // The regions are spaced far enough apart that the (long) M-mode prologue cannot
 // reach the S-mode body: the prologue is ~70 instructions, so 0x400 bytes is a

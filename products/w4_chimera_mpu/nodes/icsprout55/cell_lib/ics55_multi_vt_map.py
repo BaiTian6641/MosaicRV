@@ -1194,20 +1194,20 @@ def main() -> int:
         ("fe_iq_fair_basepc_16x4", "ics55_fair_basepc_fe_iq_ref", [f"{cell_dir}/ics55_uncomp_baselines.sv"], {"DEPTH": "16"}, [], [], False, 2500, False),
         ("fe_iq_fair_basepc_32x4", "ics55_fair_basepc_fe_iq_ref", [f"{cell_dir}/ics55_uncomp_baselines.sv"], {"DEPTH": "32"}, [], [], False, 2500, False),
         ("fe_iq_uncomp_32x4", "ics55_uncomp_fe_iq_ref", [f"{cell_dir}/ics55_uncomp_baselines.sv"], {"DEPTH": "32"}, [], [], False, 2500, False),
-        ("fe_iq_idec_32x4", "mosaic_idec_queue", ["rtl/core/mosaic_idec_queue.sv"], {"DEPTH": "32", "PUSH_W": "4", "POP_W": "4", "ICG_EN": "0"}, [], core_incs, False, 2500, False),
-        ("fe_iq_xor_comp_32s", "mosaic_xor_fe_iq_comp", ["rtl/core/mosaic_xor_fe_iq_comp.sv"], {"NUM_SLOTS": "32", "ENABLE_TELEMETRY": "0"}, [], [], False, 2500, False),
+        ("fe_iq_idec_32x4", "mosaic_idec_queue", ["rtl/core/frontend/mosaic_idec_queue.sv"], {"DEPTH": "32", "PUSH_W": "4", "POP_W": "4", "ICG_EN": "0"}, [], core_incs, False, 2500, False),
+        ("fe_iq_xor_comp_32s", "mosaic_xor_fe_iq_comp", ["rtl/core/frontend/mosaic_xor_fe_iq_comp.sv"], {"NUM_SLOTS": "32", "ENABLE_TELEMETRY": "0"}, [], [], False, 2500, False),
 
         # --- Group 3: ROB PC Research Prototype vs Uncompressed Baseline ---
         ("rob_pc_uncomp_128", "ics55_uncomp_rob_pc_ref", [f"{cell_dir}/ics55_uncomp_baselines.sv"], {"ROB_ENTRIES": "128"}, [], [], False, 2500, False),
-        ("rob_pc_comp_128", "mosaic_rob_pc_comp", ["rtl/core/mosaic_rob_pc_comp.sv"], {"ROB_ENTRIES": "128"}, [], [], False, 2500, False),
+        ("rob_pc_comp_128", "mosaic_rob_pc_comp", ["rtl/core/backend/mosaic_rob_pc_comp.sv"], {"ROB_ENTRIES": "128"}, [], [], False, 2500, False),
 
         # --- Group 4: Existing Flagship MosaicRV Modules (SVT vs Multi-VT) ---
-        ("flagship_chimera_vm_fetch", "mosaic_chimera_vm_fetch", ["rtl/core/mosaic_chimera_vm_fetch.sv"], {}, [], core_incs, False, 2500, False),
-        ("flagship_aux6_rename", "mosaic_aux6_rename", ["rtl/core/mosaic_aux6_rename.sv"], {}, [], core_incs, False, 2500, False),
-        ("flagship_l2_xor_comp", "mosaic_l2_xor_comp", ["rtl/core/mosaic_l2_xor_comp.sv"], {}, [], core_incs, False, 2500, False),
-        ("flagship_tile_l0_bank", "mosaic_tile_l0_bank", ["rtl/core/mosaic_tile_l0_bank.sv"], {}, [], core_incs, False, 2500, False),
-        ("flagship_vec_alu", "mosaic_vec_alu", ["rtl/core/mosaic_vec_alu.sv"], {}, [], core_incs, False, 2500, False),
-        ("flagship_rob", "mosaic_rob", ["rtl/core/mosaic_rob.sv"], {}, [], core_incs, False, 2500, False),
+        ("flagship_chimera_vm_fetch", "mosaic_chimera_vm_fetch", ["archive/rtl_legacy_chimera/mosaic_chimera_vm_fetch.sv"], {}, [], core_incs, False, 2500, False),
+        ("flagship_aux6_rename", "mosaic_aux6_rename", ["rtl/core/backend/mosaic_aux6_rename.sv"], {}, [], core_incs, False, 2500, False),
+        ("flagship_l2_xor_comp", "mosaic_l2_xor_comp", ["rtl/core/lsu_cache/mosaic_l2_xor_comp.sv"], {}, [], core_incs, False, 2500, False),
+        ("flagship_tile_l0_bank", "mosaic_tile_l0_bank", ["rtl/core/lsu_cache/mosaic_tile_l0_bank.sv"], {}, [], core_incs, False, 2500, False),
+        ("flagship_vec_alu", "mosaic_vec_alu", ["rtl/core/fpu_vpu/mosaic_vec_alu.sv"], {}, [], core_incs, False, 2500, False),
+        ("flagship_rob", "mosaic_rob", ["rtl/core/backend/mosaic_rob.sv"], {}, [], core_incs, False, 2500, False),
     ]
 
     results = {}

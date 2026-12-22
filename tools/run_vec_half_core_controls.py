@@ -19,7 +19,7 @@ Every mutant must:
 The first defect restores the exact raw-selector bug the case fixes: the
 conversion group's rs1 field was passed through as the operation id, so the
 widening .f.f form (selector 0x0C) named id 12 -- outside the unit's table --
-and the instruction was refused. The source is rtl/core/mosaic_core.sv, because
+and the instruction was refused. The source is rtl/core/backend/mosaic_core.sv, because
 the defect is in the core's decode, not the unit.
 
 The other four are the directions the case must separate on the half datapath
@@ -58,7 +58,7 @@ CASE_ID = "rvv.fp_half_core"
 MUTANTS = [
     (
         "MOSAIC_CORE_MUTANT_VEC_HALF_SEL_RAW",
-        "rtl/core/mosaic_core.sv",
+        "rtl/core/backend/mosaic_core.sv",
         "the conversion group's raw low selector bits are passed through as the "
         "operation id, so 0x0C names id 12 and the widening .f.f conversion is "
         "refused (the original defect)",
@@ -66,28 +66,28 @@ MUTANTS = [
     ),
     (
         "MOSAIC_CORE_MUTANT_VEC_FP_FLAGS_DROP",
-        "rtl/core/mosaic_core.sv",
+        "rtl/core/backend/mosaic_core.sv",
         "the vector-FP lane executes and writes its result, but its committed "
         "flags never reach the architectural fcsr",
         "raises NV and only NV",
     ),
     (
         "MOSAIC_VEC_FP_MUTANT_HALF_NARROW_RNE",
-        "rtl/core/mosaic_vec_fp.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_fp.sv",
         "the narrowing half conversion ignores the dynamic frm and always rounds "
         "to nearest-even, so the RTZ program answers the RNE result",
         "narrow-rtz",
     ),
     (
         "MOSAIC_VEC_FP_MUTANT_INACTIVE_FLAG",
-        "rtl/core/mosaic_vec_fp.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_fp.sv",
         "a masked-off element is still computed and its flags are merged, so the "
         "masked sNaN raises NV and the destination is disturbed",
         "masked-off sNaN raises no flag",
     ),
     (
         "MOSAIC_VEC_FP_MUTANT_HALF_ARITH_LEGAL",
-        "rtl/core/mosaic_vec_fp.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_fp.sv",
         "every SEW=16 floating-point operation is accepted, so the half-precision "
         "vfadd the engine does not implement executes instead of trapping",
         "refuse-vfadd",
@@ -111,7 +111,7 @@ def build(entry: dict, profile: str, defines: list, build_dir: str) -> str:
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]

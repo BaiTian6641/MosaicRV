@@ -41,14 +41,14 @@ CASE_ID = "vec.mask_prefix_at_core"
 MUTANTS = [
     (
         "MOSAIC_CORE_MUTANT_VEC_CAPS_NO_MASKPFX",
-        "rtl/core/mosaic_core.sv",
+        "rtl/core/backend/mosaic_core.sv",
         "the mask-prefix family's capability bit is cleared, so the ALU "
         "refuses vmsbf/vmsif/vmsof again and the core does not dispatch them",
         "no trap is taken",
     ),
     (
         "MOSAIC_CORE_MUTANT_VEC_ILLEGAL_AS_FAULT",
-        "rtl/core/mosaic_core.sv",
+        "rtl/core/backend/mosaic_core.sv",
         "a refused vector instruction is reported as a resumable element "
         "fault at vstart instead of an illegal instruction",
         "mcause=2",
@@ -72,7 +72,7 @@ def build(entry: dict, profile: str, defines: list, build_dir: str) -> str:
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]

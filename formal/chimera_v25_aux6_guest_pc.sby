@@ -81,9 +81,9 @@ prove_aux6: setundef -zero -params
 prove_aux6: setundef -init -zero
 
 [files]
-rtl/core/mosaic_pkg.sv
-rtl/core/mosaic_aux6_rename.sv
-rtl/core/mosaic_chimera_vm_fetch.sv
-rtl/core/mosaic_chimera_uop_cache.sv
-rtl/core/mosaic_chimera_uop_bridge.sv
+rtl/common/mosaic_pkg.sv
+rtl/core/backend/mosaic_aux6_rename.sv
+archive/rtl_legacy_chimera/mosaic_chimera_vm_fetch.sv
+rtl/core/chimera/mosaic_chimera_uop_cache.sv
+rtl/core/chimera/mosaic_chimera_uop_bridge.sv
 formal/chimera_v25_aux6_guest_pc.sv

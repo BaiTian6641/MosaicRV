@@ -84,7 +84,7 @@ def main():
     lib = c.ensure_yosys_filtered_lib(work / "cache")
     sources = {
         "baseline": ("chimera_emit_policy_reference", "formal/chimera_emit_policy_reference.sv"),
-        "candidate": ("mosaic_chimera_emit_policy", "rtl/core/mosaic_chimera_emit_policy.svh"),
+        "candidate": ("mosaic_chimera_emit_policy", "archive/rtl_legacy_chimera/mosaic_chimera_emit_policy.svh"),
     }
     result = {variant: experiment(work / variant, top, c.REPO_ROOT / src, lib)
               for variant, (top, src) in sources.items()}

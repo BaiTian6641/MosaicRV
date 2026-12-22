@@ -255,4 +255,4 @@ module dataflow_fusion_top (
 endmodule
 
 [files]
-rtl/core/mosaic_dataflow_fusion.sv
+rtl/core/backend/mosaic_dataflow_fusion.sv

@@ -93,8 +93,8 @@ def main():
     if args.clamp_route_from and not args.second_dirty_only:
         parser.error("--clamp-route-from requires --second-dirty-only")
     out = args.out.resolve()
-    bank = ROOT / "rtl/core/mosaic_l2_bank.sv"
-    directory = ROOT / "rtl/core/mosaic_l2_coh_dir.sv"
+    bank = ROOT / "rtl/core/lsu_cache/mosaic_l2_bank.sv"
+    directory = ROOT / "rtl/core/lsu_cache/mosaic_l2_coh_dir.sv"
     legacy_port = False
     bank_ref = None
     route_ref = None
@@ -113,7 +113,7 @@ def main():
     obj = out / "obj"
     out.mkdir(parents=True, exist_ok=True)
     cluster = old_clamp_route(route_ref, out) if route_ref else ROOT / CLUSTER
-    core = ROOT / "rtl/core/mosaic_core.sv"
+    core = ROOT / "rtl/core/backend/mosaic_core.sv"
     if nc_ref:
         for src in (cluster, core, bank, directory):
             (out / src.name).write_bytes(subprocess.check_output(
@@ -122,7 +122,7 @@ def main():
         bank, directory = out / bank.name, out / directory.name
     if bank_ref:
         bank = out / "mosaic_l2_bank.sv"
-        bank.write_bytes(subprocess.check_output(["git", "show", bank_ref + ":rtl/core/mosaic_l2_bank.sv"],
+        bank.write_bytes(subprocess.check_output(["git", "show", bank_ref + ":rtl/core/lsu_cache/mosaic_l2_bank.sv"],
                                                  cwd=ROOT))
         native = directory.read_text()
         adapted = native
@@ -148,9 +148,9 @@ def main():
         ROOT / PRODUCT / "cluster/w4_cluster_top.sv",
         ROOT / PRODUCT / "bus/w4_chimera_mpu_tilelink_bridge.sv",
         ROOT / PRODUCT / "rtl/w4_chimera_mpu_top.sv",
-        ROOT / "rtl/core/mosaic_core.sv",
-        ROOT / "rtl/core/mosaic_l1_cache_path.sv",
-        ROOT / "sim/tb/tb_w24_moxor_l2_audit.cpp",
+        ROOT / "rtl/core/backend/mosaic_core.sv",
+        ROOT / "rtl/core/lsu_cache/mosaic_l1_cache_path.sv",
+        ROOT / "archive/sim_prototypes/tb_w24_moxor_l2_audit.cpp",
         ROOT / PRODUCT / "verify/mosaic_core_lint.vlt",
         bank, directory, cluster, core, Path(__file__),
     ]
@@ -175,11 +175,11 @@ def main():
         "-GENABLE_XOR_COMP=1", "-GENABLE_XVER_RAS=1", "-GPOD_MODE_EN=0",
         "--top-module", "w4_cluster_top", "--Mdir", obj, "-o", "sim",
         "-CFLAGS", f"-std=c++17 -DAUDIT_MODE_CLUSTER -DCLUSTER_SETS=16 -DCLUSTER_DATA_WAYS={args.data_ways}",
-        "rtl/core/mosaic_pkg.sv", "rtl/core/mosaic_uop_pkg.sv", bank, directory,
-        PRODUCT / "rtl/w4_chimera_mpu_pkg.sv", "rtl/core/mosaic_ztso_snoop.sv",
+        "rtl/common/mosaic_pkg.sv", "rtl/common/mosaic_uop_pkg.sv", bank, directory,
+        PRODUCT / "rtl/w4_chimera_mpu_pkg.sv", "rtl/core/lsu_cache/mosaic_ztso_snoop.sv",
         core, PRODUCT / "rtl/w4_chimera_mpu_top.sv",
         PRODUCT / "rtl/w4_pod_top.sv", PRODUCT / "bus/w4_chimera_mpu_tilelink_bridge.sv",
-        cluster, ROOT / "sim/tb/tb_w24_moxor_l2_audit.cpp",
+        cluster, ROOT / "archive/sim_prototypes/tb_w24_moxor_l2_audit.cpp",
     ]
     subprocess.run(cmd, cwd=ROOT, check=True)
     verfiles = (obj / "Vw4_cluster_top__verFiles.dat").read_text()
@@ -242,13 +242,13 @@ def main():
     if args.report:
         transcript = simulation.stdout.splitlines()
         sources = [PRODUCT / "cluster/w4_cluster_top.sv", PRODUCT / "bus/w4_chimera_mpu_tilelink_bridge.sv",
-                   PRODUCT / "rtl/w4_chimera_mpu_top.sv", Path("rtl/core/mosaic_core.sv"),
-                   Path("rtl/core/mosaic_l1_cache_path.sv"), Path("sim/tb/tb_w24_moxor_l2_audit.cpp")]
+                   PRODUCT / "rtl/w4_chimera_mpu_top.sv", Path("rtl/core/backend/mosaic_core.sv"),
+                   Path("rtl/core/lsu_cache/mosaic_l1_cache_path.sv"), Path("archive/sim_prototypes/tb_w24_moxor_l2_audit.cpp")]
         hashes = {str(p): verified_hashes[(ROOT / p).resolve()] for p in sources}
-        hashes["rtl/core/mosaic_l2_coh_dir.sv"] = verified_hashes[directory.resolve()]
-        hashes["rtl/core/mosaic_l2_bank.sv"] = verified_hashes[bank.resolve()]
+        hashes["rtl/core/lsu_cache/mosaic_l2_coh_dir.sv"] = verified_hashes[directory.resolve()]
+        hashes["rtl/core/lsu_cache/mosaic_l2_bank.sv"] = verified_hashes[bank.resolve()]
         hashes[str(CLUSTER)] = verified_hashes[cluster.resolve()]
-        hashes["rtl/core/mosaic_core.sv"] = verified_hashes[core.resolve()]
+        hashes["rtl/core/backend/mosaic_core.sv"] = verified_hashes[core.resolve()]
         # Capture exactly the repository RTL and generated SKU that Verilator consumed.
         for path in sorted(compiled):
             if path.suffix not in (".sv", ".svh", ".v", ".vh", ".vlt"):

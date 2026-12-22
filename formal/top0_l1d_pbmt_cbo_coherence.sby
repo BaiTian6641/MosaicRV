@@ -91,7 +91,7 @@ memory_map
 opt -full
 
 [files]
-rtl/core/mosaic_cache_bank.sv
-rtl/core/mosaic_cache.sv
+rtl/core/lsu_cache/mosaic_cache_bank.sv
+rtl/core/lsu_cache/mosaic_cache.sv
 products/w4_chimera_mpu/bus/w4_chimera_mpu_axi4_bridge.sv
 formal/top0_l1d_pbmt_cbo_coherence.sv

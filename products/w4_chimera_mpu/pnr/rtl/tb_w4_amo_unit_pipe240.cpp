@@ -1,6 +1,6 @@
 // ============================================================================
 // tb_w4_amo_unit_pipe240.cpp -- Verilator bit-exact equivalence verification
-// for `w4_amo_unit_pipe240` vs canonical `rtl/core/mosaic_amo_unit.sv`.
+// for `w4_amo_unit_pipe240` vs canonical `rtl/core/lsu_cache/mosaic_amo_unit.sv`.
 // Exercises 4,000 randomized Zacas/Zabha/RV64A CAS operations across all sizes
 // (B/H/W/D/Q), byte lanes, hit/miss, misalignment, PMP deny, and bus faults,
 // verifying 100% bit-exact memory state, responses, write-beat suppression,

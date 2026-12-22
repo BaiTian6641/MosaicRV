@@ -47,5 +47,5 @@ prep -flatten -top mosaic_sched_failsafe
 opt -full
 
 [files]
-../rtl/core/mosaic_sched_governor.sv
+../rtl/core/backend/mosaic_sched_governor.sv
 mosaic_sched_failsafe.sv

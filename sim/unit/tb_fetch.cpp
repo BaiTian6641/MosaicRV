@@ -3,7 +3,7 @@
 //
 // The DUT is never its own oracle. Every output is compared against an
 // independent C++ shadow written from the *contract* documented in
-// rtl/core/mosaic_fetch.sv and in config/contracts/interfaces.json, not from
+// rtl/core/frontend/mosaic_fetch.sv and in config/contracts/interfaces.json, not from
 // the RTL's structure. The shadow holds its own slot table, its own epoch, its
 // own credit ledger and its own model of the advisory predictor, and it derives
 // the classify-before-consume rule from the prose:
@@ -95,7 +95,7 @@ std::string Hex64(uint64_t value) { return mosaic::Hex(value, 16); }
 
 std::string B(bool value) { return value ? "1" : "0"; }
 
-// Exception causes, from rtl/core/mosaic_pkg.sv. The driver quotes them rather
+// Exception causes, from rtl/common/mosaic_pkg.sv. The driver quotes them rather
 // than including the package, because a testbench that shares the RTL's
 // constants cannot tell a wrong constant from a wrong implementation.
 const uint64_t kExcInsnAccess = 1;    // instruction access fault

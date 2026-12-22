@@ -28,7 +28,7 @@ memory_map
 opt -full
 
 [files]
-rtl/core/mosaic_pkg.sv
-rtl/core/mosaic_chimera_ctrl.sv
-rtl/core/mosaic_chimera_emitter.sv
+rtl/common/mosaic_pkg.sv
+archive/rtl_legacy_chimera/mosaic_chimera_ctrl.sv
+archive/rtl_legacy_chimera/mosaic_chimera_emitter.sv
 formal/chimera_v2_wasm_sandbox_harness.sv

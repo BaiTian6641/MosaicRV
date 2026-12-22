@@ -95,6 +95,6 @@ products/w4_chimera_mpu/nodes/icsprout55/cell_lib/ics55_prefix_viota_popcnt.sv
 products/w4_chimera_mpu/nodes/icsprout55/cell_lib/ics55_aoi_picker_select.sv
 products/w4_chimera_mpu/nodes/icsprout55/cell_lib/ics55_xnor_tag_cmp.sv
 products/w4_chimera_mpu/nodes/icsprout55/cell_lib/ics55_multi_vt_icg.sv
-rtl/core/mosaic_xor_fe_iq_comp.sv
-rtl/core/mosaic_rob_pc_comp.sv
+rtl/core/frontend/mosaic_xor_fe_iq_comp.sv
+rtl/core/backend/mosaic_rob_pc_comp.sv
 formal/ics55_cell_and_xor_fe_equiv.sv

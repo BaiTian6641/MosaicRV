@@ -10,7 +10,7 @@
  * ------------------------------------------------------------------ VLEN
  *
  * Every program in this directory assumes VLEN = 128 bits, ELEN = 64 bits.
- * That is the value rtl/core/mosaic_core.sv hardcodes as CORE_VEC_VLEN and the
+ * That is the value rtl/core/backend/mosaic_core.sv hardcodes as CORE_VEC_VLEN and the
  * one config/geometry/p2.json declares ("vector": {"vlen": 128, "elen": 64}).
  * The programs state their own VLEN/SEW assumption in their header comment and
  * set `vsetvli` explicitly before every vector instruction.

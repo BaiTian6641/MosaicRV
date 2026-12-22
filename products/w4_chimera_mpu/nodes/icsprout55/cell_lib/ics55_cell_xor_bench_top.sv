@@ -5,7 +5,7 @@
 //   - All 5 ICsprout55 9T primitives in dual mode (`USE_ICS55_CELLS=0` vs `1`)
 //   - `mosaic_xor_fe_iq_comp` (full 32-slot, 4-wide compressed FE/IQ)
 //   - `mosaic_rob_pc_comp` (full 128-entry, 8-page + 2-FB + 8-ckpt ROB PC)
-// Driven live by `sim/tb/tb_w24_ics55_cell_xor_bench.cpp` with real RV64 ELFs
+// Driven live by `archive/sim_prototypes/tb_w24_ics55_cell_xor_bench.cpp` with real RV64 ELFs
 // and `risc64_fixed32_v2` guest container traces.
 // ============================================================================
 

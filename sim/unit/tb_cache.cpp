@@ -57,7 +57,7 @@
 
 namespace {
 
-// Geometry mirrored by sim/tb/mosaic_cache_tb.sv. The wrapper fails to
+// Geometry mirrored by sim/tb/unit_sv/mosaic_cache_tb.sv. The wrapper fails to
 // elaborate if the two disagree, so these constants cannot silently drift.
 constexpr int      kLineBytes = 32;
 constexpr int      kSets      = 8;

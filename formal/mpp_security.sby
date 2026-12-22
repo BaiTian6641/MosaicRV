@@ -191,4 +191,4 @@ module mpp_security_top (
 endmodule
 
 [files]
-rtl/core/mosaic_mpp_gate.sv
+rtl/core/lsu_cache/mosaic_mpp_gate.sv

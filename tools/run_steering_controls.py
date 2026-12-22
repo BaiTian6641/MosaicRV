@@ -84,7 +84,7 @@ def build(entry: dict, defines: list, build_dir: str) -> str:
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", "p0", "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", "p0", "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]
@@ -145,7 +145,7 @@ def main() -> int:
     # The mutation must exist in the source before it is claimed to have been
     # built: a `-D` that no `ifdef` reads would build a shipping binary under a
     # mutant's name.
-    source = os.path.join(REPO_ROOT, "rtl", "core", "mosaic_steering.sv")
+    source = os.path.join(REPO_ROOT, "rtl", "core", "backend", "mosaic_steering.sv")
     with open(source) as handle:
         text = handle.read()
     for define, _defect, _expected in MUTANTS:

@@ -104,5 +104,5 @@ prove_composed_struct_ext: opt -fast
 prove_composed_struct_ext: setundef -anyseq
 
 [files]
-rtl/core/mosaic_chimera_peephole.sv
+archive/rtl_legacy_chimera/mosaic_chimera_peephole.sv
 formal/w4_v30_peephole_equiv_harness.sv

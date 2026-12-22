@@ -13,27 +13,27 @@
       "description": "Per-entry Load Queue Store-Sets MDP gating (lq_mdp_wait_c), 3-entry FF SSIT alloc skid queue, steady mdp_spec_en_c, and same-cycle store-release race fix",
       "sram_macros_added": 0,
       "files": [
-        "rtl/core/mosaic_load_queue.sv",
-        "rtl/core/mosaic_core.sv"
+        "rtl/core/lsu_cache/mosaic_load_queue.sv",
+        "rtl/core/backend/mosaic_core.sv"
       ]
     },
     "L6B": {
       "description": "Physical cacheline PA[63:6] store-drain and Tile-L0 fill disambiguation under Sv39/Sv48 virtual memory with exact virtual-aliasing soundness and conservative AMO/CMO/cross-line/H-Ext/flush/inv guards",
       "sram_macros_added": 0,
       "files": [
-        "rtl/core/mosaic_load_queue.sv",
-        "rtl/core/mosaic_core.sv"
+        "rtl/core/lsu_cache/mosaic_load_queue.sv",
+        "rtl/core/backend/mosaic_core.sv"
       ]
     },
     "L8": {
       "description": "Standalone 0-SRAM Post-Decode/Post-UOC Speculative Memory Preview engine (mosaic_postdec_mpp.sv): 4-base dynamic shadow + AGU learner + intra-bundle ADDI delta forwarding + 128-bit shadow Tile-L0 residence filter + mandatory 4-rule security gate -> lowest-priority idle L1D Port-1 hit-only pre-fill into domain-tagged Tile-L0 with bank-conflict gate and adaptive usefulness throttler",
       "sram_macros_added": 0,
       "files": [
-        "rtl/core/mosaic_postdec_mpp.sv",
-        "rtl/core/mosaic_cache_bank.sv",
-        "rtl/core/mosaic_cache.sv",
-        "rtl/core/mosaic_l1_cache_path.sv",
-        "rtl/core/mosaic_core.sv"
+        "rtl/core/lsu_cache/mosaic_postdec_mpp.sv",
+        "rtl/core/lsu_cache/mosaic_cache_bank.sv",
+        "rtl/core/lsu_cache/mosaic_cache.sv",
+        "rtl/core/lsu_cache/mosaic_l1_cache_path.sv",
+        "rtl/core/backend/mosaic_core.sv"
       ]
     }
   },
@@ -1763,7 +1763,7 @@
     "items": {
       "P0-1": "L2-UOC CL2_WAIT_RSP deadlock on XCMD_INVALIDATE / decode-epoch change (mosaic_chimera_v25_fe.sv, mosaic_core.sv)",
       "P0-2": "Peephole Lever L3 SP-delta defer across macro-ending UOP_STORE on SMC replay (mosaic_chimera_peephole.sv)",
-      "P0-3": "Peephole map_reg6_to_rv5 physical register aliasing (r32..r47 -> x16..x31) + removal of unsound rd>=32 exit-deadness (mosaic_chimera_peephole.sv, formal/w4_v30_peephole_equiv_harness.sv, sim/tb/tb_w4_v30_peephole.cpp)",
+      "P0-3": "Peephole map_reg6_to_rv5 physical register aliasing (r32..r47 -> x16..x31) + removal of unsound rd>=32 exit-deadness (mosaic_chimera_peephole.sv, formal/w4_v30_peephole_equiv_harness.sv, sim/tb/w4_v31/tb_w4_v30_peephole.cpp)",
       "P0-4": "TLB SFENCE.VMA / HFENCE.VVMA 48-bit VA sign-extension under ARMv8/x86-64 4-level guest PTW (mosaic_tlb.sv)",
       "P0-5": "TLB spurious page fault on 2nd hit for ARMv8 AttrIndx=1/2 & x86-64 PCD=1 when menvcfg.PBMTE==0 (mosaic_tlb.sv)",
       "P0-6": "Cache bank s0_mshr_room_c demand load drop under req_hit_only_i when MSHRs full (mosaic_cache_bank.sv)",

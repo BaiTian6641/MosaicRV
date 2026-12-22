@@ -82,7 +82,7 @@ def build(out, model, jobs):
         "-y", PROD / "cluster", PROD / "verify/mosaic_core_lint.vlt", "--top-module",
         top, "--Mdir", obj, "-GENABLE_TMA_PMU=1", "-GVEC_ENABLE=1",
         "-GENABLE_CHIMERA_VM_FETCH=0", f"-GPOD_STEER_MODE={int(not model.endswith('_flat'))}",
-        "-CFLAGS", flags, "rtl/core/mosaic_pkg.sv", "rtl/core/mosaic_uop_pkg.sv",
+        "-CFLAGS", flags, "rtl/common/mosaic_pkg.sv", "rtl/common/mosaic_uop_pkg.sv",
         PROD / "rtl/w4_chimera_mpu_pkg.sv",
     ]
     core_dir = out if model in HISTORICAL else Path("rtl/core")
@@ -157,8 +157,8 @@ def check_recovery(out, args):
         "verilator", "--binary", "--timing", "--assert", "-j", str(args.j),
         "-Wno-fatal", "-Wno-PINMISSING", "-Wno-DECLFILENAME", "-Wno-VARHIDDEN",
         f"-I{out}/sku/rtl", "-Irtl/core", "-Irtl/common", "--Mdir", out / "unit",
-        "--top-module", "tb_w26_lq_recovery", "rtl/core/mosaic_pkg.sv",
-        "rtl/core/mosaic_uop_pkg.sv", lq, tb / "tb_w26_lq_recovery.sv"])
+        "--top-module", "tb_w26_lq_recovery", "rtl/common/mosaic_pkg.sv",
+        "rtl/common/mosaic_uop_pkg.sv", lq, tb / "tb_w26_lq_recovery.sv"])
     run("unit_recovery", [out / "unit/Vtb_w26_lq_recovery"],
         negative=("tail=22", "interior recovery") if legacy else (),
         required=("INTERIOR live=801f0000",) if legacy else

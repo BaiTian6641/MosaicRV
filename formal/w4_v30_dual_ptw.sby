@@ -74,7 +74,7 @@ opt -full
 
 [files]
 build/p3/rtl/mosaic_cfg_pkg.svh
-rtl/core/mosaic_pkg.sv
-rtl/core/mosaic_ptw.sv
-rtl/core/mosaic_ptw2.sv
+rtl/common/mosaic_pkg.sv
+rtl/core/mmu/mosaic_ptw.sv
+rtl/core/mmu/mosaic_ptw2.sv
 formal/w4_v30_dual_ptw.sv

@@ -44,7 +44,7 @@ CASE_ID = "fabric.integrated"
 MUTANTS = [
     (
         "MOSAIC_STEER_MUTANT_IGNORE_CAPABILITY",
-        "rtl/core/mosaic_steering.sv",
+        "rtl/core/backend/mosaic_steering.sv",
         "the capability matrix is ignored, so a class can be granted to the unit "
         "that cannot execute it: the router is the path decision, so an integer "
         "ALU macro granted the LSU is executed there as a memory access, the "
@@ -54,7 +54,7 @@ MUTANTS = [
     ),
     (
         "MOSAIC_FAB_MUTANT_DYN_SWAP_SRC",
-        "rtl/core/mosaic_dispatch.sv",
+        "rtl/core/backend/mosaic_dispatch.sv",
         "the dynamic route's two operand-value wires cross, so a two-register ALU "
         "op computes a different result in the dynamic configuration only: the "
         "retire streams diverge -- the fail mode that matters most, dynamic "
@@ -63,7 +63,7 @@ MUTANTS = [
     ),
     (
         "MOSAIC_FAB_MUTANT_NO_DELTA",
-        "rtl/core/mosaic_core.sv",
+        "rtl/core/backend/mosaic_core.sv",
         "the strategy the fabric sees is held low, so the 'dynamic' run is the "
         "fixed machine: there is no difference to measure -- the measurement "
         "control, proving the fixed-versus-dynamic comparison is falsifiable",
@@ -88,7 +88,7 @@ def build(entry: dict, defines: list, build_dir: str) -> str:
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", "p0", "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", "p0", "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]

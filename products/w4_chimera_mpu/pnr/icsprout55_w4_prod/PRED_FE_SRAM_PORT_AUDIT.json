@@ -4,7 +4,7 @@
   "target_sku": "W4_STD_PROD",
   "hw_cfg_hash64": "0x75b80555d788dd1f",
   "pdk_sram_compiler": "ICsprout55 v2 `ics55_ecos_sram` (TMHDSPZ055ABA) \u2014 STRICTLY 1RW SINGLE-PORT ONLY",
-  "source_elaboration": "products/w4_chimera_mpu/fpga/aws_f2/vu47p_post_opt_sizing.json (post_opt) + RTL line-by-line audit of rtl/core/mosaic_core.sv & rtl/core/mosaic_predictor.sv",
+  "source_elaboration": "products/w4_chimera_mpu/fpga/aws_f2/vu47p_post_opt_sizing.json (post_opt) + RTL line-by-line audit of rtl/core/backend/mosaic_core.sv & rtl/core/frontend/mosaic_predictor.sv",
   "summary": {
     "total_audited_arrays": 48,
     "fe_lbuf_arrays": 4,
@@ -125,7 +125,7 @@
     {
       "group": "fe_lbuf",
       "instance_path": "w4_chimera_mpu_top.u_core.g_fe_lbuf_sram.g_sram_bk[0].bk_mem0",
-      "rtl_location": "rtl/core/mosaic_core.sv:5741-5782",
+      "rtl_location": "rtl/core/backend/mosaic_core.sv:5741-5782",
       "depth": 64,
       "width": 564,
       "bits": 36096,
@@ -146,7 +146,7 @@
     {
       "group": "fe_lbuf",
       "instance_path": "w4_chimera_mpu_top.u_core.g_fe_lbuf_sram.g_sram_bk[0].bk_mem1",
-      "rtl_location": "rtl/core/mosaic_core.sv:5741-5782",
+      "rtl_location": "rtl/core/backend/mosaic_core.sv:5741-5782",
       "depth": 64,
       "width": 564,
       "bits": 36096,
@@ -167,7 +167,7 @@
     {
       "group": "fe_lbuf",
       "instance_path": "w4_chimera_mpu_top.u_core.g_fe_lbuf_sram.g_sram_bk[1].bk_mem0",
-      "rtl_location": "rtl/core/mosaic_core.sv:5741-5782",
+      "rtl_location": "rtl/core/backend/mosaic_core.sv:5741-5782",
       "depth": 64,
       "width": 564,
       "bits": 36096,
@@ -188,7 +188,7 @@
     {
       "group": "fe_lbuf",
       "instance_path": "w4_chimera_mpu_top.u_core.g_fe_lbuf_sram.g_sram_bk[1].bk_mem1",
-      "rtl_location": "rtl/core/mosaic_core.sv:5741-5782",
+      "rtl_location": "rtl/core/backend/mosaic_core.sv:5741-5782",
       "depth": 64,
       "width": 564,
       "bits": 36096,
@@ -209,7 +209,7 @@
     {
       "group": "bpu_bimodal",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_bpu_scrub.g_bpu_pack8.g_bpu_pack8_sync_1rw.bpu_mem_q",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:731-816",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:731-816",
       "depth": 128,
       "width": 24,
       "bits": 3072,
@@ -230,7 +230,7 @@
     {
       "group": "bpu_bimodal",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_bpu_scrub.g_bpu_pack8.g_bpu_pack8_sync_1rw.bpu_mem_q2",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:731-816",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:731-816",
       "depth": 128,
       "width": 24,
       "bits": 3072,
@@ -251,7 +251,7 @@
     {
       "group": "bpu_bimodal",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_bpu_scrub.g_bpu_pack8.g_bpu_pack8_sync_1rw.bpu_mem_u",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:731-816",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:731-816",
       "depth": 128,
       "width": 24,
       "bits": 3072,
@@ -272,7 +272,7 @@
     {
       "group": "btb_2way",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_btb_w0_sync_1rw.btb_w0_sram_q",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:1334-1353",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:1334-1353",
       "depth": 128,
       "width": 130,
       "bits": 16640,
@@ -293,7 +293,7 @@
     {
       "group": "btb_2way",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.btb_w1_sram_q",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:3488-3513",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:3488-3513",
       "depth": 128,
       "width": 130,
       "bits": 16640,
@@ -314,7 +314,7 @@
     {
       "group": "tage_6bank",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.g_wt_bank_1rw[1].bank_mem_q",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:3646-3732",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:3646-3732",
       "depth": 256,
       "width": 68,
       "bits": 17408,
@@ -335,7 +335,7 @@
     {
       "group": "tage_6bank",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.g_wt_bank_1rw[1].bank_mem_q2",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:3646-3732",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:3646-3732",
       "depth": 256,
       "width": 68,
       "bits": 17408,
@@ -356,7 +356,7 @@
     {
       "group": "tage_6bank",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.g_wt_bank_1rw[1].bank_mem_u",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:3646-3732",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:3646-3732",
       "depth": 256,
       "width": 68,
       "bits": 17408,
@@ -377,7 +377,7 @@
     {
       "group": "tage_6bank",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.g_wt_bank_1rw[2].bank_mem_q",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:3646-3732",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:3646-3732",
       "depth": 256,
       "width": 68,
       "bits": 17408,
@@ -398,7 +398,7 @@
     {
       "group": "tage_6bank",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.g_wt_bank_1rw[2].bank_mem_q2",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:3646-3732",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:3646-3732",
       "depth": 256,
       "width": 68,
       "bits": 17408,
@@ -419,7 +419,7 @@
     {
       "group": "tage_6bank",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.g_wt_bank_1rw[2].bank_mem_u",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:3646-3732",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:3646-3732",
       "depth": 256,
       "width": 68,
       "bits": 17408,
@@ -440,7 +440,7 @@
     {
       "group": "tage_6bank",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.g_wt_bank_1rw[3].bank_mem_q",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:3646-3732",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:3646-3732",
       "depth": 256,
       "width": 68,
       "bits": 17408,
@@ -461,7 +461,7 @@
     {
       "group": "tage_6bank",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.g_wt_bank_1rw[3].bank_mem_q2",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:3646-3732",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:3646-3732",
       "depth": 256,
       "width": 68,
       "bits": 17408,
@@ -482,7 +482,7 @@
     {
       "group": "tage_6bank",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.g_wt_bank_1rw[3].bank_mem_u",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:3646-3732",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:3646-3732",
       "depth": 256,
       "width": 68,
       "bits": 17408,
@@ -503,7 +503,7 @@
     {
       "group": "tage_6bank",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.g_wt_bank_1rw[4].bank_mem_q",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:3646-3732",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:3646-3732",
       "depth": 256,
       "width": 68,
       "bits": 17408,
@@ -524,7 +524,7 @@
     {
       "group": "tage_6bank",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.g_wt_bank_1rw[4].bank_mem_q2",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:3646-3732",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:3646-3732",
       "depth": 256,
       "width": 68,
       "bits": 17408,
@@ -545,7 +545,7 @@
     {
       "group": "tage_6bank",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.g_wt_bank_1rw[4].bank_mem_u",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:3646-3732",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:3646-3732",
       "depth": 256,
       "width": 68,
       "bits": 17408,
@@ -566,7 +566,7 @@
     {
       "group": "tage_6bank",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.g_wt_bank_1rw[5].bank_mem_q",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:3646-3732",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:3646-3732",
       "depth": 256,
       "width": 68,
       "bits": 17408,
@@ -587,7 +587,7 @@
     {
       "group": "tage_6bank",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.g_wt_bank_1rw[5].bank_mem_q2",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:3646-3732",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:3646-3732",
       "depth": 256,
       "width": 68,
       "bits": 17408,
@@ -608,7 +608,7 @@
     {
       "group": "tage_6bank",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.g_wt_bank_1rw[5].bank_mem_u",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:3646-3732",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:3646-3732",
       "depth": 256,
       "width": 68,
       "bits": 17408,
@@ -629,7 +629,7 @@
     {
       "group": "tage_6bank",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.g_wt_bank_1rw[6].bank_mem_q",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:3646-3732",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:3646-3732",
       "depth": 256,
       "width": 68,
       "bits": 17408,
@@ -650,7 +650,7 @@
     {
       "group": "tage_6bank",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.g_wt_bank_1rw[6].bank_mem_q2",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:3646-3732",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:3646-3732",
       "depth": 256,
       "width": 68,
       "bits": 17408,
@@ -671,7 +671,7 @@
     {
       "group": "tage_6bank",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.g_wt_bank_1rw[6].bank_mem_u",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:3646-3732",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:3646-3732",
       "depth": 256,
       "width": 68,
       "bits": 17408,
@@ -692,7 +692,7 @@
     {
       "group": "sc_3table",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.sc_mem0_q",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:3856-4018",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:3856-4018",
       "depth": 64,
       "width": 28,
       "bits": 1792,
@@ -713,7 +713,7 @@
     {
       "group": "sc_3table",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.sc_mem0_q2",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:3856-4018",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:3856-4018",
       "depth": 64,
       "width": 28,
       "bits": 1792,
@@ -734,7 +734,7 @@
     {
       "group": "sc_3table",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.sc_mem0_u",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:3856-4018",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:3856-4018",
       "depth": 64,
       "width": 28,
       "bits": 1792,
@@ -755,7 +755,7 @@
     {
       "group": "sc_3table",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.sc_mem1_q",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:3856-4018",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:3856-4018",
       "depth": 64,
       "width": 28,
       "bits": 1792,
@@ -776,7 +776,7 @@
     {
       "group": "sc_3table",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.sc_mem1_q2",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:3856-4018",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:3856-4018",
       "depth": 64,
       "width": 28,
       "bits": 1792,
@@ -797,7 +797,7 @@
     {
       "group": "sc_3table",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.sc_mem1_u",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:3856-4018",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:3856-4018",
       "depth": 64,
       "width": 28,
       "bits": 1792,
@@ -818,7 +818,7 @@
     {
       "group": "sc_3table",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.sc_mem2_q",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:3856-4018",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:3856-4018",
       "depth": 64,
       "width": 28,
       "bits": 1792,
@@ -839,7 +839,7 @@
     {
       "group": "sc_3table",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.sc_mem2_q2",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:3856-4018",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:3856-4018",
       "depth": 64,
       "width": 28,
       "bits": 1792,
@@ -860,7 +860,7 @@
     {
       "group": "sc_3table",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.sc_mem2_u",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:3856-4018",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:3856-4018",
       "depth": 64,
       "width": 28,
       "bits": 1792,
@@ -881,7 +881,7 @@
     {
       "group": "loop_predictor",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.lp_meta_q",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:4021-4102",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:4021-4102",
       "depth": 64,
       "width": 25,
       "bits": 1600,
@@ -902,7 +902,7 @@
     {
       "group": "loop_predictor",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.lp_meta_q2",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:4021-4102",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:4021-4102",
       "depth": 64,
       "width": 25,
       "bits": 1600,
@@ -923,7 +923,7 @@
     {
       "group": "loop_predictor",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.lp_meta_u",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:4021-4102",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:4021-4102",
       "depth": 64,
       "width": 25,
       "bits": 1600,
@@ -944,7 +944,7 @@
     {
       "group": "ittage_tags",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.itt_tag0_q",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:4172-4414",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:4172-4414",
       "depth": 64,
       "width": 68,
       "bits": 4352,
@@ -965,7 +965,7 @@
     {
       "group": "ittage_tags",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.itt_tag0_u",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:4172-4414",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:4172-4414",
       "depth": 64,
       "width": 68,
       "bits": 4352,
@@ -986,7 +986,7 @@
     {
       "group": "ittage_tags",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.itt_tag1_q",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:4172-4414",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:4172-4414",
       "depth": 64,
       "width": 36,
       "bits": 2304,
@@ -1007,7 +1007,7 @@
     {
       "group": "ittage_tags",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.itt_tag1_u",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:4172-4414",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:4172-4414",
       "depth": 64,
       "width": 36,
       "bits": 2304,
@@ -1028,7 +1028,7 @@
     {
       "group": "ittage_tags",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.itt_tag2_q",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:4172-4414",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:4172-4414",
       "depth": 64,
       "width": 36,
       "bits": 2304,
@@ -1049,7 +1049,7 @@
     {
       "group": "ittage_tags",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.itt_tag2_u",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:4172-4414",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:4172-4414",
       "depth": 64,
       "width": 36,
       "bits": 2304,
@@ -1070,7 +1070,7 @@
     {
       "group": "ittage_targets",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.itt_tgt0",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:4174-4423",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:4174-4423",
       "depth": 256,
       "width": 64,
       "bits": 16384,
@@ -1091,7 +1091,7 @@
     {
       "group": "ittage_targets",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.itt_tgt1",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:4174-4423",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:4174-4423",
       "depth": 128,
       "width": 64,
       "bits": 8192,
@@ -1112,7 +1112,7 @@
     {
       "group": "ittage_targets",
       "instance_path": "w4_chimera_mpu_top.u_core.u_fe_pred.g_wide_tage.g_wt_sync_1rw.itt_tgt2",
-      "rtl_location": "rtl/core/mosaic_predictor.sv:4174-4423",
+      "rtl_location": "rtl/core/frontend/mosaic_predictor.sv:4174-4423",
       "depth": 128,
       "width": 64,
       "bits": 8192,

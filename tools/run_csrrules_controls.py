@@ -75,7 +75,7 @@ MUTANTS = [
     ),
     # The three above are the card's fail modes and are properties of the checker.
     # The three below are properties of the *machine*: they reuse the CSR file's
-    # own documented `-D` mutants (rtl/core/mosaic_csr.sv) to show that the same
+    # own documented `-D` mutants (rtl/core/backend/mosaic_csr.sv) to show that the same
     # ledger catches a real DUT defect, not only a mutated checker.
     (
         "MOSAIC_CSR_MUTANT_CYCLE_WRITABLE",
@@ -122,7 +122,7 @@ def build(entry: dict, case_id: str, mutants: list, build_dir: str) -> str:
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", "p0", "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", "p0", "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]

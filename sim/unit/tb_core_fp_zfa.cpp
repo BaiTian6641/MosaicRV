@@ -30,7 +30,7 @@
 //     `riscv/riscv-opcodes` (`extensions/rv_f_zfa`, `extensions/rv_d_zfa`,
 //     `extensions/rv32_d_zfa`) and Zfa chapter 23 of the ISA manual. The FLI
 //     constant table is Table 37 of that chapter, quoted entry by entry in
-//     rtl/core/mosaic_fpu.sv's `fp_fli`.
+//     rtl/core/fpu_vpu/mosaic_fpu.sv's `fp_fli`.
 //   * The quiet comparisons are the point: `fleq`/`fltq` are `fle`/`flt` with
 //     "quiet NaN inputs do not cause the invalid operation exception flag to be
 //     set" (Zfa 23.6), so a quiet NaN operand gives a zero result with NO flag,

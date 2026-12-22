@@ -26,7 +26,7 @@
 //
 //   2. It applies *item-by-item backpressure* to the memory interface and
 //      checks, cycle by cycle, that every handshake is observed exactly once.
-//      The DUT wrapper (sim/tb/mosaic_bringup_tb.sv) gained two harness inputs,
+//      The DUT wrapper (sim/tb/unit_sv/mosaic_bringup_tb.sv) gained two harness inputs,
 //      `h_if_gap` and `h_d_gap`, which add that many cycles of response
 //      latency to the fetch and data ports.  They are zero in every other
 //      driver and the zero case is the original model statement for statement;

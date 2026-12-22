@@ -1,6 +1,6 @@
 // ============================================================================
 // tb_w4_alu_pipe240_top.sv -- Side-by-side equivalence harness comparing
-// 2-stage II=1 `w4_alu_pipe240` against canonical `rtl/core/mosaic_alu.sv`
+// 2-stage II=1 `w4_alu_pipe240` against canonical `rtl/core/backend/mosaic_alu.sv`
 // in both full-extension (Zbc+Zbkb+Zbkx+FlagTaps) and product-default configs.
 // ============================================================================
 

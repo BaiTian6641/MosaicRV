@@ -1140,17 +1140,17 @@ def run_sg13g2_nano_pnr(*, period_ns: float | None = None, threads: int = 4) -> 
 
     sv_files = [
         "rtl/common/mosaic_icg.sv",
-        "rtl/core/mosaic_pkg.sv",
-        "rtl/core/mosaic_uop_pkg.sv",
-        "rtl/core/mosaic_chimera_ctrl.sv",
-        "rtl/core/mosaic_chimera_cbc.sv",
-        "rtl/core/mosaic_chimera_parsevm.sv",
-        "rtl/core/mosaic_chimera_emitter.sv",
-        "rtl/core/mosaic_chimera_v2_fe.sv",
-        "rtl/core/mosaic_chimera_uop_cache.sv",
-        "rtl/core/mosaic_chimera_l2_uoc.sv",
-        "rtl/core/mosaic_chimera_peephole.sv",
-        "rtl/core/mosaic_chimera_v25_fe.sv",
+        "rtl/common/mosaic_pkg.sv",
+        "rtl/common/mosaic_uop_pkg.sv",
+        "archive/rtl_legacy_chimera/mosaic_chimera_ctrl.sv",
+        "archive/rtl_legacy_chimera/mosaic_chimera_cbc.sv",
+        "archive/rtl_legacy_chimera/mosaic_chimera_parsevm.sv",
+        "archive/rtl_legacy_chimera/mosaic_chimera_emitter.sv",
+        "archive/rtl_legacy_chimera/mosaic_chimera_v2_fe.sv",
+        "rtl/core/chimera/mosaic_chimera_uop_cache.sv",
+        "rtl/core/chimera/mosaic_chimera_l2_uoc.sv",
+        "archive/rtl_legacy_chimera/mosaic_chimera_peephole.sv",
+        "archive/rtl_legacy_chimera/mosaic_chimera_v25_fe.sv",
     ]
     synth_v = work_dir / f"{top}_sg13g2_synth.v"
     yosys_log = work_dir / "yosys_synth.log"
@@ -1431,7 +1431,7 @@ def run_negative_controls() -> dict:
     """
     Fail-closed negative-control self-test proving ALL 9 isolated rejection gates fire cleanly.
     Uses real routed Macro 3 (`uop_cache_512`) receipts + real Yosys `memory_map` fallback
-    on `rtl/core/mosaic_chimera_uop_cache.sv` (`ENTRIES=512, WAYS=4, SYNC_UOC_RD=1`).
+    on `rtl/core/chimera/mosaic_chimera_uop_cache.sv` (`ENTRIES=512, WAYS=4, SYNC_UOC_RD=1`).
     """
     print("=== RUNNING FAIL-CLOSED NEGATIVE CONTROLS (CHIMERA-OMNI TOP FLOW) ===")
     uoc_dir = MODULE_DIR / "uop_cache_512"
@@ -1456,7 +1456,7 @@ def run_negative_controls() -> dict:
     ys_nc1.write_text(f"""read_liberty -lib {ylib}
 read_slang --std 1800-2017 --single-unit --unroll-limit=65536 -DSYNTHESIS -Irtl/core -Iproducts/w4_chimera_mpu/nodes/icsprout55 \\
   -GENTRIES=512 -GWAYS=4 -GSYNC_UOC_RD=1 -GUSE_ICS55_HARD_SRAM=0 --top mosaic_chimera_uop_cache \\
-  products/w4_chimera_mpu/nodes/icsprout55/w4_chimera_sram_ics55.sv rtl/core/mosaic_chimera_uop_cache.sv
+  products/w4_chimera_mpu/nodes/icsprout55/w4_chimera_sram_ics55.sv rtl/core/chimera/mosaic_chimera_uop_cache.sv
 hierarchy -check -top mosaic_chimera_uop_cache
 proc; opt -fast; memory -nomap; opt_clean; memory_map
 stat
@@ -1694,18 +1694,18 @@ if {{[llength $cold_icg_q] > 0}} {{
 def full_fe_sources(sram_wrapper_sv: Path) -> list[str]:
     return [
         "rtl/common/mosaic_icg.sv",
-        "rtl/core/mosaic_pkg.sv",
-        "rtl/core/mosaic_uop_pkg.sv",
+        "rtl/common/mosaic_pkg.sv",
+        "rtl/common/mosaic_uop_pkg.sv",
         str(sram_wrapper_sv),
-        "rtl/core/mosaic_chimera_ctrl.sv",
-        "rtl/core/mosaic_chimera_cbc.sv",
-        "rtl/core/mosaic_chimera_parsevm.sv",
-        "rtl/core/mosaic_chimera_emitter.sv",
-        "rtl/core/mosaic_chimera_v2_fe.sv",
-        "rtl/core/mosaic_chimera_uop_cache.sv",
-        "rtl/core/mosaic_chimera_l2_uoc.sv",
-        "rtl/core/mosaic_chimera_peephole.sv",
-        "rtl/core/mosaic_chimera_v25_fe.sv",
+        "archive/rtl_legacy_chimera/mosaic_chimera_ctrl.sv",
+        "archive/rtl_legacy_chimera/mosaic_chimera_cbc.sv",
+        "archive/rtl_legacy_chimera/mosaic_chimera_parsevm.sv",
+        "archive/rtl_legacy_chimera/mosaic_chimera_emitter.sv",
+        "archive/rtl_legacy_chimera/mosaic_chimera_v2_fe.sv",
+        "rtl/core/chimera/mosaic_chimera_uop_cache.sv",
+        "rtl/core/chimera/mosaic_chimera_l2_uoc.sv",
+        "archive/rtl_legacy_chimera/mosaic_chimera_peephole.sv",
+        "archive/rtl_legacy_chimera/mosaic_chimera_v25_fe.sv",
     ]
 
 

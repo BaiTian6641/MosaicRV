@@ -161,10 +161,10 @@ def build_verilator_tb(mdir: pathlib.Path, tb_cpp: pathlib.Path, vlt: pathlib.Pa
         str(PROD_DIR / "verify" / "mosaic_core_lint.vlt"), str(vlt),
         "--top-module", "w4_chimera_mpu_top", "--Mdir", str(mdir),
         "-CFLAGS", cflags,
-        "rtl/core/mosaic_pkg.sv", "rtl/core/mosaic_uop_pkg.sv",
+        "rtl/common/mosaic_pkg.sv", "rtl/common/mosaic_uop_pkg.sv",
         str(PROD_DIR / "rtl" / "w4_chimera_mpu_pkg.sv"),
-        "rtl/core/mosaic_ztso_snoop.sv", "rtl/core/mosaic_chimera_uop_cache.sv",
-        "rtl/core/mosaic_core.sv", str(PROD_DIR / "rtl" / "w4_chimera_mpu_top.sv"),
+        "rtl/core/lsu_cache/mosaic_ztso_snoop.sv", "rtl/core/chimera/mosaic_chimera_uop_cache.sv",
+        "rtl/core/backend/mosaic_core.sv", str(PROD_DIR / "rtl" / "w4_chimera_mpu_top.sv"),
         str(tb_cpp),
     ]
     run_cmd(cmd)
@@ -274,7 +274,7 @@ def run_lint_and_synth() -> None:
                     "-GENTRIES=512", "-GWAYS=4", f"-GEMIT_W={ew}",
                     f"-GSYNC_UOC_RD={sync_rd}", "-GUSTATE_TAG_EN=1",
                     "-GUSE_ICS55_HARD_SRAM=0", f"-GUOC_WAY4_HI_XOR_EN={xor_en}",
-                    "rtl/core/mosaic_chimera_uop_cache.sv",
+                    "rtl/core/chimera/mosaic_chimera_uop_cache.sv",
                 ])
         run_cmd([
             "verilator", "--lint-only", "-Wall", "-Wno-DECLFILENAME", "--sv",
@@ -282,7 +282,7 @@ def run_lint_and_synth() -> None:
             "-GENTRIES=512", "-GWAYS=4", "-GEMIT_W=4", "-GSYNC_UOC_RD=1",
             "-GUSTATE_TAG_EN=1", "-GUSE_ICS55_HARD_SRAM=1", f"-GUOC_WAY4_HI_XOR_EN={xor_en}",
             str(stub_v), str(PROD_DIR / "nodes" / "icsprout55" / "w4_chimera_sram_ics55.sv"),
-            "rtl/core/mosaic_chimera_uop_cache.sv",
+            "rtl/core/chimera/mosaic_chimera_uop_cache.sv",
         ])
 
     for xor_en in (0, 1):
@@ -296,7 +296,7 @@ def run_lint_and_synth() -> None:
                 f"--unroll-limit=65536 -DSYNTHESIS -DICS55_SRAM_STUB "
                 f"-GENTRIES=512 -GWAYS=4 -GEMIT_W=4 -GSYNC_UOC_RD=1 -GUSTATE_TAG_EN=1 "
                 f"-GUSE_ICS55_HARD_SRAM={hs} -GCOLD_SHADOW_BANK_EN=1 -GUOC_WAY4_HI_XOR_EN={xor_en} "
-                f"{extra} rtl/core/mosaic_chimera_uop_cache.sv; "
+                f"{extra} rtl/core/chimera/mosaic_chimera_uop_cache.sv; "
                 f"hierarchy -check -top mosaic_chimera_uop_cache; proc; "
                 f"select -assert-none t:\\$dlatch t:\\$adlatch t:\\$dlatchsr t:\\$div t:\\$mod t:\\$divfloor t:\\$modfloor;"
             )

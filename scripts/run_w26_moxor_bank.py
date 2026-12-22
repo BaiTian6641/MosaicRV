@@ -7,8 +7,8 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-BANK = Path("rtl/core/mosaic_l2_bank.sv")
-TB = ROOT / "sim/tb/tb_w24_moxor_l2_audit.cpp"
+BANK = Path("rtl/core/lsu_cache/mosaic_l2_bank.sv")
+TB = ROOT / "archive/sim_prototypes/tb_w24_moxor_l2_audit.cpp"
 
 
 def run_bank(out, ways, rtl, jobs, version):
@@ -93,7 +93,7 @@ def run_wrap(out, ways, width, rtl, jobs, version):
     cmd = ["verilator", "--binary", "--timing", "-j", str(jobs), "-Wno-fatal", "-Wno-PINMISSING",
            "--top-module", "tb_w26_l2_axi_wrap", "-Irtl/core", "-Irtl/common", "-y", "rtl/core", "-y", "rtl/common",
            f"-GWIDTH={width}", f"-GWAYS={ways}", "--Mdir", obj, "-o", "sim",
-           ROOT / "sim/tb/tb_w26_l2_axi_wrap.sv", rtl]
+           ROOT / "archive/sim_prototypes/tb_w26_l2_axi_wrap.sv", rtl]
     with (obj / "build.log").open("w") as log:
         subprocess.run(cmd, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, check=True)
     result = subprocess.run([obj / "sim"], cwd=ROOT, text=True,

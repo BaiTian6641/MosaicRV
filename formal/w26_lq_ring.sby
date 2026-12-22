@@ -35,5 +35,5 @@ prove2: chparam -set N 2 w26_lq_ring
 prep -top w26_lq_ring -flatten
 
 [files]
-../rtl/core/mosaic_lq_ring.svh
+../rtl/core/lsu_cache/mosaic_lq_ring.svh
 w26_lq_ring.sv

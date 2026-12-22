@@ -398,9 +398,9 @@
     },
     {
       "id": "POST-WCB-INTEGRATION",
-      "area": "Standalone WCB (rtl/core/mosaic_wcb.sv) & Track C Early-LSQ Integration",
+      "area": "Standalone WCB (rtl/core/lsu_cache/mosaic_wcb.sv) & Track C Early-LSQ Integration",
       "status": "OPEN (post-merge microarch track)",
-      "details": "rtl/core/mosaic_wcb.sv is verified standalone (9/9 SBY + 300,869 Verilator checks + 55nm PPA) on master @ 65bdea06, but is not yet wired into mosaic_core.sv st_fifo drain; Track C (w26-track-c-wip @ 26d4a98c) early-LSQ Dhrystone fix remains unmerged."
+      "details": "rtl/core/lsu_cache/mosaic_wcb.sv is verified standalone (9/9 SBY + 300,869 Verilator checks + 55nm PPA) on master @ 65bdea06, but is not yet wired into mosaic_core.sv st_fifo drain; Track C (w26-track-c-wip @ 26d4a98c) early-LSQ Dhrystone fix remains unmerged."
     },
     {
       "id": "POST-F2-DCP-AFI",

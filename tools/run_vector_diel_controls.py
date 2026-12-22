@@ -26,7 +26,7 @@ import run_unit
 CASE_ID = "diel.zvkt_executor"
 DEFINES = ("MOSAIC_VEC_ALU_MUTANT_DIEL_ZERO_BUBBLE",
            "MOSAIC_VEC_ALU_MUTANT_DIEL_OLD_DST_BUBBLE")
-SOURCE = "rtl/core/mosaic_vec_alu.sv"
+SOURCE = "rtl/core/fpu_vpu/mosaic_vec_alu.sv"
 TIMING_CHECK = "diel-latency-equivalence"
 PROGRESS_CHECK = "diel-packet-progress-equivalence"
 REGIONS = ("active", "masked", "prestart", "tail", "wide_high",

@@ -264,8 +264,8 @@ def main() -> int:
             print(f"ERROR: Required PDK/SRAM file missing: {p}", file=sys.stderr)
             return 2
 
-    bank_sv = "rtl/core/mosaic_tile_l0_bank.sv"
-    l0_sv = "rtl/core/mosaic_tile_l0.sv"
+    bank_sv = "rtl/core/lsu_cache/mosaic_tile_l0_bank.sv"
+    l0_sv = "rtl/core/lsu_cache/mosaic_tile_l0.sv"
     wrap_sv = "products/w4_chimera_mpu/nodes/icsprout55/w4_tile_l0_data_ics55.sv"
 
     after_net = os.path.join(OUT_DIR, "mosaic_tile_l0_after_ics55.v")

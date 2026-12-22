@@ -7,7 +7,7 @@
 // cycle, the writeback path's durable publication pipeline, and the issue
 // queue's candidate uop -- and, every cycle, an independent comparison of the
 // DUT's whole output surface against the contract documented in
-// rtl/core/mosaic_cluster_bypass.sv. The shadow shares no code with the RTL and
+// rtl/core/backend/mosaic_cluster_bypass.sv. The shadow shares no code with the RTL and
 // derives its answers from that prose, so agreeing with it is evidence about
 // the contract rather than a restatement of the implementation.
 //

@@ -181,8 +181,11 @@ def build_case(profile: str, case_id: str, entry: dict) -> Tuple[str, Dict[str, 
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "sim")]
     # Every core testbench includes mosaic_pkg.sv; it is part of the shared
     # sources rather than of any one case, for the same reason sim_common.cpp is.
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
+    for sub in ("common", "soc"):
+        cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", sub)]
+    for sub in ("sram", "frontend", "chimera", "mmu", "backend", "fpu_vpu", "lsu_cache"):
+        cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core", sub)]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "archive", "rtl_legacy_chimera")]
     # The generated RTL config package. Verilator does NOT search the including
     # file's own directory, so an RTL file that does `include "mosaic_cfg_pkg.svh"`
     # cannot find it unless the generated directory is on the include path. The

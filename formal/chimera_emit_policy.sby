@@ -22,5 +22,5 @@ miter -equiv -flatten -make_assert chimera_emit_policy_reference mosaic_chimera_
 prep -top equiv_top
 
 [files]
-rtl/core/mosaic_chimera_emit_policy.svh
+archive/rtl_legacy_chimera/mosaic_chimera_emit_policy.svh
 formal/chimera_emit_policy_reference.sv

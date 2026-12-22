@@ -171,7 +171,7 @@ lint-slang: check-valid-profile manifest
 	# package is not visible to the second, and every package is reported as a
 	# duplicate definition. Verilator is invoked as one unit, so without this flag
 	# the two tools disagree about the same source for no real reason.
-	$(SLANG_TIDY) --std 1800-2017 --single-unit -I $(BUILD_DIR)/rtl $(RTL_SRCS)
+	$(SLANG_TIDY) --std 1800-2017 --single-unit -I $(BUILD_DIR)/rtl -I rtl/common -I rtl/core/sram -I rtl/core/frontend -I rtl/core/chimera -I rtl/core/mmu -I rtl/core/backend -I rtl/core/fpu_vpu -I rtl/core/lsu_cache -I rtl/soc -I archive/rtl_legacy_chimera $(RTL_SRCS)
 
 # Our own C++ is held to a stricter standard than the simulator's runtime, which
 # is compiled with the same CFLAGS and is not -Wextra clean.

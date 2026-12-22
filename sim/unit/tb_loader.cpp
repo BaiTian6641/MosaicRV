@@ -42,7 +42,7 @@
 // What this case does *not* do
 // ---------------------------
 // It does not read the corpus' golden signatures (another package owns them), it
-// does not re-derive the RTL's memory behaviour (sim/tb/mosaic_bringup_tb.sv is
+// does not re-derive the RTL's memory behaviour (sim/tb/unit_sv/mosaic_bringup_tb.sv is
 // the DUT), and it does not assert that the loader agrees with any external
 // assembler: the expected image is the description this file hands to its own
 // builder, and tools/check_elf_load.py re-parses the emitted ELF independently.

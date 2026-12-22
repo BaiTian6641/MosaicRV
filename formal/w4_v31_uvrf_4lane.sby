@@ -79,5 +79,5 @@ bmc_v31_multilane: opt -fast
 bmc_v31_multilane: setundef -anyseq
 
 [files]
-rtl/core/mosaic_uvrf.sv
+rtl/core/fpu_vpu/mosaic_uvrf.sv
 formal/w4_v31_uvrf_4lane_harness.sv

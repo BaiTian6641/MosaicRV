@@ -19,24 +19,24 @@ FORMAL_WORK_ROOT = ROOT / "build" / "p0" / "formal_sby"
 MUTANT_WORK_ROOT = ROOT / "build" / "p0" / "formal_coverage_mutants"
 
 RTL_FILES = [
-    "rtl/core/mosaic_pkg.sv",
-    "rtl/core/mosaic_uop_pkg.sv",
-    "rtl/core/mosaic_alu.sv",
-    "rtl/core/mosaic_branch_cmp.sv",
-    "rtl/core/mosaic_branch_target.sv",
-    "rtl/core/mosaic_bringup_core.sv",
-    "rtl/core/mosaic_lease_alloc.sv",
-    "rtl/core/mosaic_owner_fsm.sv",
-    "rtl/core/mosaic_result_fifo.sv",
-    "rtl/core/mosaic_remote_link.sv",
-    "rtl/core/mosaic_wb_arbiter.sv",
-    "rtl/core/mosaic_prf.sv",
-    "rtl/core/mosaic_recovery.sv",
-    "rtl/core/mosaic_rob.sv",
-    "rtl/core/mosaic_iq.sv",
+    "rtl/common/mosaic_pkg.sv",
+    "rtl/common/mosaic_uop_pkg.sv",
+    "rtl/core/backend/mosaic_alu.sv",
+    "rtl/core/frontend/mosaic_branch_cmp.sv",
+    "rtl/core/frontend/mosaic_branch_target.sv",
+    "rtl/core/backend/mosaic_bringup_core.sv",
+    "rtl/core/backend/mosaic_lease_alloc.sv",
+    "rtl/core/lsu_cache/mosaic_owner_fsm.sv",
+    "rtl/common/mosaic_result_fifo.sv",
+    "rtl/core/backend/mosaic_remote_link.sv",
+    "rtl/core/backend/mosaic_wb_arbiter.sv",
+    "rtl/core/backend/mosaic_prf.sv",
+    "rtl/core/backend/mosaic_recovery.sv",
+    "rtl/core/backend/mosaic_rob.sv",
+    "rtl/core/backend/mosaic_iq.sv",
 ]
 
-SV_TB = "sim/tb/mosaic_formal_coverage_tb.sv"
+SV_TB = "sim/tb/unit_sv/mosaic_formal_coverage_tb.sv"
 SHARED_CPP = "sim/common/sim_common.cpp"
 
 IMPORT_RE = re.compile(r"^\s*import\s+mosaic[A-Za-z0-9_]*::\*;\s*$", re.MULTILINE)
@@ -613,14 +613,14 @@ def main() -> int:
 
     print("=== Phase 1: Running SymbiYosys (sby / Yosys 0.69 / Z3) Formal Proofs ===")
     rvfi_sv = [
-        ROOT / "rtl" / "core" / "mosaic_pkg.sv",
-        ROOT / "rtl" / "core" / "mosaic_alu.sv",
-        ROOT / "rtl" / "core" / "mosaic_branch_cmp.sv",
-        ROOT / "rtl" / "core" / "mosaic_branch_target.sv",
+        ROOT / "rtl" / "common" / "mosaic_pkg.sv",
+        ROOT / "rtl" / "core" / "backend" / "mosaic_alu.sv",
+        ROOT / "rtl" / "core" / "frontend" / "mosaic_branch_cmp.sv",
+        ROOT / "rtl" / "core" / "frontend" / "mosaic_branch_target.sv",
     ]
     fabric_sv = [
-        ROOT / "rtl" / "core" / "mosaic_pkg.sv",
-        ROOT / "rtl" / "core" / "mosaic_owner_fsm.sv",
+        ROOT / "rtl" / "common" / "mosaic_pkg.sv",
+        ROOT / "rtl" / "core" / "lsu_cache" / "mosaic_owner_fsm.sv",
     ]
 
     sby_jobs = [

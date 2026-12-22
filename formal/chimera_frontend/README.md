@@ -12,7 +12,7 @@
 | 独立外部参考核对 | 8 个 Wasm 模块（Node/V8）、5 条 x86/A64 指令（LLVM MC） | **10 个 Wasm 模块（Node/V8：8 合法执行 + 2 非法拒收）+ 14 条 x86-64／A64 机器码（`clang` LLVM MC 逐字节一致）** |
 | 生产顶层整机退休验证 | 尚缺顶层连接生产取指、v2.5、桥与 ROB／提交的端到端退休记录 | `Vw4_chimera_mpu_top`（`SKU=W4_STD_PROD`）**5 大套件 86/86 项断言全通过（`errors=0`）** |
 
-证据入口：[闭环回执](receipts.json) · [基线回执](receipts_baseline_b731a583.json) · [全部 SBY 见证](witnesses.zip) · [Lean 源码](ChimeraFrontend.lean) · [顶层退休测试台](../../sim/tb/tb_w24_chimera_frontend_conformance.cpp) · [分母化覆盖账本](../../results/reports/w24_chimera_frontend_formal_and_isa_conformance.json)
+证据入口：[闭环回执](receipts.json) · [基线回执](receipts_baseline_b731a583.json) · [全部 SBY 见证](witnesses.zip) · [Lean 源码](ChimeraFrontend.lean) · [顶层退休测试台](../../archive/sim_prototypes/tb_w24_chimera_frontend_conformance.cpp) · [分母化覆盖账本](../../results/reports/w24_chimera_frontend_formal_and_isa_conformance.json)
 
 ## 2. 六项交接指令与架构补丁闭环明细
 

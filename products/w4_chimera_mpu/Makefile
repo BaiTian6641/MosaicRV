@@ -14,6 +14,8 @@ GEN_RTL_DIR  := $(SKU_OUT_DIR)/rtl
 GEN_SIM_DIR  := $(SKU_OUT_DIR)/sim
 CORE_RTL_DIR := $(REPO_ROOT)/rtl/core
 COMM_RTL_DIR := $(REPO_ROOT)/rtl/common
+LEGACY_RTL_DIR := $(REPO_ROOT)/archive/rtl_legacy_chimera
+CORE_SUBDIRS := $(CORE_RTL_DIR)/sram $(CORE_RTL_DIR)/frontend $(CORE_RTL_DIR)/chimera $(CORE_RTL_DIR)/mmu $(CORE_RTL_DIR)/backend $(CORE_RTL_DIR)/fpu_vpu $(CORE_RTL_DIR)/lsu_cache
 
 ifeq ($(SKU),W4_N1)
   SKU_DEFS   := -DW4_ENFORCE_SKU_GEOM -DW4_DEFAULT_SKU_N1
@@ -44,10 +46,10 @@ ifneq ($(CCACHE_LIBEXEC),)
   export CCACHE_SLOPPINESS ?= time_macros,include_file_mtime
 endif
 
-INC_FLAGS    := $(SKU_DEFS) -I$(GEN_RTL_DIR) -I$(COMM_RTL_DIR) -I$(CORE_RTL_DIR) -Irtl -Ibus
-VLIB_FLAGS   := -y $(CORE_RTL_DIR) -y $(COMM_RTL_DIR)
+INC_FLAGS    := $(SKU_DEFS) -I$(GEN_RTL_DIR) -I$(COMM_RTL_DIR) $(addprefix -I,$(CORE_SUBDIRS)) -I$(LEGACY_RTL_DIR) -Irtl -Ibus
+VLIB_FLAGS   := -y $(COMM_RTL_DIR) $(addprefix -y ,$(CORE_SUBDIRS)) -y $(LEGACY_RTL_DIR)
 
-CORE_PKGS    := $(CORE_RTL_DIR)/mosaic_pkg.sv $(CORE_RTL_DIR)/mosaic_uop_pkg.sv $(CORE_RTL_DIR)/mosaic_htlb_pkg.sv
+CORE_PKGS    := $(REPO_ROOT)/rtl/common/mosaic_pkg.sv $(REPO_ROOT)/rtl/common/mosaic_uop_pkg.sv $(REPO_ROOT)/rtl/common/mosaic_htlb_pkg.sv
 PROD_PKG     := rtl/w4_chimera_mpu_pkg.sv
 PROD_TOP     := rtl/w4_chimera_mpu_top.sv
 
@@ -73,116 +75,116 @@ NODE_RTL     := nodes/sky130hd/w4_sram_1rw_sky130.sv \
                 nodes/foundry_5nm_3nm/w4_icg_adv.sv
 
 # Canonical core RTL entry points for Verilator (resolved via -y without $unit leakage)
-CORE_VENTRY  := $(CORE_RTL_DIR)/mosaic_ztso_snoop.sv \
-                $(CORE_RTL_DIR)/mosaic_core.sv
+CORE_VENTRY  := $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_ztso_snoop.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_core.sv
 
 # Full core RTL closure for slang-tidy --single-unit
-CORE_RTL     := $(CORE_RTL_DIR)/mosaic_ztso_snoop.sv \
-                $(CORE_RTL_DIR)/mosaic_alu.sv \
-                $(CORE_RTL_DIR)/mosaic_amo_alu.sv \
-                $(CORE_RTL_DIR)/mosaic_amo_unit.sv \
-                $(CORE_RTL_DIR)/mosaic_arbiter.sv \
-                $(CORE_RTL_DIR)/mosaic_aux6_rename.sv \
-                $(CORE_RTL_DIR)/mosaic_bottleneck_ctrl.sv \
-                $(CORE_RTL_DIR)/mosaic_branch_cmp.sv \
-                $(CORE_RTL_DIR)/mosaic_branch_target.sv \
-                $(CORE_RTL_DIR)/mosaic_cache.sv \
-                $(CORE_RTL_DIR)/mosaic_cache_bank.sv \
-                $(CORE_RTL_DIR)/mosaic_cache_line_bridge.sv \
-                $(CORE_RTL_DIR)/mosaic_cfi_unit.sv \
-                $(CORE_RTL_DIR)/mosaic_chimera_cbc.sv \
-                $(CORE_RTL_DIR)/mosaic_chimera_ctrl.sv \
-                $(CORE_RTL_DIR)/mosaic_chimera_emitter.sv \
-                $(CORE_RTL_DIR)/mosaic_chimera_l2_uoc.sv \
-                $(CORE_RTL_DIR)/mosaic_chimera_parsevm.sv \
-                $(CORE_RTL_DIR)/mosaic_chimera_peephole.sv \
-                $(CORE_RTL_DIR)/mosaic_chimera_uop_bridge.sv \
-                $(CORE_RTL_DIR)/mosaic_chimera_uop_cache.sv \
-                $(CORE_RTL_DIR)/mosaic_chimera_v2_fe.sv \
-                $(CORE_RTL_DIR)/mosaic_chimera_v25_fe.sv \
-                $(CORE_RTL_DIR)/mosaic_chimera_vm_fetch.sv \
-                $(CORE_RTL_DIR)/mosaic_slot0_hook_cam.sv \
-                $(CORE_RTL_DIR)/mosaic_chimera_bndry_predec.sv \
-                $(CORE_RTL_DIR)/mosaic_chimera_d0_slicer.sv \
-                $(CORE_RTL_DIR)/mosaic_chimera_microstate.sv \
-                $(CORE_RTL_DIR)/mosaic_chimera_d1_d2_pipe.sv \
-                $(CORE_RTL_DIR)/mosaic_chimera_d3_fuser.sv \
-                $(CORE_RTL_DIR)/mosaic_chimera_v31_fe_top.sv \
-                $(CORE_RTL_DIR)/mosaic_dual_fe_arb.sv \
-                $(CORE_RTL_DIR)/mosaic_cluster.sv \
-                $(CORE_RTL_DIR)/mosaic_cluster_bypass.sv \
-                $(CORE_RTL_DIR)/mosaic_csr.sv \
-                $(CORE_RTL_DIR)/mosaic_dataflow_fusion.sv \
-                $(CORE_RTL_DIR)/mosaic_decoder.sv \
-                $(CORE_RTL_DIR)/mosaic_dispatch.sv \
-                $(CORE_RTL_DIR)/mosaic_fetch.sv \
-                $(CORE_RTL_DIR)/mosaic_fp_unit.sv \
-                $(CORE_RTL_DIR)/mosaic_fpu.sv \
-                $(CORE_RTL_DIR)/mosaic_h_exec.sv \
-                $(CORE_RTL_DIR)/mosaic_hier_mmu.sv \
-                $(CORE_RTL_DIR)/mosaic_icache.sv \
-                $(CORE_RTL_DIR)/mosaic_idec_queue.sv \
-                $(CORE_RTL_DIR)/mosaic_imc.sv \
-                $(CORE_RTL_DIR)/mosaic_interrupt.sv \
-                $(CORE_RTL_DIR)/mosaic_iq.sv \
-                $(CORE_RTL_DIR)/mosaic_l1_cache_path.sv \
-                $(CORE_RTL_DIR)/mosaic_l1_tlb.sv \
-                $(CORE_RTL_DIR)/mosaic_l2_stlb.sv \
-                $(CORE_RTL_DIR)/mosaic_lane_broker.sv \
-                $(CORE_RTL_DIR)/mosaic_llb.sv \
-                $(CORE_RTL_DIR)/mosaic_load_queue.sv \
-                $(CORE_RTL_DIR)/mosaic_locality_path.sv \
-                $(CORE_RTL_DIR)/mosaic_lsu_endpoint.sv \
-                $(CORE_RTL_DIR)/mosaic_lsu_pool.sv \
-                $(CORE_RTL_DIR)/mosaic_lt_classifier.sv \
-                $(CORE_RTL_DIR)/mosaic_macro_desc.sv \
-                $(CORE_RTL_DIR)/mosaic_md_unit.sv \
-                $(CORE_RTL_DIR)/mosaic_mmu_v31.sv \
-                $(CORE_RTL_DIR)/mosaic_dual_flags_rename.sv \
-                $(CORE_RTL_DIR)/mosaic_csa_agu.sv \
-                $(CORE_RTL_DIR)/mosaic_mpp_gate.sv \
-                $(CORE_RTL_DIR)/mosaic_postdec_mpp.sv \
-                $(CORE_RTL_DIR)/mosaic_mshr.sv \
-                $(CORE_RTL_DIR)/mosaic_muldiv.sv \
-                $(CORE_RTL_DIR)/mosaic_owner_fsm.sv \
-                $(CORE_RTL_DIR)/mosaic_pmask.sv \
-                $(CORE_RTL_DIR)/mosaic_pmp.sv \
-                $(CORE_RTL_DIR)/mosaic_predictor.sv \
-                $(CORE_RTL_DIR)/mosaic_prefetch.sv \
-                $(CORE_RTL_DIR)/mosaic_preview_token.sv \
-                $(CORE_RTL_DIR)/mosaic_prf.sv \
-                $(CORE_RTL_DIR)/mosaic_ptw.sv \
-                $(CORE_RTL_DIR)/mosaic_ptw2.sv \
-                $(CORE_RTL_DIR)/mosaic_redirect_arb.sv \
-                $(CORE_RTL_DIR)/mosaic_rename.sv \
-                $(CORE_RTL_DIR)/mosaic_reservation.sv \
-                $(CORE_RTL_DIR)/mosaic_result_fifo.sv \
-                $(CORE_RTL_DIR)/mosaic_retire.sv \
-                $(CORE_RTL_DIR)/mosaic_rob.sv \
-                $(CORE_RTL_DIR)/mosaic_rva23_opt_unit.sv \
-                $(CORE_RTL_DIR)/mosaic_shadow_dvr.sv \
-                $(CORE_RTL_DIR)/mosaic_smt_shared_ctrl.sv \
-                $(CORE_RTL_DIR)/mosaic_steering.sv \
-                $(CORE_RTL_DIR)/mosaic_store_queue.sv \
-                $(CORE_RTL_DIR)/mosaic_tile_l0.sv \
-                $(CORE_RTL_DIR)/mosaic_tile_l0_bank.sv \
-                $(CORE_RTL_DIR)/mosaic_tile_rc.sv \
-                $(CORE_RTL_DIR)/mosaic_tlb.sv \
-                $(CORE_RTL_DIR)/mosaic_uvrf.sv \
-                $(CORE_RTL_DIR)/mosaic_vec_alu.sv \
-                $(CORE_RTL_DIR)/mosaic_vec_cfg.sv \
-                $(CORE_RTL_DIR)/mosaic_vec_chain.sv \
-                $(CORE_RTL_DIR)/mosaic_vec_crypto.sv \
-                $(CORE_RTL_DIR)/mosaic_vec_desc.sv \
-                $(CORE_RTL_DIR)/mosaic_vec_exec_pool.sv \
-                $(CORE_RTL_DIR)/mosaic_vec_fp.sv \
-                $(CORE_RTL_DIR)/mosaic_vec_lsu.sv \
-                $(CORE_RTL_DIR)/mosaic_vec_rep.sv \
-                $(CORE_RTL_DIR)/mosaic_vec_restart.sv \
-                $(CORE_RTL_DIR)/mosaic_vpu_pipe128.sv \
-                $(CORE_RTL_DIR)/mosaic_vrf.sv \
-                $(CORE_RTL_DIR)/mosaic_wb_arbiter.sv \
-                $(CORE_RTL_DIR)/mosaic_core.sv
+CORE_RTL     := $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_ztso_snoop.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_alu.sv \
+                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_amo_alu.sv \
+                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_amo_unit.sv \
+                $(REPO_ROOT)/rtl/common/mosaic_arbiter.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_aux6_rename.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_bottleneck_ctrl.sv \
+                $(REPO_ROOT)/rtl/core/frontend/mosaic_branch_cmp.sv \
+                $(REPO_ROOT)/rtl/core/frontend/mosaic_branch_target.sv \
+                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_cache.sv \
+                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_cache_bank.sv \
+                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_cache_line_bridge.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_cfi_unit.sv \
+                $(REPO_ROOT)/archive/rtl_legacy_chimera/mosaic_chimera_cbc.sv \
+                $(REPO_ROOT)/archive/rtl_legacy_chimera/mosaic_chimera_ctrl.sv \
+                $(REPO_ROOT)/archive/rtl_legacy_chimera/mosaic_chimera_emitter.sv \
+                $(REPO_ROOT)/rtl/core/chimera/mosaic_chimera_l2_uoc.sv \
+                $(REPO_ROOT)/archive/rtl_legacy_chimera/mosaic_chimera_parsevm.sv \
+                $(REPO_ROOT)/archive/rtl_legacy_chimera/mosaic_chimera_peephole.sv \
+                $(REPO_ROOT)/rtl/core/chimera/mosaic_chimera_uop_bridge.sv \
+                $(REPO_ROOT)/rtl/core/chimera/mosaic_chimera_uop_cache.sv \
+                $(REPO_ROOT)/archive/rtl_legacy_chimera/mosaic_chimera_v2_fe.sv \
+                $(REPO_ROOT)/archive/rtl_legacy_chimera/mosaic_chimera_v25_fe.sv \
+                $(REPO_ROOT)/archive/rtl_legacy_chimera/mosaic_chimera_vm_fetch.sv \
+                $(REPO_ROOT)/rtl/core/chimera/mosaic_slot0_hook_cam.sv \
+                $(REPO_ROOT)/rtl/core/chimera/mosaic_chimera_bndry_predec.sv \
+                $(REPO_ROOT)/rtl/core/chimera/mosaic_chimera_d0_slicer.sv \
+                $(REPO_ROOT)/rtl/core/chimera/mosaic_chimera_microstate.sv \
+                $(REPO_ROOT)/rtl/core/chimera/mosaic_chimera_d1_d2_pipe.sv \
+                $(REPO_ROOT)/rtl/core/chimera/mosaic_chimera_d3_fuser.sv \
+                $(REPO_ROOT)/rtl/core/chimera/mosaic_chimera_v31_fe_top.sv \
+                $(REPO_ROOT)/rtl/core/frontend/mosaic_dual_fe_arb.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_cluster.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_cluster_bypass.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_csr.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_dataflow_fusion.sv \
+                $(REPO_ROOT)/rtl/core/frontend/mosaic_decoder.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_dispatch.sv \
+                $(REPO_ROOT)/rtl/core/frontend/mosaic_fetch.sv \
+                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_fp_unit.sv \
+                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_fpu.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_h_exec.sv \
+                $(REPO_ROOT)/rtl/core/mmu/mosaic_hier_mmu.sv \
+                $(REPO_ROOT)/rtl/core/frontend/mosaic_icache.sv \
+                $(REPO_ROOT)/rtl/core/frontend/mosaic_idec_queue.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_imc.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_interrupt.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_iq.sv \
+                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_l1_cache_path.sv \
+                $(REPO_ROOT)/rtl/core/mmu/mosaic_l1_tlb.sv \
+                $(REPO_ROOT)/rtl/core/mmu/mosaic_l2_stlb.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_lane_broker.sv \
+                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_llb.sv \
+                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_load_queue.sv \
+                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_locality_path.sv \
+                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_lsu_endpoint.sv \
+                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_lsu_pool.sv \
+                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_lt_classifier.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_macro_desc.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_md_unit.sv \
+                $(REPO_ROOT)/rtl/core/mmu/mosaic_mmu_v31.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_dual_flags_rename.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_csa_agu.sv \
+                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_mpp_gate.sv \
+                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_postdec_mpp.sv \
+                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_mshr.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_muldiv.sv \
+                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_owner_fsm.sv \
+                $(REPO_ROOT)/rtl/core/mmu/mosaic_pmask.sv \
+                $(REPO_ROOT)/rtl/core/mmu/mosaic_pmp.sv \
+                $(REPO_ROOT)/rtl/core/frontend/mosaic_predictor.sv \
+                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_prefetch.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_preview_token.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_prf.sv \
+                $(REPO_ROOT)/rtl/core/mmu/mosaic_ptw.sv \
+                $(REPO_ROOT)/rtl/core/mmu/mosaic_ptw2.sv \
+                $(REPO_ROOT)/rtl/core/frontend/mosaic_redirect_arb.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_rename.sv \
+                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_reservation.sv \
+                $(REPO_ROOT)/rtl/common/mosaic_result_fifo.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_retire.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_rob.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_rva23_opt_unit.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_shadow_dvr.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_smt_shared_ctrl.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_steering.sv \
+                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_store_queue.sv \
+                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_tile_l0.sv \
+                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_tile_l0_bank.sv \
+                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_tile_rc.sv \
+                $(REPO_ROOT)/rtl/core/mmu/mosaic_tlb.sv \
+                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_uvrf.sv \
+                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_vec_alu.sv \
+                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_vec_cfg.sv \
+                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_vec_chain.sv \
+                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_vec_crypto.sv \
+                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_vec_desc.sv \
+                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_vec_exec_pool.sv \
+                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_vec_fp.sv \
+                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_vec_lsu.sv \
+                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_vec_rep.sv \
+                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_vec_restart.sv \
+                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_vpu_pipe128.sv \
+                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_vrf.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_wb_arbiter.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_core.sv
 
 VLINT_FLAGS  := --lint-only -Wall -Wno-DECLFILENAME
 CORE_VLT     := verify/mosaic_core_lint.vlt
@@ -314,18 +316,18 @@ sim-chimera-complex: ensure-manifest
 sim-smt:
 	@$(PYTHON) scripts/gen_product_manifest.py --sku W4_SMT --out $(BUILD_DIR)/sku_W4_SMT
 	@mkdir -p $(BUILD_DIR)/sku_W4_SMT/sim_smt
-	$(VERILATOR) $(VLINT_FLAGS) -DW4_ENFORCE_SKU_GEOM -I$(BUILD_DIR)/sku_W4_SMT/rtl -I$(COMM_RTL_DIR) -I$(CORE_RTL_DIR) -Irtl \
+	$(VERILATOR) $(VLINT_FLAGS) -DW4_ENFORCE_SKU_GEOM -I$(BUILD_DIR)/sku_W4_SMT/rtl -I$(COMM_RTL_DIR) $(addprefix -I,$(CORE_SUBDIRS)) -I$(LEGACY_RTL_DIR) -Irtl \
 	  $(VLIB_FLAGS) $(CORE_VLT) --top-module w4_chimera_mpu_smt_top \
-	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(CORE_RTL_DIR)/mosaic_smt_core.sv rtl/w4_chimera_mpu_smt_top.sv
+	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(REPO_ROOT)/rtl/core/backend/mosaic_smt_core.sv rtl/w4_chimera_mpu_smt_top.sv
 	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) \
 	  -Wall -Wno-DECLFILENAME \
 	  --Mdir $(BUILD_DIR)/sku_W4_SMT/sim_smt \
 	  -o sim_w4_smt \
 	  --top-module w4_chimera_mpu_smt_top \
-	  -DW4_ENFORCE_SKU_GEOM -I$(BUILD_DIR)/sku_W4_SMT/rtl -I$(COMM_RTL_DIR) -I$(CORE_RTL_DIR) -Irtl \
+	  -DW4_ENFORCE_SKU_GEOM -I$(BUILD_DIR)/sku_W4_SMT/rtl -I$(COMM_RTL_DIR) $(addprefix -I,$(CORE_SUBDIRS)) -I$(LEGACY_RTL_DIR) -Irtl \
 	  $(VLIB_FLAGS) $(CORE_VLT) \
 	  -CFLAGS "-O2 -std=c++17 -I$(abspath verify) -I$(abspath $(BUILD_DIR)/sku_W4_SMT/sim)" \
-	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(CORE_RTL_DIR)/mosaic_smt_core.sv \
+	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(REPO_ROOT)/rtl/core/backend/mosaic_smt_core.sv \
 	  rtl/w4_chimera_mpu_smt_top.sv \
 	  verify/tb_w4_smt.cpp
 	./$(BUILD_DIR)/sku_W4_SMT/sim_smt/sim_w4_smt
@@ -353,11 +355,11 @@ sim-w1-mcu: ensure-manifest
 	  --top-module tb_w1_mosaic_mcu_wb_top \
 	  $(INC_FLAGS) -Ipnr/rtl \
 	  -CFLAGS "-O2 -std=c++17" \
-	  $(CORE_RTL_DIR)/mosaic_pkg.sv $(PROD_PKG) \
-	  $(CORE_RTL_DIR)/mosaic_decoder.sv $(CORE_RTL_DIR)/mosaic_alu.sv \
-	  $(CORE_RTL_DIR)/mosaic_muldiv.sv $(CORE_RTL_DIR)/mosaic_branch_cmp.sv \
-	  $(CORE_RTL_DIR)/mosaic_branch_target.sv $(CORE_RTL_DIR)/mosaic_interrupt.sv \
-	  $(CORE_RTL_DIR)/mosaic_chimera_ctrl.sv $(CORE_RTL_DIR)/mosaic_bringup_core.sv \
+	  $(REPO_ROOT)/rtl/common/mosaic_pkg.sv $(PROD_PKG) \
+	  $(REPO_ROOT)/rtl/core/frontend/mosaic_decoder.sv $(REPO_ROOT)/rtl/core/backend/mosaic_alu.sv \
+	  $(REPO_ROOT)/rtl/core/backend/mosaic_muldiv.sv $(REPO_ROOT)/rtl/core/frontend/mosaic_branch_cmp.sv \
+	  $(REPO_ROOT)/rtl/core/frontend/mosaic_branch_target.sv $(REPO_ROOT)/rtl/core/backend/mosaic_interrupt.sv \
+	  $(REPO_ROOT)/archive/rtl_legacy_chimera/mosaic_chimera_ctrl.sv $(REPO_ROOT)/rtl/core/backend/mosaic_bringup_core.sv \
 	  bus/w4_chimera_mpu_wishbone_bridge.sv \
 	  pnr/rtl/w1_mosaic_mcu_wb_macro.sv \
 	  pnr/rtl/tb_w1_mosaic_mcu_wb_top.sv \
@@ -381,22 +383,22 @@ CLUSTER_SOC_SL := $(SOC_RTL_DIR)/mosaic_aclint.sv \
                   $(SOC_RTL_DIR)/mosaic_debug_dm.sv \
                   $(SOC_RTL_DIR)/mosaic_uart16550.sv \
                   $(SOC_RTL_DIR)/mosaic_virtio_mmio.sv
-CLUSTER_L2_SL  := $(CORE_RTL_DIR)/mosaic_l2_xor_comp.sv \
-                  $(CORE_RTL_DIR)/mosaic_l2_bank.sv \
-                  $(CORE_RTL_DIR)/mosaic_l2_coh_dir.sv \
-                  $(CORE_RTL_DIR)/mosaic_cluster_xver_ras.sv \
-                  $(CORE_RTL_DIR)/mosaic_coh_sentinel.sv \
-                  $(CORE_RTL_DIR)/mosaic_coherence_dir.sv \
-                  $(CORE_RTL_DIR)/mosaic_distributed_rob.sv \
-                  $(CORE_RTL_DIR)/mosaic_core_fusion.sv \
-                  $(CORE_RTL_DIR)/mosaic_dualcore_coh_xbar.sv \
-                  $(CORE_RTL_DIR)/mosaic_pod_network.sv \
-                  $(CORE_RTL_DIR)/mosaic_pod_transfer.sv \
-                  $(CORE_RTL_DIR)/mosaic_tile_l0_pod_coh.sv \
-                  $(CORE_RTL_DIR)/mosaic_trimode_dcls_ctrl.sv \
-                  $(CORE_RTL_DIR)/mosaic_fused_dualcore.sv \
-                  $(COMM_RTL_DIR)/mosaic_sram_1rw.sv \
-                  $(COMM_RTL_DIR)/mosaic_sram_1r1w.sv \
+CLUSTER_L2_SL  := $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_l2_xor_comp.sv \
+                  $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_l2_bank.sv \
+                  $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_l2_coh_dir.sv \
+                  $(REPO_ROOT)/rtl/core/backend/mosaic_cluster_xver_ras.sv \
+                  $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_coh_sentinel.sv \
+                  $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_coherence_dir.sv \
+                  $(REPO_ROOT)/rtl/core/backend/mosaic_distributed_rob.sv \
+                  $(REPO_ROOT)/rtl/core/backend/mosaic_core_fusion.sv \
+                  $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_dualcore_coh_xbar.sv \
+                  $(REPO_ROOT)/rtl/core/backend/mosaic_pod_network.sv \
+                  $(REPO_ROOT)/rtl/core/backend/mosaic_pod_transfer.sv \
+                  $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_tile_l0_pod_coh.sv \
+                  $(REPO_ROOT)/rtl/core/backend/mosaic_trimode_dcls_ctrl.sv \
+                  $(REPO_ROOT)/rtl/core/backend/mosaic_fused_dualcore.sv \
+                  $(REPO_ROOT)/rtl/core/sram/mosaic_sram_1rw.sv \
+                  $(REPO_ROOT)/rtl/core/sram/mosaic_sram_1r1w.sv \
                   $(COMM_RTL_DIR)/mosaic_icg.sv \
                   $(COMM_RTL_DIR)/mosaic_fifo.sv \
                   $(COMM_RTL_DIR)/mosaic_skid_buffer.sv
@@ -428,7 +430,7 @@ sim-cluster: ensure-manifest
 	  --top-module w4_cluster_top --Mdir $(BUILD_DIR)/sim_cluster_2c -o sim_w4_cluster_2c \
 	  -CFLAGS "-O1 -std=c++17 -DCLUSTER_NUM_CORES=2 -DCLUSTER_NUM_BANKS=2" \
 	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(PROD_TOP) bus/w4_chimera_mpu_tilelink_bridge.sv \
-	  cluster/w4_cluster_top.sv $(REPO_ROOT)/sim/tb/tb_w4_cluster_top.cpp
+	  cluster/w4_cluster_top.sv $(REPO_ROOT)/sim/tb/w4_v31/tb_w4_cluster_top.cpp
 	./$(BUILD_DIR)/sim_cluster_2c/sim_w4_cluster_2c
 	$(VERILATOR) --cc --exe --build -j $(CLUSTER_JOBS) --build-jobs $(CLUSTER_JOBS) \
 	  $(VFAST_SPLIT) -MAKEFLAGS "$(VFAST_MFLAGS)" --x-assign 0 --x-initial unique \
@@ -438,7 +440,7 @@ sim-cluster: ensure-manifest
 	  --top-module w4_cluster_top --Mdir $(BUILD_DIR)/sim_cluster_6c -o sim_w4_cluster_6c \
 	  -CFLAGS "-O1 -std=c++17 -DCLUSTER_NUM_CORES=6 -DCLUSTER_NUM_BANKS=4" \
 	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(PROD_TOP) bus/w4_chimera_mpu_tilelink_bridge.sv \
-	  cluster/w4_cluster_top.sv $(REPO_ROOT)/sim/tb/tb_w4_cluster_top.cpp
+	  cluster/w4_cluster_top.sv $(REPO_ROOT)/sim/tb/w4_v31/tb_w4_cluster_top.cpp
 	./$(BUILD_DIR)/sim_cluster_6c/sim_w4_cluster_6c
 
 # ----------------------------------------------------------- Yosys Synthesis

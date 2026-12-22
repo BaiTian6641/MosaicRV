@@ -3,7 +3,7 @@
 //
 // Two halves, and they are deliberately separate:
 //
-//   1. **The translation cache itself**, driven directly. `sim/tb/mosaic_core_tb.sv`
+//   1. **The translation cache itself**, driven directly. `sim/tb/unit_sv/mosaic_core_tb.sv`
 //      instantiates a standalone `mosaic_tlb` beside the core; this driver owns
 //      its physical PTE port, builds the page tables in a memory model, serves
 //      the walker's PTE reads and writes, and can read the tables back. Every

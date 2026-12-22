@@ -18,7 +18,7 @@
       {
         "cell_type": "$div",
         "cell": "$57",
-        "src": "rtl/core/mosaic_vec_lsu.sv:760.42-760.66"
+        "src": "rtl/core/fpu_vpu/mosaic_vec_lsu.sv:760.42-760.66"
       }
     ],
     "mem_v2_arrays": [

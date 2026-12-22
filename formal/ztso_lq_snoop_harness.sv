@@ -1,6 +1,6 @@
 // ============================================================================
 // ztso_lq_snoop_harness -- SymbiYosys formal verification harness for
-// rtl/core/mosaic_ztso_snoop.sv (Wave 13B-1a + Wave 27 Phase 1B).
+// rtl/core/lsu_cache/mosaic_ztso_snoop.sv (Wave 13B-1a + Wave 27 Phase 1B).
 //
 // Proves both BMC and unbounded k-induction (`mode prove`) for:
 //   P1: RVWMO zero-overhead silence (ztso_en_i == 0 => 0 replay, 0 tracked)

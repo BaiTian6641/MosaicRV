@@ -148,9 +148,9 @@ def render_sv_package(bundle: config_check.Bundle, advertised) -> str:
     add("  localparam int unsigned MOSAIC_TARGET_QUANTUM    = %d;" % geometry["frontend"]["target_quantum"])
     # S-1/S-2. `decode_width` and `idec_queue_entries` are consumed by the RTL
     # now: the front end assembles and decodes up to MOSAIC_DECODE_WIDTH
-    # instructions per cycle (rtl/core/mosaic_core.sv, `g_dec`), and the
+    # instructions per cycle (rtl/core/backend/mosaic_core.sv, `g_dec`), and the
     # decoded-instruction queue's depth is MOSAIC_IDEC_QUEUE_ENTRIES
-    # (rtl/core/mosaic_idec_queue.sv). An absent key means the historical literal
+    # (rtl/core/frontend/mosaic_idec_queue.sv). An absent key means the historical literal
     # -- 1 control word per cycle and an 8-entry queue -- so a geometry that does
     # not mention them generates exactly the machine it generated before the keys
     # existed.
@@ -1148,7 +1148,7 @@ def render_csr_header(bundle: config_check.Bundle) -> str:
     they arrive from the same decode of the same table. What stays independent is
     the model's *behaviour*: the WARL canonicalisation, the trap/MRET field
     transitions, the boundary priority and the counter arithmetic are written
-    from the contract prose in rtl/core/mosaic_csr.sv and share no code with it.
+    from the contract prose in rtl/core/backend/mosaic_csr.sv and share no code with it.
     """
     profile = bundle.profile
     less_privileged = bool([mode for mode in profile["privilege_modes"] if mode in ("S", "U")])

@@ -28,10 +28,10 @@ memory_map
 opt -full
 
 [files]
-rtl/core/mosaic_pkg.sv
-rtl/core/mosaic_chimera_ctrl.sv
-rtl/core/mosaic_chimera_cbc.sv
-rtl/core/mosaic_chimera_parsevm.sv
-rtl/core/mosaic_chimera_emitter.sv
-rtl/core/mosaic_chimera_v2_fe.sv
+rtl/common/mosaic_pkg.sv
+archive/rtl_legacy_chimera/mosaic_chimera_ctrl.sv
+archive/rtl_legacy_chimera/mosaic_chimera_cbc.sv
+archive/rtl_legacy_chimera/mosaic_chimera_parsevm.sv
+archive/rtl_legacy_chimera/mosaic_chimera_emitter.sv
+archive/rtl_legacy_chimera/mosaic_chimera_v2_fe.sv
 formal/chimera_v2_fe_wasm_harness.sv

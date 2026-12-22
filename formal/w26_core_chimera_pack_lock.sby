@@ -53,8 +53,8 @@ prep -flatten -top w26_chimera_pack_lock_top
 opt -full
 
 [files]
-rtl/core/mosaic_chimera_ctrl.sv
-rtl/core/mosaic_chimera_nano_mcu_fe.sv
+archive/rtl_legacy_chimera/mosaic_chimera_ctrl.sv
+rtl/core/chimera/mosaic_chimera_nano_mcu_fe.sv
 
 [file w26_chimera_pack_lock_top.sv]
 `default_nettype none

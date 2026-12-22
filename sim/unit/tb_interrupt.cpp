@@ -3,7 +3,7 @@
 //
 // The DUT is never its own oracle. Every output is compared, on every cycle of
 // every phase, against an independent C++ shadow written from the *contract*
-// documented in rtl/core/mosaic_interrupt.sv -- the two-flop sampling rule, the
+// documented in rtl/core/backend/mosaic_interrupt.sv -- the two-flop sampling rule, the
 // software-latch/OR rule for mip, the MEI > MSI > MTI priority, the delegation
 // gate, the "enabled pending, regardless of mstatus.MIE" wake rule, and the
 // saturating counters. The shadow shares no code with the RTL and never looks at

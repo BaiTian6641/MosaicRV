@@ -45,75 +45,75 @@ CASE_ID = "rvv.integer_mask_permute"
 MUTANTS = [
     (
         "MOSAIC_VEC_ALU_MUTANT_AGNOSTIC_SOURCE_WIDTH",
-        "rtl/core/mosaic_vec_alu.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_alu.sv",
         "a widening masked/tail agnostic element receives ones only across the "
         "source SEW instead of across the destination's doubled EEW",
         "wide-agnostic",
     ),
     (
         "MOSAIC_VEC_ALU_MUTANT_SLIDE1UP_VSTART",
-        "rtl/core/mosaic_vec_alu.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_alu.sv",
         "a restarted slide1up inserts its scalar at vstart instead of reading "
         "the preceding source element; the scalar belongs only at element zero",
         "slide1up-vstart",
     ),
     (
         "MOSAIC_VEC_ALU_MUTANT_SAT_WRAP",
-        "rtl/core/mosaic_vec_alu.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_alu.sv",
         "a saturating add/sub/clip wraps at the element boundary instead of "
         "clamping, so vxsat is never set and the value is the wrapped one",
         "sat-boundary",
     ),
     (
         "MOSAIC_VEC_ALU_MUTANT_WIDE_WIDTH",
-        "rtl/core/mosaic_vec_alu.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_alu.sv",
         "a widening form zero-extends both sources, so vwadd/vwsub lose the "
         "sign of a negative source -- the wrong element width is read",
         "wide-width",
     ),
     (
         "MOSAIC_VEC_ALU_MUTANT_PERMUTE_ORDER",
-        "rtl/core/mosaic_vec_alu.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_alu.sv",
         "a permute scales the element index by LMUL, so elements are ordered "
         "by the register grouping instead of by index",
         "permute-order",
     ),
     (
         "MOSAIC_VEC_ALU_MUTANT_MASKED_ACCESS",
-        "rtl/core/mosaic_vec_alu.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_alu.sv",
         "a masked-off element still issues its source access, so an element "
         "the mask disables reads -- and can fault on -- the register file",
         "masked-off",
     ),
     (
         "MOSAIC_VEC_ALU_MUTANT_REDUCE_ORDER",
-        "rtl/core/mosaic_vec_alu.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_alu.sv",
         "a reduction folds the source elements in descending order, so the "
         "declared ascending reduction order is not the one implemented",
         "reduce-order",
     ),
     (
         "MOSAIC_VEC_ALU_MUTANT_NARROW_TRUNCATE",
-        "rtl/core/mosaic_vec_alu.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_alu.sv",
         "a narrowing form masks its 2*SEW source to SEW before the operation, "
         "so the wide bits the form defines are never consumed",
         "wide-width narrow",
     ),
     (
         "MOSAIC_VEC_ALU_MUTANT_WIDE_SOURCE_TRUNCATE",
-        "rtl/core/mosaic_vec_alu.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_alu.sv",
         "a widening .w operation drops the upper half of its already-wide vs2",
         "wide-source",
     ),
     (
         "MOSAIC_VEC_ALU_MUTANT_WIDE_NARROW_SIGN",
-        "rtl/core/mosaic_vec_alu.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_alu.sv",
         "signed widening .w operations zero-extend the narrow operand",
         "wide-source",
     ),
     (
         "MOSAIC_VEC_ALU_MUTANT_WIDE_SOURCE_EEW_NARROW",
-        "rtl/core/mosaic_vec_alu.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_alu.sv",
         "the packet reads widening .w source2 at SEW/LMUL instead of double width",
         "wide-source",
     ),
@@ -136,7 +136,7 @@ def build(entry: dict, profile: str, defines: list, build_dir: str) -> str:
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]

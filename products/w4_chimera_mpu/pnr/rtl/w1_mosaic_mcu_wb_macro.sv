@@ -9,21 +9,21 @@
 // UW-Madison ECE 551/552 Pedagogical Architecture Notes
 // ============================================================================
 //   1. Why Canonical Modular Subsystems Instead of Combinational `muldiv_eval`:
-//      `rtl/core/mosaic_bringup_core.sv` (I-008) is a non-pipelined ISA
+//      `rtl/core/backend/mosaic_bringup_core.sv` (I-008) is a non-pipelined ISA
 //      reference whose header explicitly notes that `mosaic_muldiv.sv` did not
 //      yet exist when I-008 was written; its inline `muldiv_eval()` uses
 //      combinational 64-bit `/` (`$div`), `%` (`$mod`), and 4x 64x64 `*`
 //      (`$mul`), synthesizing to 144,816 raw Yosys gates and 1,337 logic
 //      levels (~5-6 MHz on 130nm!).
 //      By assembling our canonical `rtl/core/` execution blocks directly —
-//        * `rtl/core/mosaic_decoder.sv`       (RV64IM + Zicsr + Zifencei)
-//        * `rtl/core/mosaic_alu.sv`           (canonical 1-cycle RV64I ALU)
-//        * `rtl/core/mosaic_muldiv.sv`        (64x16 Booth-CSA + Restoring Div:
+//        * `rtl/core/frontend/mosaic_decoder.sv`       (RV64IM + Zicsr + Zifencei)
+//        * `rtl/core/backend/mosaic_alu.sv`           (canonical 1-cycle RV64I ALU)
+//        * `rtl/core/backend/mosaic_muldiv.sv`        (64x16 Booth-CSA + Restoring Div:
 //                                              ZERO `$div`, `$mod`, or `$mul`!)
-//        * `rtl/core/mosaic_branch_cmp.sv`    (signed/unsigned branch compare)
-//        * `rtl/core/mosaic_branch_target.sv` (link PC+4 & branch target)
-//        * `rtl/core/mosaic_interrupt.sv`     (M-mode CLINT/PLIC IRQ + WFI)
-//        * `rtl/core/mosaic_chimera_ctrl.sv`  (Chimera v2 pack lifecycle)
+//        * `rtl/core/frontend/mosaic_branch_cmp.sv`    (signed/unsigned branch compare)
+//        * `rtl/core/frontend/mosaic_branch_target.sv` (link PC+4 & branch target)
+//        * `rtl/core/backend/mosaic_interrupt.sv`     (M-mode CLINT/PLIC IRQ + WFI)
+//        * `archive/rtl_legacy_chimera/mosaic_chimera_ctrl.sv`  (Chimera v2 pack lifecycle)
 //        * `bus/w4_chimera_mpu_wishbone_bridge.sv` (64-bit Wishbone B4 master)
 //      — we achieve 0 `$div`/`$mod`/`$dlatch`, compact ~25-35 kGE silicon, and
 //      honest high-Fmax closure across 130nm and 45nm while verifying 100%
@@ -644,7 +644,7 @@ module w1_mosaic_mcu_wb_macro #(
     end
   end
 
-  // Canonical single-cycle integer ALU (`rtl/core/mosaic_alu.sv`)
+  // Canonical single-cycle integer ALU (`rtl/core/backend/mosaic_alu.sv`)
   logic [XLEN-1:0] ex_alu_a_c;
   logic [XLEN-1:0] ex_alu_b_c;
   logic [XLEN-1:0] ex_alu_res_c;
@@ -853,7 +853,7 @@ module w1_mosaic_mcu_wb_macro #(
 
   assign stall_mem_c = mem_is_dmem_c && !mem_dmem_done_c;
 
-  // Canonical M-mode interrupt controller (`rtl/core/mosaic_interrupt.sv`)
+  // Canonical M-mode interrupt controller (`rtl/core/backend/mosaic_interrupt.sv`)
   logic [XLEN-1:0] irq_mip_c;
   logic [XLEN-1:0] irq_cause_c;
   logic            irq_valid_c;
@@ -1030,7 +1030,7 @@ module w1_mosaic_mcu_wb_macro #(
   end
 
   // ==========================================================================
-  // Canonical Chimera v2 Pack Lifecycle Controller (`rtl/core/mosaic_chimera_ctrl.sv`)
+  // Canonical Chimera v2 Pack Lifecycle Controller (`archive/rtl_legacy_chimera/mosaic_chimera_ctrl.sv`)
   // ==========================================================================
   logic        chim_cfg_ready_c;
   logic        chim_xcmd_ready_c;

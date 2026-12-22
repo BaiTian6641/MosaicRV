@@ -169,7 +169,7 @@ def build(entry: dict, case_id: str, mutants: list, build_dir: str) -> str:
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", PROFILE, "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", PROFILE, "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]
@@ -258,7 +258,7 @@ def main() -> int:
 
     registry = run_unit.load_registry()["cases"]
     if CASE not in registry:
-        print("no such case: %s (register sim/tb/mosaic_h_exec_tb.sv + "
+        print("no such case: %s (register sim/tb/unit_sv/mosaic_h_exec_tb.sv + "
               "sim/unit/tb_h_exec.cpp first)" % CASE)
         return 2
     entry = registry[CASE]

@@ -43,7 +43,7 @@ CASE_ID = "rvv.stop_path_inflight"
 MUTANTS = [
     (
         "MOSAIC_VEC_LSU_MUTANT_STOP_DISCARD",
-        "rtl/core/mosaic_vec_lsu.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_lsu.sv",
         "the write-back push is gated by the abort signal, so a boundary stop "
         "discards an in-flight load whose element has already committed (the "
         "reported defect)",
@@ -51,14 +51,14 @@ MUTANTS = [
     ),
     (
         "MOSAIC_VEC_LSU_MUTANT_STOP_WRITEBACK",
-        "rtl/core/mosaic_vec_lsu.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_lsu.sv",
         "the discard is dropped, so a response that arrives after a fault -- for "
         "an element that will be re-executed -- is written back with a stale value",
         "the partial destination is wrong",
     ),
     (
         "MOSAIC_VEC_LSU_MUTANT_STOP_REISSUE",
-        "rtl/core/mosaic_vec_lsu.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_lsu.sv",
         "the boundary stop names the element before the first one not performed, "
         "so the resume re-issues an element that already completed and duplicates "
         "an irreversible effect",
@@ -83,7 +83,7 @@ def build(entry: dict, profile: str, defines: list, build_dir: str) -> str:
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]

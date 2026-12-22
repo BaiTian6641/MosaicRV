@@ -207,4 +207,4 @@ module imc_qos_top (
 endmodule
 
 [files]
-rtl/core/mosaic_imc.sv
+rtl/core/backend/mosaic_imc.sv

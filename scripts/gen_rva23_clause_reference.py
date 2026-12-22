@@ -9,7 +9,7 @@ For every one of the 60 mandatory RVA23 clauses (M01..M60), this tool:
      and `tools/mosaic/build_identity.py` (never hardcodes stale hashes).
   2. Computes an independent architectural reference output strictly from a
      clause-specific deterministic `input_vector`, reusing `tools/host_oracle.py`,
-     `sim/tb/rvv_viota_vid_oracle.py`, `sim/tb/rvv_div_oracle.py`, IEEE-754
+     `sim/tb/common/rvv_viota_vid_oracle.py`, `sim/tb/common/rvv_div_oracle.py`, IEEE-754
      half/single/double math, bitmanip/crypto/CMO/PMM/Sv39/H-mode reference
      models — with ZERO imports of DUT code and ZERO copying of DUT outputs.
   3. Parses actual live DUT outputs from recorded provenance-bound unit test
@@ -906,8 +906,8 @@ def build_all_clause_checkpoints(
 
     m20_extra = {
         "rvv_viota_vid_oracle": {
-            "oracle_path": "sim/tb/rvv_viota_vid_oracle.py",
-            "oracle_sha256": sha256_file(root / "sim/tb/rvv_viota_vid_oracle.py"),
+            "oracle_path": "sim/tb/common/rvv_viota_vid_oracle.py",
+            "oracle_sha256": sha256_file(root / "sim/tb/common/rvv_viota_vid_oracle.py"),
             "functional_cases": len(viota_func_suite),
             "trap_cases": len(viota_trap_suite),
             "viota_dual_check_active_e0_e2_e3": [viota_dual_out[0], viota_dual_out[2], viota_dual_out[3]],
@@ -915,8 +915,8 @@ def build_all_clause_checkpoints(
             "live_dut_observation": viota_obs,
         },
         "rvv_div_oracle": {
-            "oracle_path": "sim/tb/rvv_div_oracle.py",
-            "oracle_sha256": sha256_file(root / "sim/tb/rvv_div_oracle.py"),
+            "oracle_path": "sim/tb/common/rvv_div_oracle.py",
+            "oracle_sha256": sha256_file(root / "sim/tb/common/rvv_div_oracle.py"),
             "total_cases": len(vdiv_suite),
             "vdiv_edge_reference_e32_m1": [hex32(x) for x in vdiv_ref_out[:4]],
             "live_dut_observation": rvv_div_obs,

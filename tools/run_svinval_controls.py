@@ -50,7 +50,7 @@ CASE_ID = "core.svinval_program"
 MUTANTS = [
     (
         "MOSAIC_CORE_MUTANT_SVINVAL_U_LEGAL",
-        "rtl/core/mosaic_core.sv",
+        "rtl/core/backend/mosaic_core.sv",
         "the U-mode half of the legality rule is removed for all three Svinval "
         "instructions, so a U-mode attempt executes instead of raising an "
         "illegal instruction",
@@ -58,14 +58,14 @@ MUTANTS = [
     ),
     (
         "MOSAIC_CORE_MUTANT_SVINVAL_NOOP",
-        "rtl/core/mosaic_core.sv",
+        "rtl/core/backend/mosaic_core.sv",
         "SINVAL.VMA asserts no invalidate pulse at all, so it retires as a "
         "no-op and a patched page table entry is never observed",
         "svinval/window-equivalence",
     ),
     (
         "MOSAIC_CORE_MUTANT_SVINVAL_WINDOW_ONLY",
-        "rtl/core/mosaic_core.sv",
+        "rtl/core/backend/mosaic_core.sv",
         "the invalidate pulse is gated on a window flag, so a SINVAL.VMA "
         "outside an SFENCE.W.INVAL ... SFENCE.INVAL.IR window is skipped -- the "
         "ordering the extension forbids outside the window",
@@ -73,7 +73,7 @@ MUTANTS = [
     ),
     (
         "MOSAIC_CORE_MUTANT_SVINVAL_RESERVED_LEGAL",
-        "rtl/core/mosaic_core.sv",
+        "rtl/core/backend/mosaic_core.sv",
         "the rs1/rs2 fields of the funct7 0001100 group are not checked, so a "
         "reserved encoding executes instead of being refused as an illegal "
         "decode",
@@ -98,7 +98,7 @@ def build(entry: dict, defines: list, profile: str, build_dir: str) -> str:
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]

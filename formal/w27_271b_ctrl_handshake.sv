@@ -3,7 +3,7 @@
 // formal/w27_271b_ctrl_handshake.sv -- Formal Proof Harness for Wave 27
 // Phase 27.1 Track 27.1B [P1-W4-CTRL-01] & [P0-POD-PACK-01] Handshake Contract
 //
-// Proves against canonical `rtl/core/mosaic_chimera_ctrl.sv` under the exact
+// Proves against canonical `archive/rtl_legacy_chimera/mosaic_chimera_ctrl.sv` under the exact
 // `mosaic_core.sv` (`valid && ready`) and `mosaic_fused_dualcore.sv`
 // (`g_pod_chimera_ctrl`) gating wrappers:
 //   P1: Every accepted xcmd observes a unique next-cycle outcome (ok ^ reject).

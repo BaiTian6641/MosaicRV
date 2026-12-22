@@ -1064,12 +1064,12 @@ def run_elaboration_proof() -> dict:
             str(PROD_DIR / "verify/mosaic_core_lint.vlt"),
             "--top-module", "w4_chimera_mpu_top", "--Mdir", str(area_dir),
             *models,
-            "rtl/core/mosaic_pkg.sv", "rtl/core/mosaic_uop_pkg.sv",
+            "rtl/common/mosaic_pkg.sv", "rtl/common/mosaic_uop_pkg.sv",
             str(PROD_DIR / "rtl/w4_chimera_mpu_pkg.sv"),
             str(PROD_DIR / "nodes/icsprout55/w4_sram_1rw_ics55.sv"),
             str(PROD_DIR / "nodes/icsprout55/w4_chimera_sram_ics55.sv"),
             str(PROD_DIR / "nodes/icsprout55/w4_tile_l0_data_ics55.sv"),
-            "rtl/core/mosaic_ztso_snoop.sv", "rtl/core/mosaic_core.sv",
+            "rtl/core/lsu_cache/mosaic_ztso_snoop.sv", "rtl/core/backend/mosaic_core.sv",
             str(PROD_DIR / "rtl/w4_chimera_mpu_top.sv"),
         ], log_path=d / "elab.log")
 
@@ -1149,12 +1149,12 @@ def run_elaboration_proof() -> dict:
         str(PROD_DIR / "verify/mosaic_core_lint.vlt"),
         "--top-module", "w4_chimera_mpu_top", "--Mdir", str(neg_dir / "v_obj"),
         *models,
-        "rtl/core/mosaic_pkg.sv", "rtl/core/mosaic_uop_pkg.sv",
+        "rtl/common/mosaic_pkg.sv", "rtl/common/mosaic_uop_pkg.sv",
         str(PROD_DIR / "rtl/w4_chimera_mpu_pkg.sv"),
         str(PROD_DIR / "nodes/icsprout55/w4_sram_1rw_ics55.sv"),
         str(PROD_DIR / "nodes/icsprout55/w4_chimera_sram_ics55.sv"),
         str(PROD_DIR / "nodes/icsprout55/w4_tile_l0_data_ics55.sv"),
-        "rtl/core/mosaic_ztso_snoop.sv", "rtl/core/mosaic_core.sv",
+        "rtl/core/lsu_cache/mosaic_ztso_snoop.sv", "rtl/core/backend/mosaic_core.sv",
         str(PROD_DIR / "rtl/w4_chimera_mpu_top.sv"),
     ], log_path=neg_dir / "verilator_neg.log", check=False)
 
@@ -1179,12 +1179,12 @@ def run_elaboration_proof() -> dict:
 
     slang_results = {}
     slang_matrix = [
-        ("mshr_256x4_hard1", "mosaic_mshr",       "-GCPU_DATA_WIDTH=64 -GLINE_BYTES=64 -GSETS=256 -GWAYS=4 -GADDR_WIDTH=64 -GSYNC_TAG_EN=1 -GUSE_ICS55_HARD_SRAM=1", "rtl/core/mosaic_mshr.sv",       True),
-        ("mshr_256x2_hard1", "mosaic_mshr",       "-GCPU_DATA_WIDTH=64 -GLINE_BYTES=64 -GSETS=256 -GWAYS=2 -GADDR_WIDTH=64 -GSYNC_TAG_EN=1 -GUSE_ICS55_HARD_SRAM=1", "rtl/core/mosaic_mshr.sv",       True),
-        ("mshr_128x4_hard1", "mosaic_mshr",       "-GCPU_DATA_WIDTH=64 -GLINE_BYTES=64 -GSETS=128 -GWAYS=4 -GADDR_WIDTH=64 -GSYNC_TAG_EN=1 -GUSE_ICS55_HARD_SRAM=1", "rtl/core/mosaic_mshr.sv",       False),
-        ("bank_128x4_hard1", "mosaic_cache_bank", "-GCPU_DATA_WIDTH=64 -GLINE_BYTES=64 -GBANK_SETS=128 -GWAYS=4 -GADDR_WIDTH=64 -GUSE_ICS55_HARD_SRAM=1",           "rtl/core/mosaic_cache_bank.sv", True),
-        ("bank_128x2_hard1", "mosaic_cache_bank", "-GCPU_DATA_WIDTH=64 -GLINE_BYTES=64 -GBANK_SETS=128 -GWAYS=2 -GADDR_WIDTH=64 -GUSE_ICS55_HARD_SRAM=1",           "rtl/core/mosaic_cache_bank.sv", True),
-        ("bank_64x4_hard1",  "mosaic_cache_bank", "-GCPU_DATA_WIDTH=64 -GLINE_BYTES=64 -GBANK_SETS=64  -GWAYS=4 -GADDR_WIDTH=64 -GUSE_ICS55_HARD_SRAM=1",           "rtl/core/mosaic_cache_bank.sv", False),
+        ("mshr_256x4_hard1", "mosaic_mshr",       "-GCPU_DATA_WIDTH=64 -GLINE_BYTES=64 -GSETS=256 -GWAYS=4 -GADDR_WIDTH=64 -GSYNC_TAG_EN=1 -GUSE_ICS55_HARD_SRAM=1", "rtl/core/lsu_cache/mosaic_mshr.sv",       True),
+        ("mshr_256x2_hard1", "mosaic_mshr",       "-GCPU_DATA_WIDTH=64 -GLINE_BYTES=64 -GSETS=256 -GWAYS=2 -GADDR_WIDTH=64 -GSYNC_TAG_EN=1 -GUSE_ICS55_HARD_SRAM=1", "rtl/core/lsu_cache/mosaic_mshr.sv",       True),
+        ("mshr_128x4_hard1", "mosaic_mshr",       "-GCPU_DATA_WIDTH=64 -GLINE_BYTES=64 -GSETS=128 -GWAYS=4 -GADDR_WIDTH=64 -GSYNC_TAG_EN=1 -GUSE_ICS55_HARD_SRAM=1", "rtl/core/lsu_cache/mosaic_mshr.sv",       False),
+        ("bank_128x4_hard1", "mosaic_cache_bank", "-GCPU_DATA_WIDTH=64 -GLINE_BYTES=64 -GBANK_SETS=128 -GWAYS=4 -GADDR_WIDTH=64 -GUSE_ICS55_HARD_SRAM=1",           "rtl/core/lsu_cache/mosaic_cache_bank.sv", True),
+        ("bank_128x2_hard1", "mosaic_cache_bank", "-GCPU_DATA_WIDTH=64 -GLINE_BYTES=64 -GBANK_SETS=128 -GWAYS=2 -GADDR_WIDTH=64 -GUSE_ICS55_HARD_SRAM=1",           "rtl/core/lsu_cache/mosaic_cache_bank.sv", True),
+        ("bank_64x4_hard1",  "mosaic_cache_bank", "-GCPU_DATA_WIDTH=64 -GLINE_BYTES=64 -GBANK_SETS=64  -GWAYS=4 -GADDR_WIDTH=64 -GUSE_ICS55_HARD_SRAM=1",           "rtl/core/lsu_cache/mosaic_cache_bank.sv", False),
     ]
     for cname, mod, params, svf, expect_ok in slang_matrix:
         ys = (
@@ -1224,7 +1224,7 @@ def build_shootout_bin(cfg: dict, jobs: int) -> pathlib.Path:
     sim_dir = BUILD_ROOT / "shootout" / cfg["id"]
     mdir = sim_dir / "obj"
     bin_path = mdir / f"sim_{cfg['id']}"
-    tb_src = REPO_ROOT / "sim/tb/tb_w27_272a_w4_l1_shootout.cpp"
+    tb_src = REPO_ROOT / "archive/sim_prototypes/tb_w27_272a_w4_l1_shootout.cpp"
     if bin_path.is_file() and bin_path.stat().st_mtime >= tb_src.stat().st_mtime:
         return bin_path
     sku_dir = gen_sku_dir(cfg, sim_dir)
@@ -1242,11 +1242,11 @@ def build_shootout_bin(cfg: dict, jobs: int) -> pathlib.Path:
         str(PROD_DIR / "verify/mosaic_core_lint.vlt"), str(obs_vlt),
         "-CFLAGS", f"-O1 -std=c++17 -I{REPO_ROOT / 'sim/tb'}",
         "--top-module", "w4_chimera_mpu_top", "--Mdir", str(mdir), "-o", f"sim_{cfg['id']}",
-        "rtl/core/mosaic_pkg.sv", "rtl/core/mosaic_uop_pkg.sv",
+        "rtl/common/mosaic_pkg.sv", "rtl/common/mosaic_uop_pkg.sv",
         str(PROD_DIR / "rtl/w4_chimera_mpu_pkg.sv"),
-        "rtl/core/mosaic_ztso_snoop.sv", "rtl/core/mosaic_core.sv",
+        "rtl/core/lsu_cache/mosaic_ztso_snoop.sv", "rtl/core/backend/mosaic_core.sv",
         str(PROD_DIR / "rtl/w4_chimera_mpu_top.sv"),
-        str(REPO_ROOT / "sim/tb/tb_w27_272a_w4_l1_shootout.cpp"),
+        str(REPO_ROOT / "archive/sim_prototypes/tb_w27_272a_w4_l1_shootout.cpp"),
     ], log_path=sim_dir / "build.log")
     return bin_path
 
@@ -1357,7 +1357,7 @@ def build_vendor_sram_bin(cfg: dict, hard_sram: int, jobs: int) -> pathlib.Path:
     vdir = BUILD_ROOT / "vendor_sram" / tag
     mdir = vdir / "obj"
     bin_path = mdir / f"sim_{tag}"
-    tb_src = REPO_ROOT / "sim/tb/tb_w27_272a_vendor_sram.cpp"
+    tb_src = REPO_ROOT / "archive/sim_prototypes/tb_w27_272a_vendor_sram.cpp"
     if bin_path.is_file() and bin_path.stat().st_mtime >= tb_src.stat().st_mtime:
         return bin_path
     sku_dir = gen_sku_dir(cfg, vdir)
@@ -1380,14 +1380,14 @@ def build_vendor_sram_bin(cfg: dict, hard_sram: int, jobs: int) -> pathlib.Path:
         "-CFLAGS", f"-O1 -std=c++17 -I{REPO_ROOT / 'sim/tb'}",
         "--top-module", "w4_chimera_mpu_top", "--Mdir", str(mdir), "-o", f"sim_{tag}",
         *models,
-        "rtl/core/mosaic_pkg.sv", "rtl/core/mosaic_uop_pkg.sv",
+        "rtl/common/mosaic_pkg.sv", "rtl/common/mosaic_uop_pkg.sv",
         str(PROD_DIR / "rtl/w4_chimera_mpu_pkg.sv"),
         str(PROD_DIR / "nodes/icsprout55/w4_sram_1rw_ics55.sv"),
         str(PROD_DIR / "nodes/icsprout55/w4_chimera_sram_ics55.sv"),
         str(PROD_DIR / "nodes/icsprout55/w4_tile_l0_data_ics55.sv"),
-        "rtl/core/mosaic_ztso_snoop.sv", "rtl/core/mosaic_core.sv",
+        "rtl/core/lsu_cache/mosaic_ztso_snoop.sv", "rtl/core/backend/mosaic_core.sv",
         str(PROD_DIR / "rtl/w4_chimera_mpu_top.sv"),
-        str(REPO_ROOT / "sim/tb/tb_w27_272a_vendor_sram.cpp"),
+        str(REPO_ROOT / "archive/sim_prototypes/tb_w27_272a_vendor_sram.cpp"),
     ], log_path=vdir / "build.log")
     return mdir / f"sim_{tag}"
 

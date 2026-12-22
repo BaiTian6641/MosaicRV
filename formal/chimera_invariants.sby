@@ -889,9 +889,9 @@ module chimera_invariants_top (
 endmodule
 
 [files]
-rtl/core/mosaic_pkg.sv
-rtl/core/mosaic_chimera_parsevm.sv
-rtl/core/mosaic_chimera_cbc.sv
-rtl/core/mosaic_chimera_microvm.sv
-rtl/core/mosaic_chimera_ctrl.sv
-rtl/core/mosaic_chimera_top.sv
+rtl/common/mosaic_pkg.sv
+archive/rtl_legacy_chimera/mosaic_chimera_parsevm.sv
+archive/rtl_legacy_chimera/mosaic_chimera_cbc.sv
+archive/rtl_legacy_chimera/mosaic_chimera_microvm.sv
+archive/rtl_legacy_chimera/mosaic_chimera_ctrl.sv
+archive/rtl_legacy_chimera/mosaic_chimera_top.sv

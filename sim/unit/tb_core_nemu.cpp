@@ -4,7 +4,7 @@
 //
 // This testbench is deliberately NOT a verdict. It is the capture half of a
 // differential pair: it runs one real MosaicRV core (the integrated
-// mosaic_core behind sim/tb/mosaic_core_tb.sv, exactly the machine the
+// mosaic_core behind sim/tb/unit_sv/mosaic_core_tb.sv, exactly the machine the
 // registered vec.selfcheck_corpus / core.corpus cases run) over one existing
 // immutable ELF, and it writes everything the host-side differential driver
 // (tools/run_nemu_difftest.py) needs to hold the same program against the

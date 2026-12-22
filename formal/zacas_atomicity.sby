@@ -30,7 +30,7 @@ opt -full
 [file mosaic_uop_pkg.sv]
 // Yosys-compatible projection of mosaic_uop_pkg (matching p0 packed struct
 // layouts bit-for-bit) so Yosys's native SV parser elaborates the unmodified
-// rtl/core/mosaic_amo_alu.sv and rtl/core/mosaic_amo_unit.sv directly.
+// rtl/core/lsu_cache/mosaic_amo_alu.sv and rtl/core/lsu_cache/mosaic_amo_unit.sv directly.
 `ifndef MOSAIC_UOP_PKG_SV_
 `define MOSAIC_UOP_PKG_SV_
 
@@ -104,7 +104,7 @@ endpackage
 
 [files]
 build/p0/rtl/mosaic_cfg_pkg.svh
-rtl/core/mosaic_pkg.sv
-rtl/core/mosaic_amo_alu.sv
-rtl/core/mosaic_amo_unit.sv
+rtl/common/mosaic_pkg.sv
+rtl/core/lsu_cache/mosaic_amo_alu.sv
+rtl/core/lsu_cache/mosaic_amo_unit.sv
 formal/zacas_atomicity_harness.sv

@@ -50,7 +50,7 @@
   "producers": [
     {
       "id": "retire_unit",
-      "file": "rtl/core/mosaic_retire.sv",
+      "file": "rtl/core/backend/mosaic_retire.sv",
       "declaration_selector": {"kind": "sv_lane_port_prefix", "prefix": "ev_"},
       "lanes_expr": "retire_width",
       "presentation": "combinational from the buffer's head view and the execution payload; the record for each acknowledged lane is presented in the same cycle the pop is acknowledged, gated on ev_valid",
@@ -62,7 +62,7 @@
     },
     {
       "id": "bringup_tap",
-      "file": "sim/tb/mosaic_bringup_tb.sv",
+      "file": "sim/tb/unit_sv/mosaic_bringup_tb.sv",
       "declaration_selector": {"kind": "sv_output_port_prefix", "prefix": "c_evt_"},
       "lanes_expr": "1",
       "presentation": "registered in the bring-up core; the record is presented in the cycle after the commit, gated on c_evt_valid",
@@ -121,7 +121,7 @@
       "sampled_at": "settled_pre_edge",
       "meaning": "the per-hart monotonic index of this retirement, i.e. the instruction's position in the hart's architectural order. The modulus exceeds twice the reorder-buffer depth so a wrapped value can never be confused with a live one (config/contracts/interfaces.json retire_event.retire_seq). It is not a cycle number: a cycle in which nothing retired does not advance it.",
       "sources": [
-        {"kind": "rtl_lane", "file": "rtl/core/mosaic_retire.sv", "decl": "ev_seq", "relation": "exact"},
+        {"kind": "rtl_lane", "file": "rtl/core/backend/mosaic_retire.sv", "decl": "ev_seq", "relation": "exact"},
         {"kind": "tap", "file": "sim/common/event_tap.h", "decl": "seq", "relation": "container", "declared_bits": 64, "why": "host type uint64_t is a container for the 8-bit contracted counter; see reconciliation F-1 for what the I-004 harness actually stores in it"}
       ]
     },
@@ -174,8 +174,8 @@
       "sampled_at": "settled_pre_edge",
       "meaning": "which event this record is (see event_kinds). The interface carries the retire status explicitly, so an execution result cannot be mistaken for a retirement: a consumer that has the payload and not this field is looking at the wrong interface.",
       "sources": [
-        {"kind": "rtl_derived", "file": "rtl/core/mosaic_retire.sv", "from": ["ev_valid", "ev_trap"], "rule": "kind = ev_trap ? TRAP : (ev_valid ? RETIRE : none); a lane with ev_valid 0 produces no record at all"},
-        {"kind": "rtl_derived", "file": "sim/tb/mosaic_bringup_tb.sv", "from": ["c_evt_valid", "c_evt_trap"], "rule": "kind = c_evt_trap ? TRAP : RETIRE, gated on c_evt_valid"},
+        {"kind": "rtl_derived", "file": "rtl/core/backend/mosaic_retire.sv", "from": ["ev_valid", "ev_trap"], "rule": "kind = ev_trap ? TRAP : (ev_valid ? RETIRE : none); a lane with ev_valid 0 produces no record at all"},
+        {"kind": "rtl_derived", "file": "sim/tb/unit_sv/mosaic_bringup_tb.sv", "from": ["c_evt_valid", "c_evt_trap"], "rule": "kind = c_evt_trap ? TRAP : RETIRE, gated on c_evt_valid"},
         {"kind": "rtl_derived", "file": "sim/common/event_tap.h", "from": ["is_trap"], "rule": "kind = is_trap ? TRAP : RETIRE; the host record has no message for a memory visibility, see reconciliation F-5"}
       ]
     },
@@ -193,8 +193,8 @@
       "sampled_at": "settled_pre_edge",
       "meaning": "the architectural program counter of the instruction this record is about, taken from the reorder-buffer entry that retired, so a redirected, replayed or compressed instruction cannot report the address it was fetched at instead of the address it executed at.",
       "sources": [
-        {"kind": "rtl_lane", "file": "rtl/core/mosaic_retire.sv", "decl": "ev_pc", "relation": "exact"},
-        {"kind": "tap", "file": "sim/tb/mosaic_bringup_tb.sv", "decl": "c_evt_pc", "relation": "exact", "declared_bits": 64},
+        {"kind": "rtl_lane", "file": "rtl/core/backend/mosaic_retire.sv", "decl": "ev_pc", "relation": "exact"},
+        {"kind": "tap", "file": "sim/tb/unit_sv/mosaic_bringup_tb.sv", "decl": "c_evt_pc", "relation": "exact", "declared_bits": 64},
         {"kind": "tap", "file": "sim/common/event_tap.h", "decl": "pc", "relation": "container", "declared_bits": 64, "why": "host uint64_t names the same 64-bit field one for one"}
       ]
     },
@@ -212,9 +212,9 @@
       "sampled_at": "settled_pre_edge",
       "meaning": "where the hart goes next because of this instruction. A consumer must not derive it from pc_before (that would make a branch or jump comparison vacuous), so it is a field in its own right.",
       "sources": [
-        {"kind": "tap", "file": "sim/tb/mosaic_bringup_tb.sv", "decl": "c_evt_next_pc", "relation": "exact", "declared_bits": 64},
+        {"kind": "tap", "file": "sim/tb/unit_sv/mosaic_bringup_tb.sv", "decl": "c_evt_next_pc", "relation": "exact", "declared_bits": 64},
         {"kind": "tap", "file": "sim/common/event_tap.h", "decl": "next_pc", "relation": "container", "declared_bits": 64, "why": "host uint64_t names the same 64-bit field one for one"},
-        {"kind": "pending_rtl", "file": "rtl/core/mosaic_retire.sv", "decl": "ev_pc_after", "why": "the out-of-order retire path has no next-PC port; the canonical event requires one, so the freeze declares the port the retire unit must grow (reconciliation F-3). Until it exists the field is supplied by the driving scenario in the unit proof and is listed as NOT verified there."}
+        {"kind": "pending_rtl", "file": "rtl/core/backend/mosaic_retire.sv", "decl": "ev_pc_after", "why": "the out-of-order retire path has no next-PC port; the canonical event requires one, so the freeze declares the port the retire unit must grow (reconciliation F-3). Until it exists the field is supplied by the driving scenario in the unit proof and is listed as NOT verified there."}
       ]
     },
     {
@@ -231,9 +231,9 @@
       "sampled_at": "settled_pre_edge",
       "meaning": "the instruction's own encoding, as committed, unmasked. Not a prefix, not a masked PC and not the fetch PC: the compressed low bits are part of the instruction and the reference checker decodes this word to know what the instruction was.",
       "sources": [
-        {"kind": "tap", "file": "sim/tb/mosaic_bringup_tb.sv", "decl": "c_evt_insn", "relation": "exact", "declared_bits": 32},
+        {"kind": "tap", "file": "sim/tb/unit_sv/mosaic_bringup_tb.sv", "decl": "c_evt_insn", "relation": "exact", "declared_bits": 32},
         {"kind": "tap", "file": "sim/common/event_tap.h", "decl": "insn", "relation": "container", "declared_bits": 32, "why": "host uint32_t names the same 32-bit field one for one"},
-        {"kind": "rtl_lane", "file": "rtl/core/mosaic_retire.sv", "decl": "ev_insn", "relation": "exact"}
+        {"kind": "rtl_lane", "file": "rtl/core/backend/mosaic_retire.sv", "decl": "ev_insn", "relation": "exact"}
       ]
     },
     {
@@ -250,7 +250,7 @@
       "sampled_at": "settled_pre_edge",
       "meaning": "the length in bytes of the instruction that retired in this lane: 2 for a 16-bit compressed instruction, 4 for a 32-bit instruction. It is the instruction's own length as committed, not a fetch size and not derived by the consumer from the opcode's low bits, so a consumer proves a compressed instruction's boundary from the record instead of re-decoding it (docs/validation-plan.md#3 Instruction lists insn_len; reconciliation F-7).",
       "sources": [
-        {"kind": "rtl_lane", "file": "rtl/core/mosaic_retire.sv", "decl": "ev_len", "relation": "exact"},
+        {"kind": "rtl_lane", "file": "rtl/core/backend/mosaic_retire.sv", "decl": "ev_len", "relation": "exact"},
         {"kind": "tap", "file": "sim/common/event_tap.h", "decl": "insn_len", "relation": "container", "declared_bits": 8, "why": "host uint8_t is a one-byte container for the 3-bit length (2 or 4) the retire unit produces; see reconciliation F-7 for why the plan's u8 is a container width, not the frozen field width"}
       ]
     },
@@ -268,7 +268,7 @@
       "sampled_at": "settled_pre_edge",
       "meaning": "the retiring entry's {generation, destination tag} identity, for triangulating a failure to a reorder-buffer slot. OBSERVED and debug-only: no reference model has this field (docs/validation-plan.md#3 Debug-only identity), so it must never take part in an architectural comparison, and it is never a substitute for hart_id plus retire_seq.",
       "sources": [
-        {"kind": "rtl_lane", "file": "rtl/core/mosaic_retire.sv", "decl": "ev_id", "relation": "exact"}
+        {"kind": "rtl_lane", "file": "rtl/core/backend/mosaic_retire.sv", "decl": "ev_id", "relation": "exact"}
       ]
     },
     {
@@ -285,8 +285,8 @@
       "sampled_at": "settled_pre_edge",
       "meaning": "whether rd/rd_value are architectural effects of this retirement. A consumer must not read rd or rd_value without it: the register payload of a non-writing instruction is not a register write.",
       "sources": [
-        {"kind": "rtl_lane", "file": "rtl/core/mosaic_retire.sv", "decl": "ev_reg_we", "relation": "exact"},
-        {"kind": "tap", "file": "sim/tb/mosaic_bringup_tb.sv", "decl": "c_evt_has_rd", "relation": "exact", "declared_bits": 1},
+        {"kind": "rtl_lane", "file": "rtl/core/backend/mosaic_retire.sv", "decl": "ev_reg_we", "relation": "exact"},
+        {"kind": "tap", "file": "sim/tb/unit_sv/mosaic_bringup_tb.sv", "decl": "c_evt_has_rd", "relation": "exact", "declared_bits": 1},
         {"kind": "tap", "file": "sim/common/event_tap.h", "decl": "has_rd", "relation": "container", "declared_bits": 1, "why": "host bool carries exactly the one validity bit"}
       ]
     },
@@ -302,10 +302,10 @@
       "valid_kinds": ["RETIRE"],
       "valid_when": "the record is a retirement and gpr_write_valid is 1",
       "sampled_at": "settled_pre_edge",
-      "meaning": "the architectural integer destination. rd == 0 is a legal value and a legal retirement that writes nothing: x0 is never renamed and its value is always zero, so a write to x0 retires but commits no mapping (rtl/core/mosaic_retire.sv, the committed-map commit block).",
+      "meaning": "the architectural integer destination. rd == 0 is a legal value and a legal retirement that writes nothing: x0 is never renamed and its value is always zero, so a write to x0 retires but commits no mapping (rtl/core/backend/mosaic_retire.sv, the committed-map commit block).",
       "sources": [
-        {"kind": "rtl_lane", "file": "rtl/core/mosaic_retire.sv", "decl": "ev_rd", "relation": "exact"},
-        {"kind": "tap", "file": "sim/tb/mosaic_bringup_tb.sv", "decl": "c_evt_rd", "relation": "exact", "declared_bits": 5},
+        {"kind": "rtl_lane", "file": "rtl/core/backend/mosaic_retire.sv", "decl": "ev_rd", "relation": "exact"},
+        {"kind": "tap", "file": "sim/tb/unit_sv/mosaic_bringup_tb.sv", "decl": "c_evt_rd", "relation": "exact", "declared_bits": 5},
         {"kind": "tap", "file": "sim/common/event_tap.h", "decl": "rd", "relation": "container", "declared_bits": 8, "why": "host uint8_t is a one-byte container for the 5-bit register number"}
       ]
     },
@@ -323,8 +323,8 @@
       "sampled_at": "settled_pre_edge",
       "meaning": "the value written to rd by this retirement, all 64 bits. Comparing a narrower window would hide a defect in the high half, so no part of this field is optional.",
       "sources": [
-        {"kind": "rtl_lane", "file": "rtl/core/mosaic_retire.sv", "decl": "ev_value", "relation": "exact"},
-        {"kind": "tap", "file": "sim/tb/mosaic_bringup_tb.sv", "decl": "c_evt_rd_value", "relation": "exact", "declared_bits": 64},
+        {"kind": "rtl_lane", "file": "rtl/core/backend/mosaic_retire.sv", "decl": "ev_value", "relation": "exact"},
+        {"kind": "tap", "file": "sim/tb/unit_sv/mosaic_bringup_tb.sv", "decl": "c_evt_rd_value", "relation": "exact", "declared_bits": 64},
         {"kind": "tap", "file": "sim/common/event_tap.h", "decl": "rd_value", "relation": "container", "declared_bits": 64, "why": "host uint64_t names the same 64-bit field one for one"}
       ]
     },
@@ -340,9 +340,9 @@
       "valid_kinds": ["RETIRE"],
       "valid_when": "the record is a retirement and the instruction writes a CSR; zero on a TRAP record, because a trapping instruction writes no CSR",
       "sampled_at": "settled_pre_edge",
-      "meaning": "whether csr_addr/csr_value are architectural effects of this retirement. The CSR side effect becomes visible by the retirement and by nothing else (rtl/core/mosaic_retire.sv header, the visibility rule).",
+      "meaning": "whether csr_addr/csr_value are architectural effects of this retirement. The CSR side effect becomes visible by the retirement and by nothing else (rtl/core/backend/mosaic_retire.sv header, the visibility rule).",
       "sources": [
-        {"kind": "rtl_lane", "file": "rtl/core/mosaic_retire.sv", "decl": "ev_csr_we", "relation": "exact"}
+        {"kind": "rtl_lane", "file": "rtl/core/backend/mosaic_retire.sv", "decl": "ev_csr_we", "relation": "exact"}
       ]
     },
     {
@@ -359,7 +359,7 @@
       "sampled_at": "settled_pre_edge",
       "meaning": "the CSR address written. A write to an address the unit does not implement is still reported on the stream rather than absorbed, so a software-visible register that never changes cannot hide behind a silently dropped write.",
       "sources": [
-        {"kind": "rtl_lane", "file": "rtl/core/mosaic_retire.sv", "decl": "ev_csr_addr", "relation": "exact"}
+        {"kind": "rtl_lane", "file": "rtl/core/backend/mosaic_retire.sv", "decl": "ev_csr_addr", "relation": "exact"}
       ]
     },
     {
@@ -376,7 +376,7 @@
       "sampled_at": "settled_pre_edge",
       "meaning": "the value written to csr_addr by this retirement; the architectural CSR delta the reference model applies when it steps this instruction.",
       "sources": [
-        {"kind": "rtl_lane", "file": "rtl/core/mosaic_retire.sv", "decl": "ev_csr_value", "relation": "exact"}
+        {"kind": "rtl_lane", "file": "rtl/core/backend/mosaic_retire.sv", "decl": "ev_csr_value", "relation": "exact"}
       ]
     },
     {
@@ -393,8 +393,8 @@
       "sampled_at": "settled_pre_edge",
       "meaning": "whether mem_addr/mem_data/mem_size are architectural effects of this record. The kind still distinguishes the retirement from the visibility; this field only says the payload is a store's.",
       "sources": [
-        {"kind": "rtl_lane", "file": "rtl/core/mosaic_retire.sv", "decl": "ev_store", "relation": "exact"},
-        {"kind": "tap", "file": "sim/tb/mosaic_bringup_tb.sv", "decl": "c_evt_is_store", "relation": "exact", "declared_bits": 1},
+        {"kind": "rtl_lane", "file": "rtl/core/backend/mosaic_retire.sv", "decl": "ev_store", "relation": "exact"},
+        {"kind": "tap", "file": "sim/tb/unit_sv/mosaic_bringup_tb.sv", "decl": "c_evt_is_store", "relation": "exact", "declared_bits": 1},
         {"kind": "tap", "file": "sim/common/event_tap.h", "decl": "is_store", "relation": "container", "declared_bits": 1, "why": "host bool carries exactly the one validity bit"}
       ]
     },
@@ -412,8 +412,8 @@
       "sampled_at": "settled_pre_edge",
       "meaning": "the byte address of the store. The same address on a RETIRE record and on the MEM_VISIBLE record is what lets a consumer prove the visibility belongs to this store and not to a neighbour's.",
       "sources": [
-        {"kind": "rtl_lane", "file": "rtl/core/mosaic_retire.sv", "decl": "ev_store_addr", "relation": "exact"},
-        {"kind": "tap", "file": "sim/tb/mosaic_bringup_tb.sv", "decl": "c_evt_store_addr", "relation": "exact", "declared_bits": 64},
+        {"kind": "rtl_lane", "file": "rtl/core/backend/mosaic_retire.sv", "decl": "ev_store_addr", "relation": "exact"},
+        {"kind": "tap", "file": "sim/tb/unit_sv/mosaic_bringup_tb.sv", "decl": "c_evt_store_addr", "relation": "exact", "declared_bits": 64},
         {"kind": "tap", "file": "sim/common/event_tap.h", "decl": "store_address", "relation": "container", "declared_bits": 64, "why": "host uint64_t names the same 64-bit field one for one"}
       ]
     },
@@ -431,8 +431,8 @@
       "sampled_at": "settled_pre_edge",
       "meaning": "the store data as it left the hart, before any memory-system transformation. It is compared byte-exactly against the reference's store, so a wrong byte cannot be excused by a plausible whole word.",
       "sources": [
-        {"kind": "rtl_lane", "file": "rtl/core/mosaic_retire.sv", "decl": "ev_store_data", "relation": "exact"},
-        {"kind": "tap", "file": "sim/tb/mosaic_bringup_tb.sv", "decl": "c_evt_store_data", "relation": "exact", "declared_bits": 64},
+        {"kind": "rtl_lane", "file": "rtl/core/backend/mosaic_retire.sv", "decl": "ev_store_data", "relation": "exact"},
+        {"kind": "tap", "file": "sim/tb/unit_sv/mosaic_bringup_tb.sv", "decl": "c_evt_store_data", "relation": "exact", "declared_bits": 64},
         {"kind": "tap", "file": "sim/common/event_tap.h", "decl": "store_data", "relation": "container", "declared_bits": 64, "why": "host uint64_t names the same 64-bit field one for one"}
       ]
     },
@@ -450,8 +450,8 @@
       "sampled_at": "settled_pre_edge",
       "meaning": "the access size of the store, in the project's package encoding. It is the field that says how many bytes of mem_data are the effect; the tap's wider container carries the same value in more bits.",
       "sources": [
-        {"kind": "rtl_lane", "file": "rtl/core/mosaic_retire.sv", "decl": "ev_store_size", "relation": "exact"},
-        {"kind": "tap", "file": "sim/tb/mosaic_bringup_tb.sv", "decl": "c_evt_store_size", "relation": "container", "declared_bits": 4, "why": "wrapper port one bit wider than the package encoding so the harness reads it as a byte; the low three bits are the field (reconciliation F-2)"},
+        {"kind": "rtl_lane", "file": "rtl/core/backend/mosaic_retire.sv", "decl": "ev_store_size", "relation": "exact"},
+        {"kind": "tap", "file": "sim/tb/unit_sv/mosaic_bringup_tb.sv", "decl": "c_evt_store_size", "relation": "container", "declared_bits": 4, "why": "wrapper port one bit wider than the package encoding so the harness reads it as a byte; the low three bits are the field (reconciliation F-2)"},
         {"kind": "tap", "file": "sim/common/event_tap.h", "decl": "store_size", "relation": "container", "declared_bits": 32, "why": "host `unsigned` is a 32-bit container for the 3-bit encoding"}
       ]
     },
@@ -469,8 +469,8 @@
       "sampled_at": "settled_pre_edge",
       "meaning": "why the hart trapped. The trap log the corpus firmware writes (tests/programs/src/platform.h, MOSAIC_TRAPLOG_REC_WORDS 2 = {mcause, mtval}) and the host oracle's trap expectations are both written against this field and trap_tval.",
       "sources": [
-        {"kind": "rtl_lane", "file": "rtl/core/mosaic_retire.sv", "decl": "ev_trap_cause", "relation": "exact"},
-        {"kind": "tap", "file": "sim/tb/mosaic_bringup_tb.sv", "decl": "c_evt_cause", "relation": "exact", "declared_bits": 64},
+        {"kind": "rtl_lane", "file": "rtl/core/backend/mosaic_retire.sv", "decl": "ev_trap_cause", "relation": "exact"},
+        {"kind": "tap", "file": "sim/tb/unit_sv/mosaic_bringup_tb.sv", "decl": "c_evt_cause", "relation": "exact", "declared_bits": 64},
         {"kind": "tap", "file": "sim/common/event_tap.h", "decl": "cause", "relation": "container", "declared_bits": 64, "why": "host uint64_t names the same 64-bit field one for one"}
       ]
     },
@@ -488,8 +488,8 @@
       "sampled_at": "settled_pre_edge",
       "meaning": "the faulting value. For an illegal instruction it is the instruction's own encoding, which is why it must be reported and not re-derived by the consumer from insn_bits.",
       "sources": [
-        {"kind": "rtl_lane", "file": "rtl/core/mosaic_retire.sv", "decl": "ev_trap_tval", "relation": "exact"},
-        {"kind": "tap", "file": "sim/tb/mosaic_bringup_tb.sv", "decl": "c_evt_tval", "relation": "exact", "declared_bits": 64},
+        {"kind": "rtl_lane", "file": "rtl/core/backend/mosaic_retire.sv", "decl": "ev_trap_tval", "relation": "exact"},
+        {"kind": "tap", "file": "sim/tb/unit_sv/mosaic_bringup_tb.sv", "decl": "c_evt_tval", "relation": "exact", "declared_bits": 64},
         {"kind": "tap", "file": "sim/common/event_tap.h", "decl": "tval", "relation": "container", "declared_bits": 64, "why": "host uint64_t names the same 64-bit field one for one"}
       ]
     },
@@ -507,9 +507,9 @@
       "sampled_at": "settled_pre_edge",
       "meaning": "the architectural program counter the trap returns to. For a synchronous trap it equals pc_before; for an asynchronous interrupt it need not, and neither field may be derived from the other (rule epc_is_not_pc).",
       "sources": [
-        {"kind": "tap", "file": "sim/tb/mosaic_bringup_tb.sv", "decl": "c_evt_epc", "relation": "exact", "declared_bits": 64},
+        {"kind": "tap", "file": "sim/tb/unit_sv/mosaic_bringup_tb.sv", "decl": "c_evt_epc", "relation": "exact", "declared_bits": 64},
         {"kind": "tap", "file": "sim/common/event_tap.h", "decl": "epc", "relation": "container", "declared_bits": 64, "why": "host uint64_t names the same 64-bit field one for one"},
-        {"kind": "pending_rtl", "file": "rtl/core/mosaic_retire.sv", "decl": "ev_trap_epc", "why": "the retire unit exports the trap PC on its single-lane handoff port (trap_pc) but not as a per-lane event field; the freeze declares the event port it must grow (reconciliation F-3)"}
+        {"kind": "pending_rtl", "file": "rtl/core/backend/mosaic_retire.sv", "decl": "ev_trap_epc", "why": "the retire unit exports the trap PC on its single-lane handoff port (trap_pc) but not as a per-lane event field; the freeze declares the event port it must grow (reconciliation F-3)"}
       ]
     }
   ],
@@ -614,29 +614,29 @@
       "source": "sim/common/event_tap.h RetireEvent.seq, bound by sim/harness/tb_harness.cpp Run()",
       "finding": "event_tap.h documents `seq` as a per-hart monotonic counter that wraps at the contracted modulus, but the I-004 harness binds it to its loop's cycle counter (`event.seq = cycle`) and the same struct has no cycle field at all. The two meanings are indistinguishable in the record the harness writes, and the value never wraps at a modulus because nothing is counting retirements.",
       "decided_by": "docs/validation-plan.md#3 Header: '每 hart event_id 单调，retire_order 只对退休递增' -- the order counter advances on retirements only, and a cycle counter is not that value; the plan's rule 4 forbids comparing cycle numbers across microarchitectures, which is why cycle must be a separate observed field.",
-      "verdict": "the schema is right and the harness binding is wrong: retire_seq is the retire counter (source: rtl/core/mosaic_retire.sv ev_seq), cycle is a second observed field, and the I-004 harness must bind seq from a retirement count and put its cycle in cycle."
+      "verdict": "the schema is right and the harness binding is wrong: retire_seq is the retire counter (source: rtl/core/backend/mosaic_retire.sv ev_seq), cycle is a second observed field, and the I-004 harness must bind seq from a retirement count and put its cycle in cycle."
     },
     {
       "id": "F-2",
       "field": "mem_size",
-      "source": "sim/tb/mosaic_bringup_tb.sv c_evt_store_size (4 bits) versus rtl/core/mosaic_retire.sv ev_store_size (3 bits per lane)",
-      "finding": "the two producers declare different widths for the same field: the bring-up wrapper port is [3:0] while the retire unit's per-lane field is 3 bits, matching mosaic_pkg's 3-bit SZ_* encoding (sim/tb/mosaic_bringup_tb.sv's own size_bytes() takes logic [2:0]).",
-      "decided_by": "mosaic_pkg's SZ_BYTE/SZ_HALF/SZ_WORD encoding is 3 bits (rtl/core/mosaic_pkg.sv, consumed as logic [2:0] by the harness's size_bytes()); a size is never a 4-bit quantity in this project.",
+      "source": "sim/tb/unit_sv/mosaic_bringup_tb.sv c_evt_store_size (4 bits) versus rtl/core/backend/mosaic_retire.sv ev_store_size (3 bits per lane)",
+      "finding": "the two producers declare different widths for the same field: the bring-up wrapper port is [3:0] while the retire unit's per-lane field is 3 bits, matching mosaic_pkg's 3-bit SZ_* encoding (sim/tb/unit_sv/mosaic_bringup_tb.sv's own size_bytes() takes logic [2:0]).",
+      "decided_by": "mosaic_pkg's SZ_BYTE/SZ_HALF/SZ_WORD encoding is 3 bits (rtl/common/mosaic_pkg.sv, consumed as logic [2:0] by the harness's size_bytes()); a size is never a 4-bit quantity in this project.",
       "verdict": "the 3-bit retire-unit field is the contract and the schema freezes 3; the wrapper's 4-bit port is a host-facing container and is recorded as one, not silently widened into the schema."
     },
     {
       "id": "F-3",
       "field": "pc_after, insn_bits, trap_epc",
-      "source": "rtl/core/mosaic_retire.sv ev_* ports",
+      "source": "rtl/core/backend/mosaic_retire.sv ev_* ports",
       "finding": "the out-of-order retire stream is complete for the architectural effects it owns (register, CSR, store, trap cause/tval, identity) but carries no architectural next PC, no instruction bits and no per-lane epc. Only the bring-up tap exports those, and it is a single-lane in-order core with no identity.",
       "decided_by": "docs/validation-plan.md#3 Instruction: 'pc_before, pc_after, insn_bits, ... 禁止 blanket PC mask、压缩指令低位丢失或把 fetch PC 当 commit PC' -- the canonical event requires the committed instruction's bits and next PC, and deriving them from pc_before is the forbidden shortcut.",
       "verdict": "the schema is right and the out-of-order retire path is incomplete: the freeze declares the three ports it must grow (ev_insn, ev_pc_after, ev_trap_epc). Until they exist, the unit proof drives those fields from the scenario and they are listed as NOT verified against the retire unit.",
-      "status": "2026-10-02, schema v2: LANDED for insn_bits. I-041 added ev_insn to rtl/core/mosaic_retire.sv, so insn_bits now has its rtl_lane producer, is no longer a pending_rtl source, and is no longer printed as a gap; its validity rule (a faulted instruction's bits are zero) is unchanged and holds on the RTL path. ev_pc_after and ev_trap_epc remain declared gaps and are still printed on every run."
+      "status": "2026-10-02, schema v2: LANDED for insn_bits. I-041 added ev_insn to rtl/core/backend/mosaic_retire.sv, so insn_bits now has its rtl_lane producer, is no longer a pending_rtl source, and is no longer printed as a gap; its validity rule (a faulted instruction's bits are zero) is unchanged and holds on the RTL path. ev_pc_after and ev_trap_epc remain declared gaps and are still printed on every run."
     },
     {
       "id": "F-4",
       "field": "kind",
-      "source": "rtl/core/mosaic_lsu_endpoint.sv",
+      "source": "rtl/core/lsu_cache/mosaic_lsu_endpoint.sv",
       "finding": "the memory endpoint exports counters and last-fault values but no event tap, so nothing in the implemented p0 path can emit the visibility of a committed store. The plan keeps the commit-store and the drain apart, so without this record a store's side effect can only be checked against final memory, not attributed to an instruction.",
       "decided_by": "docs/validation-plan.md#3 Memory operation: 'commit-store 与 store-buffer drain/MEM_VISIBLE 是不同事件'.",
       "verdict": "the schema is right and the memory path has no producer: the freeze defines the MEM_VISIBLE record and the unit proof emits it from the harness memory side effect; a DUT-side producer is a declared gap (NOT verified)."
@@ -652,7 +652,7 @@
     {
       "id": "F-6",
       "field": "mem_is_store, mem_addr, mem_data, mem_size, csr_write_valid, csr_addr, csr_value",
-      "source": "rtl/core/mosaic_core.sv, the retire instance's payload bus",
+      "source": "rtl/core/backend/mosaic_core.sv, the retire instance's payload bus",
       "finding": "the retire unit declares and drives every one of these per-lane fields, but the integrated core tied pay_is_store, pay_store_addr, pay_store_data, pay_store_size, pay_csr_we, pay_csr_addr and pay_csr_value to constant zero, so through the integrated path ev_store, ev_store_size and ev_csr_* were always zero even though the frozen schema declares them: the fields had a producer in the RTL and no producer in the machine. Found and reported by V-013 (results/reports/V-013-retire.md section 6.2), which measured 0 of 11 retiring stores carrying the flag while the store queue authorised exactly those 11.",
       "decided_by": "docs/validation-plan.md#3 Memory operation and CSR groups: a committed store's address, data and size and a retiring CSR write's address and value are architectural effects of that instruction, so an event that cannot name them cannot be compared against a reference model that applies them.",
       "verdict": "the schema is right and the integration was incomplete: the payload is now wired from the store queue (the entry the queue authorises, address = base + imm, the sum the endpoint's adder forms) and from the CSR file's own read-back in the retirement cycle, and CASE=core.event_payload compares the fields one by one against a second implementation of the ISA's addressing and Zicsr rules. F-4 is unaffected: a store's *retirement* (kind RETIRE, mem_is_store 1) is now produced, and the separate MEM_VISIBLE record still has no DUT-side producer."
@@ -660,7 +660,7 @@
     {
       "id": "F-7",
       "field": "insn_len",
-      "source": "rtl/core/mosaic_retire.sv ev_len (per-lane RET_SIZE_W = 3), tap source sim/common/event_tap.h RetireEvent.insn_len",
+      "source": "rtl/core/backend/mosaic_retire.sv ev_len (per-lane RET_SIZE_W = 3), tap source sim/common/event_tap.h RetireEvent.insn_len",
       "finding": "the RV64C package (I-041) made the retire unit carry a per-lane instruction length so that a compressed instruction's own length travels to the architectural record, but the frozen v1 schema listed no length field at all: ev_len was a declaration the schema did not map, which is exactly the drift tools/check_event_contract.py reports as INV-TAPDECL (and the reason this revision exists).",
       "decided_by": "docs/validation-plan.md#3 Instruction: 'pc_before, pc_after, insn_bits, insn_len, priv_before/after' and the V-008 card's rule that a compressed instruction's PC and length are its own, not the fetch unit's -- so the length is a field of the record and a consumer must not re-derive it from the opcode's low bits.",
       "verdict": "the RTL is right and the frozen schema lagged: schema v2 adds insn_len, 3 bits (RET_SIZE_W), sourced exactly from ev_len as an rtl_lane producer, valid on RETIRE and TRAP, sampled settled_pre_edge, with the host record carrying it as an 8-bit container. The plan writes insn_len:u8, but that is a container width for a future interface: an RV64 instruction is 2 or 4 bytes, and the freeze narrows to the producer's own width exactly as it already narrowed hart_id (1 bit, not u32), retire_seq (8 bits, not u64) and kind (2 bits, not a full enum). Values other than 2 and 4 are not produced; a consumer treats them as invalid rather than re-deriving the length. The schema version moves 1 -> 2 because the record's byte layout changed."

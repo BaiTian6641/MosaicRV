@@ -4,7 +4,7 @@
 // The DUT is `mosaic_vrf`: a banked vector register file with a fixed
 // logical-element-to-bank/row mapping, per-bank conflict arbitration and a
 // read-lifetime guard. It is never its own oracle: an independent software model
-// (`Shadow`, below) restates the contract from rtl/core/mosaic_vrf.sv's header
+// (`Shadow`, below) restates the contract from rtl/core/fpu_vpu/mosaic_vrf.sv's header
 // and is compared against the DUT's whole output surface every cycle. A model
 // that agreed with the DUT by construction would agree with a wrong DUT, so the
 // model is written from the prose and the RTL is not read by it.

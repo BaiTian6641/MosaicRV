@@ -46,7 +46,7 @@ PROFILE = "p3"
 MUTANTS = [
     (
         "MOSAIC_MH_MUTANT_IGNORE_HART",
-        "rtl/core/mosaic_multihart.sv",
+        "rtl/core/backend/mosaic_multihart.sv",
         "the response matcher ignores the hart and routes every response to hart "
         "0's slot of that source, so a hart-1 response can be delivered to hart 1 "
         "only if hart 0 was not expecting one -- the card's 'hart-ID reuse "
@@ -55,7 +55,7 @@ MUTANTS = [
     ),
     (
         "MOSAIC_MH_MUTANT_REUSE_TAG",
-        "rtl/core/mosaic_multihart.sv",
+        "rtl/core/backend/mosaic_multihart.sv",
         "every request is tagged hart 0, so a response for hart 1's request comes "
         "back naming hart 0's slot and is either dropped as an ownership mismatch "
         "or delivered to the wrong hart: hart 1 never completes",
@@ -63,14 +63,14 @@ MUTANTS = [
     ),
     (
         "MOSAIC_MH_MUTANT_GLOBAL_REDIRECT",
-        "rtl/core/mosaic_multihart.sv",
+        "rtl/core/backend/mosaic_multihart.sv",
         "hart 0's redirect resets hart 1 -- a global redirect clearing the other "
         "hart, the card's first named fail mode",
         "equals its own reference",
     ),
     (
         "MOSAIC_MH_MUTANT_ONE_HART_BUS",
-        "rtl/core/mosaic_multihart.sv",
+        "rtl/core/backend/mosaic_multihart.sv",
         "the arbiter never grants hart 1, so the second hart's requests never "
         "reach the shared service: the sharing claim is false and hart 1 stops "
         "making progress",
@@ -109,7 +109,7 @@ def build(entry: dict, defines: list, build_dir: str) -> str:
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", PROFILE, "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", PROFILE, "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]

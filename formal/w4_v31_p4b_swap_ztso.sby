@@ -56,11 +56,11 @@ bmc_lq_ztso: setundef -zero -params
 bmc_lq_ztso: setundef -init -zero
 
 [files]
-rtl/core/mosaic_pkg.sv
-rtl/core/mosaic_uop_pkg.sv
-rtl/core/mosaic_lq_ring.svh
-rtl/core/mosaic_rename.sv
-rtl/core/mosaic_load_queue.sv
+rtl/common/mosaic_pkg.sv
+rtl/common/mosaic_uop_pkg.sv
+rtl/core/lsu_cache/mosaic_lq_ring.svh
+rtl/core/backend/mosaic_rename.sv
+rtl/core/lsu_cache/mosaic_load_queue.sv
 formal/w4_v31_p4b_swap_ztso.sv
 
 [file mosaic_cfg_pkg.svh]

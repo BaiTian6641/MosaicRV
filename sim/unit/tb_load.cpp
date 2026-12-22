@@ -2,7 +2,7 @@
 // tb_load.cpp -- CASE=lsu.byte_forwarding, work package I-035.
 //
 // The DUT is never its own oracle. The shadow below is an independent model of
-// the *contract* documented in rtl/core/mosaic_load_queue.sv and on the card:
+// the *contract* documented in rtl/core/lsu_cache/mosaic_load_queue.sv and on the card:
 //
 //   * an ordered consumer stream, with forwarding bytes frozen at issue;
 //   * an ordered store list (the store queue's contents as the driver drove

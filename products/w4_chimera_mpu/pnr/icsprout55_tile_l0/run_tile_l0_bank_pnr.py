@@ -192,7 +192,7 @@ read_slang --std 1800-2017 --single-unit --unroll-limit=65536 -DSYNTHESIS -Irtl/
   -GSYNC_DATA_RD=1 -GUSE_ICS55_HARD_SRAM=1 \\
   --top mosaic_tile_l0_bank \\
   products/w4_chimera_mpu/nodes/icsprout55/w4_tile_l0_data_ics55.sv \\
-  rtl/core/mosaic_tile_l0_bank.sv
+  rtl/core/lsu_cache/mosaic_tile_l0_bank.sv
 hierarchy -check -top mosaic_tile_l0_bank
 proc
 opt_expr

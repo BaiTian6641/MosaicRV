@@ -4,7 +4,7 @@
 // (`Sky130HD >= 240 MHz` & `IHP SG13G2 >= 300 MHz`).
 //
 // Drop-in port-compatible 15-FO4 pipeline equivalent to canonical
-// `rtl/core/mosaic_amo_unit.sv` (keeping `rtl/core/mosaic_amo_unit.sv`
+// `rtl/core/lsu_cache/mosaic_amo_unit.sv` (keeping `rtl/core/lsu_cache/mosaic_amo_unit.sv`
 // untouched). Inserts one registered `CAS_CMP` pipeline stage between
 // `CAS_RD_WAIT` and `CAS_WR_REQ` while holding `cas_lock_o == 1'b1`
 // continuously across the atomic read-compare-conditional-write sequence:
@@ -16,7 +16,7 @@
 //
 // Pedagogical Design Notes (UW-Madison ECE 551 Synthesis / ECE 552 Microarch):
 //   * Original Bottleneck: After closing `w4_alu_pipe240` and
-//     `w4_ztso_snoop_banked`, canonical `rtl/core/mosaic_amo_unit.sv` became
+//     `w4_ztso_snoop_banked`, canonical `rtl/core/lsu_cache/mosaic_amo_unit.sv` became
 //     the sole failing path in `w4_chimera_mpu_bus_macro` (4.632 ns / 215.9 MHz
 //     on Sky130HD): its single-cycle `CAS_RD_WAIT` state chained byte-lane
 //     right-shift -> 64b compare -> conditional swap mux -> byte-lane

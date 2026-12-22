@@ -3,7 +3,7 @@
 // formal/wcb_coherence_ordering_harness.sv -- Wave 26 Track B Formal Proof
 //
 // Proves byte-exact refinement, unique-line invariant, zero stale forwarding,
-// and strict coherence/ordering properties for `rtl/core/mosaic_wcb.sv` under
+// and strict coherence/ordering properties for `rtl/core/lsu_cache/mosaic_wcb.sv` under
 // BMC, unbounded k-induction (`prove`), reachability (`cover`), and 5 compile-
 // time RTL negative-control mutants:
 //   - MOSAIC_WCB_MUTANT_DROP_OLD_BYTE

@@ -38,14 +38,14 @@ CASE_ID = "vec.integrated"
 MUTANTS = [
     (
         "MOSAIC_CORE_MUTANT_VEC_RETIRE_INCOMPLETE",
-        "rtl/core/mosaic_core.sv",
+        "rtl/core/backend/mosaic_core.sv",
         "the engine calls a macro complete the cycle after it launches, so a "
         "vector instruction retires with its element progress unfinished",
         "C[0]",
     ),
     (
         "MOSAIC_VEC_RESTART_MUTANT_WHOLE_TRAP",
-        "rtl/core/mosaic_vec_restart.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_restart.sv",
         "a fault at element k is reported for the whole macro with vstart reset "
         "to zero instead of the faulting element's index, so the restart is not "
         "precise",
@@ -53,7 +53,7 @@ MUTANTS = [
     ),
     (
         "MOSAIC_CORE_MUTANT_VEC_STALE_PACKET",
-        "rtl/core/mosaic_core.sv",
+        "rtl/core/backend/mosaic_core.sv",
         "a packet from the macro a redirect cancelled is accepted into the "
         "successor's progress (the integration's one-macro barrier makes a "
         "genuine one unreachable, so the injection synthesises the offer; the "
@@ -62,14 +62,14 @@ MUTANTS = [
     ),
     (
         "MOSAIC_CORE_MUTANT_VEC_IGNORE_VS_OFF",
-        "rtl/core/mosaic_core.sv",
+        "rtl/core/backend/mosaic_core.sv",
         "mstatus.VS == Off stops forbidding vector state, so a vector "
         "instruction executes from a configuration the ISA says must trap",
         "trap",
     ),
     (
         "MOSAIC_CORE_MUTANT_VEC_EEW_EQUAL",
-        "rtl/core/mosaic_core.sv",
+        "rtl/core/backend/mosaic_core.sv",
         "a vector load's EEW is required to equal vtype.SEW again, so a legal "
         "narrow load (vle8.v under SEW=32, EMUL=1/4) is refused as an illegal "
         "instruction",
@@ -94,7 +94,7 @@ def build(entry: dict, profile: str, defines: list, build_dir: str) -> str:
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]

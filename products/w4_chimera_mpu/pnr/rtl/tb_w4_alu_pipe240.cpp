@@ -1,6 +1,6 @@
 // ============================================================================
 // tb_w4_alu_pipe240.cpp -- Exhaustive II=1 Verilator equivalence prover for
-// `w4_alu_pipe240` vs canonical `rtl/core/mosaic_alu.sv`.
+// `w4_alu_pipe240` vs canonical `rtl/core/backend/mosaic_alu.sv`.
 // ============================================================================
 
 #include "Vtb_w4_alu_pipe240_top.h"

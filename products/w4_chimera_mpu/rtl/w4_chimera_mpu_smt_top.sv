@@ -3,7 +3,7 @@
 // w4_chimera_mpu_smt_top.sv -- Optional 2-Thread Adaptive SMT Product Top
 // (`W4-Chimera-MPU-SMT`, `SKU=W4_SMT`, `SMT_THREADS=2`, Wave 16A-3).
 //
-// Zero duplicated core RTL: wraps canonical `rtl/core/mosaic_smt_core.sv`
+// Zero duplicated core RTL: wraps canonical `rtl/core/backend/mosaic_smt_core.sv`
 // (two live full-RVA23S64 + H-extension + RVV 1.0 thread contexts `u_h0`,
 // `u_h1` under `mosaic_personality_ctrl` SCALAR/SMT/BORROW/RVV switching and
 // `mosaic_hart_borrow` isolation) with SKU identity/geometry lock, active-low

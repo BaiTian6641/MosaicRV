@@ -39,27 +39,27 @@ CASE_ID = "core.cbo_program"
 MUTANTS = [
     (
         "MOSAIC_CORE_MUTANT_CBO_RESERVED_LEGAL",
-        "rtl/core/mosaic_core.sv",
+        "rtl/core/backend/mosaic_core.sv",
         "every imm[4:0] on the CBO opcode is accepted, so a reserved encoding "
         "runs as cbo.zero instead of being refused as an illegal instruction",
         "cbo rs2=00011 (reserved) takes exactly one illegal-instruction exception",
     ),
     (
         "MOSAIC_CACHE_MUTANT_CBO_INVAL_AS_CLEAN",
-        "rtl/core/mosaic_cache.sv",
+        "rtl/core/lsu_cache/mosaic_cache.sv",
         "cbo.inval is performed as a clean: the modified copy is written back "
         "and KEPT, so it neither drops the line nor skips the write transfer",
         "ld x13, 8(x9)",
     ),
     (
         "MOSAIC_CACHE_MUTANT_CBO_ZERO_NOP",
-        "rtl/core/mosaic_cache.sv",
+        "rtl/core/lsu_cache/mosaic_cache.sv",
         "cbo.zero performs no store at all, so the block keeps the bytes it had",
         "ld x10, 0(x9)",
     ),
     (
         "MOSAIC_CORE_MUTANT_CBO_IGNORE_PMM",
-        "rtl/core/mosaic_core.sv",
+        "rtl/core/backend/mosaic_core.sv",
         "a cache-block operation's effective address skips "
         "mosaic_pkg::pmm_data_addr, so a CBO on a tagged address names the "
         "tagged address -- an address in no region -- instead of the block the "
@@ -68,7 +68,7 @@ MUTANTS = [
     ),
     (
         "MOSAIC_LSU_MUTANT_CBO_TRAP_MISALIGN",
-        "rtl/core/mosaic_lsu_endpoint.sv",
+        "rtl/core/lsu_cache/mosaic_lsu_endpoint.sv",
         "a cache-block operation is checked for alignment like a load or store, "
         "so an address that is not block-aligned raises a misaligned exception "
         "instead of naming the block that contains it",
@@ -93,7 +93,7 @@ def build(entry: dict, defines: list, profile: str, build_dir: str) -> str:
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]

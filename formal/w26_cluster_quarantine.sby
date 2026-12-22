@@ -20,8 +20,8 @@ opt -full
 
 [files]
 rtl/common/mosaic_icg.sv
-rtl/common/mosaic_sram_1rw.sv
-rtl/core/mosaic_l2_xor_comp.sv
-rtl/core/mosaic_l2_bank.sv
-rtl/core/mosaic_l2_coh_dir.sv
+rtl/core/sram/mosaic_sram_1rw.sv
+rtl/core/lsu_cache/mosaic_l2_xor_comp.sv
+rtl/core/lsu_cache/mosaic_l2_bank.sv
+rtl/core/lsu_cache/mosaic_l2_coh_dir.sv
 formal/w26_cluster_quarantine.sv

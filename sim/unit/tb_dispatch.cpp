@@ -7,7 +7,7 @@
 // the home-bank hint derived from it, and the insert port each macro actually
 // leaves through).
 //
-// The rule the fixture holds dispatch to (rtl/core/mosaic_dispatch.sv, "The
+// The rule the fixture holds dispatch to (rtl/core/backend/mosaic_dispatch.sv, "The
 // affinity walk"):
 //
 //   * a MUL/DIV or FP macro is pinned to cluster 0 (the shared-unit route) and

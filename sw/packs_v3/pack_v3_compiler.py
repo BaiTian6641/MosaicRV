@@ -13,12 +13,12 @@ hardware-exact W4 v3.1 `u_v31_fe` CSR command streams:
   - `CSR_SCFG_CHIMERA (0x5C0)` & `CSR_V31_CFG (0x5C8)` metadata
 
 Every bit position is 100% aligned with frozen RTL:
-  - `rtl/core/mosaic_chimera_bndry_predec.sv`
-  - `rtl/core/mosaic_chimera_d0_slicer.sv`
-  - `rtl/core/mosaic_chimera_microstate.sv`
-  - `rtl/core/mosaic_chimera_d1_d2_pipe.sv`
-  - `rtl/core/mosaic_chimera_uop_bridge.sv`
-  - `rtl/core/mosaic_core.sv`
+  - `rtl/core/chimera/mosaic_chimera_bndry_predec.sv`
+  - `rtl/core/chimera/mosaic_chimera_d0_slicer.sv`
+  - `rtl/core/chimera/mosaic_chimera_microstate.sv`
+  - `rtl/core/chimera/mosaic_chimera_d1_d2_pipe.sv`
+  - `rtl/core/chimera/mosaic_chimera_uop_bridge.sv`
+  - `rtl/core/backend/mosaic_core.sv`
 
 Zero hardcoded guest opcodes in RTL (R01 == 0). Reflected Castagnoli CRC-32C
 (polynomial 0x82F63B78, identical to `sw/millicode/build_millicode.py`).

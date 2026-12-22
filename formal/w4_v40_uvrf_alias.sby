@@ -67,5 +67,5 @@ bmc_data: opt -fast
 bmc_data: setundef -anyseq
 
 [files]
-rtl/core/mosaic_uvrf.sv
+rtl/core/fpu_vpu/mosaic_uvrf.sv
 formal/w4_v40_uvrf_alias_harness.sv

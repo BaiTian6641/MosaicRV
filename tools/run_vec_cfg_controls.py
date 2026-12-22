@@ -45,28 +45,28 @@ CASE_ID = "rvv.vset_boundaries"
 MUTANTS = [
     (
         "MOSAIC_VEC_MUTANT_AVL_UNCLAMPED",
-        "rtl/core/mosaic_vec_cfg.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_cfg.sv",
         "an AVL band above VLMAX returns the unclamped AVL, so vl is chosen "
         "outside the range the spec allows (vl = AVL > VLMAX)",
         "is not a legal choice",
     ),
     (
         "MOSAIC_VEC_MUTANT_VILL_NO_BLOCK",
-        "rtl/core/mosaic_vec_cfg.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_cfg.sv",
         "vill does not block execution, so a vector instruction that depends on "
         "an unsupported vtype is allowed to execute",
         "not blocked by vill",
     ),
     (
         "MOSAIC_VEC_MUTANT_REPLAY_NEW_VTYPE",
-        "rtl/core/mosaic_vec_cfg.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_cfg.sv",
         "a replay is served the current (newer) vtype instead of the snapshot "
         "the macro was issued under",
         "used the newer vtype",
     ),
     (
         "MOSAIC_VEC_MUTANT_SILENT_M1",
-        "rtl/core/mosaic_vec_cfg.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_cfg.sv",
         "an unsupported SEW/LMUL encoding is silently accepted as SEW=8, LMUL=1 "
         "instead of setting vill",
         "did not set vill",
@@ -90,7 +90,7 @@ def build(entry: dict, profile: str, defines: list, build_dir: str) -> str:
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]

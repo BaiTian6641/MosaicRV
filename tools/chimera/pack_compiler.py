@@ -3951,7 +3951,7 @@ def serialize_pack_v2_hw_cpp_header(
     ns = re.sub(r"[^a-zA-Z0-9_]", "_", cp.pack_name)
     guard = f"CHIMERA_V2_HW_{ns.upper()}_H_"
 
-    # Hardware emitter template kinds & domains (rtl/core/mosaic_chimera_emitter.sv)
+    # Hardware emitter template kinds & domains (archive/rtl_legacy_chimera/mosaic_chimera_emitter.sv)
     TPL_ALU = 6
     TPL_MULDIV = 7
     TPL_VEC = 9

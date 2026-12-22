@@ -14,7 +14,7 @@ Phases:
      owned by the gate lane; absent helper = named failure, never a fallback
      id);
   2. build the DUT capture case (sim/unit/tb_core_nemu.cpp behind
-     sim/tb/mosaic_core_tb.sv) with Verilator under exactly the run_unit
+     sim/tb/unit_sv/mosaic_core_tb.sv) with Verilator under exactly the run_unit
      conventions -- same flags, same include paths, same stale-build stamp
      rule -- from the recorded vec.selfcheck_corpus core inventory;
   3. run the DUT over an EXISTING immutable ELF (used as input, never

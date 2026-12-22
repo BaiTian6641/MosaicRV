@@ -47,7 +47,7 @@ PROFILE = "p3"
 MUTANTS = [
     (
         "MOSAIC_MUTANT_MHARTID_SHARED",
-        "rtl/core/mosaic_core.sv",
+        "rtl/core/backend/mosaic_core.sv",
         "the CSR file is wired back to the single generated mhartid constant, so "
         "both harts report the same id -- the card's 'treating several software "
         "threads as one hart' failure made concrete. The distinctness check must "
@@ -56,7 +56,7 @@ MUTANTS = [
     ),
     (
         "MOSAIC_MH_CTX_MUTANT_HALT_ALL",
-        "rtl/core/mosaic_multihart.sv",
+        "rtl/core/backend/mosaic_multihart.sv",
         "hart 0's WFI halt resets hart 1 -- the card's 'one hart stopping "
         "implicitly stops the others' failure, injected at the wrapper",
         "hart 1 retired its program and parked",
@@ -88,7 +88,7 @@ def build(entry: dict, defines: list, build_dir: str) -> str:
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", PROFILE, "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", PROFILE, "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]

@@ -143,8 +143,8 @@ bmc_ustate: opt -fast
 bmc_ustate: setundef -anyseq
 
 [files]
-rtl/core/mosaic_slot0_hook_cam.sv
-rtl/core/mosaic_chimera_bndry_predec.sv
-rtl/core/mosaic_chimera_d0_slicer.sv
-rtl/core/mosaic_chimera_microstate.sv
+rtl/core/chimera/mosaic_slot0_hook_cam.sv
+rtl/core/chimera/mosaic_chimera_bndry_predec.sv
+rtl/core/chimera/mosaic_chimera_d0_slicer.sv
+rtl/core/chimera/mosaic_chimera_microstate.sv
 formal/w4_v31_p2a_fe_blocks.sv

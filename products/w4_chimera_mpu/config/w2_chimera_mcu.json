@@ -64,7 +64,7 @@
   },
   "target_nodes": ["icsprout55", "ihp_sg13g2", "nangate45"],
   "verification": {
-    "verilator_tb": "sim/tb/tb_w25_5_mcu_family.cpp",
+    "verilator_tb": "archive/sim_prototypes/tb_w25_5_mcu_family.cpp",
     "negative_elaboration_guard_tested": true,
     "r01_clean": true
   }

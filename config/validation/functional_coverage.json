@@ -53,7 +53,7 @@
       "id": "UNR-01",
       "cross": {"opcode_class": "FENCE", "route": "REMOTE_CLUSTER_LINK"},
       "proof_type": "structural_and_formal_bmc",
-      "rtl_authority": "rtl/core/mosaic_steering.sv",
+      "rtl_authority": "rtl/core/backend/mosaic_steering.sv",
       "formal_property": "p_unr01_no_remote_fence",
       "justification": "FENCE and FENCE.I are local hart ordering/ICache-invalidate barriers handled by the local control and store-queue drain path; mosaic_steering and mosaic_remote_link only carry ALU/execution uOPs (`alu_op_e`) and structurally cannot issue a FENCE over the remote cluster link."
     },
@@ -61,7 +61,7 @@
       "id": "UNR-02",
       "cross": {"opcode_class": "CSR_SYSTEM", "route": "REMOTE_CLUSTER_LINK"},
       "proof_type": "structural_and_formal_bmc",
-      "rtl_authority": "rtl/core/mosaic_csr.sv",
+      "rtl_authority": "rtl/core/backend/mosaic_csr.sv",
       "formal_property": "p_unr02_no_remote_csr",
       "justification": "Zicsr, ECALL, EBREAK, MRET/SRET, and WFI read and mutate hart-local privileged state in mosaic_csr and mosaic_retire; they are never steerable to a remote execution cluster."
     },
@@ -69,7 +69,7 @@
       "id": "UNR-03",
       "cross": {"exception": "SYNC_TRAP_ILLEGAL_MISALIGN", "dependency": "RAW_BYPASS_WRITEBACK"},
       "proof_type": "formal_sby_bmc_and_inductive",
-      "rtl_authority": "rtl/core/mosaic_retire.sv",
+      "rtl_authority": "rtl/core/backend/mosaic_retire.sv",
       "formal_property": "p_unr03_trap_suppresses_rd_wb",
       "justification": "When an instruction takes a synchronous exception (`evt_trap_o == 1`), both mosaic_bringup_core and mosaic_retire force `evt_has_rd_o = 0` and suppress register file commit (`rd_we = 0`), making destination register writeback on a trapping instruction unreachable."
     },
@@ -77,7 +77,7 @@
       "id": "UNR-04",
       "cross": {"dependency": "X0_DEPENDENCY_DEST", "effect": "NONZERO_ARCH_OR_PRF_MUTATION"},
       "proof_type": "formal_sby_bmc_and_inductive",
-      "rtl_authority": "rtl/core/mosaic_rename.sv",
+      "rtl_authority": "rtl/core/backend/mosaic_rename.sv",
       "formal_property": "p_unr04_x0_never_allocates_or_mutates",
       "justification": "Architectural register x0 is hardwired to zero: mosaic_rename asserts `alloc_is_x0 = 1` and `alloc_new_valid = 0` when `rd == 5'd0`, mosaic_wb_arbiter suppresses `dst_ok` when `dst.x0 == 1`, and `arch_x[0]` is invariant `64'd0`."
     },
@@ -85,7 +85,7 @@
       "id": "UNR-05",
       "cross": {"route": "LOCAL_CLUSTER_DRAINING", "effect": "NEW_UOP_ADMISSION_DURING_STOP_ADMIT"},
       "proof_type": "formal_sby_bmc_and_inductive",
-      "rtl_authority": "rtl/core/mosaic_owner_fsm.sv",
+      "rtl_authority": "rtl/core/lsu_cache/mosaic_owner_fsm.sv",
       "formal_property": "p_unr05_no_admit_while_draining",
       "justification": "During ownership handoff states S_STOP, S_DRAIN, S_ACK, and S_PUBLISH, mosaic_owner_fsm asserts `o_stop_admit = 1` and blocks new uOP admissions until the transition completes."
     }

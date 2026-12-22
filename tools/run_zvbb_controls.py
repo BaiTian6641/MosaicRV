@@ -18,7 +18,7 @@ files -- and runs it. Every mutant must:
 The two defects are the *normal* direction (a rotate computed as a logical
 shift) and the *reserved/illegal* direction (the over-wide widening shift
 executes instead of trapping). The latter define is read by both
-rtl/core/mosaic_vec_alu.sv (the unit's width gate) and rtl/core/mosaic_core.sv
+rtl/core/fpu_vpu/mosaic_vec_alu.sv (the unit's width gate) and rtl/core/backend/mosaic_core.sv
 (the descriptor's class mapping), which is why its source entry names the core
 file but the same `-D` reaches both.
 
@@ -49,14 +49,14 @@ CASE_ID = "rvv.zvbb_core"
 MUTANTS = [
     (
         "MOSAIC_VEC_ALU_MUTANT_ZVBB_ROR_AS_SHR",
-        "rtl/core/mosaic_vec_alu.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_alu.sv",
         "vror is computed as a logical right shift, so the bits rotated off the "
         "bottom are lost",
         "vror[0]",
     ),
     (
         "MOSAIC_MUTANT_ZVBB_WIDE_OK",
-        "rtl/core/mosaic_core.sv",
+        "rtl/core/backend/mosaic_core.sv",
         "the widening shift's legality is not enforced, so vwsll with "
         "2*SEW > ELEN executes instead of trapping illegal",
         "does not stop the machine",
@@ -80,7 +80,7 @@ def build(entry: dict, profile: str, defines: list, build_dir: str) -> str:
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]

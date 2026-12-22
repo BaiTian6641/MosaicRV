@@ -12,35 +12,35 @@ import run_unit
 
 CONTROLS = {
     "muldiv.long_latency_and_reuse": (
-        ("MOSAIC_MULDIV_MUTANT_DIV0_ZERO", "rtl/core/mosaic_muldiv.sv", ""),
-        ("MOSAIC_MULDIV_MUTANT_FLUSH_IGNORED", "rtl/core/mosaic_muldiv.sv", ""),
-        ("MOSAIC_WB_MUTANT_STALE_WRITES", "rtl/core/mosaic_wb_arbiter.sv", ""),
+        ("MOSAIC_MULDIV_MUTANT_DIV0_ZERO", "rtl/core/backend/mosaic_muldiv.sv", ""),
+        ("MOSAIC_MULDIV_MUTANT_FLUSH_IGNORED", "rtl/core/backend/mosaic_muldiv.sv", ""),
+        ("MOSAIC_WB_MUTANT_STALE_WRITES", "rtl/core/backend/mosaic_wb_arbiter.sv", ""),
     ),
     "rename.prf_unique_producer": (
-        ("MOSAIC_RENAME_MUTANT_X0_ALLOC", "rtl/core/mosaic_rename.sv", ""),
-        ("MOSAIC_RENAME_MUTANT_SAME_TAG_LANE1", "rtl/core/mosaic_rename.sv", ""),
-        ("MOSAIC_PRF_MUTANT_IGNORE_STORED_GEN", "rtl/core/mosaic_prf.sv", ""),
-        ("MOSAIC_WB_MUTANT_DUP_WRITES", "rtl/core/mosaic_wb_arbiter.sv", ""),
+        ("MOSAIC_RENAME_MUTANT_X0_ALLOC", "rtl/core/backend/mosaic_rename.sv", ""),
+        ("MOSAIC_RENAME_MUTANT_SAME_TAG_LANE1", "rtl/core/backend/mosaic_rename.sv", ""),
+        ("MOSAIC_PRF_MUTANT_IGNORE_STORED_GEN", "rtl/core/backend/mosaic_prf.sv", ""),
+        ("MOSAIC_WB_MUTANT_DUP_WRITES", "rtl/core/backend/mosaic_wb_arbiter.sv", ""),
     ),
     "recovery.checkpoint_nested_branches": (
-        ("MOSAIC_RECOVERY_MUTANT_WRONG_CHECKPOINT", "rtl/core/mosaic_recovery.sv", ""),
-        ("MOSAIC_RECOVERY_MUTANT_NO_FREE_RESTORE", "rtl/core/mosaic_recovery.sv", ""),
-        ("MOSAIC_RECOVERY_MUTANT_RESTORE_SELF_ONLY", "rtl/core/mosaic_recovery.sv", ""),
+        ("MOSAIC_RECOVERY_MUTANT_WRONG_CHECKPOINT", "rtl/core/backend/mosaic_recovery.sv", ""),
+        ("MOSAIC_RECOVERY_MUTANT_NO_FREE_RESTORE", "rtl/core/backend/mosaic_recovery.sv", ""),
+        ("MOSAIC_RECOVERY_MUTANT_RESTORE_SELF_ONLY", "rtl/core/backend/mosaic_recovery.sv", ""),
     ),
     "epoch.lease_generation_wraparound": (
-        ("MOSAIC_LEASE_MUTANT_STALE_ACCEPT", "rtl/core/mosaic_lease_alloc.sv", ""),
-        ("MOSAIC_RECOVERY_MUTANT_APPLY_STALE_RSP", "rtl/core/mosaic_recovery.sv", ""),
-        ("MOSAIC_OWNER_MUTANT_PUBLISH_EARLY", "rtl/core/mosaic_owner_fsm.sv", ""),
+        ("MOSAIC_LEASE_MUTANT_STALE_ACCEPT", "rtl/core/backend/mosaic_lease_alloc.sv", ""),
+        ("MOSAIC_RECOVERY_MUTANT_APPLY_STALE_RSP", "rtl/core/backend/mosaic_recovery.sv", ""),
+        ("MOSAIC_OWNER_MUTANT_PUBLISH_EARLY", "rtl/core/lsu_cache/mosaic_owner_fsm.sv", ""),
     ),
     "fabric.credit_conservation_backpressure": (
-        ("MOSAIC_RESULT_FIFO_MUTANT_EXC_DROPPED", "rtl/core/mosaic_result_fifo.sv", ""),
-        ("MOSAIC_REMOTE_LINK_MUTANT_NO_CREDIT_ON_KILL", "rtl/core/mosaic_remote_link.sv", ""),
-        ("MOSAIC_LEASE_MUTANT_DOUBLE_RELEASE", "rtl/core/mosaic_lease_alloc.sv", ""),
+        ("MOSAIC_RESULT_FIFO_MUTANT_EXC_DROPPED", "rtl/common/mosaic_result_fifo.sv", ""),
+        ("MOSAIC_REMOTE_LINK_MUTANT_NO_CREDIT_ON_KILL", "rtl/core/backend/mosaic_remote_link.sv", ""),
+        ("MOSAIC_LEASE_MUTANT_DOUBLE_RELEASE", "rtl/core/backend/mosaic_lease_alloc.sv", ""),
     ),
     "fabric.bounded_forward_progress": (
-        ("MOSAIC_ARB_MUTANT_STARVE", "rtl/core/mosaic_arbiter.sv", ""),
-        ("MOSAIC_ARB_MUTANT_DROP_ON_QUOTA", "rtl/core/mosaic_arbiter.sv", ""),
-        ("MOSAIC_ARB_MUTANT_REQ_ID_SERVICE", "rtl/core/mosaic_arbiter.sv", ""),
+        ("MOSAIC_ARB_MUTANT_STARVE", "rtl/common/mosaic_arbiter.sv", ""),
+        ("MOSAIC_ARB_MUTANT_DROP_ON_QUOTA", "rtl/common/mosaic_arbiter.sv", ""),
+        ("MOSAIC_ARB_MUTANT_REQ_ID_SERVICE", "rtl/common/mosaic_arbiter.sv", ""),
     ),
 }
 

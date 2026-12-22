@@ -116,7 +116,7 @@ def ensure_l2_lib(rebuild: bool = False) -> Path:
         "-GNUM_MASTERS=2", "-GNUM_BANKS=4", "-GNUM_SETS=256",
         "-GTAG_WAYS=4", "-GDATA_WAYS=4", "-GPA_W=48",
         "-GAXI_DATA_W=64", "-GECC_EN=1",
-        "rtl/core/mosaic_pkg.sv", "rtl/core/mosaic_l2_coh_dir.sv",
+        "rtl/common/mosaic_pkg.sv", "rtl/core/lsu_cache/mosaic_l2_coh_dir.sv",
     ], log_path=BUILD_DIR / "bld_l2.log")
     return lib_a
 
@@ -210,10 +210,10 @@ def ensure_binaries(rebuild: bool = False, jobs: int = 8) -> dict[str, Path]:
             *(f"-G{k}={v}" for k, v in sp["generics"].items()),
             "-CFLAGS", f"-O1 -std=c++17 -D{sp['target_macro']} -I{ROOT}/sim/tb -I{abs_l2}",
             "-LDFLAGS", str(lib_a.resolve()),
-            "rtl/core/mosaic_pkg.sv", "rtl/core/mosaic_uop_pkg.sv",
+            "rtl/common/mosaic_pkg.sv", "rtl/common/mosaic_uop_pkg.sv",
             str(PROD / "rtl/w4_chimera_mpu_pkg.sv"),
-            "rtl/core/mosaic_core.sv", str(PROD / f"rtl/{sp['top']}.sv"),
-            "sim/tb/tb_w27_273a_w8pod_l2_shootout.cpp",
+            "rtl/core/backend/mosaic_core.sv", str(PROD / f"rtl/{sp['top']}.sv"),
+            "archive/sim_prototypes/tb_w27_273a_w8pod_l2_shootout.cpp",
         ]
         run_cmd(cmd, log_path=BUILD_DIR / f"bld_{name}.log")
 

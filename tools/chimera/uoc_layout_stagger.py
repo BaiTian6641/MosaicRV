@@ -3,7 +3,7 @@
 """Conflict-Aware Chimera UOC Set-Alias Analyzer & Minimal Layout Stagger Tool.
 
 Models the exact skewed-XOR set-indexing & round-robin replacement behavior of
-`rtl/core/mosaic_chimera_uop_cache.sv` (default 512 entries, 4 ways, 128 sets,
+`rtl/core/chimera/mosaic_chimera_uop_cache.sv` (default 512 entries, 4 ways, 128 sets,
 `SET_W=7`, `TAG_PC_LO=7`, optional `UOC_WAY4_HI_XOR_EN`), detects hard 4-way
 alias overflows (e.g. 1/2/4/8/16 MiB stride collisions) and partial way-slot
 contention via bipartite maximum matching + RR simulation, and computes minimal

@@ -21,6 +21,6 @@ mutation: read_slang -DMOSAIC_DECODER_MUTANT_SRAI_FUNCT3 --top native_decode mos
 prep -flatten -top native_decode
 
 [files]
-rtl/core/mosaic_pkg.sv
-rtl/core/mosaic_decoder.sv
+rtl/common/mosaic_pkg.sv
+rtl/core/frontend/mosaic_decoder.sv
 formal/chimera_frontend/native_decode.sv

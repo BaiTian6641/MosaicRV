@@ -220,7 +220,7 @@ def build_ledger(tb_checks: int, tb_errors: int) -> Dict[str, Any]:
             },
         },
         "top_level_conformance_tb": {
-            "harness": "sim/tb/tb_w24_chimera_frontend_conformance.cpp",
+            "harness": "archive/sim_prototypes/tb_w24_chimera_frontend_conformance.cpp",
             "dut_top": "w4_chimera_mpu_top (SKU=W4_STD_PROD)",
             "checks": tb_checks,
             "errors": tb_errors,

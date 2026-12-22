@@ -44,7 +44,7 @@ output(f"read_slang --single-unit -I. --top multi_isa_packs{defs} mosaic_chimera
 prep -top multi_isa_packs
 
 [files]
-rtl/core/mosaic_chimera_parsevm.sv
+archive/rtl_legacy_chimera/mosaic_chimera_parsevm.sv
 formal/chimera_frontend/multi_isa_packs.sv
 
 [file case_image.svh]

@@ -20,7 +20,7 @@
 
 *†`w1_mosaic_mcu_wb_macro` was pushed aggressively at a `250.0 MHz` (`4.000 ns`) target clock and achieves a real post-route OpenRCX critical path of `4.600 ns` (**`217.4 MHz`** actual max frequency, `0` DRC, `hold_WNS = +0.184 ns` full & R2R, `TNS = 0.0 ns` at `<= 217.4 MHz`).*
 
-*\*Wave 14C-3 hardened monolithic single-cycle `mosaic_ztso_snoop (LQ=16)` at `166.2 MHz`; Wave 15A replaces that standalone macro slot with the bit-exact 14-FO4 4-bank deeply pipelined `w4_ztso_snoop_banked (LQ=16, ROB_W=6)` closing `335.6 MHz` (`0` mismatches over 5,000 randomized snoop rounds vs canonical `rtl/core/mosaic_ztso_snoop.sv`). Inside `w4_chimera_mpu_bus_macro`, `w4_alu_pipe240` (bit-exact vs `rtl/core/mosaic_alu.sv` over 538,188 `II=1` ops) and `w4_amo_unit_pipe240` (bit-exact vs `rtl/core/mosaic_amo_unit.sv` over 4,000 CAS txns) keep all canonical `rtl/core/` sources untouched.*
+*\*Wave 14C-3 hardened monolithic single-cycle `mosaic_ztso_snoop (LQ=16)` at `166.2 MHz`; Wave 15A replaces that standalone macro slot with the bit-exact 14-FO4 4-bank deeply pipelined `w4_ztso_snoop_banked (LQ=16, ROB_W=6)` closing `335.6 MHz` (`0` mismatches over 5,000 randomized snoop rounds vs canonical `rtl/core/lsu_cache/mosaic_ztso_snoop.sv`). Inside `w4_chimera_mpu_bus_macro`, `w4_alu_pipe240` (bit-exact vs `rtl/core/backend/mosaic_alu.sv` over 538,188 `II=1` ops) and `w4_amo_unit_pipe240` (bit-exact vs `rtl/core/lsu_cache/mosaic_amo_unit.sv` over 4,000 CAS txns) keep all canonical `rtl/core/` sources untouched.*
 
 ### Power & OpenRCX Parasitic Breakdown (`300.0 MHz`, `1.20V` TT 25°C)
 

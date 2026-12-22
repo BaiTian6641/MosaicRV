@@ -96,6 +96,6 @@ endpackage
 `endif
 
 [files]
-rtl/core/mosaic_pkg.sv
-rtl/core/mosaic_muldiv.sv
+rtl/common/mosaic_pkg.sv
+rtl/core/backend/mosaic_muldiv.sv
 formal/muldiv_pipe3_diel_tb.sv

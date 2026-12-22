@@ -50,26 +50,26 @@ CASE = "sscofpmf.count_overflow"
 CONTROLS = [
     (None, "-", "the shipping build: a control is only evidence if this passes",
      "RESULT PASS"),
-    ("MOSAIC_CSR_MUTANT_OF_NOT_STICKY", "rtl/core/mosaic_csr.sv",
+    ("MOSAIC_CSR_MUTANT_OF_NOT_STICKY", "rtl/core/backend/mosaic_csr.sv",
      "OF follows the overflow pulse instead of latching, so the sticky bit "
      "clears itself (the first check to notice is the OF read-back itself)",
      "the overflow set the OF bit"),
-    ("MOSAIC_CSR_MUTANT_LCOFI_ON_WRITE", "rtl/core/mosaic_csr.sv",
+    ("MOSAIC_CSR_MUTANT_LCOFI_ON_WRITE", "rtl/core/backend/mosaic_csr.sv",
      "a software write to an event selector or a counter raises a "
      "count-overflow request",
      "does not raise a count-overflow request"),
-    ("MOSAIC_CSR_MUTANT_LCOFI_WHEN_OF_SET", "rtl/core/mosaic_csr.sv",
+    ("MOSAIC_CSR_MUTANT_LCOFI_WHEN_OF_SET", "rtl/core/backend/mosaic_csr.sv",
      "the request ignores whether OF was already set, so an overflow re-requests",
      "only when OF was previously zero"),
-    ("MOSAIC_CSR_MUTANT_SCOUNTOVF_NO_GATE", "rtl/core/mosaic_csr.sv",
+    ("MOSAIC_CSR_MUTANT_SCOUNTOVF_NO_GATE", "rtl/core/backend/mosaic_csr.sv",
      "scountovf is not gated by mcounteren in S-mode, so S sees the OF bits "
      "with the gate closed",
      "reads as zero when mcounteren bit 3 is clear"),
-    ("MOSAIC_CSR_MUTANT_SIP_NO_LCOFI", "rtl/core/mosaic_csr.sv",
+    ("MOSAIC_CSR_MUTANT_SIP_NO_LCOFI", "rtl/core/backend/mosaic_csr.sv",
      "the supervisor interrupt view stops at bit 9, so LCOFIP/LCOFIE are "
      "invisible in sip/sie (the shipped defect this case found)",
      "LCOFIP is visible in sip"),
-    ("MOSAIC_CORE_MUTANT_IRQ_IMMINENT_IGNORED", "rtl/core/mosaic_core.sv",
+    ("MOSAIC_CORE_MUTANT_IRQ_IMMINENT_IGNORED", "rtl/core/backend/mosaic_core.sv",
      "the ordinary-retirement imminent-interrupt gate is removed, so a counter "
      "overflow can retire a younger instruction at the same edge and the trap "
      "is taken one instruction late",

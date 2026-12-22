@@ -39,7 +39,7 @@ from mosaic import config_check  # noqa: E402
 REPO_ROOT = config_check.REPO_ROOT
 REGISTRY = os.path.join(REPO_ROOT, "tests", "unit", "registry.json")
 CASE = "prefetch.fault_and_pollution"
-SOURCE = os.path.join("rtl", "core", "mosaic_prefetch.sv")
+SOURCE = os.path.join("rtl", "core", "lsu_cache", "mosaic_prefetch.sv")
 
 # Each mutant: the define, the defect it injects, and the text of the first
 # failure the mutation must produce.

@@ -648,7 +648,7 @@ def run_l1d_bank(period_ns: float = 4.000, threads: int = 4, reuse_synth: bool =
         top=top,
         sv_files=[
             "products/w4_chimera_mpu/nodes/icsprout55/w4_sram_1rw_ics55.sv",
-            "rtl/core/mosaic_cache_bank.sv",
+            "rtl/core/lsu_cache/mosaic_cache_bank.sv",
         ],
         inc_dirs=["rtl/core"],
         params=[
@@ -999,11 +999,11 @@ def run_tlb(
     synth_v, yosys_log = run_yosys_synth(
         top=top,
         sv_files=[
-            "rtl/core/mosaic_pkg.sv",
-            "rtl/core/mosaic_pmp.sv",
-            "rtl/core/mosaic_ptw.sv",
-            "rtl/core/mosaic_ptw2.sv",
-            "rtl/core/mosaic_tlb.sv",
+            "rtl/common/mosaic_pkg.sv",
+            "rtl/core/mmu/mosaic_pmp.sv",
+            "rtl/core/mmu/mosaic_ptw.sv",
+            "rtl/core/mmu/mosaic_ptw2.sv",
+            "rtl/core/mmu/mosaic_tlb.sv",
         ],
         inc_dirs=[str(sku_rtl), "rtl/core"],
         params=["-GENABLE_PG16K=1", "-GPMP_IN_TLB_EN=0", f"-GTLB_SETS={tlb_sets}", "-GTLB_WAYS=4"],
@@ -1239,7 +1239,7 @@ def run_negative_controls() -> dict:
     ys_nc1 = nc1_work / "synth_nomacro.ys"
     yosys_lib = ensure_yosys_filtered_lib()
     ys_nc1.write_text(f"""read_liberty -lib {yosys_lib}
-read_slang --std 1800-2017 --single-unit -Irtl/core -GBANK_SETS=128 -GWAYS=4 -GLINE_BYTES=64 -GCPU_DATA_WIDTH=64 -GADDR_WIDTH=64 -GUSE_ICS55_HARD_SRAM=0 --top mosaic_cache_bank rtl/core/mosaic_cache_bank.sv
+read_slang --std 1800-2017 --single-unit -Irtl/core -GBANK_SETS=128 -GWAYS=4 -GLINE_BYTES=64 -GCPU_DATA_WIDTH=64 -GADDR_WIDTH=64 -GUSE_ICS55_HARD_SRAM=0 --top mosaic_cache_bank rtl/core/lsu_cache/mosaic_cache_bank.sv
 hierarchy -check -top mosaic_cache_bank
 proc; opt_expr; opt_clean; flatten; memory -nomap; memory_map
 stat

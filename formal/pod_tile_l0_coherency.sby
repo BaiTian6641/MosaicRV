@@ -28,5 +28,5 @@ memory_map
 opt -full
 
 [files]
-rtl/core/mosaic_tile_l0_pod_coh.sv
+rtl/core/lsu_cache/mosaic_tile_l0_pod_coh.sv
 formal/pod_tile_l0_coherency_harness.sv

@@ -5314,7 +5314,7 @@ double F64From(uint64_t u) { double d = 0; std::memcpy(&d, &u, 8); return d; }
 // ------------------------------------------------ Zvfhmin half reference
 // CASE=rvv.fp_half_conversions (work package I-082). An independent
 // half<->single model, deliberately not a transcription of the RTL's
-// `fp_unpack_h` / `fp_round_pack_h` (rtl/core/mosaic_fpu.sv): the widening
+// `fp_unpack_h` / `fp_round_pack_h` (rtl/core/fpu_vpu/mosaic_fpu.sv): the widening
 // direction builds the f32 value with `ldexp` and stores it exactly, and the
 // narrowing direction scales the (exactly representable) f32 value by the
 // destination quantum in double and rounds the scaled integer. A defect copied
@@ -8850,14 +8850,14 @@ void RunVecFpCase(Vmosaic_vec_tb* dut, ClockDriver* clk, Reporter* rep, FpCov* c
 // I-057 -- the partial-trap / `vstart` / fault-only-first controller.
 //
 // The oracle below is written from the pinned V spec's rules (quoted in
-// rtl/core/mosaic_vec_restart.sv), not read from the DUT: a rule set that agreed
+// rtl/core/fpu_vpu/mosaic_vec_restart.sv), not read from the DUT: a rule set that agreed
 // with the DUT by construction would agree with a wrong DUT.  The expected
 // `vstart`, `vl` trim, committed element set, store side effects and destination
 // state are computed here, and the DUT's descriptor bitmap is only ever
 // *compared* against them.
 // ============================================================================
 
-// the controller's fault classes (rtl/core/mosaic_vec_restart.sv)
+// the controller's fault classes (rtl/core/fpu_vpu/mosaic_vec_restart.sv)
 enum : int { RC_NONE = 0, RC_PAGE = 1, RC_ACCESS = 2, RC_INTR = 3, RC_OTHER = 4 };
 
 const char* RstCodeName(int c) {

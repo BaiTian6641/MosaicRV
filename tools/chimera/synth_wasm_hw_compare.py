@@ -87,26 +87,26 @@ DEV_GW5A_BSRAM = 340
 DEV_GW5A_DSP = 298
 
 CHIMERA_CORE_SRCS = [
-    str(REPO_ROOT / "rtl/core/mosaic_chimera_ctrl.sv"),
-    str(REPO_ROOT / "rtl/core/mosaic_chimera_cbc.sv"),
-    str(REPO_ROOT / "rtl/core/mosaic_chimera_parsevm.sv"),
-    str(REPO_ROOT / "rtl/core/mosaic_chimera_emitter.sv"),
-    str(REPO_ROOT / "rtl/core/mosaic_chimera_v2_fe.sv"),
+    str(REPO_ROOT / "archive/rtl_legacy_chimera/mosaic_chimera_ctrl.sv"),
+    str(REPO_ROOT / "archive/rtl_legacy_chimera/mosaic_chimera_cbc.sv"),
+    str(REPO_ROOT / "archive/rtl_legacy_chimera/mosaic_chimera_parsevm.sv"),
+    str(REPO_ROOT / "archive/rtl_legacy_chimera/mosaic_chimera_emitter.sv"),
+    str(REPO_ROOT / "archive/rtl_legacy_chimera/mosaic_chimera_v2_fe.sv"),
 ]
 
 CHIMERA_POD_SRCS = CHIMERA_CORE_SRCS + [
-    str(REPO_ROOT / "rtl/core/mosaic_chimera_pod_fe.sv"),
+    str(REPO_ROOT / "archive/rtl_legacy_chimera/mosaic_chimera_pod_fe.sv"),
 ]
 
 CHIMERA_V25_UOC_SRCS = [
-    str(REPO_ROOT / "rtl/core/mosaic_chimera_uop_cache.sv"),
+    str(REPO_ROOT / "rtl/core/chimera/mosaic_chimera_uop_cache.sv"),
 ]
 
 CHIMERA_V25_SRCS = CHIMERA_CORE_SRCS + [
-    str(REPO_ROOT / "rtl/core/mosaic_chimera_uop_cache.sv"),
-    str(REPO_ROOT / "rtl/core/mosaic_chimera_l2_uoc.sv"),
-    str(REPO_ROOT / "rtl/core/mosaic_chimera_peephole.sv"),
-    str(REPO_ROOT / "rtl/core/mosaic_chimera_v25_fe.sv"),
+    str(REPO_ROOT / "rtl/core/chimera/mosaic_chimera_uop_cache.sv"),
+    str(REPO_ROOT / "rtl/core/chimera/mosaic_chimera_l2_uoc.sv"),
+    str(REPO_ROOT / "archive/rtl_legacy_chimera/mosaic_chimera_peephole.sv"),
+    str(REPO_ROOT / "archive/rtl_legacy_chimera/mosaic_chimera_v25_fe.sv"),
 ]
 
 CHIMERA_INCS = [

@@ -49,7 +49,7 @@ CASE_ID = "rvv.vtype_layout"
 MUTANTS = [
     (
         "MOSAIC_VEC_MUTANT_VTYPE_LEGACY_75",
-        ["rtl/core/mosaic_vec_desc.sv", "rtl/core/mosaic_vec_cfg.sv"],
+        ["rtl/core/fpu_vpu/mosaic_vec_desc.sv", "rtl/core/fpu_vpu/mosaic_vec_cfg.sv"],
         "the pre-ratification layout -- vsew back at bits 7:5 with vta/vma at "
         "4/3 -- in both the descriptor and the configuration unit, so a "
         "specification-encoded vtype no longer round-trips",
@@ -57,21 +57,21 @@ MUTANTS = [
     ),
     (
         "MOSAIC_VEC_MUTANT_VTYPE_SEW_WRONG",
-        ["rtl/core/mosaic_vec_desc.sv"],
+        ["rtl/core/fpu_vpu/mosaic_vec_desc.sv"],
         "the descriptor decodes SEW from bits 4:2 instead of 5:3, so a legal "
         "configuration is misread as a different SEW",
         "decoded from the wrong bits",
     ),
     (
         "MOSAIC_VEC_MUTANT_VTYPE_SW_WRITE",
-        ["rtl/core/mosaic_vec_cfg.sv"],
+        ["rtl/core/fpu_vpu/mosaic_vec_cfg.sv"],
         "a software CSR write to vtype is accepted, so software can write vill "
         "instead of the URO rule's illegal-instruction",
         "software set vill",
     ),
     (
         "MOSAIC_VEC_MUTANT_VTYPE_SEW_UNSHIFTED",
-        ["rtl/core/mosaic_vec_cfg.sv"],
+        ["rtl/core/fpu_vpu/mosaic_vec_cfg.sv"],
         "the pre-fix encoding restored -- the vsew field is interpreted as "
         "log2(SEW) unshifted (accepted 3..6) and sized by that raw value, so a "
         "spec-legal e32 (vsew = 2) sets vill",
@@ -96,7 +96,7 @@ def build(entry: dict, profile: str, defines: list, build_dir: str) -> str:
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]

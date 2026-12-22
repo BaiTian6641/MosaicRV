@@ -89,10 +89,10 @@ memory_map
 opt -full
 
 [files]
-rtl/core/mosaic_reservation.sv
-rtl/core/mosaic_tile_l0_pod_coh.sv
-rtl/core/mosaic_coherence_dir.sv
-rtl/core/mosaic_dualcore_coh_xbar.sv
+rtl/core/lsu_cache/mosaic_reservation.sv
+rtl/core/lsu_cache/mosaic_tile_l0_pod_coh.sv
+rtl/core/lsu_cache/mosaic_coherence_dir.sv
+rtl/core/lsu_cache/mosaic_dualcore_coh_xbar.sv
 formal/top0_coherence_invariants.sv
 
 [file mosaic_cfg_pkg.svh]

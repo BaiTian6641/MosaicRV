@@ -17,7 +17,7 @@ RV64IM_Zicsr in M-mode and of the frozen p0 platform, and produces
 Nothing here reads DUT output, RTL, assembler output or linker output.  The
 platform rules (region map, fault precedence, device behaviour) mirror the
 FROZEN harness in sim/common/memory_model.cpp and the LSU endpoint contract
-in rtl/core/mosaic_lsu_endpoint.sv: misalignment is refused before a bus
+in rtl/core/lsu_cache/mosaic_lsu_endpoint.sv: misalignment is refused before a bus
 request, loads reach the endpoint's memory response, and store PMA refusals
 are decided before queue admission. Protocol stores land in the device
 window rather than in RAM; load/store bus interleaving is not ISA order.
@@ -37,7 +37,7 @@ CLINT_BASE, CLINT_SIZE = 0x02000000, 0x00001000
 RAM_BASE, RAM_SIZE = 0x80000000, 0x00200000
 TOHOST, FROMHOST = 0x80001000, 0x80001008
 
-# Trap causes (rtl/core/mosaic_pkg.sv).
+# Trap causes (rtl/common/mosaic_pkg.sv).
 CAUSE_INSN_MISALIGNED = 0
 CAUSE_INSN_ACCESS = 1
 CAUSE_ILLEGAL = 2
@@ -477,7 +477,7 @@ class Machine:
 
     def _fetch_refused(self, pc: int):
         """An unmapped fetch is an honest instruction access fault with
-        mtval = the faulting pc (rtl/core/mosaic_core.sv: sys_trap_tval_q <=
+        mtval = the faulting pc (rtl/core/backend/mosaic_core.sv: sys_trap_tval_q <=
         rob_head_pc); a mapped fetch with no declared step is a declaration
         bug and refuses the record."""
         region = _lookup(pc)

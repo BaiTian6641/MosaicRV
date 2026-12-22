@@ -41,5 +41,5 @@ bmc: opt -fast
 bmc: setundef -anyseq
 
 [files]
-rtl/core/mosaic_wcb.sv
+rtl/core/lsu_cache/mosaic_wcb.sv
 formal/w27_272b_wcb_core.sv

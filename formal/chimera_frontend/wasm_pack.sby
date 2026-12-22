@@ -35,7 +35,7 @@ sleb64_unified: read_slang --single-unit -I. --top wasm_pack -DCONFORM -DSLEB64_
 prep -flatten -top wasm_pack
 
 [files]
-rtl/core/mosaic_chimera_parsevm.sv
+archive/rtl_legacy_chimera/mosaic_chimera_parsevm.sv
 formal/chimera_frontend/wasm_pack.sv
 
 [file wasm_image.svh]

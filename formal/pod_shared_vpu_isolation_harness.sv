@@ -2,7 +2,7 @@
 // ============================================================================
 // pod_shared_vpu_isolation_harness.sv -- Formal SBY Non-Interference, Fairness,
 //                                        and D=2 DCLS Safety Proof Harness for
-//                                        `rtl/core/mosaic_pod_shared_vpu.sv`.
+//                                        `rtl/core/fpu_vpu/mosaic_pod_shared_vpu.sv`.
 //
 // Proves (bmc + unbounded k-induction prove + cover + 4 RTL mutants killed):
 //   P1. SPLIT Slice 0 VRF non-interference (arbitrary Slice 1 traffic/commits).

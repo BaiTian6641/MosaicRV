@@ -11,12 +11,12 @@ import run_unit
 
 CASE = "lsu.physical_count"
 CONTROLS = (
-    ("MOSAIC_LQ_MUTANT_COMPLETION_FORWARD", "rtl/core/mosaic_load_queue.sv", "forwarding_snapshot_survives_store_removal_bytes"),
-    ("MOSAIC_LQ_MUTANT_RESPONSE_HEAD", "rtl/core/mosaic_load_queue.sv", "younger_fault_cannot_retire_before_older_load"),
-    ("MOSAIC_SQ_MUTANT_INFLIGHT_LIMIT_OFF", "rtl/core/mosaic_store_queue.sv", "ordinary_stores_keep_final_byte_order"),
-    ("MOSAIC_LSU_MUTANT_KILLED_LR_SET", "rtl/core/mosaic_lsu_endpoint.sv", "killed_lr_cannot_resurrect_reservation"),
-    ("MOSAIC_LSU_MUTANT_FREE_ON_FLUSH", "rtl/core/mosaic_lsu_endpoint.sv", "no_pipe_reuse_before_old_response_absorption"),
-    ("MOSAIC_LSU_POOL_MUTANT_HOLD_WITHDRAWN", "rtl/core/mosaic_lsu_pool.sv", "cancelled_stalled_request_releases_memory_selection"),
+    ("MOSAIC_LQ_MUTANT_COMPLETION_FORWARD", "rtl/core/lsu_cache/mosaic_load_queue.sv", "forwarding_snapshot_survives_store_removal_bytes"),
+    ("MOSAIC_LQ_MUTANT_RESPONSE_HEAD", "rtl/core/lsu_cache/mosaic_load_queue.sv", "younger_fault_cannot_retire_before_older_load"),
+    ("MOSAIC_SQ_MUTANT_INFLIGHT_LIMIT_OFF", "rtl/core/lsu_cache/mosaic_store_queue.sv", "ordinary_stores_keep_final_byte_order"),
+    ("MOSAIC_LSU_MUTANT_KILLED_LR_SET", "rtl/core/lsu_cache/mosaic_lsu_endpoint.sv", "killed_lr_cannot_resurrect_reservation"),
+    ("MOSAIC_LSU_MUTANT_FREE_ON_FLUSH", "rtl/core/lsu_cache/mosaic_lsu_endpoint.sv", "no_pipe_reuse_before_old_response_absorption"),
+    ("MOSAIC_LSU_POOL_MUTANT_HOLD_WITHDRAWN", "rtl/core/lsu_cache/mosaic_lsu_pool.sv", "cancelled_stalled_request_releases_memory_selection"),
 )
 
 def main() -> int:

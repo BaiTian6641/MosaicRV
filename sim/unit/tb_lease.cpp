@@ -3,7 +3,7 @@
 //
 // The DUT is never its own oracle. Every output and every piece of internal
 // state is compared against an independent C++ shadow written from the
-// *contract* documented in rtl/core/mosaic_lease_alloc.sv -- not from the RTL's
+// *contract* documented in rtl/core/backend/mosaic_lease_alloc.sv -- not from the RTL's
 // structure. The shadow keeps its own lease ledger (live / ever-used / how the
 // current epoch ended / generation / the mask and slot of every reservation) and
 // *separately* a per-pool occupancy bitmap and per-pool count, so comparing

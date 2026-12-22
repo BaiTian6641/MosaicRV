@@ -1,11 +1,11 @@
 // ============================================================================
 // tb_lsu.cpp -- CASE=lsu.size_fault_boundaries, work package I-033.
 //
-// The DUT is `rtl/core/mosaic_lsu_endpoint.sv`: the ordered memory endpoint.
+// The DUT is `rtl/core/lsu_cache/mosaic_lsu_endpoint.sv`: the ordered memory endpoint.
 // This file is its *independent* verification. The DUT is a candidate under
 // test, not a specification; every expected value below is written from the
 // RISC-V load/store rules and from the module's own documented contract
-// (rtl/core/mosaic_lsu_endpoint.sv, "the policy" / "byte lanes" / "the state
+// (rtl/core/lsu_cache/mosaic_lsu_endpoint.sv, "the policy" / "byte lanes" / "the state
 // machine" sections), never from the RTL's expressions.
 //
 // ---------------------------------------------------------------- the oracle

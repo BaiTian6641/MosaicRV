@@ -51,7 +51,7 @@ AXES = [
         # outside the implemented range must hit the named refusal.
         "key": "fabric.clusters",
         "constant": "MOSAIC_CLUSTERS",
-        "module": "rtl/core/mosaic_core.sv",
+        "module": "rtl/core/backend/mosaic_core.sv",
         "top": "mosaic_core",
         "shipping": 2,
         "mutants": [0, 7],
@@ -61,7 +61,7 @@ AXES = [
     {
         "key": "fabric.alu_per_cluster",
         "constant": "MOSAIC_ALU_PER_CLUSTER",
-        "module": "rtl/core/mosaic_cluster.sv",
+        "module": "rtl/core/backend/mosaic_cluster.sv",
         "top": "mosaic_cluster",
         "shipping": 1,
         "mutants": [0],
@@ -71,7 +71,7 @@ AXES = [
     {
         "key": "fabric.mul_div_units",
         "constant": "MOSAIC_MULDIV_UNITS",
-        "module": "rtl/core/mosaic_core.sv",
+        "module": "rtl/core/backend/mosaic_core.sv",
         "top": "mosaic_core",
         "shipping": 1,
         "mutants": [0, 5],
@@ -81,7 +81,7 @@ AXES = [
     {
         "key": "lsu.units",
         "constant": "MOSAIC_LSU_UNITS",
-        "module": "rtl/core/mosaic_core.sv",
+        "module": "rtl/core/backend/mosaic_core.sv",
         "top": "mosaic_core",
         "shipping": 1,
         "mutants": [0, 5],
@@ -91,7 +91,7 @@ AXES = [
     {
         "key": "fabric.vec_units",
         "constant": "MOSAIC_VEC_UNITS",
-        "module": "rtl/core/mosaic_core.sv",
+        "module": "rtl/core/backend/mosaic_core.sv",
         "top": "mosaic_core",
         "shipping": 1,
         "mutants": [0, 5],
@@ -100,7 +100,7 @@ AXES = [
     {
         "key": "vector.lanes",
         "constant": "MOSAIC_VEC_LANES",
-        "module": "rtl/core/mosaic_core.sv",
+        "module": "rtl/core/backend/mosaic_core.sv",
         "top": "mosaic_core",
         "shipping": 1,
         "mutants": [0, 9],

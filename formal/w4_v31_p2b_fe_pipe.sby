@@ -89,11 +89,11 @@ prep -flatten -top w4_v31_p2b_fe_pipe_formal
 opt -full
 
 [files]
-rtl/core/mosaic_slot0_hook_cam.sv
-rtl/core/mosaic_chimera_bndry_predec.sv
-rtl/core/mosaic_chimera_d0_slicer.sv
-rtl/core/mosaic_chimera_microstate.sv
-rtl/core/mosaic_chimera_d1_d2_pipe.sv
-rtl/core/mosaic_chimera_d3_fuser.sv
-rtl/core/mosaic_chimera_v31_fe_top.sv
+rtl/core/chimera/mosaic_slot0_hook_cam.sv
+rtl/core/chimera/mosaic_chimera_bndry_predec.sv
+rtl/core/chimera/mosaic_chimera_d0_slicer.sv
+rtl/core/chimera/mosaic_chimera_microstate.sv
+rtl/core/chimera/mosaic_chimera_d1_d2_pipe.sv
+rtl/core/chimera/mosaic_chimera_d3_fuser.sv
+rtl/core/chimera/mosaic_chimera_v31_fe_top.sv
 formal/w4_v31_p2b_fe_pipe.sv

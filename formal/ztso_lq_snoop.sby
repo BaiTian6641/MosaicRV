@@ -33,5 +33,5 @@ memory_map
 opt -full
 
 [files]
-rtl/core/mosaic_ztso_snoop.sv
+rtl/core/lsu_cache/mosaic_ztso_snoop.sv
 formal/ztso_lq_snoop_harness.sv

@@ -23,10 +23,16 @@ FAILURES = {
     ("wasm_pack", "mode_mutation"): ("mutation", "if (mode_key != 1 || avail < meta[5:1]) assert(reject)"),
 }
 INPUTS = [
-    "rtl/core/" + name + ".sv" for name in (
-        "mosaic_core", "mosaic_fetch", "mosaic_decoder", "mosaic_pkg",
-        "mosaic_chimera_vm_fetch", "mosaic_chimera_parsevm", "mosaic_chimera_emitter",
-        "mosaic_chimera_v2_fe", "mosaic_chimera_v25_fe", "mosaic_chimera_top")
+    "rtl/core/backend/mosaic_core.sv",
+    "rtl/core/frontend/mosaic_fetch.sv",
+    "rtl/core/frontend/mosaic_decoder.sv",
+    "rtl/common/mosaic_pkg.sv",
+    "archive/rtl_legacy_chimera/mosaic_chimera_vm_fetch.sv",
+    "archive/rtl_legacy_chimera/mosaic_chimera_parsevm.sv",
+    "archive/rtl_legacy_chimera/mosaic_chimera_emitter.sv",
+    "archive/rtl_legacy_chimera/mosaic_chimera_v2_fe.sv",
+    "archive/rtl_legacy_chimera/mosaic_chimera_v25_fe.sv",
+    "archive/rtl_legacy_chimera/mosaic_chimera_top.sv",
 ] + [
     "spec/chimera_idl.json",
     "tools/chimera/pack_compiler.py",

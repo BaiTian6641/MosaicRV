@@ -33,14 +33,14 @@ CASE_ID = "coalesce.element_faults"
 MUTANTS = [
     (
         "MOSAIC_VEC_LSU_MUTANT_COALESCE_MASK_LOSS",
-        "rtl/core/mosaic_vec_lsu.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_lsu.sv",
         "a joining element's byte mask is dropped from the merged group, so a "
         "coalesced request enables fewer bytes than its members do",
         "is not the union of the elements' masks",
     ),
     (
         "MOSAIC_VEC_LSU_MUTANT_COALESCE_GROUP_FAULT",
-        "rtl/core/mosaic_vec_lsu.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_lsu.sv",
         "a fault on a coalesced group is reported for the whole group (at its "
         "first element) instead of being replayed element by element, so vstart "
         "does not name the element that faulted",
@@ -48,14 +48,14 @@ MUTANTS = [
     ),
     (
         "MOSAIC_VEC_LSU_MUTANT_COALESCE_DEVICE",
-        "rtl/core/mosaic_vec_lsu.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_lsu.sv",
         "the platform map is not consulted, so a device or MMIO element is "
         "merged with its beat-mates",
         "a device access was coalesced",
     ),
     (
         "MOSAIC_VEC_LSU_MUTANT_COALESCE_STORE_ORDER",
-        "rtl/core/mosaic_vec_lsu.sv",
+        "rtl/core/fpu_vpu/mosaic_vec_lsu.sv",
         "overlapping-byte stores are merged, so a repeated-address store pair is "
         "applied out of the element order the instruction type defines",
         "an overlapping pair was merged",
@@ -79,7 +79,7 @@ def build(entry: dict, profile: str, defines: list, build_dir: str) -> str:
     cmd = ["verilator"] + run_unit.VERILATOR_FLAGS
     cmd += ["--top-module", entry["top"], "-Mdir", os.path.join(build_dir, "obj_dir")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "sim")]
-    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "core")]
+    cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", s) for s in ("common", "core/sram", "core/frontend", "core/chimera", "core/mmu", "core/backend", "core/fpu_vpu", "core/lsu_cache", "soc")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "rtl", "common")]
     cmd += ["-I%s" % os.path.join(REPO_ROOT, "build", profile, "rtl")]
     cmd += ["-CFLAGS", "-I%s" % run_unit.SIM_COMMON]

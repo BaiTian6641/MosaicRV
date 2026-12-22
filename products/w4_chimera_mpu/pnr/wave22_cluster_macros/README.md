@@ -6,9 +6,9 @@ Synchronous, reproducible open-source RTL-to-GDS-ready physical synthesis and Op
 
 | Macro | RTL Source | Parameters | Architectural Role |
 |---|---|---|---|
-| `mosaic_coh_sentinel` | `rtl/core/mosaic_coh_sentinel.sv` | `NUM_BANKS=4, WDG_W=12` | Dual-rail live coherence invariant monitor, MSHR watchdog & same-cycle external bus clamp |
-| `mosaic_cluster_xver_ras` | `rtl/core/mosaic_cluster_xver_ras.sv` | `NUM_CORES=6, MAX_SKEW=4` | 4-tier cluster cross-verification, 2-of-3 temporal-skew TMR voter, rolling MISR-64 peer audit & dynamic core fencing |
-| `mosaic_l2_xor_comp` | `rtl/core/mosaic_l2_xor_comp.sv` | `NUM_DOMAINS=4, QUANTA_PER_SET=8, STRICT_DOM_ISO=1, CONST_LAT_EN=1` | 16B-quantum zero-adder MoXOR compression, immutable domain-private templates & MoXOR-RAS mirror self-healing |
+| `mosaic_coh_sentinel` | `rtl/core/lsu_cache/mosaic_coh_sentinel.sv` | `NUM_BANKS=4, WDG_W=12` | Dual-rail live coherence invariant monitor, MSHR watchdog & same-cycle external bus clamp |
+| `mosaic_cluster_xver_ras` | `rtl/core/backend/mosaic_cluster_xver_ras.sv` | `NUM_CORES=6, MAX_SKEW=4` | 4-tier cluster cross-verification, 2-of-3 temporal-skew TMR voter, rolling MISR-64 peer audit & dynamic core fencing |
+| `mosaic_l2_xor_comp` | `rtl/core/lsu_cache/mosaic_l2_xor_comp.sv` | `NUM_DOMAINS=4, QUANTA_PER_SET=8, STRICT_DOM_ISO=1, CONST_LAT_EN=1` | 16B-quantum zero-adder MoXOR compression, immutable domain-private templates & MoXOR-RAS mirror self-healing |
 | `mosaic_aclint` | `rtl/soc/mosaic_aclint.sv` | `NUM_HARTS=6, ASYNC_RTC=0` | Multi-hart RISC-V ACLINT v1.0 MSWI/MTIMER/SSWI interrupt controller |
 
 ## 2. Flow Stages

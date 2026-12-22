@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-RTL = "rtl/core/mosaic_wcb.sv"
+RTL = "rtl/core/lsu_cache/mosaic_wcb.sv"
 BASELINE = "65bdea06e56f984a75b541a35bc95cda253a20f3"
 PDK = Path.home() / "mosaic-ref/pdk/icsprout55-pdk"
 SLANG = Path.home() / "mosaic-ref/eda/yosys-slang/build/slang.so"

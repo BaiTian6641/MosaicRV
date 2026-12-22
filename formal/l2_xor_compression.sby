@@ -63,5 +63,5 @@ prove_noninterf: setundef -init -zero
 opt -full
 
 [files]
-rtl/core/mosaic_l2_xor_comp.sv
+rtl/core/lsu_cache/mosaic_l2_xor_comp.sv
 formal/l2_xor_compression.sv
