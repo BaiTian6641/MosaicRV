@@ -11,7 +11,7 @@ set_clock_transition 0.150 [get_clocks clk]
 
 set non_clk_inputs [all_inputs -no_clocks]
 set_input_delay  0.800 -clock clk $non_clk_inputs
-# Synchronous active-high reset (rtl/core/mosaic_l2_xor_comp.sv:326,455,1092):
+# Synchronous active-high reset (rtl/core/lsu_cache/mosaic_l2_xor_comp.sv:326,455,1092):
 # Constrained to clock budget (never false-pathed; overrides default input delay).
 set_input_delay  0.800 -clock clk [get_ports rst_i]
 set_output_delay 0.800 -clock clk [all_outputs]

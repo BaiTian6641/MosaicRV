@@ -3,16 +3,15 @@
 """Assembles and validates the final machine-readable W4 v2.7 Large-App & Nested-JIT benchmark JSON."""
 from __future__ import annotations
 
+import argparse
 import datetime
 import json
 import pathlib
 import sys
 
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 BASE = pathlib.Path("/tmp/w4_largeapp_jit_bench")
-OUT_JSON = pathlib.Path(
-    "/Users/flare/.gemini/antigravity/brain/51e8bbf8-fe87-4033-8b31-645697aea78e/"
-    "proposal_data/w4_v27_largeapp_nested_jit_results.json"
-)
+OUT_JSON = REPO_ROOT / "results/signoff/w4_v27_largeapp_nested_jit_results.json"
 
 
 def parse_jit_markers(cold: dict) -> dict:
@@ -107,6 +106,14 @@ def pct_native(native_cyc: int, guest_cyc: int) -> float:
 
 
 def main() -> int:
+    global BASE, OUT_JSON
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--base", type=pathlib.Path, default=BASE, help="Benchmark input directory")
+    ap.add_argument("--out", type=pathlib.Path, default=OUT_JSON, help="Output signoff JSON path")
+    args = ap.parse_args()
+    BASE = args.base
+    OUT_JSON = args.out
+
     s1_manifest = json.loads((BASE / "suite1_bins/suite1_manifest.json").read_text())
     s2_manifest = json.loads((BASE / "suite2_bins/suite2_manifest.json").read_text())
 

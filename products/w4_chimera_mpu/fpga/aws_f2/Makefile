@@ -70,18 +70,19 @@ else
   $(error Unsupported CL_PROFILE "$(CL_PROFILE)")
 endif
 
+F2_DIR       := $(CURDIR)
 FW_DIR       := $(BUILD_DIR)/fw$(if $(filter-out W4_STD_PROD,$(CL_PROFILE)),/$(CL_PROFILE))
 FW_ELF       := $(FW_DIR)/f2_boot_selftest.elf
-GEN_RTL_DIR  := $(SKU_OUT_DIR)/rtl
-GEN_SIM_DIR  := $(SKU_OUT_DIR)/sim
-CORE_RTL_DIR := $(REPO_ROOT)/rtl/core
-COMM_RTL_DIR := $(REPO_ROOT)/rtl/common
+GEN_RTL_DIR  := $(abspath $(SKU_OUT_DIR)/rtl)
+GEN_SIM_DIR  := $(abspath $(SKU_OUT_DIR)/sim)
 
-INC_FLAGS    := $(SKU_DEFS) -I$(GEN_RTL_DIR) -I$(COMM_RTL_DIR) -I$(CORE_RTL_DIR) \
-                -I$(PROD_ROOT)/rtl -I$(PROD_ROOT)/bus -I.
-VLIB_FLAGS   := -y $(CORE_RTL_DIR) -y $(COMM_RTL_DIR)
+INC_FLAGS    := $(SKU_DEFS) -I$(GEN_RTL_DIR) -I$(PROD_ROOT)/rtl -I$(PROD_ROOT)/bus -I$(F2_DIR)
+VLIB_FLAGS   := -f $(REPO_ROOT)/rtl/w4_v31_vlib.f -f $(REPO_ROOT)/rtl/w4_v31_legacy_vlib.f
 
-CORE_PKGS    := $(REPO_ROOT)/rtl/common/mosaic_pkg.sv $(REPO_ROOT)/rtl/common/mosaic_uop_pkg.sv $(REPO_ROOT)/rtl/common/mosaic_htlb_pkg.sv
+CORE_PKGS    := $(REPO_ROOT)/rtl/common/mosaic_pkg.sv \
+                $(REPO_ROOT)/rtl/common/mosaic_uop_pkg.sv \
+                $(REPO_ROOT)/rtl/common/mosaic_htlb_pkg.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_core_internal_pkg.sv
 PROD_PKG     := $(PROD_ROOT)/rtl/w4_chimera_mpu_pkg.sv
 PROD_TOP     := $(PROD_ROOT)/rtl/w4_chimera_mpu_top.sv
 POD_TOP      := $(PROD_ROOT)/rtl/w4_pod_top.sv
@@ -91,124 +92,21 @@ CORE_VLT     := $(PROD_ROOT)/verify/mosaic_core_lint.vlt
 CORE_VENTRY  := $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_ztso_snoop.sv \
                 $(REPO_ROOT)/rtl/core/backend/mosaic_core.sv
 
-F2_CL_RTL    := cl_mosaicrv_ocl_regs.sv \
+F2_CL_RTL    := $(addprefix $(F2_DIR)/,cl_mosaicrv_ocl_regs.sv \
                 cl_mosaicrv_axi_bridge.sv \
                 cl_mosaicrv_ddr_arb.sv \
-                cl_mosaicrv.sv
+                cl_mosaicrv.sv)
 
-# Full core RTL closure for slang-tidy --single-unit
-CORE_SLANG   := $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_ztso_snoop.sv \
-                $(REPO_ROOT)/rtl/core/backend/mosaic_alu.sv \
-                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_amo_alu.sv \
-                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_amo_unit.sv \
-                $(REPO_ROOT)/rtl/common/mosaic_arbiter.sv \
-                $(REPO_ROOT)/rtl/core/backend/mosaic_aux6_rename.sv \
-                $(REPO_ROOT)/rtl/core/backend/mosaic_bottleneck_ctrl.sv \
-                $(REPO_ROOT)/rtl/core/frontend/mosaic_branch_cmp.sv \
-                $(REPO_ROOT)/rtl/core/frontend/mosaic_branch_target.sv \
-                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_cache.sv \
-                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_cache_bank.sv \
-                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_cache_line_bridge.sv \
-                $(REPO_ROOT)/rtl/core/backend/mosaic_cfi_unit.sv \
-                $(REPO_ROOT)/archive/rtl_legacy_chimera/mosaic_chimera_cbc.sv \
-                $(REPO_ROOT)/archive/rtl_legacy_chimera/mosaic_chimera_ctrl.sv \
-                $(REPO_ROOT)/archive/rtl_legacy_chimera/mosaic_chimera_emitter.sv \
-                $(REPO_ROOT)/rtl/core/chimera/mosaic_chimera_l2_uoc.sv \
-                $(REPO_ROOT)/archive/rtl_legacy_chimera/mosaic_chimera_parsevm.sv \
-                $(REPO_ROOT)/archive/rtl_legacy_chimera/mosaic_chimera_peephole.sv \
-                $(REPO_ROOT)/rtl/core/chimera/mosaic_chimera_uop_bridge.sv \
-                $(REPO_ROOT)/rtl/core/chimera/mosaic_chimera_uop_cache.sv \
-                $(REPO_ROOT)/archive/rtl_legacy_chimera/mosaic_chimera_v2_fe.sv \
-                $(REPO_ROOT)/archive/rtl_legacy_chimera/mosaic_chimera_v25_fe.sv \
-                $(REPO_ROOT)/archive/rtl_legacy_chimera/mosaic_chimera_vm_fetch.sv \
-                $(REPO_ROOT)/rtl/core/chimera/mosaic_slot0_hook_cam.sv \
-                $(REPO_ROOT)/rtl/core/chimera/mosaic_chimera_bndry_predec.sv \
-                $(REPO_ROOT)/rtl/core/chimera/mosaic_chimera_d0_slicer.sv \
-                $(REPO_ROOT)/rtl/core/chimera/mosaic_chimera_microstate.sv \
-                $(REPO_ROOT)/rtl/core/chimera/mosaic_chimera_d1_d2_pipe.sv \
-                $(REPO_ROOT)/rtl/core/chimera/mosaic_chimera_d3_fuser.sv \
-                $(REPO_ROOT)/rtl/core/chimera/mosaic_chimera_v31_fe_top.sv \
-                $(REPO_ROOT)/rtl/core/frontend/mosaic_dual_fe_arb.sv \
-                $(REPO_ROOT)/rtl/core/backend/mosaic_cluster.sv \
-                $(REPO_ROOT)/rtl/core/backend/mosaic_cluster_bypass.sv \
-                $(REPO_ROOT)/rtl/core/backend/mosaic_csr.sv \
-                $(REPO_ROOT)/rtl/core/backend/mosaic_dataflow_fusion.sv \
-                $(REPO_ROOT)/rtl/core/frontend/mosaic_decoder.sv \
-                $(REPO_ROOT)/rtl/core/backend/mosaic_dispatch.sv \
-                $(REPO_ROOT)/rtl/core/frontend/mosaic_fetch.sv \
-                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_fp_unit.sv \
-                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_fpu.sv \
-                $(REPO_ROOT)/rtl/core/backend/mosaic_h_exec.sv \
-                $(REPO_ROOT)/rtl/core/mmu/mosaic_hier_mmu.sv \
-                $(REPO_ROOT)/rtl/core/frontend/mosaic_icache.sv \
-                $(REPO_ROOT)/rtl/core/frontend/mosaic_idec_queue.sv \
-                $(REPO_ROOT)/rtl/core/backend/mosaic_imc.sv \
-                $(REPO_ROOT)/rtl/core/backend/mosaic_interrupt.sv \
-                $(REPO_ROOT)/rtl/core/backend/mosaic_iq.sv \
-                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_l1_cache_path.sv \
-                $(REPO_ROOT)/rtl/core/mmu/mosaic_l1_tlb.sv \
-                $(REPO_ROOT)/rtl/core/mmu/mosaic_l2_stlb.sv \
-                $(REPO_ROOT)/rtl/core/backend/mosaic_lane_broker.sv \
-                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_llb.sv \
-                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_load_queue.sv \
-                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_locality_path.sv \
-                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_lsu_endpoint.sv \
-                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_lsu_pool.sv \
-                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_lt_classifier.sv \
-                $(REPO_ROOT)/rtl/core/backend/mosaic_macro_desc.sv \
-                $(REPO_ROOT)/rtl/core/backend/mosaic_md_unit.sv \
-                $(REPO_ROOT)/rtl/core/mmu/mosaic_mmu_v31.sv \
-                $(REPO_ROOT)/rtl/core/backend/mosaic_dual_flags_rename.sv \
-                $(REPO_ROOT)/rtl/core/backend/mosaic_csa_agu.sv \
-                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_mpp_gate.sv \
-                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_postdec_mpp.sv \
-                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_mshr.sv \
-                $(REPO_ROOT)/rtl/core/backend/mosaic_muldiv.sv \
-                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_owner_fsm.sv \
-                $(REPO_ROOT)/rtl/core/mmu/mosaic_pmask.sv \
-                $(REPO_ROOT)/rtl/core/mmu/mosaic_pmp.sv \
-                $(REPO_ROOT)/rtl/core/frontend/mosaic_predictor.sv \
-                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_prefetch.sv \
-                $(REPO_ROOT)/rtl/core/backend/mosaic_preview_token.sv \
-                $(REPO_ROOT)/rtl/core/backend/mosaic_prf.sv \
-                $(REPO_ROOT)/rtl/core/mmu/mosaic_ptw.sv \
-                $(REPO_ROOT)/rtl/core/mmu/mosaic_ptw2.sv \
-                $(REPO_ROOT)/rtl/core/frontend/mosaic_redirect_arb.sv \
-                $(REPO_ROOT)/rtl/core/backend/mosaic_rename.sv \
-                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_reservation.sv \
-                $(REPO_ROOT)/rtl/common/mosaic_result_fifo.sv \
-                $(REPO_ROOT)/rtl/core/backend/mosaic_retire.sv \
-                $(REPO_ROOT)/rtl/core/backend/mosaic_rob.sv \
-                $(REPO_ROOT)/rtl/core/backend/mosaic_rva23_opt_unit.sv \
-                $(REPO_ROOT)/rtl/core/backend/mosaic_shadow_dvr.sv \
-                $(REPO_ROOT)/rtl/core/backend/mosaic_smt_shared_ctrl.sv \
-                $(REPO_ROOT)/rtl/core/backend/mosaic_steering.sv \
-                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_store_queue.sv \
-                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_tile_l0.sv \
-                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_tile_l0_bank.sv \
-                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_tile_rc.sv \
-                $(REPO_ROOT)/rtl/core/mmu/mosaic_tlb.sv \
-                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_vec_alu.sv \
-                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_vec_cfg.sv \
-                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_vec_chain.sv \
-                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_vec_crypto.sv \
-                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_vec_desc.sv \
-                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_vec_exec_pool.sv \
-                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_vec_fp.sv \
-                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_vec_lsu.sv \
-                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_vec_rep.sv \
-                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_vec_restart.sv \
-                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_vpu_pipe128.sv \
-                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_uvrf.sv \
-                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_vrf.sv \
-                $(REPO_ROOT)/rtl/core/backend/mosaic_wb_arbiter.sv \
-                $(REPO_ROOT)/rtl/core/backend/mosaic_core.sv \
+# Canonical core + pod RTL closure for slang-tidy --single-unit (run from REPO_ROOT)
+POD_SLANG    := $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_coherence_dir.sv \
                 $(REPO_ROOT)/rtl/core/backend/mosaic_core_fusion.sv \
                 $(REPO_ROOT)/rtl/core/backend/mosaic_distributed_rob.sv \
                 $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_dualcore_coh_xbar.sv \
                 $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_tile_l0_pod_coh.sv \
                 $(REPO_ROOT)/rtl/core/backend/mosaic_trimode_dcls_ctrl.sv \
                 $(REPO_ROOT)/rtl/core/backend/mosaic_fused_dualcore.sv
+CORE_SLANG   := -f $(REPO_ROOT)/rtl/w4_v31_core.f -f $(REPO_ROOT)/rtl/w4_v31_legacy_compat.f \
+                $(POD_SLANG)
 
 VLINT_FLAGS  := --lint-only -Wall -Wno-DECLFILENAME
 BENCH_DIR    := $(REPO_ROOT)/tests/benchmarks/elf
@@ -257,7 +155,7 @@ lint: ensure-manifest
 	$(VERILATOR) $(VLINT_FLAGS) --top-module cl_mosaicrv_ddr_arb cl_mosaicrv_ddr_arb.sv
 	@echo "=== Verilator -Wall lint: full cl_mosaicrv (CL_PROFILE=$(CL_PROFILE), GIT_SHA=0x$(CL_GIT_SHA)) ==="
 	EXP_HASH=$$($(PYTHON) -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["hw_cfg_hash64_hex"].removeprefix("0x"))' $(SKU_OUT_DIR)/sku_identity.json) && \
-	$(VERILATOR) $(VLINT_FLAGS) $(INC_FLAGS) $(VLIB_FLAGS) $(CORE_VLT) \
+	(cd $(REPO_ROOT) && $(VERILATOR) $(VLINT_FLAGS) $(INC_FLAGS) $(VLIB_FLAGS) $(CORE_VLT) \
 	  -GCL_GIT_SHA=32\'h$(CL_GIT_SHA) \
 	  -GEXPECTED_CFG_HASH=64\'h$$EXP_HASH \
 	  -GCL_PROFILE_ID=$(CL_PROFILE_ID) \
@@ -265,20 +163,20 @@ lint: ensure-manifest
 	  $(CL_EXTRA_G) \
 	  --top-module cl_mosaicrv \
 	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(PROD_TOP) $(POD_TOP) $(AXI4_BRIDGE) $(AXI4_TOP) \
-	  $(F2_CL_RTL)
+	  $(F2_CL_RTL))
 	@echo "=== slang-tidy AST & RTL hygiene check ==="
-	$(SLANG_TIDY) --std 1800-2017 --single-unit $(INC_FLAGS) \
-	  $(CORE_PKGS) $(PROD_PKG) $(CORE_SLANG) $(PROD_TOP) $(POD_TOP) $(AXI4_BRIDGE) $(AXI4_TOP) \
-	  $(F2_CL_RTL)
+	(cd $(REPO_ROOT) && $(SLANG_TIDY) --std 1800-2017 --single-unit $(INC_FLAGS) \
+	  $(CORE_SLANG) $(PROD_PKG) $(PROD_TOP) $(POD_TOP) $(AXI4_BRIDGE) $(AXI4_TOP) \
+	  $(F2_CL_RTL))
 	@echo "PASS: cl_mosaicrv Verilator -Wall + slang-tidy clean (0 warnings, 0 errors)."
 
 $(SIM_BIN): ensure-manifest $(F2_CL_RTL) tb_aws_f2_cl_cosim.cpp
 	@mkdir -p $(BUILD_DIR)/$(SIM_SUBDIR)
 	EXP_HASH=$$($(PYTHON) -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["hw_cfg_hash64_hex"].removeprefix("0x"))' $(SKU_OUT_DIR)/sku_identity.json) && \
-	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) --build-jobs $(BUILD_JOBS) \
+	(cd $(REPO_ROOT) && $(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) --build-jobs $(BUILD_JOBS) \
 	  $(VFAST_SPLIT) -MAKEFLAGS "$(VFAST_MFLAGS)" \
 	  -Wall -Wno-DECLFILENAME \
-	  --Mdir $(BUILD_DIR)/$(SIM_SUBDIR) \
+	  --Mdir $(F2_DIR)/$(BUILD_DIR)/$(SIM_SUBDIR) \
 	  -o sim_aws_f2_cl \
 	  --top-module cl_mosaicrv \
 	  -GCL_GIT_SHA=32\'h$(CL_GIT_SHA) \
@@ -290,7 +188,7 @@ $(SIM_BIN): ensure-manifest $(F2_CL_RTL) tb_aws_f2_cl_cosim.cpp
 	  -CFLAGS "$(SIM_OPT) -std=c++17 -I$(GEN_SIM_DIR) -DEXPECTED_CL_GIT_SHA=0x$(CL_GIT_SHA)u -DEXPECTED_SYNC_PRED_SRAM=$(SYNC_PRED_SRAM)u -DEXPECTED_CL_PROFILE_ID=$(CL_PROFILE_ID)u -DEXPECTED_CL_PROFILE_TAG=$(CL_PROFILE_TAG)u" \
 	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(PROD_TOP) $(POD_TOP) $(AXI4_BRIDGE) $(AXI4_TOP) \
 	  $(F2_CL_RTL) \
-	  tb_aws_f2_cl_cosim.cpp
+	  $(F2_DIR)/tb_aws_f2_cl_cosim.cpp)
 
 sim: fw $(SIM_BIN)
 	./$(SIM_BIN)
@@ -316,10 +214,10 @@ sim-syncpred0: ensure-manifest $(F2_CL_RTL) tb_aws_f2_cl_cosim.cpp
 	  mix=lambda h,x:(lambda v:(lambda v2:(lambda v3:(v3^rot(v3,35))&MASK)((v2+rot(v2,13))&MASK))((v^rot(v,27))&MASK))((h^((x+0x9E3779B97F4A7C15)&MASK))&MASK); \
 	  base=int(json.load(open(sys.argv[1]))["hw_cfg_hash64_hex"],16); \
 	  print(f"{mix(base, (0x4632434C<<32)|0):016x}")' $(PROD_ROOT)/build/sku_W4_STD_PROD/sku_identity.json) && \
-	$(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) --build-jobs $(BUILD_JOBS) \
+	(cd $(REPO_ROOT) && $(VERILATOR) --cc --exe --build -j $(BUILD_JOBS) --build-jobs $(BUILD_JOBS) \
 	  $(VFAST_SPLIT) -MAKEFLAGS "$(VFAST_MFLAGS)" \
 	  -Wall -Wno-DECLFILENAME \
-	  --Mdir $(BUILD_DIR)/sim_syncpred0 \
+	  --Mdir $(F2_DIR)/$(BUILD_DIR)/sim_syncpred0 \
 	  -o sim_aws_f2_cl_sp0 \
 	  --top-module cl_mosaicrv \
 	  -GCL_GIT_SHA=32\'h$(CL_GIT_SHA) \
@@ -327,12 +225,12 @@ sim-syncpred0: ensure-manifest $(F2_CL_RTL) tb_aws_f2_cl_cosim.cpp
 	  -GCL_PROFILE_ID=0 \
 	  -GSYNC_PRED_SRAM=0 \
 	  -DW4_ENFORCE_SKU_GEOM -DW4_DEFAULT_SKU_STD_PROD \
-	  -I$(PROD_ROOT)/build/sku_W4_STD_PROD/rtl -I$(COMM_RTL_DIR) -I$(CORE_RTL_DIR) -I$(PROD_ROOT)/rtl -I$(PROD_ROOT)/bus -I. \
+	  -I$(PROD_ROOT)/build/sku_W4_STD_PROD/rtl -I$(PROD_ROOT)/rtl -I$(PROD_ROOT)/bus -I$(F2_DIR) \
 	  $(VLIB_FLAGS) $(CORE_VLT) \
 	  -CFLAGS "$(SIM_OPT) -std=c++17 -I$(PROD_ROOT)/build/sku_W4_STD_PROD/sim -DEXPECTED_CL_GIT_SHA=0x$(CL_GIT_SHA)u -DEXPECTED_SYNC_PRED_SRAM=0u -DEXPECTED_CL_PROFILE_ID=0u -DEXPECTED_CL_PROFILE_TAG=0x50524F44u -DEXPECTED_HW_CFG_HASH64_OVERRIDE=0x$${SP0_HASH}ULL" \
-	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(PROD_TOP) $(AXI4_BRIDGE) $(AXI4_TOP) \
+	  $(CORE_PKGS) $(PROD_PKG) $(CORE_VENTRY) $(PROD_TOP) $(POD_TOP) $(AXI4_BRIDGE) $(AXI4_TOP) \
 	  $(F2_CL_RTL) \
-	  tb_aws_f2_cl_cosim.cpp && \
+	  $(F2_DIR)/tb_aws_f2_cl_cosim.cpp) && \
 	./$(BUILD_DIR)/sim_syncpred0/sim_aws_f2_cl_sp0 --identity-only && \
 	(! ./$(BUILD_DIR)/sim_syncpred0/sim_aws_f2_cl_sp0 --expect-prod-hash >/dev/null 2>&1 || (echo "ERROR: SYNC_PRED_SRAM=0 accepted as W4_STD_PROD!"; exit 1)) && \
 	echo "PASS: SYNC_PRED_SRAM=0 deterministically changed OCL FEATURE_FLAGS[0]=0 & HW_CFG_HASH64=0x$$SP0_HASH (rejected under prod lock)!"

@@ -125,6 +125,8 @@ See [docs/VERIFICATION_AND_FPGA_GUIDE.md](docs/VERIFICATION_AND_FPGA_GUIDE.md) f
 | **W4 v3.0** (`f5d70422`, `LEGACY_PVM_FE_EN=1`) | Official 4-ISA CoreMark 1.0 (cold `H0`) | AArch64 / Thumb-2 / W3C Wasm / x86-64 (Pack v2) | `387,086` / `569,939` / `612,055` / `636,202` | `2.583` / `1.755` / `1.634` / `1.572` `CM/MHz` | Full-program unmodified Clang binaries under Gen-1/v3.0 ParseVM FE (`results/signoff/w4_v30_phase1_signoff.json`) |
 | **W1.5 v5.6** (`df505c11`, frozen branch) | CoreMark 1.0 (Bare) | Native RV64 / Chimera Thumb-2 / Chimera Wasm | `476,648` / `417,977` / `523,709` | `4.196` / `2.393` / `1.910` `CM/MHz` | `1024-UOC` (`98.1%-98.2%` UOC hit), `M3` HW write-DMA snoop coherence (`0` stale reads across `4,991` snoops) |
 
+> **Honest Architectural Envelope & `H0` vs `H1` Delta Disclosure:** Unmodified frozen v2.7 Clang binaries exceed `u_v31_fe`'s fixed hardware table and register-mapping bounds `C1..C5` (`FMT=4`, `CAM=16`, static `VAR_LUT` with no Register-Remap LUT, shared 256x6b `LenLUT` + 2B `SC_AUX` FSM, 8 byte0 SRAT rules / `CALL_STACK_EN=0`, and byte0 `is_br` matcher; see [sw/packs_v3/frozen_binary_audit.json](sw/packs_v3/frozen_binary_audit.json)), whereas the `+0.45%` (`+620c`) Native CoreMark `H0` vs `H1` cycle delta arises strictly from `1R1W` behavioral Tile-L0 (`H0`, `USE_ICS55_HARD_SRAM=0`) versus strict single-port `1RW` hard SRAM arbitration (`H1`, `ics55_ecos_sram_64x128_m4` in `rtl/core/lsu_cache/mosaic_tile_l0_bank.sv:844-947`, where contended lookups fall back to L1D while preserving 100% bit-exact `instret`, golden signatures, and `0`-cycle delta across all `14` Pack v3 workloads).
+
 ---
 
 ## Documentation Index

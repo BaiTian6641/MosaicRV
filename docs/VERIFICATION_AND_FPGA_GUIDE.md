@@ -15,7 +15,7 @@ export YOSYS_SLANG_SO=/Users/flare/mosaic-ref/eda/yosys-slang/build/slang.so
 
 ### Gate 1: R01 Zero-Hardcoded-Guest-Opcodes & Typography Hygiene
 ```bash
-# Must report PASS across all 24 active & archived Chimera RTL files (never 0 files!)
+# Must report PASS across all 28 active & archived Chimera RTL files (never 0 files!)
 python3 tools/chimera/isa_oracles.py --check-r01
 
 # Verify 0 U+00B7 (middle dot) characters across docs, rtl, sw, and active TBs
@@ -61,6 +61,7 @@ verilator --lint-only -Wall -Wno-DECLFILENAME \
   products/w4_chimera_mpu/verify/mosaic_core_lint.vlt \
   --top-module w4_chimera_mpu_top \
   rtl/common/mosaic_pkg.sv rtl/common/mosaic_uop_pkg.sv rtl/common/mosaic_htlb_pkg.sv \
+  rtl/core/backend/mosaic_core_internal_pkg.sv \
   products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv \
   products/w4_chimera_mpu/nodes/icsprout55/w4_sram_1rw_ics55.sv \
   products/w4_chimera_mpu/nodes/icsprout55/w4_chimera_sram_ics55.sv \
@@ -116,12 +117,18 @@ Every VCU1525 bitstream MUST enforce hardware thermal safety using UltraScale+ *
 - **Golden Verified `C2` DDR4 Profile:** Bank 47 (`Ctrl + 300 MHz clk F32/E32`) + Bank 46 (`4` healthy populated `x8` bytes `[C2 B6, B7, B4, B8]` + `reset_n=D36`) configured in `ddr4:2.2` as `Components` / `MT40A1G8WE-075E` (`32-bit`, `AxiAddressWidth=32` = exact `4 GiB`, `AxiDataWidth=256`, `tCK=833 ps` = `2400 MT/s`, `CL=17`, `CWL=12`, `DM_NO_DBI`). Verified live on silicon (`CAL PASS`, `WNS = +0.479 ns`, `10/10` 4 GiB anti-aliasing, `256/256` walking-1/0, `16/16` sub-BL8 `DM_n` masking, `31.9-32.1 C`, `1.41%` LUTs, `3.567 W`).
 
 ### Reusable VCU1525 Verification Platform (`tools/vcu1525_pcie_bench/`)
+
+> **Note:** Stage 1 W1.5 Lake Wingra harness builds require W1.5 MCU RTL from the frozen `origin/feat/w15-v5.6-uoc-snoop` branch (not duplicated on `release/w4-v3.1-unified`). Run either from a W1.5 worktree or override `W15_DIR` explicitly as shown below.
+
 ```bash
 # Stage 1: Local Verilator lint + diagnostic & W1.5 v5.6 harness simulation
-make -C tools/vcu1525_pcie_bench all
+# (from a W1.5 worktree, or override W15_DIR on release/w4-v3.1-unified)
+make -C tools/vcu1525_pcie_bench \
+  W15_DIR=/path/to/wt_w15_v56/products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench all
 
 # Stage 2: Remote Vivado 2026.2 synthesis, PnR, bitstream & USB-JTAG bring-up
-make -C tools/vcu1525_pcie_bench remote-bitstream
+make -C tools/vcu1525_pcie_bench \
+  W15_DIR=/path/to/wt_w15_v56/products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench remote-bitstream
 make -C tools/vcu1525_pcie_bench remote-program
 python3 tools/vcu1525_pcie_bench/host/vcu1525_ctl.py --transport jtag --ssh-host baitian6641@192.168.8.235 info
 ```
@@ -130,4 +137,4 @@ python3 tools/vcu1525_pcie_bench/host/vcu1525_ctl.py --transport jtag --ssh-host
 
 ## 3. Sipeed Tang Console 138K (`GW5AST-LV138B`) Local FPGA Workflow
 
-The local Sipeed Tang Console 138K bench (`products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/` on `origin/feat/w15-v5.6-uoc-snoop`) targets Gowin EDA `V1.9.11.03` with W1.5 Lake Wingra, `1 GiB` DDR3, Winbond W25Q64 SPI Flash XIP, and `ST7735S` SPI LCD. See [docs/ARCHITECTURE_W15_V56.md](docs/ARCHITECTURE_W15_V56.md) for verified silicon metrics and checkout instructions.
+The local Sipeed Tang Console 138K bench (`products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/` on `origin/feat/w15-v5.6-uoc-snoop`) targets Gowin EDA `V1.9.11.03` with W1.5 Lake Wingra, `1 GiB` DDR3, Winbond W25Q64 SPI Flash XIP, and `ST7735S` SPI LCD. See [docs/ARCHITECTURE_W15_V56.md](ARCHITECTURE_W15_V56.md) for verified silicon metrics and checkout instructions.

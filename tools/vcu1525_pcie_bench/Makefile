@@ -5,10 +5,16 @@
 # ==============================================================================
 
 REPO_ROOT  := $(abspath ../..)
-W15_DIR    := $(REPO_ROOT)/products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench
+W15_DIR    ?= $(REPO_ROOT)/products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench
 BUILD_DIR  ?= $(abspath build)
 VERIFY_DIR := $(abspath verify)
 JOBS       ?= 10
+
+ifeq ($(filter clean remote-program,$(MAKECMDGOALS)),)
+  ifeq ($(wildcard $(W15_DIR)/rtl/mcu_core),)
+    $(error W15_DIR='$(W15_DIR)' does not exist on this branch. Stage 1 W1.5 harness builds require frozen W1.5 Lake Wingra RTL from 'origin/feat/w15-v5.6-uoc-snoop'; check out a W1.5 worktree or pass W15_DIR=/path/to/wt_w15_v56/products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench)
+  endif
+endif
 
 RISCV_GCC     ?= riscv64-elf-gcc
 RISCV_OBJCOPY ?= riscv64-elf-objcopy
@@ -22,7 +28,12 @@ FPGA_PART   ?= xcvu9p-fsgd2104-2L-e
 VLT_INCS := \
   -I$(W15_DIR)/config \
   -I$(REPO_ROOT)/rtl/common \
-  -I$(REPO_ROOT)/rtl/core \
+  -I$(REPO_ROOT)/rtl/core/sram \
+  -I$(REPO_ROOT)/rtl/core/frontend \
+  -I$(REPO_ROOT)/rtl/core/chimera \
+  -I$(REPO_ROOT)/rtl/core/mmu \
+  -I$(REPO_ROOT)/rtl/core/backend \
+  -I$(REPO_ROOT)/rtl/core/lsu_cache \
   -I$(W15_DIR)/rtl \
   -I$(W15_DIR)/rtl/mcu_core \
   -I$(W15_DIR)/rtl/mem \
@@ -143,13 +154,15 @@ sim-bench: $(SIM_EXE) $(BENCH_BIN)
 sim: sim-diag sim-bench
 
 remote-sync:
-	ssh -o BatchMode=yes $(REMOTE_HOST) 'mkdir -p $(REMOTE_WORK)/repo'
+	ssh -o BatchMode=yes $(REMOTE_HOST) 'mkdir -p $(REMOTE_WORK)/repo/products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench'
 	cd $(REPO_ROOT) && rsync -azR --exclude 'tools/vcu1525_pcie_bench/build' \
 	  ./rtl \
-	  ./products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/config \
-	  ./products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/rtl \
 	  ./tools/vcu1525_pcie_bench \
 	  $(REMOTE_HOST):$(REMOTE_WORK)/repo/
+	rsync -az \
+	  $(W15_DIR)/config \
+	  $(W15_DIR)/rtl \
+	  $(REMOTE_HOST):$(REMOTE_WORK)/repo/products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/
 
 remote-bitstream: remote-sync
 	ssh -o BatchMode=yes $(REMOTE_HOST) 'bash -lc "\

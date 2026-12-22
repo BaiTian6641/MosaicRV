@@ -54,127 +54,36 @@ def R(rel: str) -> str:
     return str(REPO_ROOT / rel)
 
 
-CORE_PKGS = [
-    R("rtl/common/mosaic_pkg.sv"),
-    R("rtl/common/mosaic_uop_pkg.sv"),
-    R("rtl/common/mosaic_htlb_pkg.sv"),
-]
+def load_canonical_filelists(flist_rels: list[str]) -> tuple[list[str], list[str], list[str]]:
+    """Load include dirs, package files, and core RTL files from canonical .f filelists."""
+    inc_dirs: list[str] = []
+    pkgs: list[str] = []
+    rtl_files: list[str] = []
+    for rel in flist_rels:
+        for raw in (REPO_ROOT / rel).read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("//") or line.startswith("#"):
+                continue
+            if line.startswith("+incdir+"):
+                inc_dirs.append(R(line[len("+incdir+"):]))
+            else:
+                abs_p = R(line)
+                if line.endswith("_pkg.sv"):
+                    pkgs.append(abs_p)
+                else:
+                    rtl_files.append(abs_p)
+    return (
+        list(dict.fromkeys(inc_dirs)),
+        list(dict.fromkeys(pkgs)),
+        list(dict.fromkeys(rtl_files)),
+    )
+
+
+CORE_INC_DIRS, CORE_PKGS, CORE_RTL = load_canonical_filelists(
+    ["rtl/w4_v31_core.f", "rtl/w4_v31_legacy_compat.f"]
+)
 PROD_PKG = R("products/w4_chimera_mpu/rtl/w4_chimera_mpu_pkg.sv")
 PROD_TOP = R("products/w4_chimera_mpu/rtl/w4_chimera_mpu_top.sv")
-
-CORE_RTL = [
-    R("rtl/common/mosaic_icg.sv"),
-    R("rtl/common/mosaic_fifo.sv"),
-    R("rtl/common/mosaic_skid_buffer.sv"),
-    R("rtl/core/sram/mosaic_sram_1rw.sv"),
-    R("rtl/core/sram/mosaic_sram_1r1w.sv"),
-    R("rtl/core/lsu_cache/mosaic_ztso_snoop.sv"),
-    R("rtl/core/backend/mosaic_alu.sv"),
-    R("rtl/core/lsu_cache/mosaic_amo_alu.sv"),
-    R("rtl/core/lsu_cache/mosaic_amo_unit.sv"),
-    R("rtl/common/mosaic_arbiter.sv"),
-    R("rtl/core/backend/mosaic_aux6_rename.sv"),
-    R("rtl/core/backend/mosaic_bottleneck_ctrl.sv"),
-    R("rtl/core/frontend/mosaic_branch_cmp.sv"),
-    R("rtl/core/frontend/mosaic_branch_target.sv"),
-    R("rtl/core/lsu_cache/mosaic_cache.sv"),
-    R("rtl/core/lsu_cache/mosaic_cache_bank.sv"),
-    R("rtl/core/lsu_cache/mosaic_cache_line_bridge.sv"),
-    R("rtl/core/backend/mosaic_cfi_unit.sv"),
-    R("archive/rtl_legacy_chimera/mosaic_chimera_cbc.sv"),
-    R("archive/rtl_legacy_chimera/mosaic_chimera_ctrl.sv"),
-    R("archive/rtl_legacy_chimera/mosaic_chimera_emitter.sv"),
-    R("rtl/core/chimera/mosaic_chimera_l2_uoc.sv"),
-    R("archive/rtl_legacy_chimera/mosaic_chimera_parsevm.sv"),
-    R("archive/rtl_legacy_chimera/mosaic_chimera_peephole.sv"),
-    R("rtl/core/chimera/mosaic_chimera_uop_bridge.sv"),
-    R("rtl/core/chimera/mosaic_chimera_uop_cache.sv"),
-    R("archive/rtl_legacy_chimera/mosaic_chimera_v2_fe.sv"),
-    R("archive/rtl_legacy_chimera/mosaic_chimera_v25_fe.sv"),
-    R("archive/rtl_legacy_chimera/mosaic_chimera_vm_fetch.sv"),
-    R("rtl/core/chimera/mosaic_slot0_hook_cam.sv"),
-    R("rtl/core/chimera/mosaic_chimera_bndry_predec.sv"),
-    R("rtl/core/chimera/mosaic_chimera_d0_slicer.sv"),
-    R("rtl/core/chimera/mosaic_chimera_microstate.sv"),
-    R("rtl/core/chimera/mosaic_chimera_d1_d2_pipe.sv"),
-    R("rtl/core/chimera/mosaic_chimera_d3_fuser.sv"),
-    R("rtl/core/chimera/mosaic_chimera_v31_fe_top.sv"),
-    R("rtl/core/frontend/mosaic_dual_fe_arb.sv"),
-    R("rtl/core/backend/mosaic_cluster.sv"),
-    R("rtl/core/backend/mosaic_cluster_bypass.sv"),
-    R("rtl/core/backend/mosaic_csr.sv"),
-    R("rtl/core/backend/mosaic_dataflow_fusion.sv"),
-    R("rtl/core/frontend/mosaic_decoder.sv"),
-    R("rtl/core/backend/mosaic_dispatch.sv"),
-    R("rtl/core/frontend/mosaic_fetch.sv"),
-    R("rtl/core/fpu_vpu/mosaic_fp_unit.sv"),
-    R("rtl/core/fpu_vpu/mosaic_fpu.sv"),
-    R("rtl/core/backend/mosaic_h_exec.sv"),
-    R("rtl/core/mmu/mosaic_hier_mmu.sv"),
-    R("rtl/core/frontend/mosaic_icache.sv"),
-    R("rtl/core/frontend/mosaic_idec_queue.sv"),
-    R("rtl/core/backend/mosaic_imc.sv"),
-    R("rtl/core/backend/mosaic_interrupt.sv"),
-    R("rtl/core/backend/mosaic_iq.sv"),
-    R("rtl/core/lsu_cache/mosaic_l1_cache_path.sv"),
-    R("rtl/core/mmu/mosaic_l1_tlb.sv"),
-    R("rtl/core/mmu/mosaic_l2_stlb.sv"),
-    R("rtl/core/backend/mosaic_lane_broker.sv"),
-    R("rtl/core/lsu_cache/mosaic_llb.sv"),
-    R("rtl/core/lsu_cache/mosaic_load_queue.sv"),
-    R("rtl/core/lsu_cache/mosaic_locality_path.sv"),
-    R("rtl/core/lsu_cache/mosaic_lsu_endpoint.sv"),
-    R("rtl/core/lsu_cache/mosaic_lsu_pool.sv"),
-    R("rtl/core/lsu_cache/mosaic_lt_classifier.sv"),
-    R("rtl/core/backend/mosaic_macro_desc.sv"),
-    R("rtl/core/backend/mosaic_md_unit.sv"),
-    R("rtl/core/mmu/mosaic_mmu_v31.sv"),
-    R("rtl/core/backend/mosaic_dual_flags_rename.sv"),
-    R("rtl/core/backend/mosaic_csa_agu.sv"),
-    R("rtl/core/lsu_cache/mosaic_mpp_gate.sv"),
-    R("rtl/core/lsu_cache/mosaic_postdec_mpp.sv"),
-    R("rtl/core/lsu_cache/mosaic_mshr.sv"),
-    R("rtl/core/backend/mosaic_muldiv.sv"),
-    R("rtl/core/lsu_cache/mosaic_owner_fsm.sv"),
-    R("rtl/core/mmu/mosaic_pmask.sv"),
-    R("rtl/core/mmu/mosaic_pmp.sv"),
-    R("rtl/core/frontend/mosaic_predictor.sv"),
-    R("rtl/core/lsu_cache/mosaic_prefetch.sv"),
-    R("rtl/core/backend/mosaic_preview_token.sv"),
-    R("rtl/core/backend/mosaic_prf.sv"),
-    R("rtl/core/mmu/mosaic_ptw.sv"),
-    R("rtl/core/mmu/mosaic_ptw2.sv"),
-    R("rtl/core/frontend/mosaic_redirect_arb.sv"),
-    R("rtl/core/backend/mosaic_rename.sv"),
-    R("rtl/core/lsu_cache/mosaic_reservation.sv"),
-    R("rtl/common/mosaic_result_fifo.sv"),
-    R("rtl/core/backend/mosaic_retire.sv"),
-    R("rtl/core/backend/mosaic_rob.sv"),
-    R("rtl/core/backend/mosaic_rva23_opt_unit.sv"),
-    R("rtl/core/backend/mosaic_shadow_dvr.sv"),
-    R("rtl/core/backend/mosaic_smt_shared_ctrl.sv"),
-    R("rtl/core/backend/mosaic_steering.sv"),
-    R("rtl/core/lsu_cache/mosaic_store_queue.sv"),
-    R("rtl/core/lsu_cache/mosaic_tile_l0.sv"),
-    R("rtl/core/lsu_cache/mosaic_tile_l0_bank.sv"),
-    R("rtl/core/lsu_cache/mosaic_tile_rc.sv"),
-    R("rtl/core/mmu/mosaic_tlb.sv"),
-    R("rtl/core/fpu_vpu/mosaic_vec_alu.sv"),
-    R("rtl/core/fpu_vpu/mosaic_vec_cfg.sv"),
-    R("rtl/core/fpu_vpu/mosaic_vec_chain.sv"),
-    R("rtl/core/fpu_vpu/mosaic_vec_crypto.sv"),
-    R("rtl/core/fpu_vpu/mosaic_vec_desc.sv"),
-    R("rtl/core/fpu_vpu/mosaic_vec_exec_pool.sv"),
-    R("rtl/core/fpu_vpu/mosaic_vec_fp.sv"),
-    R("rtl/core/fpu_vpu/mosaic_vec_lsu.sv"),
-    R("rtl/core/fpu_vpu/mosaic_vec_rep.sv"),
-    R("rtl/core/fpu_vpu/mosaic_vec_restart.sv"),
-    R("rtl/core/fpu_vpu/mosaic_vpu_pipe128.sv"),
-    R("rtl/core/fpu_vpu/mosaic_uvrf.sv"),
-    R("rtl/core/fpu_vpu/mosaic_vrf.sv"),
-    R("rtl/core/backend/mosaic_wb_arbiter.sv"),
-    R("rtl/core/backend/mosaic_core.sv"),
-]
 
 
 def run_yosys(script_text: str, work_dir: Path, tag: str, timeout_s: int = 1800) -> tuple[str, float]:
@@ -370,8 +279,7 @@ tee -q -o {stat_json} stat -tech xilinx -top {top} -json
     # 3. Synthesize W4_F2_BRINGUP core (exact same two-step xcup -uram + abc -lut 6 flow!)
     core_inc = [
         str(profile_dir / "rtl"),
-        R("rtl/common"),
-        R("rtl/core"),
+        *CORE_INC_DIRS,
         R("products/w4_chimera_mpu/rtl"),
         R("products/w4_chimera_mpu/bus"),
         str(AWS_F2_DIR),

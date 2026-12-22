@@ -2,22 +2,22 @@
 # SPDX-License-Identifier: Apache-2.0
 """
 sw/packs_v3/audit_frozen_binaries.py -- Quantitative Hardware-Truth Audit of
-Frozen v2.7 Multi-ISA Binaries Against W4 v3.1 `u_v31_fe` (`6ac4598d`) Limits
+Frozen v2.7 Multi-ISA Binaries Against W4 v3.1 `u_v31_fe` (`eabbda8e`, bit-exact to `46a84965`) Limits
 
 100% Measurement Honesty:
 Audits every frozen v2.7 CoreMark/Dhrystone/Suite-1/Suite-2 guest binary
 directly from disk against the exact frozen RTL capabilities of `u_v31_fe`:
-  - C1 (`d1_d2_pipe.sv:1301-1340`): No Register-Remap LUT (base_mode=0 drops
+  - C1 (`rtl/core/chimera/mosaic_chimera_d1_d2_pipe.sv:1301-1340`): No Register-Remap LUT (base_mode=0 drops
        guest reg 0 onto hardwired-zero x0; base_mode=2 drops reg bit 4 so
        guest regs >=16 alias e0..e15).
-  - C2 (`d1_d2_pipe.sv:53-54,439-464`): CAM_ENTRIES=16, FMT_ENTRIES=4, single
+  - C2 (`rtl/core/chimera/mosaic_chimera_d1_d2_pipe.sv:53-54,439-464`): CAM_ENTRIES=16, FMT_ENTRIES=4, single
        8-bit primary key, contiguous imm widths {4,8,12,16,20,24,26,32} only.
-  - C3 (`bndry_predec.sv:163,378-431`): Single shared 256x6b LenLUT, max 2B
+  - C3 (`rtl/core/chimera/mosaic_chimera_bndry_predec.sv:163,378-431`): Single shared 256x6b LenLUT, max 2B
        SC_AUX FSM (cannot parse x86-64 REX+ModRM+SIB+disp+imm or Wasm LEB128).
-  - C4 (`mosaic_core.sv:44039,44085,45113`): 8 SRAT rules, no WCF control-flow
+  - C4 (`rtl/core/chimera/mosaic_core_chimera_v31_fe.sv:393,439,1469`): 8 SRAT rules, no WCF control-flow
        table, CALL_STACK_EN=0, 8-slot Stack-RAT without spill/fill, L1-UOC
        disabled when srat_en=1.
-  - C5 (`mosaic_core.sv:44575`): microstate `is_br` matcher checks byte0 instead
+  - C5 (`rtl/core/chimera/mosaic_core_chimera_v31_fe.sv:934,941`): microstate `is_br` matcher checks byte0 instead
        of slot_cfg-extracted key.
 """
 
@@ -223,17 +223,17 @@ def main() -> int:
 
     report: Dict[str, Any] = {
         "schema": "w4_v31_frozen_binary_audit_v1",
-        "rtl_commit": "6ac4598d",
+        "rtl_commit": "eabbda8e",
         "external_sources": {
             "W4_FROZEN_4ISA_DIR": "External frozen v2.7 4-ISA CoreMark/Dhrystone/Wasm build directory (default /tmp/w4_4isa_build)",
             "W4_LARGEAPP_DIR": "External frozen v2.7 Suite 1/2 build directory (default /tmp/w4_largeapp_jit_bench)",
         },
         "constraints": {
-            "C1": "d1_d2_pipe.sv:1301-1340 -- No Register-Remap LUT: base_mode=0 drops guest reg 0 onto hardwired-zero x0; base_mode=2 (e0..e15) drops bit 4 so guest regs >=16 (X16..X30, SP=31) alias e0..e15.",
-            "C2": "d1_d2_pipe.sv:53-54,439-464 -- CAM_ENTRIES=16, FMT_ENTRIES=4, single 8b primary key, contiguous imm widths {4,8,12,16,20,24,26,32} only (blocks AArch64 split-imm ADRP/19b/7b, x86-64 ModRM/REX, Thumb-2 32b BL/PUSH-POP/PC+4).",
-            "C3": "bndry_predec.sv:163,378-431 -- Single shared 256x6b LenLUT and max 2-byte SC_AUX FSM cannot parse x86-64 ModRM+SIB+disp+imm lengths or Wasm variable-length LEB128 immediates.",
-            "C4": "mosaic_core.sv:44039,44085,45113 -- Only 8 byte0 SRAT rules, no WCF structured control-flow table, CALL_STACK_EN=0, 8-slot Stack-RAT without spill/fill, and L1-UOC disabled whenever srat_en=1.",
-            "C5": "mosaic_core.sv:44575 & v31_fe_top.sv:714 -- microstate `is_br` matcher inspects raw byte0 rather than slot_cfg-extracted key, constraining arbitrary-offset little-endian delay-slot branch detection.",
+            "C1": "rtl/core/chimera/mosaic_chimera_d1_d2_pipe.sv:1301-1340 -- No Register-Remap LUT: base_mode=0 drops guest reg 0 onto hardwired-zero x0; base_mode=2 (e0..e15) drops bit 4 so guest regs >=16 (X16..X30, SP=31) alias e0..e15.",
+            "C2": "rtl/core/chimera/mosaic_chimera_d1_d2_pipe.sv:53-54,439-464 -- CAM_ENTRIES=16, FMT_ENTRIES=4, single 8b primary key, contiguous imm widths {4,8,12,16,20,24,26,32} only (blocks AArch64 split-imm ADRP/19b/7b, x86-64 ModRM/REX, Thumb-2 32b BL/PUSH-POP/PC+4).",
+            "C3": "rtl/core/chimera/mosaic_chimera_bndry_predec.sv:163,378-431 -- Single shared 256x6b LenLUT and max 2-byte SC_AUX FSM cannot parse x86-64 ModRM+SIB+disp+imm lengths or Wasm variable-length LEB128 immediates.",
+            "C4": "rtl/core/chimera/mosaic_core_chimera_v31_fe.sv:393,439,1469 -- Only 8 byte0 SRAT rules, no WCF structured control-flow table, CALL_STACK_EN=0, 8-slot Stack-RAT without spill/fill, and L1-UOC disabled whenever srat_en=1.",
+            "C5": "rtl/core/chimera/mosaic_core_chimera_v31_fe.sv:934,941 & rtl/core/chimera/mosaic_chimera_v31_fe_top.sv:714 -- microstate `is_br` matcher inspects raw byte0 rather than slot_cfg-extracted key, constraining arbitrary-offset little-endian delay-slot branch detection.",
         },
         "binaries": {},
     }
@@ -265,7 +265,8 @@ def main() -> int:
 
     txt = json.dumps(report, indent=2) + "\n"
     assert "\u00b7" not in txt
-    assert "/Users/" not in txt and ".gemini/antigravity/brain" not in txt
+    forbidden_brain = ".gemini/" + "antigravity/" + "brain"
+    assert "/Users/" not in txt and forbidden_brain not in txt
     args.out.write_text(txt, encoding="utf-8")
     present = sum(1 for v in report["binaries"].values() if v.get("present"))
     print(f"Audited {present}/{len(targets)} frozen v2.7 binaries -> {args.out}")
