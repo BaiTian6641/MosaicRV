@@ -11,12 +11,12 @@ This guide defines the consolidated directory structure introduced on **`release
 | Path | Ownership & Contents |
 | :--- | :--- |
 | `rtl/common/` | Core SystemVerilog packages (`mosaic_pkg.sv`, `mosaic_uop_pkg.sv`, `mosaic_htlb_pkg.sv`) and shared primitives (`mosaic_icg.sv`, `mosaic_fifo.sv`, `mosaic_skid_buffer.sv`, `mosaic_arbiter.sv`, `mosaic_result_fifo.sv`). |
-| `rtl/core/frontend/` | Native instruction fetch, BPU, RV64 decoder, ICache, decode queue, redirect arbiter, and `mosaic_dual_fe_arb.sv`. |
-| `rtl/core/chimera/` | **Active W4 v3.1 Chimera RTL** (`mosaic_slot0_hook_cam.sv`, `mosaic_chimera_bndry_predec.sv`, `mosaic_chimera_d0_slicer.sv`, `mosaic_chimera_microstate.sv`, `mosaic_chimera_d1_d2_pipe.sv`, `mosaic_chimera_d3_fuser.sv`, `mosaic_chimera_v31_fe_top.sv`, `mosaic_chimera_uop_bridge.sv`, `mosaic_chimera_uop_cache.sv`, `mosaic_chimera_l2_uoc.sv`, `mosaic_chimera_nano_mcu_fe.sv`). Strictly `R01 == 0`. |
-| `rtl/core/mmu/` | Hierarchical MMU (`mosaic_mmu_v31.sv`, `mosaic_hier_mmu.sv`, `mosaic_l1_tlb.sv`, `mosaic_l2_stlb.sv`, `mosaic_ptw2.sv`, `mosaic_ptw.sv`, `mosaic_tlb.sv`, `mosaic_pmp.sv`, `mosaic_pmask.sv`). |
-| `rtl/core/backend/` | `mosaic_core.sv`, rename, dispatch, IQ, ROB, retire, PRF, ALU, MDU, `mosaic_csa_agu.sv`, `mosaic_dual_flags_rename.sv`, `mosaic_aux6_rename.sv`, CSR/H-ext/interrupts/CFI, cluster/pod/SMT/lockstep modules. |
-| `rtl/core/fpu_vpu/` | IEEE-754 + native FP80 FPU (`mosaic_fpu.sv`, `mosaic_fpu_numeric.svh`, `mosaic_fp_unit.sv`), 4-lane sliced `mosaic_uvrf.sv`, and RVV 1.0 VPU + vector crypto units. |
-| `rtl/core/lsu_cache/` | LQ/SQ, LSU pool, AMO, L1/L2 caches, `mosaic_tile_l0*`, `mosaic_l2_xor_comp.sv`, `mosaic_wcb.sv`, `mosaic_ztso_snoop.sv`, `mosaic_postdec_mpp.sv`, and coherence fabric blocks. |
+| `rtl/core/frontend/` | Native instruction fetch, BPU, RV64 decoder, ICache, decode queue, redirect arbiter, `mosaic_dual_fe_arb.sv`, and modularized `mosaic_core` frontend stages (`mosaic_core_decode_group.sv`, `mosaic_core_fe_fetch_ftq.sv`, `mosaic_core_fe_fusion_iq.sv`). |
+| `rtl/core/chimera/` | **Active W4 v3.1 Chimera RTL** (`mosaic_slot0_hook_cam.sv`, `mosaic_chimera_bndry_predec.sv`, `mosaic_chimera_d0_slicer.sv`, `mosaic_chimera_microstate.sv`, `mosaic_chimera_d1_d2_pipe.sv`, `mosaic_chimera_d3_fuser.sv`, `mosaic_chimera_v31_fe_top.sv`, `mosaic_chimera_uop_bridge.sv`, `mosaic_chimera_uop_cache.sv`, `mosaic_chimera_l2_uoc.sv`, `mosaic_core_chimera_v31_fe.sv`, `mosaic_chimera_nano_mcu_fe.sv`). Strictly `R01 == 0`. |
+| `rtl/core/mmu/` | Hierarchical MMU (`mosaic_mmu_v31.sv`, `mosaic_hier_mmu.sv`, `mosaic_l1_tlb.sv`, `mosaic_l2_stlb.sv`, `mosaic_ptw2.sv`, `mosaic_ptw.sv`, `mosaic_tlb.sv`, `mosaic_pmp.sv`, `mosaic_pmask.sv`, `mosaic_core_mmu_pmp_subsys.sv`). |
+| `rtl/core/backend/` | Slim structural `mosaic_core.sv` (`6,824` L, down from `47,313` L) + `mosaic_core_internal_pkg.sv`, `mosaic_core_exec_clusters.sv`, `mosaic_core_sys_commit_pmu.sv`, `mosaic_core_tma_pmu.sv`, modularized `mosaic_rename.sv` (`st_pipe0`/`st_pipe1`/`smt`), dispatch, IQ, ROB, retire, PRF, ALU, MDU, `mosaic_csa_agu.sv`, `mosaic_dual_flags_rename.sv`, `mosaic_aux6_rename.sv`, CSR/H-ext/interrupts/CFI, cluster/pod/SMT/lockstep modules (`mosaic_fused_dualcore.sv`). |
+| `rtl/core/fpu_vpu/` | Modularized IEEE-754 + native FP80 FPU (`mosaic_fpu.sv`, `mosaic_fpu_pipe_deep.sv`, `mosaic_fpu_numeric.svh`, `mosaic_fpu_shared_funcs.svh`, `mosaic_fpu_deep_helpers.svh`, `mosaic_fp_unit.sv`), 4-lane sliced `mosaic_uvrf.sv`, `mosaic_core_uvrf_aux_omni.sv`, `mosaic_core_vec_subsys.sv`, and RVV 1.0 VPU + vector crypto units. |
+| `rtl/core/lsu_cache/` | LQ/SQ, LSU pool, AMO, L1/L2 caches, `mosaic_tile_l0*`, `mosaic_core_prod_tile_l0.sv`, `mosaic_core_l1d_lsu_ctrl.sv`, `mosaic_l2_xor_comp.sv`, `mosaic_wcb.sv`, `mosaic_ztso_snoop.sv`, `mosaic_postdec_mpp.sv`, and coherence fabric blocks. |
 | `rtl/core/sram/` | Generic SRAM/RAM wrappers (`mosaic_sram_1rw.sv`, `mosaic_sram_1r1w.sv`, `mosaic_ram.sv`). Foundry hard-macro binders live under `products/w4_chimera_mpu/nodes/`. |
 | `rtl/soc/` | SoC peripherals (`mosaic_aclint.sv`, `mosaic_plic.sv`, `mosaic_aplic.sv`, `mosaic_imsic.sv`, `mosaic_jtag_dtm.sv`, `mosaic_debug_dm.sv`, `mosaic_uart16550.sv`, `mosaic_virtio_mmio.sv`, `mosaic_soc.sv`, `mosaic_system_top.sv`). |
 | `products/w4_chimera_mpu/` | Product wrappers (`w4_chimera_mpu_top.sv`), AXI4/TileLink/Wishbone bridges & tops, multi-core `w4_cluster_top.sv`, SKU manifests, foundry node SRAM wrappers (`nodes/icsprout55/`), and physical-design scripts. |
@@ -34,7 +34,7 @@ This guide defines the consolidated directory structure introduced on **`release
 | Filelist | Purpose |
 | :--- | :--- |
 | `rtl/w4_v31_core.f` | Ordered active W4 v3.1 `+incdir+` paths, core packages, and all active `.sv` modules (for `slang`, `slang-tidy`, `yosys read_slang`, and full-list flows). |
-| `rtl/w4_v31_legacy_compat.f` | Adds `+incdir+archive/rtl_legacy_chimera` and the 8 Gen-1/v2/v2.5 Chimera `.sv` files needed when elaborating `mosaic_core.sv` pre-Wave-C or running `-GLEGACY_PVM_FE_EN=1`. |
+| `rtl/w4_v31_legacy_compat.f` | Adds `+incdir+archive/rtl_legacy_chimera` and the `11` archived Gen-1/v2/v2.5 Chimera, legacy unconv, and legacy pod `.sv` files needed for `-GLEGACY_PVM_FE_EN=1`, `-GGENERATE_UNCONV=1`, or `-GTRUE_POD_EN=0` compatibility. |
 | `rtl/w4_v31_vlib.f` | Pure `+incdir+` and `-y` library search directories for Verilator on-demand module resolution across active `rtl/` domains. |
 | `rtl/w4_v31_legacy_vlib.f` | Adds `+incdir+archive/rtl_legacy_chimera` and `-y archive/rtl_legacy_chimera` for Verilator flows. |
 
@@ -44,7 +44,7 @@ This guide defines the consolidated directory structure introduced on **`release
 
 | Archive Location | Contents |
 | :--- | :--- |
-| `archive/rtl_legacy_chimera/` | 13 retired Gen-1/v2/v2.5 Chimera RTL files not active under default `CHIMERA_V31_FE_EN=1, LEGACY_PVM_FE_EN=0`. Still checked by `--check-r01` (`R01 == 0`) and usable via `rtl/w4_v31_legacy_compat.f`. |
+| `archive/rtl_legacy_chimera/` | `16` retired Gen-1/v2/v2.5 Chimera, legacy unconv, and retired synthetic pod RTL files not active under default `CHIMERA_V31_FE_EN=1, LEGACY_PVM_FE_EN=0, GENERATE_UNCONV=0, TRUE_POD_EN=1`. Still checked by `--check-r01` (`R01 == 0`) and usable via `rtl/w4_v31_legacy_compat.f`. |
 | `archive/sim_prototypes/` | 71 Wave 1..27 / v1 / v2 / v2.5 standalone prototype TBs and `wave17_stress/`. |
 | `archive/docs_history/` | 21 early September 2026 planning drafts (`stage-0..10`, `architecture-review.md`, etc.) and 4 root research notes. |
 | `archive/results_history/` | Compact historical wave reports, `PROGRESS.md`, `REVISION.md`, and early JSON artifacts (`~8.5 MiB`). |

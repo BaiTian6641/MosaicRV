@@ -124,8 +124,8 @@
   "arrays": [
     {
       "group": "fe_lbuf",
-      "instance_path": "w4_chimera_mpu_top.u_core.g_fe_lbuf_sram.g_sram_bk[0].bk_mem0",
-      "rtl_location": "rtl/core/backend/mosaic_core.sv:5741-5782",
+      "instance_path": "w4_chimera_mpu_top.u_core.u_fe_fetch_ftq.g_fe_lbuf_sram.g_sram_bk[0].bk_mem0",
+      "rtl_location": "rtl/core/frontend/mosaic_core_fe_fetch_ftq.sv",
       "depth": 64,
       "width": 564,
       "bits": 36096,
@@ -145,8 +145,8 @@
     },
     {
       "group": "fe_lbuf",
-      "instance_path": "w4_chimera_mpu_top.u_core.g_fe_lbuf_sram.g_sram_bk[0].bk_mem1",
-      "rtl_location": "rtl/core/backend/mosaic_core.sv:5741-5782",
+      "instance_path": "w4_chimera_mpu_top.u_core.u_fe_fetch_ftq.g_fe_lbuf_sram.g_sram_bk[0].bk_mem1",
+      "rtl_location": "rtl/core/frontend/mosaic_core_fe_fetch_ftq.sv",
       "depth": 64,
       "width": 564,
       "bits": 36096,
@@ -166,8 +166,8 @@
     },
     {
       "group": "fe_lbuf",
-      "instance_path": "w4_chimera_mpu_top.u_core.g_fe_lbuf_sram.g_sram_bk[1].bk_mem0",
-      "rtl_location": "rtl/core/backend/mosaic_core.sv:5741-5782",
+      "instance_path": "w4_chimera_mpu_top.u_core.u_fe_fetch_ftq.g_fe_lbuf_sram.g_sram_bk[1].bk_mem0",
+      "rtl_location": "rtl/core/frontend/mosaic_core_fe_fetch_ftq.sv",
       "depth": 64,
       "width": 564,
       "bits": 36096,
@@ -187,8 +187,8 @@
     },
     {
       "group": "fe_lbuf",
-      "instance_path": "w4_chimera_mpu_top.u_core.g_fe_lbuf_sram.g_sram_bk[1].bk_mem1",
-      "rtl_location": "rtl/core/backend/mosaic_core.sv:5741-5782",
+      "instance_path": "w4_chimera_mpu_top.u_core.u_fe_fetch_ftq.g_fe_lbuf_sram.g_sram_bk[1].bk_mem1",
+      "rtl_location": "rtl/core/frontend/mosaic_core_fe_fetch_ftq.sv",
       "depth": 64,
       "width": 564,
       "bits": 36096,

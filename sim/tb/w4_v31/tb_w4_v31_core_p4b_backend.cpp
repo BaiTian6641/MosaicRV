@@ -547,7 +547,7 @@ SimRes RunCoreSim(SparseRam* ram, const SimOpts& opts) {
 
   const auto* rp = dut->rootp;
   SimRes res{};
-  res.ren_free_init = rp->w4_chimera_mpu_top__DOT__u_core__DOT__u_rename__DOT__free_count;
+  res.ren_free_init = rp->w4_chimera_mpu_top__DOT__u_core__DOT__u_rename__DOT__g_st__DOT__g_pipe1__DOT__u_pipe1__DOT__free_count_q;
 
   auto PulseCfg = [&](uint8_t op, uint16_t idx, uint8_t sw, uint64_t data) {
     dut->chimera_cfg_valid_i   = 1;
@@ -892,9 +892,11 @@ SimRes RunCoreSim(SparseRam* ram, const SimOpts& opts) {
   }
 
   res.ztso_replay_ctr  = dut->ztso_replay_ctr_o;
-  res.ren_free_final   = rp->w4_chimera_mpu_top__DOT__u_core__DOT__u_rename__DOT__free_count;
-  res.df_cf_free_final = rp->w4_chimera_mpu_top__DOT__u_core__DOT__u_uvrf_aux_omni__DOT__g_dual_flags_rename__DOT__df_cf_free_cnt_w;
-  res.df_sp_free_final = rp->w4_chimera_mpu_top__DOT__u_core__DOT__u_uvrf_aux_omni__DOT__g_dual_flags_rename__DOT__df_spazo_free_cnt_w;
+  res.ren_free_final   = rp->w4_chimera_mpu_top__DOT__u_core__DOT__u_rename__DOT__g_st__DOT__g_pipe1__DOT__u_pipe1__DOT__free_count_q;
+  res.df_cf_free_final = static_cast<uint32_t>(__builtin_popcountll(
+      rp->w4_chimera_mpu_top__DOT__u_core__DOT__u_uvrf_aux_omni__DOT__g_dual_flags_rename__DOT__u_dual_flags_rename__DOT__cf_free_mask_q));
+  res.df_sp_free_final = static_cast<uint32_t>(__builtin_popcountll(
+      rp->w4_chimera_mpu_top__DOT__u_core__DOT__u_uvrf_aux_omni__DOT__g_dual_flags_rename__DOT__u_dual_flags_rename__DOT__spazo_free_mask_q));
   return res;
 }
 

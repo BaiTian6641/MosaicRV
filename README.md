@@ -66,7 +66,7 @@ MosaicRV/
 All verification commands below run directly from the repository root with zero edits to RTL:
 
 ```bash
-# 1. Verify R01 == 0 (zero hardcoded guest opcodes/ISA names across all 24 active & archived Chimera RTL files)
+# 1. Verify R01 == 0 (zero hardcoded guest opcodes/ISA names across all 28 active & archived Chimera RTL files)
 python3 tools/chimera/isa_oracles.py --check-r01
 
 # 2. Generate canonical W4_STD_PROD SKU configuration header & verify hardware config hash
@@ -105,7 +105,7 @@ See [docs/VERIFICATION_AND_FPGA_GUIDE.md](docs/VERIFICATION_AND_FPGA_GUIDE.md) f
 
 | Verification Gate | Mode / Scope | Measured Result |
 | :--- | :--- | :--- |
-| **R01 Cleanliness (`isa_oracles.py --check-r01`)** | All `24` Chimera RTL files (`rtl/core/chimera/` + `archive/rtl_legacy_chimera/`) | **`PASS` (`0` violations)** |
+| **R01 Cleanliness (`isa_oracles.py --check-r01`)** | All `28` Chimera RTL files (`rtl/core/chimera/` + `archive/rtl_legacy_chimera/`) | **`PASS` (`0` violations)** |
 | **Static AST & Lint** | `slang -Werror` (`H0` & `H1`), `verilator --lint-only -Wall` (`H0`, `H1 --timing`, `AXI4`, `LEGACY_PVM_FE_EN=1`) | **`0` errors, `0` warnings** |
 | **Yosys `read_slang` `H1` Elaboration** | `USE_ICS55_HARD_SRAM=1`, 12 official ICsprout55 `.lib` macros | **`0` latches, `0` `$div/$mod`, exact `152` hard SRAM macros** |
 | **Unified Full-Core Suite (`tb_w4_v31_core_unified`)** | `H0` behavioral SRAM vs `H1` 12 official ICS55 `.v` models (`--timing`) | **`528/528 PASS`**, exact `H0 == H1` `PARITY_HASH = 0x1a29932cfc7dd78b` |

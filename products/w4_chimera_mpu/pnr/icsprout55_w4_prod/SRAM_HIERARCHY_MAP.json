@@ -88,8 +88,8 @@
     {
       "id": "tile_l0_data",
       "subsystem": "Tile-L0 Data (16 KiB, 4-Bank Zero-Wait Context-Flash-Invalidate)",
-      "rtl_hierarchy": "u_core.g_no_unconv.g_tile_l0.u_uc_tile_l0.g_banked.g_b[0..3].u_bank.g_ics55_hard_sram.u_ics55_data",
-      "wrapper_rtl": "products/w4_chimera_mpu/nodes/icsprout55/w4_tile_l0_data_ics55.sv + rtl/core/backend/mosaic_core.sv (USE_ICS55_HARD_SRAM=1)",
+      "rtl_hierarchy": "u_core.g_no_unconv.u_prod_tile_l0.g_tile_l0.u_uc_tile_l0.g_banked.g_b[0..3].u_bank.g_ics55_hard_sram.u_ics55_data",
+      "wrapper_rtl": "products/w4_chimera_mpu/nodes/icsprout55/w4_tile_l0_data_ics55.sv + rtl/core/lsu_cache/mosaic_core_prod_tile_l0.sv (USE_ICS55_HARD_SRAM=1)",
       "capacity_bytes": 16384,
       "depth": 64,
       "width_bits": 512,
@@ -142,7 +142,7 @@
     {
       "id": "chimera_uop_lbuf",
       "subsystem": "Chimera v2.5 uOp-Cache / Frontend Line Buffer Slice",
-      "rtl_hierarchy": "u_core.g_chimera_vm_fetch.u_cvm_fe.i_uop_cache + u_core.g_fe_lbuf_sram",
+      "rtl_hierarchy": "u_core.g_chimera_vm_fetch.u_chimera_legacy_fe.u_cvm_fe.i_uop_cache + u_core.u_fe_fetch_ftq.g_fe_lbuf_sram",
       "capacity_bytes": 2048,
       "depth": 32,
       "width_bits": 128,
@@ -193,7 +193,7 @@
     {
       "id": "rf_queues_small",
       "subsystem": "PRF, VRF, IQ/ROB/LQ/SQ/IQueue/LLB/MSHR Buffers",
-      "rtl_hierarchy": "u_core.{u_prf,g_vec_engine.u_vec_vrf,u_rob,u_lq,u_sq,u_iqueue,u_disp}",
+      "rtl_hierarchy": "u_core.{u_prf,u_vec_subsys.g_vec_engine.u_vec_vrf,u_rob,u_lq,u_sq,u_iqueue,u_disp}",
       "capacity_bytes": 18248,
       "depth": 40,
       "width_bits": 64,

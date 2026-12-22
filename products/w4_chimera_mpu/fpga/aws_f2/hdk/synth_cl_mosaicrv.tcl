@@ -98,7 +98,15 @@ file mkdir $OUT_DIR
 set INC_DIRS [list \
     $GEN_DIR \
     "${REPO_DIR}/rtl/common" \
-    "${REPO_DIR}/rtl/core" \
+    "${REPO_DIR}/rtl/core/sram" \
+    "${REPO_DIR}/rtl/core/frontend" \
+    "${REPO_DIR}/rtl/core/chimera" \
+    "${REPO_DIR}/rtl/core/mmu" \
+    "${REPO_DIR}/rtl/core/backend" \
+    "${REPO_DIR}/rtl/core/fpu_vpu" \
+    "${REPO_DIR}/rtl/core/lsu_cache" \
+    "${REPO_DIR}/rtl/soc" \
+    "${REPO_DIR}/archive/rtl_legacy_chimera" \
     "${PROD_DIR}/rtl" \
     "${PROD_DIR}/bus" \
     $CL_DIR \
@@ -110,13 +118,20 @@ read_verilog -sv "${CL_DIR}/hdk/cl_mosaicrv_defines.vh"
 read_verilog -sv "${REPO_DIR}/rtl/common/mosaic_pkg.sv"
 read_verilog -sv "${REPO_DIR}/rtl/common/mosaic_uop_pkg.sv"
 read_verilog -sv "${REPO_DIR}/rtl/common/mosaic_htlb_pkg.sv"
+read_verilog -sv "${REPO_DIR}/rtl/core/backend/mosaic_core_internal_pkg.sv"
 read_verilog -sv "${PROD_DIR}/rtl/w4_chimera_mpu_pkg.sv"
 
 foreach f [lsort [glob -nocomplain "${REPO_DIR}/rtl/common/*.sv"]] {
+    if { [string match "*_pkg.sv" $f] } { continue }
     read_verilog -sv $f
 }
-foreach f [lsort [glob -nocomplain "${REPO_DIR}/rtl/core/*.sv"]] {
-    if { [string match "*_pkg.sv" $f] } { continue }
+foreach d {sram frontend chimera mmu backend fpu_vpu lsu_cache} {
+    foreach f [lsort [glob -nocomplain "${REPO_DIR}/rtl/core/${d}/*.sv"]] {
+        if { [string match "*_pkg.sv" $f] } { continue }
+        read_verilog -sv $f
+    }
+}
+foreach f [lsort [glob -nocomplain "${REPO_DIR}/archive/rtl_legacy_chimera/*.sv"]] {
     read_verilog -sv $f
 }
 read_verilog -sv "${PROD_DIR}/rtl/w4_chimera_mpu_top.sv"

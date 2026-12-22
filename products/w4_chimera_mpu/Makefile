@@ -125,6 +125,7 @@ CORE_RTL     := $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_ztso_snoop.sv \
                 $(REPO_ROOT)/rtl/core/backend/mosaic_dispatch.sv \
                 $(REPO_ROOT)/rtl/core/frontend/mosaic_fetch.sv \
                 $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_fp_unit.sv \
+                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_fpu_pipe_deep.sv \
                 $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_fpu.sv \
                 $(REPO_ROOT)/rtl/core/backend/mosaic_h_exec.sv \
                 $(REPO_ROOT)/rtl/core/mmu/mosaic_hier_mmu.sv \
@@ -163,6 +164,9 @@ CORE_RTL     := $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_ztso_snoop.sv \
                 $(REPO_ROOT)/rtl/core/mmu/mosaic_ptw.sv \
                 $(REPO_ROOT)/rtl/core/mmu/mosaic_ptw2.sv \
                 $(REPO_ROOT)/rtl/core/frontend/mosaic_redirect_arb.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_rename_st_pipe0.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_rename_st_pipe1.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_rename_smt.sv \
                 $(REPO_ROOT)/rtl/core/backend/mosaic_rename.sv \
                 $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_reservation.sv \
                 $(REPO_ROOT)/rtl/common/mosaic_result_fifo.sv \
@@ -410,6 +414,7 @@ CLUSTER_L2_SL  := $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_l2_xor_comp.sv \
                   $(REPO_ROOT)/rtl/core/backend/mosaic_pod_transfer.sv \
                   $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_tile_l0_pod_coh.sv \
                   $(REPO_ROOT)/rtl/core/backend/mosaic_trimode_dcls_ctrl.sv \
+                  $(REPO_ROOT)/archive/rtl_legacy_chimera/mosaic_pod_legacy_engine.sv \
                   $(REPO_ROOT)/rtl/core/backend/mosaic_fused_dualcore.sv \
                   $(REPO_ROOT)/rtl/core/sram/mosaic_sram_1rw.sv \
                   $(REPO_ROOT)/rtl/core/sram/mosaic_sram_1r1w.sv \

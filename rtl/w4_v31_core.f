@@ -2,9 +2,9 @@
 // Usage from repository root:
 //   slang --std 1800-2017 --single-unit -I<sku_rtl> -f rtl/w4_v31_core.f -f rtl/w4_v31_legacy_compat.f ...
 //   yosys read_slang ... -f rtl/w4_v31_core.f -f rtl/w4_v31_legacy_compat.f ...
-// Note: Until Wave C extracts the gated legacy `g_chimera_vm_fetch` branch from
-// `rtl/core/backend/mosaic_core.sv`, pass `-f rtl/w4_v31_legacy_compat.f` alongside
-// this filelist when elaborating `mosaic_core` or running `-GLEGACY_PVM_FE_EN=1`.
+// Note: Pass `-f rtl/w4_v31_legacy_compat.f` alongside this filelist when
+// elaborating `mosaic_core.sv` (for the gated legacy generate arms) or running
+// `-GLEGACY_PVM_FE_EN=1`.
 
 +incdir+rtl/common
 +incdir+rtl/core/sram
@@ -72,6 +72,7 @@ rtl/core/mmu/mosaic_mmu_v31.sv
 rtl/core/mmu/mosaic_core_mmu_pmp_subsys.sv
 
 // --- FPU (IEEE-754 + Native FP80), 4-Lane UVRF & RVV 1.0 VPU ---
+rtl/core/fpu_vpu/mosaic_fpu_pipe_deep.sv
 rtl/core/fpu_vpu/mosaic_fpu.sv
 rtl/core/fpu_vpu/mosaic_fp_unit.sv
 rtl/core/fpu_vpu/mosaic_uvrf.sv
@@ -140,6 +141,9 @@ rtl/core/backend/mosaic_md_unit.sv
 rtl/core/backend/mosaic_muldiv.sv
 rtl/core/backend/mosaic_preview_token.sv
 rtl/core/backend/mosaic_prf.sv
+rtl/core/backend/mosaic_rename_st_pipe0.sv
+rtl/core/backend/mosaic_rename_st_pipe1.sv
+rtl/core/backend/mosaic_rename_smt.sv
 rtl/core/backend/mosaic_rename.sv
 rtl/core/backend/mosaic_retire.sv
 rtl/core/backend/mosaic_rob.sv

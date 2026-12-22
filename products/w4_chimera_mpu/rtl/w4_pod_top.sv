@@ -31,6 +31,8 @@ lint_off -rule PINMISSING -file "*" -match "*tma_diag_pmu_*"
 lint_off -rule PINMISSING -file "*" -match "*chimera_*"
 lint_off -rule UNDRIVEN -file "*/rtl/core/backend/mosaic_core.sv" -match "*vec_*_busy*"
 lint_off -rule UNUSEDSIGNAL -file "*/rtl/core/backend/mosaic_core.sv" -match "*vec_*"
+lint_off -rule UNDRIVEN -file "*/rtl/core/fpu_vpu/mosaic_core_vec_subsys.sv" -match "*vec_*_busy*"
+lint_off -rule UNUSEDSIGNAL -file "*/rtl/core/fpu_vpu/mosaic_core_vec_subsys.sv" -match "*vec_*"
 lint_off -rule SYNCASYNCNET -file "*/rtl/core/backend/mosaic_cfi_unit.sv" -match "*rst_n*"
 `verilog
 `endif

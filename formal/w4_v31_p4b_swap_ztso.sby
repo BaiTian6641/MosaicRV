@@ -36,12 +36,12 @@ local_slang = Path.home() / "mosaic-ref/eda/yosys-slang/build/slang.so"
 output("plugin -i " + os.environ.get("YOSYS_SLANG_SO", str(local_slang) if local_slang.is_file() else "slang"))
 --pycode-end--
 
-bmc_ren_p0: read_slang --single-unit --std 1800-2017 -D FORMAL -I. -G EN_REN=1 -G REN_PIPE=0 -G EN_LQ=0 --top w4_v31_p4b_swap_ztso mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_rename.sv mosaic_load_queue.sv w4_v31_p4b_swap_ztso.sv
-bmc_ren_p1: read_slang --single-unit --std 1800-2017 -D FORMAL -I. -G EN_REN=1 -G REN_PIPE=1 -G EN_LQ=0 --top w4_v31_p4b_swap_ztso mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_rename.sv mosaic_load_queue.sv w4_v31_p4b_swap_ztso.sv
-cover_ren_p0: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_COVER -I. -G EN_REN=1 -G REN_PIPE=0 -G EN_LQ=0 --top w4_v31_p4b_swap_ztso mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_rename.sv mosaic_load_queue.sv w4_v31_p4b_swap_ztso.sv
-cover_ren_p1: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_COVER -I. -G EN_REN=1 -G REN_PIPE=1 -G EN_LQ=0 --top w4_v31_p4b_swap_ztso mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_rename.sv mosaic_load_queue.sv w4_v31_p4b_swap_ztso.sv
-bmc_lq_ztso: read_slang --single-unit --std 1800-2017 -D FORMAL -I. -G EN_REN=0 -G REN_PIPE=0 -G EN_LQ=1 --top w4_v31_p4b_swap_ztso mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_rename.sv mosaic_load_queue.sv w4_v31_p4b_swap_ztso.sv
-cover_lq_ztso: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_COVER -I. -G EN_REN=0 -G REN_PIPE=0 -G EN_LQ=1 --top w4_v31_p4b_swap_ztso mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_rename.sv mosaic_load_queue.sv w4_v31_p4b_swap_ztso.sv
+bmc_ren_p0: read_slang --single-unit --std 1800-2017 -D FORMAL -I. -G EN_REN=1 -G REN_PIPE=0 -G EN_LQ=0 --top w4_v31_p4b_swap_ztso mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_rename_st_pipe0.sv mosaic_rename_st_pipe1.sv mosaic_rename_smt.sv mosaic_rename.sv mosaic_load_queue.sv w4_v31_p4b_swap_ztso.sv
+bmc_ren_p1: read_slang --single-unit --std 1800-2017 -D FORMAL -I. -G EN_REN=1 -G REN_PIPE=1 -G EN_LQ=0 --top w4_v31_p4b_swap_ztso mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_rename_st_pipe0.sv mosaic_rename_st_pipe1.sv mosaic_rename_smt.sv mosaic_rename.sv mosaic_load_queue.sv w4_v31_p4b_swap_ztso.sv
+cover_ren_p0: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_COVER -I. -G EN_REN=1 -G REN_PIPE=0 -G EN_LQ=0 --top w4_v31_p4b_swap_ztso mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_rename_st_pipe0.sv mosaic_rename_st_pipe1.sv mosaic_rename_smt.sv mosaic_rename.sv mosaic_load_queue.sv w4_v31_p4b_swap_ztso.sv
+cover_ren_p1: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_COVER -I. -G EN_REN=1 -G REN_PIPE=1 -G EN_LQ=0 --top w4_v31_p4b_swap_ztso mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_rename_st_pipe0.sv mosaic_rename_st_pipe1.sv mosaic_rename_smt.sv mosaic_rename.sv mosaic_load_queue.sv w4_v31_p4b_swap_ztso.sv
+bmc_lq_ztso: read_slang --single-unit --std 1800-2017 -D FORMAL -I. -G EN_REN=0 -G REN_PIPE=0 -G EN_LQ=1 --top w4_v31_p4b_swap_ztso mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_rename_st_pipe0.sv mosaic_rename_st_pipe1.sv mosaic_rename_smt.sv mosaic_rename.sv mosaic_load_queue.sv w4_v31_p4b_swap_ztso.sv
+cover_lq_ztso: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_COVER -I. -G EN_REN=0 -G REN_PIPE=0 -G EN_LQ=1 --top w4_v31_p4b_swap_ztso mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_rename_st_pipe0.sv mosaic_rename_st_pipe1.sv mosaic_rename_smt.sv mosaic_rename.sv mosaic_load_queue.sv w4_v31_p4b_swap_ztso.sv
 prep -flatten -top w4_v31_p4b_swap_ztso
 memory_map
 opt -full
@@ -59,6 +59,10 @@ bmc_lq_ztso: setundef -init -zero
 rtl/common/mosaic_pkg.sv
 rtl/common/mosaic_uop_pkg.sv
 rtl/core/lsu_cache/mosaic_lq_ring.svh
+rtl/core/backend/mosaic_rename_helpers.svh
+rtl/core/backend/mosaic_rename_st_pipe0.sv
+rtl/core/backend/mosaic_rename_st_pipe1.sv
+rtl/core/backend/mosaic_rename_smt.sv
 rtl/core/backend/mosaic_rename.sv
 rtl/core/lsu_cache/mosaic_load_queue.sv
 formal/w4_v31_p4b_swap_ztso.sv

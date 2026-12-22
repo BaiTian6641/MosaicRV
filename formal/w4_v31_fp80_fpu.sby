@@ -80,22 +80,22 @@ local_slang = Path.home() / "mosaic-ref/eda/yosys-slang/build/slang.so"
 output("plugin -i " + os.environ.get("YOSYS_SLANG_SO", str(local_slang) if local_slang.is_file() else "slang"))
 --pycode-end--
 
-bmc_fp80_unnormal: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_FP80_UNNORMAL -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
-bmc_fp80_basic: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_FP80_BASIC -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
-bmc_fp80_pc: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_FP80_PC -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
-bmc_fp80_deep_unnormal: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_FPU_DEEP -D FORMAL_FP80_UNNORMAL -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
-bmc_fp80_deep_basic: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_FPU_DEEP -D FORMAL_FP80_BASIC -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
-bmc_int_borrow_div: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_INT_BORROW -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
+bmc_fp80_unnormal: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_FP80_UNNORMAL -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu_pipe_deep.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
+bmc_fp80_basic: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_FP80_BASIC -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu_pipe_deep.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
+bmc_fp80_pc: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_FP80_PC -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu_pipe_deep.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
+bmc_fp80_deep_unnormal: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_FPU_DEEP -D FORMAL_FP80_UNNORMAL -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu_pipe_deep.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
+bmc_fp80_deep_basic: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_FPU_DEEP -D FORMAL_FP80_BASIC -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu_pipe_deep.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
+bmc_int_borrow_div: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_INT_BORROW -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu_pipe_deep.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
 bmc_mdu_4s_pflush: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_MDU_4S_PFLUSH -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_muldiv.sv mosaic_md_unit.sv w4_v31_fp80_fpu.sv
 bmc_mdu_4s_2eng: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_MDU_2ENG -D FORMAL_MDU_4S_2ENG -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_muldiv.sv mosaic_md_unit.sv w4_v31_fp80_fpu.sv
-cover_fp80_unnormal: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_FP80_UNNORMAL -D FORMAL_COVER -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
-cover_fp80_pc: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_FP80_PC -D FORMAL_COVER -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
+cover_fp80_unnormal: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_FP80_UNNORMAL -D FORMAL_COVER -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu_pipe_deep.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
+cover_fp80_pc: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_FP80_PC -D FORMAL_COVER -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu_pipe_deep.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
 cover_mdu_4s_pflush: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_MDU_4S_PFLUSH -D FORMAL_COVER -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_muldiv.sv mosaic_md_unit.sv w4_v31_fp80_fpu.sv
 cover_mdu_4s_2eng: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_MDU_2ENG -D FORMAL_MDU_4S_2ENG -D FORMAL_COVER -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_muldiv.sv mosaic_md_unit.sv w4_v31_fp80_fpu.sv
-mutant_fp80_pc_ignore: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_FP80_PC -D MOSAIC_FPU_MUTANT_FP80_PC_IGNORE -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
-mutant_fp80_unnormal_ok: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_FP80_UNNORMAL -D MOSAIC_FPU_MUTANT_FP80_UNNORMAL_OK -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
-mutant_fp80_trunc53: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_FP80_PC -D MOSAIC_FPU_MUTANT_FP80_TRUNC53 -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
-mutant_int_borrow_bad: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_INT_BORROW -D MOSAIC_FPU_MUTANT_INT_BORROW_BAD -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
+mutant_fp80_pc_ignore: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_FP80_PC -D MOSAIC_FPU_MUTANT_FP80_PC_IGNORE -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu_pipe_deep.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
+mutant_fp80_unnormal_ok: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_FP80_UNNORMAL -D MOSAIC_FPU_MUTANT_FP80_UNNORMAL_OK -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu_pipe_deep.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
+mutant_fp80_trunc53: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_FP80_PC -D MOSAIC_FPU_MUTANT_FP80_TRUNC53 -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu_pipe_deep.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
+mutant_int_borrow_bad: read_slang --single-unit --std 1800-2017 -D FORMAL -D FORMAL_INT_BORROW -D MOSAIC_FPU_MUTANT_INT_BORROW_BAD -I. --top w4_v31_fp80_fpu_formal mosaic_pkg.sv mosaic_uop_pkg.sv mosaic_fpu_pipe_deep.sv mosaic_fpu.sv w4_v31_fp80_fpu.sv
 
 prep -flatten -top w4_v31_fp80_fpu_formal
 memory_map
@@ -169,6 +169,9 @@ endpackage
 rtl/common/mosaic_pkg.sv
 rtl/common/mosaic_uop_pkg.sv
 rtl/core/fpu_vpu/mosaic_fpu_numeric.svh
+rtl/core/fpu_vpu/mosaic_fpu_shared_funcs.svh
+rtl/core/fpu_vpu/mosaic_fpu_deep_helpers.svh
+rtl/core/fpu_vpu/mosaic_fpu_pipe_deep.sv
 rtl/core/fpu_vpu/mosaic_fpu.sv
 rtl/core/backend/mosaic_muldiv.sv
 rtl/core/backend/mosaic_md_unit.sv

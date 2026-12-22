@@ -1285,7 +1285,9 @@ module mosaic_core
   logic [63:0] cvm_ic_inv_addr_w;
   logic cvm_im_dclean_hold_w, cvm_smc_busy_w, cvm_smc_drain_wcb_w, cvm_smc_replay_pend_w;
   logic cvm_smc_replay_redir_w, cvm_smc_pre_ret_hold_w, cvm_st0_smc_hit_w, cvm_pmp_need_c;
+  /* verilator lint_off UNUSEDSIGNAL */
   logic pmp_gnt_cvm_c;
+  /* verilator lint_on UNUSEDSIGNAL */
   logic [63:0] cvm_pmp_addr_c;
   logic [3:0] cvm_pmp_bytes_c;
   logic aux6_alloc_stall_c;
@@ -1351,7 +1353,9 @@ module mosaic_core
   logic grp_push_fire, iq_push_valid;
   logic [CORE_GRP_CNT_W-1:0] iq_push_count;
   localparam bit CORE_PIPE_RENAME = (CORE_ALLOC_N >= 4) && !POD_F2_LEAN;
+  /* verilator lint_off UNUSEDSIGNAL */
   logic [CORE_POP_CNT_W-1:0] iq_pop_count;
+  /* verilator lint_on UNUSEDSIGNAL */
   /* verilator lint_off UNUSEDSIGNAL */
   logic                      r1_valid_q      [0:CORE_ALLOC_N-1];
   logic [CORE_POP_CNT_W-1:0]     r1_cnt_q;
@@ -1362,7 +1366,10 @@ module mosaic_core
   mosaic_pkg::decode_ctl_t   dbuf_ctl   [0:CORE_ALLOC_N-1];
   logic [2:0]                dbuf_len   [0:CORE_ALLOC_N-1];
   logic [31:0]               dbuf_bits  [0:CORE_ALLOC_N-1];
-  logic dbuf_room, dbuf_hold, iq_push_ready_raw;
+  logic dbuf_room, dbuf_hold;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic iq_push_ready_raw;
+  /* verilator lint_on UNUSEDSIGNAL */
   logic [CORE_POP_CNT_W-1:0] dbuf_pop_count;
   logic [CORE_DBUF_CNT_W-1:0] dbuf_occupancy;
   /* verilator lint_off UNUSEDSIGNAL */
@@ -2404,7 +2411,9 @@ module mosaic_core
   localparam int unsigned CORE_MBR_N     = POD_F2_LEAN ? 4 : (!GENERATE_UNCONV ? 8 : 16);
   localparam int unsigned CORE_MBR_W     = $clog2(CORE_MBR_N);
   localparam int unsigned CORE_MBR_CNT_W = $clog2(CORE_MBR_N + 1);
+  /* verilator lint_off UNUSEDSIGNAL */
   logic [CORE_ROB_N-1:0] fe_rob_is_ctrl_q;
+  /* verilator lint_on UNUSEDSIGNAL */
   logic [CORE_BOT_W-1:0]      fe_rob_bot_idx_q   [0:CORE_ROB_N-1];
   logic [CORE_BOT_CNT_W-1:0] bot_cnt_q;
   logic [CORE_BOT_N-1:0] bot_is_branch_q, bot_is_jal_q, bot_is_jalr_q;
@@ -2613,7 +2622,10 @@ module mosaic_core
   logic [63:0] tlb_sfence_va;
   logic dtlb_busy, itlb_busy;
   logic [2:0] itlb_unused_attr;
-  logic mmu_v31_d1_comb_pmp_allow, mmu_v31_d1_comb_pmp_known, pmp_shared_allow_w, pmp_shared_base_uni_w;
+  logic mmu_v31_d1_comb_pmp_allow, mmu_v31_d1_comb_pmp_known, pmp_shared_allow_w;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic pmp_shared_base_uni_w;
+  /* verilator lint_on UNUSEDSIGNAL */
   logic ptw_xl_pbmte_c;
   logic [1:0] ptw_xl_perm_kind_c;
   logic ptw_xl_vs_pbmte_c;

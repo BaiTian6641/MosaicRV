@@ -23,11 +23,13 @@ PYTHON        ?= python3
 BUILD_JOBS    ?= 8
 SIM_BAUD_DIV  ?= 16
 
-INC_FLAGS     := -Iconfig -I$(GEN_RTL_DIR) -I$(COMM_RTL_DIR) -I$(CORE_RTL_DIR) \
+CORE_SUBDIRS  := $(CORE_RTL_DIR)/sram $(CORE_RTL_DIR)/frontend $(CORE_RTL_DIR)/chimera $(CORE_RTL_DIR)/mmu $(CORE_RTL_DIR)/backend $(CORE_RTL_DIR)/fpu_vpu $(CORE_RTL_DIR)/lsu_cache
+LEGACY_DIR    := $(REPO_ROOT)/archive/rtl_legacy_chimera
+INC_FLAGS     := -Iconfig -I$(GEN_RTL_DIR) -I$(COMM_RTL_DIR) $(addprefix -I,$(CORE_SUBDIRS)) -I$(LEGACY_DIR) \
                  -I$(PROD_ROOT)/rtl -I$(PROD_ROOT)/bus -Irtl
-VLIB_FLAGS    := -y $(CORE_RTL_DIR) -y $(COMM_RTL_DIR)
+VLIB_FLAGS    := $(addprefix -y ,$(CORE_SUBDIRS)) -y $(COMM_RTL_DIR) -y $(LEGACY_DIR)
 
-CORE_PKGS     := $(REPO_ROOT)/rtl/common/mosaic_pkg.sv $(REPO_ROOT)/rtl/common/mosaic_uop_pkg.sv $(REPO_ROOT)/rtl/common/mosaic_htlb_pkg.sv
+CORE_PKGS     := $(REPO_ROOT)/rtl/common/mosaic_pkg.sv $(REPO_ROOT)/rtl/common/mosaic_uop_pkg.sv $(REPO_ROOT)/rtl/common/mosaic_htlb_pkg.sv $(REPO_ROOT)/rtl/core/backend/mosaic_core_internal_pkg.sv
 PROD_PKG      := $(PROD_ROOT)/rtl/w4_chimera_mpu_pkg.sv
 PROD_TOP      := $(PROD_ROOT)/rtl/w4_chimera_mpu_top.sv
 WB_BRIDGE     := $(PROD_ROOT)/bus/w4_chimera_mpu_wishbone_bridge.sv
@@ -68,6 +70,7 @@ CORE_SLANG    := $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_ztso_snoop.sv \
                  $(REPO_ROOT)/rtl/core/backend/mosaic_dispatch.sv \
                  $(REPO_ROOT)/rtl/core/frontend/mosaic_fetch.sv \
                  $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_fp_unit.sv \
+                 $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_fpu_pipe_deep.sv \
                  $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_fpu.sv \
                  $(REPO_ROOT)/rtl/core/backend/mosaic_h_exec.sv \
                  $(REPO_ROOT)/rtl/core/mmu/mosaic_hier_mmu.sv \
@@ -104,6 +107,9 @@ CORE_SLANG    := $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_ztso_snoop.sv \
                  $(REPO_ROOT)/rtl/core/mmu/mosaic_ptw.sv \
                  $(REPO_ROOT)/rtl/core/mmu/mosaic_ptw2.sv \
                  $(REPO_ROOT)/rtl/core/frontend/mosaic_redirect_arb.sv \
+                 $(REPO_ROOT)/rtl/core/backend/mosaic_rename_st_pipe0.sv \
+                 $(REPO_ROOT)/rtl/core/backend/mosaic_rename_st_pipe1.sv \
+                 $(REPO_ROOT)/rtl/core/backend/mosaic_rename_smt.sv \
                  $(REPO_ROOT)/rtl/core/backend/mosaic_rename.sv \
                  $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_reservation.sv \
                  $(REPO_ROOT)/rtl/common/mosaic_result_fifo.sv \
@@ -137,6 +143,20 @@ CORE_SLANG    := $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_ztso_snoop.sv \
                  $(REPO_ROOT)/rtl/core/chimera/mosaic_chimera_d3_fuser.sv \
                  $(REPO_ROOT)/rtl/core/chimera/mosaic_chimera_v31_fe_top.sv \
                  $(REPO_ROOT)/rtl/core/frontend/mosaic_dual_fe_arb.sv \
+                 $(REPO_ROOT)/rtl/core/frontend/mosaic_core_decode_group.sv \
+                 $(REPO_ROOT)/rtl/core/frontend/mosaic_core_fe_fetch_ftq.sv \
+                 $(REPO_ROOT)/rtl/core/frontend/mosaic_core_fe_fusion_iq.sv \
+                 $(REPO_ROOT)/rtl/core/chimera/mosaic_core_chimera_v31_fe.sv \
+                 $(REPO_ROOT)/rtl/core/mmu/mosaic_core_mmu_pmp_subsys.sv \
+                 $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_core_vec_subsys.sv \
+                 $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_core_uvrf_aux_omni.sv \
+                 $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_core_prod_tile_l0.sv \
+                 $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_core_l1d_lsu_ctrl.sv \
+                 $(REPO_ROOT)/rtl/core/backend/mosaic_core_tma_pmu.sv \
+                 $(REPO_ROOT)/rtl/core/backend/mosaic_core_exec_clusters.sv \
+                 $(REPO_ROOT)/rtl/core/backend/mosaic_core_sys_commit_pmu.sv \
+                 $(REPO_ROOT)/archive/rtl_legacy_chimera/mosaic_core_chimera_legacy_fe.sv \
+                 $(REPO_ROOT)/archive/rtl_legacy_chimera/mosaic_core_unconv_legacy.sv \
                  $(REPO_ROOT)/rtl/core/backend/mosaic_wb_arbiter.sv \
                  $(REPO_ROOT)/rtl/core/backend/mosaic_core.sv
 
