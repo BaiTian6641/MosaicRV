@@ -1,0 +1,66 @@
+{
+  "name": "loongarch64_v1",
+  "pack_id": 6,
+  "tier": 2,
+  "isa_family": "LoongArch64 (Fixed-32b)",
+  "description": "W4 v3.1 Tier-2 LoongArch64 Pack v3: genuine 32-bit LoongArch64 encodings (ADD.D/SUB.D/MUL.D/ADDI.D/LD.D/ST.D/LDX.D CSA-AGU/BNE/BEQ/BL/JIRL/SYSCALL) with 1-to-1 r0..r31 -> x0..x31 mapping and 1024x4 L1-UOC.",
+  "config": {
+    "slot_id": 1,
+    "bp_mode": "FIXED32",
+    "mode_key": 34,
+    "uoc_dis": false,
+    "d3_sp_reg_id": 3
+  },
+  "slot_cfg": {
+    "slot": 1,
+    "byte_sel": 3,
+    "shift": 0,
+    "mask": "0xFF"
+  },
+  "formats": [
+    {
+      "idx": 0,
+      "comment": "LoongArch64 3R/2RI12: rd@0(5b), rj@5(5b), rk@10(5b), si12@[21:10] signed",
+      "rd_pos": 0, "rd_w": 2, "rd_base": 0,
+      "rs1_pos": 5, "rs1_w": 2, "rs1_base": 0,
+      "rs2_pos": 10, "rs2_w": 2, "rs2_base": 0,
+      "imm_boff": 1, "imm_bitoff": 2, "imm_wc": 2, "imm_sext": true
+    },
+    {
+      "idx": 1,
+      "comment": "LoongArch64 2RI16 branch (BNE/BEQ/JIRL): rj@5(5b), rd@0(5b), offs16@[25:10] signed",
+      "rd_pos": 0, "rd_w": 2, "rd_base": 0,
+      "rs1_pos": 5, "rs1_w": 2, "rs1_base": 0,
+      "rs2_pos": 0, "rs2_w": 2, "rs2_base": 0,
+      "imm_boff": 1, "imm_bitoff": 2, "imm_wc": 3, "imm_sext": true
+    }
+  ],
+  "l1": [
+    { "opcodes": ["0x5C", "0x5D", "0x5E", "0x5F"], "comment": "BNE rj, rd, offs16*4",
+      "tpl": { "cls": "BR", "op": "COND", "aux_lo2": 1, "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "imm_sel": "F_IMM_SH2", "use_imm": true, "flag0": true, "ffmt": 1 } },
+    { "opcodes": ["0x58", "0x59", "0x5A", "0x5B"], "comment": "BEQ rj, rd, offs16*4",
+      "tpl": { "cls": "BR", "op": "COND", "aux_lo2": 0, "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "imm_sel": "F_IMM_SH2", "use_imm": true, "flag0": true, "ffmt": 1 } },
+    { "opcodes": ["0x54", "0x55", "0x56", "0x57"], "comment": "BL offs16*4 (link -> r1)",
+      "tpl": { "cls": "BR", "op": "JAL", "rd_sel": "FIX_A", "fix_a": 1, "imm_sel": "F_IMM_SH2", "use_imm": true, "has_rd": true, "flag0": true, "ffmt": 1 } },
+    { "opcodes": ["0x4C", "0x4D", "0x4E", "0x4F"], "comment": "JIRL rd, rj, offs16*4",
+      "tpl": { "cls": "BR", "op": "JALR", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "imm_sel": "F_IMM_SH2", "use_imm": true, "has_rd": true, "ffmt": 1 } }
+  ],
+  "cam": [
+    { "idx": 0, "comment": "ADD.D rd, rj, rk (0x00108000)", "mask": "0xFFFF8000", "match": "0x00108000",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "has_rd": true, "ffmt": 0 } },
+    { "idx": 1, "comment": "SUB.D rd, rj, rk (0x00118000)", "mask": "0xFFFF8000", "match": "0x00118000",
+      "tpl": { "cls": "ALU", "op": "SUB", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "has_rd": true, "ffmt": 0 } },
+    { "idx": 2, "comment": "MUL.D rd, rj, rk (0x001D8000)", "mask": "0xFFFF8000", "match": "0x001D8000",
+      "tpl": { "cls": "MD", "op": "MUL", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "has_rd": true, "ffmt": 0 } },
+    { "idx": 3, "comment": "ADDI.D rd, rj, si12 (0x02C00000)", "mask": "0xFFC00000", "match": "0x02C00000",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "has_rd": true, "ffmt": 0 } },
+    { "idx": 4, "comment": "LD.D rd, rj, si12 (0x28C00000)", "mask": "0xFFC00000", "match": "0x28C00000",
+      "tpl": { "cls": "LD", "op": 0, "rd_sel": "F_RD", "rs1_sel": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "has_rd": true, "msz": 3, "ffmt": 0 } },
+    { "idx": 5, "comment": "ST.D rd, rj, si12 (0x29C00000)", "mask": "0xFFC00000", "match": "0x29C00000",
+      "tpl": { "cls": "ST", "op": 0, "rs1_sel": "F_RS1", "rs2_sel": "F_RD", "imm_sel": "F_IMM", "use_imm": true, "msz": 3, "ffmt": 0 } },
+    { "idx": 6, "comment": "LDX.D rd, rj, rk (0x380C0000 -> 1-cycle CSA AGU [rj + rk])", "mask": "0xFFFF8000", "match": "0x380C0000",
+      "tpl": { "cls": "LD", "op": 0, "rd_sel": "F_RD", "rs1_sel": "F_RS2", "rs2_sel": "F_RS1", "ext": true, "aux_hi2": 1, "aux_lo2": 0, "use_imm": true, "has_rd": true, "msz": 3, "ffmt": 0 } },
+    { "idx": 7, "comment": "SYSCALL (0x002B0000 -> ECALL)", "mask": "0xFFFF8000", "match": "0x002B0000",
+      "tpl": { "cls": "SYS", "op": "ECALL" } }
+  ]
+}

@@ -1,0 +1,72 @@
+{
+  "name": "rv32gc_compat",
+  "pack_id": 8,
+  "tier": 2,
+  "isa_family": "RV32GC Compatibility (32-bit Sign-Extended on RV64)",
+  "description": "W4 v3.1 Tier-2 RV32GC Compatibility Pack v3: genuine RV32IM machine encodings translated directly to 32-bit sign-extending ADDW/SUBW/MULW/SLLW/SRLW/LW/SW/BNE/ECALL with 1024x4 L1-UOC.",
+  "config": {
+    "slot_id": 1,
+    "bp_mode": "FIXED32",
+    "mode_key": 36,
+    "uoc_dis": false,
+    "d3_sp_reg_id": 2
+  },
+  "slot_cfg": {
+    "slot": 1,
+    "byte_sel": 0,
+    "shift": 0,
+    "mask": "0x7F"
+  },
+  "formats": [
+    {
+      "idx": 0,
+      "comment": "RV32 I/R-type: rd@7(5b), rs1@15(5b), rs2@20(5b), imm12@[31:20] signed",
+      "rd_pos": 7, "rd_w": 2, "rd_base": 0,
+      "rs1_pos": 15, "rs1_w": 2, "rs1_base": 0,
+      "rs2_pos": 20, "rs2_w": 2, "rs2_base": 0,
+      "imm_boff": 2, "imm_bitoff": 4, "imm_wc": 2, "imm_sext": true
+    },
+    {
+      "idx": 1,
+      "comment": "RV32 S-type small offset: rs1@15(5b), rs2@20(5b), imm[3:0]@[10:7] unsigned (0..15)",
+      "rd_pos": 7, "rd_w": 2, "rd_base": 0,
+      "rs1_pos": 15, "rs1_w": 2, "rs1_base": 0,
+      "rs2_pos": 20, "rs2_w": 2, "rs2_base": 0,
+      "imm_boff": 0, "imm_bitoff": 7, "imm_wc": 0, "imm_sext": false
+    },
+    {
+      "idx": 2,
+      "comment": "RV32 B-type short loop: rs1@15(5b), rs2@20(5b), imm[4:1]@[11:8] signed (scaled <<1 -> -16..+14B)",
+      "rd_pos": 7, "rd_w": 2, "rd_base": 0,
+      "rs1_pos": 15, "rs1_w": 2, "rs1_base": 0,
+      "rs2_pos": 20, "rs2_w": 2, "rs2_base": 0,
+      "imm_boff": 1, "imm_bitoff": 0, "imm_wc": 0, "imm_sext": true
+    }
+  ],
+  "l1": [
+    { "opcode": "0x13", "comment": "RV32 ADDI -> ADDW (32-bit sign-extended!)",
+      "tpl": { "cls": "ALU", "op": "ADDW", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "has_rd": true, "ffmt": 0 } },
+    { "opcode": "0x03", "comment": "RV32 LW -> signed 32->64 LD",
+      "tpl": { "cls": "LD", "op": 0, "rd_sel": "F_RD", "rs1_sel": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "has_rd": true, "msz": 2, "flag0": false, "ffmt": 0 } },
+    { "opcode": "0x23", "comment": "RV32 SW -> 32-bit ST",
+      "tpl": { "cls": "ST", "op": 0, "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "imm_sel": "F_IMM", "use_imm": true, "msz": 2, "ffmt": 1 } },
+    { "opcode": "0x73", "comment": "RV32 ECALL",
+      "tpl": { "cls": "SYS", "op": "ECALL" } }
+  ],
+  "cam": [
+    { "idx": 0, "comment": "RV32 ADD -> ADDW (f7=0x00, f3=0, op=0x33)", "mask": "0xFE00707F", "match": "0x00000033",
+      "tpl": { "cls": "ALU", "op": "ADDW", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "has_rd": true, "ffmt": 0 } },
+    { "idx": 1, "comment": "RV32 SUB -> SUBW (f7=0x20, f3=0, op=0x33)", "mask": "0xFE00707F", "match": "0x40000033",
+      "tpl": { "cls": "ALU", "op": "SUBW", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "has_rd": true, "ffmt": 0 } },
+    { "idx": 2, "comment": "RV32 MUL -> MULW (f7=0x01, f3=0, op=0x33)", "mask": "0xFE00707F", "match": "0x02000033",
+      "tpl": { "cls": "MD", "op": "MULW", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "has_rd": true, "ffmt": 0 } },
+    { "idx": 3, "comment": "RV32 XOR (f7=0x00, f3=4, op=0x33)", "mask": "0xFE00707F", "match": "0x00004033",
+      "tpl": { "cls": "ALU", "op": "XOR", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "has_rd": true, "ffmt": 0 } },
+    { "idx": 4, "comment": "RV32 SLL -> SLLW (f7=0x00, f3=1, op=0x33)", "mask": "0xFE00707F", "match": "0x00001033",
+      "tpl": { "cls": "ALU", "op": "SLLW", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "has_rd": true, "ffmt": 0 } },
+    { "idx": 5, "comment": "RV32 BNE rs1, rs2, off (f3=1, op=0x63)", "mask": "0x0000707F", "match": "0x00001063",
+      "tpl": { "cls": "BR", "op": "COND", "aux_lo2": 1, "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "imm_sel": "F_IMM_SH1", "use_imm": true, "flag0": true, "ffmt": 2 } },
+    { "idx": 6, "comment": "RV32 BEQ rs1, rs2, off (f3=0, op=0x63)", "mask": "0x0000707F", "match": "0x00000063",
+      "tpl": { "cls": "BR", "op": "COND", "aux_lo2": 0, "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "imm_sel": "F_IMM_SH1", "use_imm": true, "flag0": true, "ffmt": 2 } }
+  ]
+}

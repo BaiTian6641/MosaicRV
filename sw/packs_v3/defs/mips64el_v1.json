@@ -1,0 +1,68 @@
+{
+  "name": "mips64el_v1",
+  "pack_id": 7,
+  "tier": 2,
+  "isa_family": "MIPS64EL (Fixed-32b + Architectural Delay Slot)",
+  "description": "W4 v3.1 Tier-2 MIPS64EL Pack v3: genuine 32-bit MIPS64EL encodings (DADDU/DSUBU/DADDIU/LD/SD/BNE/BEQ/SYSCALL) exercising mosaic_chimera_microstate.defer_ctrl architectural branch delay-slot reordering.",
+  "config": {
+    "slot_id": 1,
+    "bp_mode": "FIXED32",
+    "mode_key": 35,
+    "srat_en": true,
+    "has_delay_slot": true,
+    "uoc_dis": true,
+    "d3_sp_reg_id": 29
+  },
+  "slot_cfg": {
+    "slot": 1,
+    "byte_sel": 3,
+    "shift": 2,
+    "mask": "0x3F"
+  },
+  "formats": [
+    {
+      "idx": 0,
+      "comment": "MIPS R-type: rd@11(5b), rs@21(5b), rt@16(5b)",
+      "rd_pos": 11, "rd_w": 2, "rd_base": 0,
+      "rs1_pos": 21, "rs1_w": 2, "rs1_base": 0,
+      "rs2_pos": 16, "rs2_w": 2, "rs2_base": 0,
+      "imm_boff": 0, "imm_bitoff": 0, "imm_wc": 3, "imm_sext": true
+    },
+    {
+      "idx": 1,
+      "comment": "MIPS I-type: rt@16(5b) as rd/rs2, rs@21(5b), imm16@[15:0] signed",
+      "rd_pos": 16, "rd_w": 2, "rd_base": 0,
+      "rs1_pos": 21, "rs1_w": 2, "rs1_base": 0,
+      "rs2_pos": 16, "rs2_w": 2, "rs2_base": 0,
+      "imm_boff": 0, "imm_bitoff": 0, "imm_wc": 3, "imm_sext": true
+    }
+  ],
+  "srat_rules": [
+    { "rule_idx": 0, "mask": "0xFF", "match": "0x03", "op": "NOP", "dst_idx": 0, "src0": 0, "src1": 0, "is_br": true, "comment": "BNE forward skip (+3 words = +12B) triggers defer_ctrl delay-slot reorder!" },
+    { "rule_idx": 1, "mask": "0xFF", "match": "0xFD", "op": "NOP", "dst_idx": 0, "src0": 0, "src1": 0, "is_br": true, "comment": "BNE backward loop (-3 words = -12B) triggers defer_ctrl delay-slot reorder!" }
+  ],
+  "l1": [
+    { "opcode": "0x19", "comment": "DADDIU rt, rs, imm16",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "has_rd": true, "ffmt": 1 } },
+    { "opcode": "0x09", "comment": "ADDIU rt, rs, imm16 (32b sign-ext)",
+      "tpl": { "cls": "ALU", "op": "ADDW", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "has_rd": true, "ffmt": 1 } },
+    { "opcode": "0x37", "comment": "LD rt, off16(rs)",
+      "tpl": { "cls": "LD", "op": 0, "rd_sel": "F_RD", "rs1_sel": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "has_rd": true, "msz": 3, "ffmt": 1 } },
+    { "opcode": "0x3F", "comment": "SD rt, off16(rs)",
+      "tpl": { "cls": "ST", "op": 0, "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "imm_sel": "F_IMM", "use_imm": true, "msz": 3, "ffmt": 1 } },
+    { "opcode": "0x04", "comment": "BEQ rs, rt, off16*4 (with architectural delay slot)",
+      "tpl": { "cls": "BR", "op": "COND", "aux_lo2": 0, "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "imm_sel": "F_IMM_SH2", "use_imm": true, "flag0": true, "ffmt": 1 } },
+    { "opcode": "0x05", "comment": "BNE rs, rt, off16*4 (with architectural delay slot)",
+      "tpl": { "cls": "BR", "op": "COND", "aux_lo2": 1, "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "imm_sel": "F_IMM_SH2", "use_imm": true, "flag0": true, "ffmt": 1 } }
+  ],
+  "cam": [
+    { "idx": 0, "comment": "NOP (0x00000000)", "mask": "0xFFFFFFFF", "match": "0x00000000",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_sel": "ZERO", "rs1_sel": "ZERO", "use_imm": true } },
+    { "idx": 1, "comment": "DADDU rd, rs, rt (SPECIAL funct=0x2D)", "mask": "0xFC0007FF", "match": "0x0000002D",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "has_rd": true, "ffmt": 0 } },
+    { "idx": 2, "comment": "DSUBU rd, rs, rt (SPECIAL funct=0x2F)", "mask": "0xFC0007FF", "match": "0x0000002F",
+      "tpl": { "cls": "ALU", "op": "SUB", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "has_rd": true, "ffmt": 0 } },
+    { "idx": 3, "comment": "SYSCALL (SPECIAL funct=0x0C -> ECALL)", "mask": "0xFC00003F", "match": "0x0000000C",
+      "tpl": { "cls": "SYS", "op": "ECALL" } }
+  ]
+}

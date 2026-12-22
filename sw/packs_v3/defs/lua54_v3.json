@@ -1,0 +1,78 @@
+{
+  "name": "lua54_v3",
+  "pack_id": 14,
+  "tier": 2,
+  "isa_family": "Lua 5.4 Register-VM (FIXED32 + I08 + TAG_GUARD_EQ + L1-UOC)",
+  "description": "W4 v3.1 Tier-2 Lua 5.4 Register-VM Pack v3: genuine Lua 5.4 32-bit iABC/iABx register-VM encodings (OP_MOVE/OP_LOADI/OP_ADDI/OP_ADD/OP_SUB/OP_MUL/OP_GETI-SETI I08/OP_TFORLOOP/OP_GUARD_TAG->4-cycle UEXIT/OP_RETURN) on e0..e15 with 1024x4 L1-UOC enabled.",
+  "config": {
+    "slot_id": 1,
+    "bp_mode": "FIXED32",
+    "mode_key": 52,
+    "linmem_guard_en": true,
+    "overlay_fp_vec": true,
+    "ext_rat_en": true,
+    "v31_partition_en": true,
+    "uoc_dis": false,
+    "d3_sp_reg_id": 47
+  },
+  "slot_cfg": {
+    "slot": 1,
+    "byte_sel": 0,
+    "shift": 0,
+    "mask": "0x7F"
+  },
+  "formats": [
+    {
+      "idx": 0,
+      "comment": "Lua 5.4 iABC: A@7(4b,e0..15), B@16(4b,e0..15), C@24(4b,e0..15), sC@byte3(8b signed)",
+      "rd_pos": 7, "rd_w": 1, "rd_base": 2,
+      "rs1_pos": 16, "rs1_w": 1, "rs1_base": 2,
+      "rs2_pos": 24, "rs2_w": 1, "rs2_base": 2,
+      "imm_boff": 3, "imm_bitoff": 0, "imm_wc": 1, "imm_sext": true
+    },
+    {
+      "idx": 1,
+      "comment": "Lua 5.4 iABx: A@7(4b,e), sBx@byte2(16b signed)",
+      "rd_pos": 7, "rd_w": 1, "rd_base": 2,
+      "rs1_pos": 16, "rs1_w": 1, "rs1_base": 2,
+      "rs2_pos": 24, "rs2_w": 1, "rs2_base": 2,
+      "imm_boff": 2, "imm_bitoff": 0, "imm_wc": 3, "imm_sext": true
+    },
+    {
+      "idx": 2,
+      "comment": "Lua 5.4 OP_GUARD_TAG: imm24@byte1 unsigned (mask[23:16]|expect[15:0])",
+      "rd_pos": 0, "rd_w": 0, "rd_base": 0,
+      "rs1_pos": 0, "rs1_w": 0, "rs1_base": 0,
+      "rs2_pos": 0, "rs2_w": 0, "rs2_base": 0,
+      "imm_boff": 1, "imm_bitoff": 0, "imm_wc": 5, "imm_sext": false
+    }
+  ],
+  "l1": [
+    { "opcode": "0x00", "comment": "OP_MOVE R[A] := R[B]",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "imm_sel": "ZERO", "use_imm": true, "has_rd": true, "ffmt": 0 } },
+    { "opcode": "0x01", "comment": "OP_LOADI R[A] := sBx",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_sel": "F_RD", "rs1_sel": "ZERO", "imm_sel": "F_IMM", "use_imm": true, "has_rd": true, "ffmt": 1 } },
+    { "opcode": "0x16", "comment": "OP_ADDI R[A] := R[B] + sC",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "has_rd": true, "ffmt": 0 } },
+    { "opcode": "0x22", "comment": "OP_ADD R[A] := R[B] + R[C]",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "has_rd": true, "ffmt": 0 } },
+    { "opcode": "0x23", "comment": "OP_SUB R[A] := R[B] - R[C]",
+      "tpl": { "cls": "ALU", "op": "SUB", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "has_rd": true, "ffmt": 0 } },
+    { "opcode": "0x24", "comment": "OP_MUL R[A] := R[B] * R[C]",
+      "tpl": { "cls": "MD", "op": "MUL", "rd_sel": "F_RD", "rs1_sel": "F_RS1", "rs2_sel": "F_RS2", "has_rd": true, "ffmt": 0 } },
+    { "opcode": "0x0E", "comment": "OP_GETI R[A] := T[R[B] + sC] (I08 dom=2 bounds-guarded load)",
+      "tpl": { "cls": "LD", "op": 0, "dom": 2, "rd_sel": "F_RD", "rs1_sel": "F_RS1", "imm_sel": "F_IMM", "use_imm": true, "has_rd": true, "msz": 3, "ffmt": 0 } },
+    { "opcode": "0x12", "comment": "OP_SETI T[R[B] + sC] := R[A] (I08 dom=2 bounds-guarded store)",
+      "tpl": { "cls": "ST", "op": 0, "dom": 2, "rs1_sel": "F_RS1", "rs2_sel": "F_RD", "imm_sel": "F_IMM", "use_imm": true, "msz": 3, "ffmt": 0 } },
+    { "opcode": "0x38", "comment": "OP_JMP sBx*4",
+      "tpl": { "cls": "BR", "op": "JAL", "rd_sel": "ZERO", "imm_sel": "F_IMM_SH2", "use_imm": true, "flag0": true, "ffmt": 1 } },
+    { "opcode": "0x3E", "comment": "OP_TFORLOOP BNE R[A], x0, sC*4",
+      "tpl": { "cls": "BR", "op": "COND", "aux_lo2": 1, "rs1_sel": "F_RD", "rs2_sel": "ZERO", "imm_sel": "F_IMM_SH2", "use_imm": true, "flag0": true, "ffmt": 0 } },
+    { "opcode": "0x52", "comment": "OP_GUARD_TAG -> TAG_GUARD_EQ on e14(46)? Uses x14 (fix_a=14) -> 4-cycle CHIMERA.UEXIT!",
+      "tpl": { "cls": "ALU", "op": "TAG_GUARD_EQ", "ext": true, "rd_sel": "ZERO", "rs1_sel": "FIX_A", "fix_a": 14, "rs2_sel": "ZERO", "imm_sel": "F_IMM", "use_imm": true, "ffmt": 2 } },
+    { "opcode": "0x53", "comment": "OP_INC_TAG -> ADDI x14, x14, 1 (mutates tag register for deopt test)",
+      "tpl": { "cls": "ALU", "op": "ADD", "rd_sel": "FIX_A", "fix_a": 14, "rs1_sel": "FIX_A", "imm_sel": "FIX8_ZEXT", "fix_imm8": 1, "use_imm": true, "has_rd": true } },
+    { "opcode": "0x46", "comment": "OP_RETURN -> ECALL",
+      "tpl": { "cls": "SYS", "op": "ECALL" } }
+  ]
+}
