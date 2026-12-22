@@ -1,10 +1,20 @@
 # Authoritative v4.1 Modular RTL Manifest (consumed by Makefile, Gowin TCL, Yosys/Slang, OSS, and .gprj)
 # Canonical W1-Chimera-MCU Unified High-IPC Core + Core-Internal mosaic_tile_l0 +
 # Pipelined Chimera-FE + Split-Channel AXI4 Crossbar + Hardware XIP Cache+Prefetcher + 256b L2.
+rtl/chimera_v32/mosaic_chimera_v32_pkg.sv
+rtl/chimera_v32/mosaic_slot0_hook_cam_v32.sv
+rtl/chimera_v32/mosaic_chimera_ucode_patch_ctrl_v32.sv
+rtl/chimera_v32/mosaic_chimera_bndry_predec_v32.sv
+rtl/chimera_v32/mosaic_chimera_d0_slicer_v32.sv
+rtl/chimera_v32/mosaic_chimera_d1_d2_pipe_v32.sv
+rtl/chimera_v32/mosaic_chimera_microstate_v32.sv
+rtl/chimera_v32/mosaic_chimera_dyn_engine_v32.sv
+rtl/chimera_v32/mosaic_chimera_elastic_q_v32.sv
+rtl/chimera_v32/mosaic_chimera_d3_fuser.sv
+rtl/chimera_v32/mosaic_chimera_v32_fe_top.sv
 rtl/mcu_core/mcu_core_pkg.sv
 rtl/mcu_core/mcu_amo_alu.sv
 rtl/mcu_core/mcu_muldiv_dsp.sv
-rtl/mcu_core/mcu_bsram_uoc.sv
 rtl/mcu_core/mcu_bpu.sv
 rtl/mcu_core/mcu_fp_lane.sv
 rtl/mcu_core/mcu_fp_divsqrt.sv
@@ -19,8 +29,7 @@ rtl/mcu_core/mcu_lsu_1p5.sv
 rtl/mcu_core/mcu_l1d_cache_16k.sv
 rtl/mcu_core/mcu_mmu_wrap.sv
 rtl/mcu_core/mcu_csr_pmu_trap.sv
-rtl/mcu_core/mcu_chimera_ucode_seq.sv
-rtl/mcu_core/mcu_chimera_fillopt.sv
+rtl/mcu_core/mcu_chimera_v32_nano_wrap.sv
 rtl/mcu_core/mcu_chimera_fe.sv
 rtl/mcu_core/mcu_core_top.sv
 rtl/mem/tang_bram_bootrom.sv

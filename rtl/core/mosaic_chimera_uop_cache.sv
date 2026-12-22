@@ -6,7 +6,7 @@
 // Strictly R01- & I09-Compliant ISA-Agnostic Hardware Acceleration Engine:
 //   * ZERO hardcoded external ISA opcodes anywhere in RTL (R01). Works
 //     identically for WebAssembly (stack-based), register-direct RISC/CISC
-//     DBT guest ISAs, Docker/OCI eBPF, and QEMU-TCG DBT hot superblocks.
+//     DBT guest ISAs, kernel packet filters, and QEMU-TCG DBT hot superblocks.
 //   * NEVER stores physical PRF tags, ROB tags, or SpecEpoch (I09): stores
 //     strictly symbolic/architectural register IDs (x0..x47) and relative
 //     guest offsets.

@@ -22,6 +22,7 @@ package mcu_core_pkg;
   localparam logic [1:0]  PRIV_S               = 2'b01;
   localparam logic [1:0]  PRIV_M               = 2'b11;
   localparam logic [6:0]  OP_CUSTOM0           = 7'b000_1011;
+  /* verilator lint_off UNUSEDPARAM */
   localparam logic [6:0]  OP_SUPER             = 7'b010_1011;
 
   // ISA-Agnostic Fill-Time Super-Op Kinds (`ir[9:7]` when `ir[6:0] == OP_SUPER`)
@@ -33,6 +34,7 @@ package mcu_core_pkg;
   localparam logic [2:0]  SUP_MEM_ST           = 3'd5; // Fused sandbox linear-memory store (reg or small imm)
   localparam logic [2:0]  SUP_CMP_BR           = 3'd6; // Fused compare-and-branch (reg-reg / reg-imm / eqz / nez)
   localparam logic [2:0]  SUP_MRK_RUN          = 3'd7; // Collapsed multi-marker block-enter / block-exit run (2..7)
+  /* verilator lint_on UNUSEDPARAM */
   localparam logic [31:0] INSN_WFI             = 32'h1050_0073;
   localparam logic [31:0] INSN_SRET            = 32'h1020_0073;
 
@@ -124,6 +126,28 @@ package mcu_core_pkg;
   localparam logic [11:0] CSR_CHIM_CODE_LIM    = 12'h7E2;
   localparam logic [11:0] CSR_CHIM_CF_LIM      = 12'h7E3;
   localparam logic [11:0] CSR_MCU_BUS_ERR      = 12'h7E4;
+  // v3.2 Chimera-Nano 4-CSR RTOS Context Block (32 B: 0x7C0, 0x7C7..0x7C9) &
+  // Extended Dynamic Script / Post-Silicon Errata Patch CSRs (0x7CA..0x7D6, 0xFC1)
+  /* verilator lint_off UNUSEDPARAM */
+  localparam logic [11:0] CSR_CHIM_USTATE      = 12'h7C7;
+  localparam logic [11:0] CSR_CHIM_SP_BOUND    = 12'h7C8;
+  localparam logic [11:0] CSR_CHIM_VM_CTX      = 12'h7C9;
+  localparam logic [11:0] CSR_CHIM_HELPER_BASE = 12'h7CA;
+  localparam logic [11:0] CSR_CHIM_OBJ_CFG     = 12'h7CB;
+  localparam logic [11:0] CSR_CHIM_TAG_CFG0    = 12'h7CC;
+  localparam logic [11:0] CSR_CHIM_TAG_CFG1    = 12'h7CD;
+  localparam logic [11:0] CSR_CHIM_TAG_CFG2    = 12'h7CE;
+  localparam logic [11:0] CSR_CHIM_TAG_CFG3    = 12'h7CF;
+  localparam logic [11:0] CSR_CHIM_IC_FILL     = 12'h7D0;
+  localparam logic [11:0] CSR_CHIM_IC_INV      = 12'h7D1;
+  localparam logic [11:0] CSR_CHIM_SAFEPOINT   = 12'h7D2;
+  localparam logic [11:0] CSR_CHIM_SP_HI_BOUND = 12'h7D3;
+  localparam logic [11:0] CSR_CHIM_PATCH_CTRL  = 12'h7D4;
+  localparam logic [11:0] CSR_CHIM_PATCH_DATA  = 12'h7D5;
+  localparam logic [11:0] CSR_CHIM_PATCH_IDX   = 12'h7D6;
+  /* verilator lint_on UNUSEDPARAM */
+  localparam logic [11:0] CSR_CHIM_PATCH_STAT  = 12'hFC1;
+
   // v5.5 L1D Cache & Micro-MMU/TLB 64-Bit Hardware PMU CSRs (0x7E5..0x7EA)
   localparam logic [11:0] CSR_L1D_PMU_HITS64   = 12'h7E5;
   localparam logic [11:0] CSR_L1D_PMU_MISS64   = 12'h7E6;
@@ -175,9 +199,13 @@ package mcu_core_pkg;
   // Chimera custom synchronous exception causes (M-mode causes 20..27)
   localparam logic [63:0] EXC_CHIM_OOB         = 64'd20;
   localparam logic [63:0] EXC_CHIM_UNKNOWN_OP  = 64'd21;
+  /* verilator lint_off UNUSEDPARAM */
   localparam logic [63:0] EXC_CHIM_CALL_TRAP   = 64'd23;
-  localparam logic [63:0] EXC_CHIM_WDT         = 64'd26;
+  localparam logic [63:0] EXC_CHIM_STACK_OVF   = 64'd24;
+  localparam logic [63:0] EXC_CHIM_STACK_UDF   = 64'd25;
   localparam logic [63:0] EXC_CHIM_GUEST_RET   = 64'd27;
+  /* verilator lint_on UNUSEDPARAM */
+  localparam logic [63:0] EXC_CHIM_WDT         = 64'd26;
 
   // Machine & Supervisor Interrupt Causes (bit 63 = 1)
   localparam logic [63:0] IRQ_CAUSE_SSI        = 64'h8000_0000_0000_0001;
@@ -256,6 +284,7 @@ package mcu_core_pkg;
   } fe_p1_sb_t;
 
   // Guest EX Branch Check Kinds
+  /* verilator lint_off UNUSEDPARAM */
   localparam logic [1:0] GBR_CMP      = 2'd0;
   localparam logic [1:0] GBR_MEM_NZCV = 2'd1;
   localparam logic [1:0] GBR_EX_NZCV  = 2'd2;
@@ -272,6 +301,7 @@ package mcu_core_pkg;
   localparam logic [4:0] ALU_EXT_SUB_BORROW    = 5'd17;
   localparam logic [4:0] ALU_EXT_ALU_FLAGS_ADD = 5'd18;
   localparam logic [4:0] ALU_EXT_ALU_FLAGS_SUB = 5'd19;
+  /* verilator lint_on UNUSEDPARAM */
 
   // Standard 32-bit RV64IMACBV Instruction Encoders (for pure microcode FE emission, R01 == 0)
   function automatic logic [31:0] rv_enc_r(
@@ -1838,26 +1868,6 @@ package mcu_core_pkg;
       fp32_unbox = raw;
     end else begin
       fp32_unbox = (fmt == FP_FMT_BF16) ? 32'hFFFF_7FC0 : 32'hFFFF_7E00;
-    end
-  endfunction
-
-  // Generic 12-bit rotated/replicated constant expander (`R01 == 0`, shared by ucode_seq & FE dual-issue)
-  function automatic logic [31:0] greg32_mod_imm(input logic [11:0] im12);
-    logic [7:0]  b8;
-    logic [31:0] unrot;
-    logic [4:0]  r5;
-    b8 = im12[7:0];
-    if (im12[11:10] == 2'b00) begin
-      unique case (im12[9:8])
-        2'b00: greg32_mod_imm = {24'd0, b8};
-        2'b01: greg32_mod_imm = {8'd0, b8, 8'd0, b8};
-        2'b10: greg32_mod_imm = {b8, 8'd0, b8, 8'd0};
-        2'b11: greg32_mod_imm = {b8, b8, b8, b8};
-      endcase
-    end else begin
-      unrot = {24'd0, 1'b1, im12[6:0]};
-      r5    = im12[11:7];
-      greg32_mod_imm = (unrot >> r5) | (unrot << (6'd32 - {1'b0, r5}));
     end
   endfunction
 

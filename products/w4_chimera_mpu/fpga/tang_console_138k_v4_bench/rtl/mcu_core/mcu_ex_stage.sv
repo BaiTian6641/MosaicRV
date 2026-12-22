@@ -95,6 +95,7 @@ module mcu_ex_stage #(
     output logic                     np_i08_chk_v_o,
     output logic [63:0]              np_i08_eff_o,
     output logic [31:0]              np_i08_stat_o,
+    output logic                     np_i08_stat_neg_o,
     output logic [3:0]               np_i08_sz_o,
     input  logic                     np_i08_oob_i,
     input  logic [63:0]              np_i08_host_adr_i,
@@ -495,7 +496,7 @@ module mcu_ex_stage #(
   wire        ex_imm_small_c    = (ex_q.imm[63:12] == 52'd0) || (&ex_q.imm[63:12]);
   wire        ex_l0_split_c     = (({1'b0, ex_l0_pa30_c[2:0]} + size_to_bytes(ex_q.mem_size)) > 4'd8);
   wire        ex_l0_ddr_ok_c    = ex_guest_linmem_c
-                                ? (ex_guest_l0_sum_c[32:30] == 3'b001)
+                                ? (!ex_q.imm[32] && (ex_guest_l0_sum_c[32:30] == 3'b001))
                                 : (ex_rs1_hi0_i && (np_raw_agu_c[31:30] == 2'b01));
   assign ex_l0_likely_o = in_npipe_i && !d_xl_active_i && ex_q.valid && (ex_q.mem_kind == mosaic_pkg::MEM_LOAD) &&
                           (ex_guest_linmem_c || ex_imm_small_c);
@@ -506,8 +507,9 @@ module mcu_ex_stage #(
 
   assign np_i08_chk_v_o = np_i08_chk_v_c;
   assign np_i08_eff_o   = ex_i08_eff_c;
-  assign np_i08_stat_o  = ex_q.imm[31:0];
-  assign np_i08_sz_o    = np_ex_is_mem_c ? size_to_bytes(ex_q.mem_size) : 4'd4;
+  assign np_i08_stat_o     = ex_q.imm[31:0];
+  assign np_i08_stat_neg_o = ex_q.imm[32];
+  assign np_i08_sz_o       = np_ex_is_mem_c ? size_to_bytes(ex_q.mem_size) : 4'd4;
   assign ex_i08_oob_o   = ex_i08_oob_q;
   assign ex_i08_defer_o = ex_i08_defer_q;
   assign ex_i08_pc_o    = ex_i08_pc_q;

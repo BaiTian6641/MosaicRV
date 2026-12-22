@@ -1,0 +1,198 @@
+{
+  "schema": "chimera_v32_sim_signoff.v1",
+  "overall_status": "PASS",
+  "summary": {
+    "total_suites": 3,
+    "total_checks": 93,
+    "total_pass": 93,
+    "total_fail": 0,
+    "total_cycles": 10898,
+    "all_h0_eq_h1_parity": true
+  },
+  "h0_eq_h1_parity": [],
+  "suites": {
+    "w15_nano_v32_uoc0k": {
+      "suite": "tb_w15_nano_v32_uoc0k",
+      "build_mode": "H0",
+      "status": "PASS",
+      "total_checks": 31,
+      "total_pass": 31,
+      "total_fail": 0,
+      "total_cycles": 3632,
+      "trace_hash": "0xb6485007597412dd",
+      "cases": [
+        {
+          "name": "Test1_W15_Nano_Wrap_And_Errata_Hook",
+          "status": "PASS",
+          "checks": 6,
+          "fails": 0,
+          "cycles": 81,
+          "trace_hash": "0x569ff6911beeddab",
+          "metrics": {}
+        },
+        {
+          "name": "Test2_Sub8Cycle_XIP_ISR_Preemption",
+          "status": "PASS",
+          "checks": 3,
+          "fails": 0,
+          "cycles": 412,
+          "trace_hash": "0x2dd14984bd8cc958",
+          "metrics": {
+            "hook_irq_preempt_cycles": 2,
+            "xip_safepoint_fire_cycles": 5,
+            "xip_safepoint_drain_cycles": 7,
+            "hw_irq_preempt_lat_max": 2
+          }
+        },
+        {
+          "name": "Test3_4CSR_32B_FreeRTOS_MultiContainer",
+          "status": "PASS",
+          "checks": 19,
+          "fails": 0,
+          "cycles": 3125,
+          "trace_hash": "0xe78d0801b4c8cc82",
+          "metrics": {
+            "ebpf_nano_safepoint_cycles": 5,
+            "pmu_uoc_hits": 0,
+            "pmu_oob_traps": 0
+          }
+        },
+        {
+          "name": "Test4_Strict_FP64_INSNS_Zero",
+          "status": "PASS",
+          "checks": 3,
+          "fails": 0,
+          "cycles": 0,
+          "trace_hash": "0xcbf29ce484222325",
+          "metrics": {
+            "total_host_insn32_emitted": 73,
+            "hw_fp64_insns_detected": 0,
+            "pmu_fp64_rewrites": 13
+          }
+        }
+      ]
+    },
+    "w15_nano_v32_uoc8k": {
+      "suite": "tb_w15_nano_v32_uoc8k",
+      "build_mode": "H0",
+      "status": "PASS",
+      "total_checks": 31,
+      "total_pass": 31,
+      "total_fail": 0,
+      "total_cycles": 3633,
+      "trace_hash": "0x467634c6013a4aa8",
+      "cases": [
+        {
+          "name": "Test1_W15_Nano_Wrap_And_Errata_Hook",
+          "status": "PASS",
+          "checks": 6,
+          "fails": 0,
+          "cycles": 81,
+          "trace_hash": "0x569ff6911beeddab",
+          "metrics": {}
+        },
+        {
+          "name": "Test2_Sub8Cycle_XIP_ISR_Preemption",
+          "status": "PASS",
+          "checks": 3,
+          "fails": 0,
+          "cycles": 412,
+          "trace_hash": "0x2dd14984bd8cc958",
+          "metrics": {
+            "hook_irq_preempt_cycles": 2,
+            "xip_safepoint_fire_cycles": 5,
+            "xip_safepoint_drain_cycles": 7,
+            "hw_irq_preempt_lat_max": 2
+          }
+        },
+        {
+          "name": "Test3_4CSR_32B_FreeRTOS_MultiContainer",
+          "status": "PASS",
+          "checks": 19,
+          "fails": 0,
+          "cycles": 3126,
+          "trace_hash": "0x506decc9d1edf4ef",
+          "metrics": {
+            "ebpf_nano_safepoint_cycles": 5,
+            "pmu_uoc_hits": 2,
+            "pmu_oob_traps": 0
+          }
+        },
+        {
+          "name": "Test4_Strict_FP64_INSNS_Zero",
+          "status": "PASS",
+          "checks": 3,
+          "fails": 0,
+          "cycles": 0,
+          "trace_hash": "0xcbf29ce484222325",
+          "metrics": {
+            "total_host_insn32_emitted": 73,
+            "hw_fp64_insns_detected": 0,
+            "pmu_fp64_rewrites": 13
+          }
+        }
+      ]
+    },
+    "w15_nano_v32_uoc16k": {
+      "suite": "tb_w15_nano_v32_uoc16k",
+      "build_mode": "H0",
+      "status": "PASS",
+      "total_checks": 31,
+      "total_pass": 31,
+      "total_fail": 0,
+      "total_cycles": 3633,
+      "trace_hash": "0x467634c6013a4aa8",
+      "cases": [
+        {
+          "name": "Test1_W15_Nano_Wrap_And_Errata_Hook",
+          "status": "PASS",
+          "checks": 6,
+          "fails": 0,
+          "cycles": 81,
+          "trace_hash": "0x569ff6911beeddab",
+          "metrics": {}
+        },
+        {
+          "name": "Test2_Sub8Cycle_XIP_ISR_Preemption",
+          "status": "PASS",
+          "checks": 3,
+          "fails": 0,
+          "cycles": 412,
+          "trace_hash": "0x2dd14984bd8cc958",
+          "metrics": {
+            "hook_irq_preempt_cycles": 2,
+            "xip_safepoint_fire_cycles": 5,
+            "xip_safepoint_drain_cycles": 7,
+            "hw_irq_preempt_lat_max": 2
+          }
+        },
+        {
+          "name": "Test3_4CSR_32B_FreeRTOS_MultiContainer",
+          "status": "PASS",
+          "checks": 19,
+          "fails": 0,
+          "cycles": 3126,
+          "trace_hash": "0x506decc9d1edf4ef",
+          "metrics": {
+            "ebpf_nano_safepoint_cycles": 5,
+            "pmu_uoc_hits": 2,
+            "pmu_oob_traps": 0
+          }
+        },
+        {
+          "name": "Test4_Strict_FP64_INSNS_Zero",
+          "status": "PASS",
+          "checks": 3,
+          "fails": 0,
+          "cycles": 0,
+          "trace_hash": "0xcbf29ce484222325",
+          "metrics": {
+            "total_host_insn32_emitted": 73,
+            "hw_fp64_insns_detected": 0,
+            "pmu_fp64_rewrites": 13
+          }
+        }
+      ]
+    }
+  }
+}

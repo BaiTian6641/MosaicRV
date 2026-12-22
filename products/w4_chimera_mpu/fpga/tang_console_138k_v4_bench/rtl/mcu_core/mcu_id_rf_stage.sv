@@ -24,9 +24,10 @@
 `default_nettype none
 
 module mcu_id_rf_stage #(
-    parameter logic [63:0] RESET_PC       = 64'h0000_0000_8000_0000,
-    parameter bit          PIPE_MUL_EN    = 1'b1,
-    parameter logic [31:0] EPOCH_WRAP_MAX = 32'hFFFF_FFFE
+    parameter logic [63:0] RESET_PC            = 64'h0000_0000_8000_0000,
+    parameter bit          PIPE_MUL_EN         = 1'b1,
+    parameter logic [31:0] EPOCH_WRAP_MAX      = 32'hFFFF_FFFE,
+    parameter bit          CHIMERA_V32_NANO_EN = 1'b1
 ) (
     input  logic                       clk_i,
     input  logic                       rst_i,
@@ -412,17 +413,16 @@ module mcu_id_rf_stage #(
 
   // True 0-Cycle Load-Use on Pipe-0 (Native + Pure Guest ALU + Guest Store-Data)!
   // 1-Cycle Interlock ONLY for MUL-Use, Guest I08/Branch/NZCV Load-Use, Int-Load->FP-CVT, Pipe-0 LOAD->Pipe-1, FP Scoreboard, or Epoch Scrub!
-  logic         ep_scrub_busy_q;
-  logic [8:0]   ep_scrub_idx_q;
-  assign rf_scrub_busy_o = ep_scrub_busy_q;
+  logic         ep_scrub_busy_w;
+  assign rf_scrub_busy_o = ep_scrub_busy_w;
 
-  // [A0-P3-01]: Bank 0 (Host M-mode) never reads ep_*_mem; only stall Guest Banks 1..15 during wrap scrub!
-  wire np_csr_loc_rd_c    = in_npipe_i && id_v_q && !id_from_guest_q && !id_is_rvc_q &&
+  // [A0-P3-01]: Bank 0 (Host M-mode) never reads ep_*_mem; disabled under CHIMERA_V32_NANO_EN=1
+  wire np_csr_loc_rd_c    = !CHIMERA_V32_NANO_EN && in_npipe_i && id_v_q && !id_from_guest_q && !id_is_rvc_q &&
                             (id_ir_q[6:0] == mosaic_pkg::OP_SYSTEM) &&
                             (id_ir_q[14:12] != 3'b000) &&
                             (id_ir_q[31:20] == CSR_CHIM_LOCAL_DATA);
 
-  assign np_id_lu_c      = np_id_fp_haz_c || (ep_scrub_busy_q && (in_guest_pipe_i || np_csr_loc_rd_c)) || (
+  assign np_id_lu_c      = np_id_fp_haz_c || (ep_scrub_busy_w && (in_guest_pipe_i || np_csr_loc_rd_c)) || (
                            id_v_q && ex_v_i && !ex_rd_is_x0_c && (
                              (ex_is_mul_i && (p0_uses_ex_rd_c || p1_uses_ex_rd_c)) ||
                              ((ex_mem_kind_i == mosaic_pkg::MEM_LOAD) &&
@@ -665,14 +665,127 @@ module mcu_id_rf_stage #(
   end
 
   // =========================================================================
-  // 2. Unified Full-16-Bank 4R2W LVT BSRAM GPR (`16` SDPB, +0 BSRAMs!)
-  //    * Bank 0      : Host M-Mode / FreeRTOS RV64 x1..x31 (`4R2W`, x0 = 0)
-  //    * Bank 1      : Guest Working / Globals / 8-Slot Stack-RAT (`4R2W`)
-  //    * Bank 2      : Guest Register-Bank r0..r15 / Frame 0 locals (`4R2W`)
-  //    * Banks 3..15 : Guest Call Frames 1..13 (32 writable locals/frame, FULL `4R2W`!)
-  //   v5.0: Compact 128-bit LVT covering Bank 0[0..31], Bank 1[0..31], and Banks 2..5[0..15]
-  //   (Host + Work + 4 nested Guest Call Frames x 16 hot locals, 1-XOR zero-subtractor decode!).
+  // 2. Register File Subsystem:
+  //    * CHIMERA_V32_NANO_EN == 1: Standard 32x64b (0.25 KiB) Bank-0 GPR File
+  //      ONLY! Eliminates W1.5's 48 KiB 16-bank LVT+epoch BSRAM RF (-47.75 KiB
+  //      SRAM saved, CN-P0-06 closed; Virtual K=4 ToS maps onto x28..x31!).
+  //    * CHIMERA_V32_NANO_EN == 0: Legacy 16-bank 4R2W LVT BSRAM GPR.
   // =========================================================================
+  logic        rf_re_c;
+  logic [8:0]  rf_r1_addr9_c, rf_r2_addr9_c, rf_p1_r1_addr9_c, rf_p1_r2_addr9_c;
+  logic [8:0]  rf_wb_addr9_c, rf_wb_p1_addr9_c;
+  logic        rf_wb_is_x0_c, rf_wb_p1_is_x0_c;
+  logic [63:0] p0_rf_r1_c, p0_rf_r2_c;
+`ifndef GOWIN_FPGA_FIT
+  logic [63:0] p1_rf_r1_c, p1_rf_r2_c;
+`endif
+
+  assign rf_re_c          = pipe_active_c ? (!np_stall_ex_i && !np_id_lu_c) : slow_rf_re_i;
+  assign rf_r1_addr9_c    = pipe_active_c ? {id_r1_bank_c,    np_id_rs12_c[4:0]} : {slow_rf_r1_bank_i, slow_rf_r1_i};
+  assign rf_r2_addr9_c    = np_csr_loc_rd_c ? {slow_rf_r2_bank_i, slow_rf_r2_i}
+                          : pipe_active_c   ? {id_r2_bank_c,    np_id_rs12_c[9:5]}
+                                            : {slow_rf_r2_bank_i, slow_rf_r2_i};
+  assign rf_p1_r1_addr9_c = {id_p1_r1_bank_c, p1_id_rs12_c[4:0]};
+  assign rf_p1_r2_addr9_c = {id_p1_r2_bank_c, p1_id_rs12_c[9:5]};
+  assign rf_wb_addr9_c    = {rf_wb_bank_i,    rf_wb_addr_i};
+  assign rf_wb_p1_addr9_c = {rf_wb_p1_bank_i, rf_wb_p1_addr_i};
+
+  assign rf_wb_is_x0_c    = (CHIMERA_V32_NANO_EN ? 1'b1 : (rf_wb_addr9_c[8:6]    == 3'd0)) && (rf_wb_addr9_c[4:0]    == 5'd0);
+  assign rf_wb_p1_is_x0_c = (CHIMERA_V32_NANO_EN ? 1'b1 : (rf_wb_p1_addr9_c[8:6] == 3'd0)) && (rf_wb_p1_addr9_c[4:0] == 5'd0);
+
+  wire        w0_en_c        = rf_wb_we_i    && !rf_wb_is_x0_c;
+`ifdef GOWIN_FPGA_FIT
+  wire        w1_en_c        = 1'b0;
+`else
+  wire        w1_en_c        = rf_wb_p1_we_i && !rf_wb_p1_is_x0_c;
+`endif
+
+  if (CHIMERA_V32_NANO_EN) begin : g_std_rf_32x64
+    // Compact standard 32 x 64-bit (0.25 KiB) Bank-0 GPR file + 2 x 64-bit
+    // private non-architectural hook micro-scratch FFs (`e8=40`, `e9=41` on
+    // bank 4'd1 reg 5'd8/5'd9 -> 0 BSRAM macros, 0 epoch tags, 0 s0/s1 clobber!)
+    logic [63:0] std_gpr_q [0:31];
+    logic [63:0] micro_scratch_q [0:1];
+    logic [63:0] std_p0_r1_q, std_p0_r2_q;
+`ifndef GOWIN_FPGA_FIT
+    logic [63:0] std_p1_r1_q, std_p1_r2_q;
+`endif
+
+    function automatic logic is_micro_scratch(input logic [3:0] bk, input logic [3:0] ridx_hi);
+      return (bk == 4'd1) && (ridx_hi == 4'd4); // 5'd8 (e8=40) or 5'd9 (e9=41)
+    endfunction
+
+    function automatic logic [63:0] std_rf_read_byp(input logic [3:0] bk, input logic [4:0] ridx);
+      if (is_micro_scratch(bk, ridx[4:1])) begin
+        if (w1_en_c && is_micro_scratch(rf_wb_p1_bank_i, rf_wb_p1_addr_i[4:1]) && (rf_wb_p1_addr_i[0] == ridx[0]))
+          return rf_wb_p1_data_i;
+        else if (w0_en_c && is_micro_scratch(rf_wb_bank_i, rf_wb_addr_i[4:1]) && (rf_wb_addr_i[0] == ridx[0]))
+          return rf_wb_data_i;
+        else
+          return micro_scratch_q[ridx[0]];
+      end else if (ridx == 5'd0) begin
+        return 64'd0;
+      end else if (w1_en_c && (rf_wb_p1_bank_i == 4'd0) && (rf_wb_p1_addr_i == ridx)) begin
+        return rf_wb_p1_data_i;
+      end else if (w0_en_c && (rf_wb_bank_i == 4'd0) && (rf_wb_addr_i == ridx)) begin
+        return rf_wb_data_i;
+      end else begin
+        return std_gpr_q[ridx];
+      end
+    endfunction
+
+    always_ff @(posedge clk_i) begin : ff_std_gpr_32x64
+      if (rst_i) begin
+        for (int i = 0; i < 32; i = i + 1) begin
+          std_gpr_q[i] <= 64'd0;
+        end
+        micro_scratch_q[0] <= 64'd0;
+        micro_scratch_q[1] <= 64'd0;
+        std_p0_r1_q <= 64'd0;
+        std_p0_r2_q <= 64'd0;
+`ifndef GOWIN_FPGA_FIT
+        std_p1_r1_q <= 64'd0;
+        std_p1_r2_q <= 64'd0;
+`endif
+      end else begin
+        if (w0_en_c) begin
+          if (is_micro_scratch(rf_wb_bank_i, rf_wb_addr_i[4:1]))
+            micro_scratch_q[rf_wb_addr_i[0]] <= rf_wb_data_i;
+          else if (rf_wb_bank_i == 4'd0)
+            std_gpr_q[rf_wb_addr_i] <= rf_wb_data_i;
+        end
+        if (w1_en_c) begin
+          if (is_micro_scratch(rf_wb_p1_bank_i, rf_wb_p1_addr_i[4:1]))
+            micro_scratch_q[rf_wb_p1_addr_i[0]] <= rf_wb_p1_data_i;
+          else if (rf_wb_p1_bank_i == 4'd0)
+            std_gpr_q[rf_wb_p1_addr_i] <= rf_wb_p1_data_i;
+        end
+        if (rf_re_c) begin
+          std_p0_r1_q <= std_rf_read_byp(rf_r1_addr9_c[8:5], rf_r1_addr9_c[4:0]);
+          std_p0_r2_q <= std_rf_read_byp(rf_r2_addr9_c[8:5], rf_r2_addr9_c[4:0]);
+`ifndef GOWIN_FPGA_FIT
+          std_p1_r1_q <= std_rf_read_byp(rf_p1_r1_addr9_c[8:5], rf_p1_r1_addr9_c[4:0]);
+          std_p1_r2_q <= std_rf_read_byp(rf_p1_r2_addr9_c[8:5], rf_p1_r2_addr9_c[4:0]);
+`endif
+        end
+      end
+    end
+
+    assign ep_scrub_busy_w = 1'b0;
+    assign p0_rf_r1_c      = std_p0_r1_q;
+    assign p0_rf_r2_c      = std_p0_r2_q;
+`ifndef GOWIN_FPGA_FIT
+    assign p1_rf_r1_c      = std_p1_r1_q;
+    assign p1_rf_r2_c      = std_p1_r2_q;
+`endif
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire unused_std_rf_ok_w = &{1'b0, EPOCH_WRAP_MAX, chim_guest_flush_i, rf_wb_host_preload_i,
+                                rf_wb_addr9_c[8:5], rf_wb_p1_addr9_c[8:5]};
+    /* verilator lint_on UNUSEDSIGNAL */
+  end else begin : g_legacy_16bank_rf
+    logic         ep_scrub_busy_q;
+    logic [8:0]   ep_scrub_idx_q;
+    assign ep_scrub_busy_w = ep_scrub_busy_q;
 `ifdef GOWIN_FPGA_FIT
   // GW5AST-138B FPGA-Fit 2R1W BSRAM GPR (Pipe-1 disabled -> 0 LVT, 6 BSRAMs vs 24 BSRAMs = -18 BSRAMs, -16 SSRAMs, -5.5k LUTs!)
 `else
@@ -705,10 +818,6 @@ module mcu_id_rf_stage #(
   (* ram_style = "block", syn_ramstyle = "block_ram" *) logic [31:0] ep_w1_p1_r2_mem [0:511];
 `endif
 
-  logic        rf_re_c;
-  logic [8:0]  rf_r1_addr9_c, rf_r2_addr9_c, rf_p1_r1_addr9_c, rf_p1_r2_addr9_c;
-  logic [8:0]  rf_wb_addr9_c, rf_wb_p1_addr9_c;
-  logic        rf_wb_is_x0_c, rf_wb_p1_is_x0_c;
   logic [63:0] rf_rd1_q, rf_rd2_q;
   logic [31:0] ep_w0_p0_rd1_q, ep_w0_p0_rd2_q;
   logic [63:0] rf_byp_data_q;
@@ -721,27 +830,6 @@ module mcu_id_rf_stage #(
   logic [31:0] ep_w1_p0_rd1_q, ep_w1_p0_rd2_q, ep_w1_p1_rd1_q, ep_w1_p1_rd2_q;
   logic [63:0] rf_byp_p1_data_q;
   logic [5:0]  p1_r1_sel_q, p1_r2_sel_q;
-`endif
-
-  assign rf_re_c          = pipe_active_c ? (!np_stall_ex_i && !np_id_lu_c) : slow_rf_re_i;
-  assign rf_r1_addr9_c    = pipe_active_c ? {id_r1_bank_c,    np_id_rs12_c[4:0]} : {slow_rf_r1_bank_i, slow_rf_r1_i};
-  assign rf_r2_addr9_c    = np_csr_loc_rd_c ? {slow_rf_r2_bank_i, slow_rf_r2_i}
-                          : pipe_active_c   ? {id_r2_bank_c,    np_id_rs12_c[9:5]}
-                                            : {slow_rf_r2_bank_i, slow_rf_r2_i};
-  assign rf_p1_r1_addr9_c = {id_p1_r1_bank_c, p1_id_rs12_c[4:0]};
-  assign rf_p1_r2_addr9_c = {id_p1_r2_bank_c, p1_id_rs12_c[9:5]};
-  assign rf_wb_addr9_c    = {rf_wb_bank_i,    rf_wb_addr_i};
-  assign rf_wb_p1_addr9_c = {rf_wb_p1_bank_i, rf_wb_p1_addr_i};
-
-  // x0 is hardwired zero in Bank 0 (Host RV64) and Bank 1 (Guest Working Bank); Banks 2..15 are 32 writable locals!
-  assign rf_wb_is_x0_c    = (rf_wb_addr9_c[8:6]    == 3'd0) && (rf_wb_addr9_c[4:0]    == 5'd0);
-  assign rf_wb_p1_is_x0_c = (rf_wb_p1_addr9_c[8:6] == 3'd0) && (rf_wb_p1_addr9_c[4:0] == 5'd0);
-
-  wire        w0_en_c        = rf_wb_we_i    && !rf_wb_is_x0_c;
-`ifdef GOWIN_FPGA_FIT
-  wire        w1_en_c        = 1'b0;
-`else
-  wire        w1_en_c        = rf_wb_p1_we_i && !rf_wb_p1_is_x0_c;
 `endif
 
   function automatic logic rf_lvt_ok(input logic [2:0] b3, input logic r4);
@@ -983,14 +1071,15 @@ module mcu_id_rf_stage #(
   end
 
 `ifdef GOWIN_FPGA_FIT
-  wire [63:0] p0_rf_r1_c = mux_rf_rd_1w(p0_r1_sel_q, rf_rd1_q, ep_w0_p0_rd1_q, rf_byp_data_q);
-  wire [63:0] p0_rf_r2_c = mux_rf_rd_1w(p0_r2_sel_q, rf_rd2_q, ep_w0_p0_rd2_q, rf_byp_data_q);
+  assign p0_rf_r1_c = mux_rf_rd_1w(p0_r1_sel_q, rf_rd1_q, ep_w0_p0_rd1_q, rf_byp_data_q);
+  assign p0_rf_r2_c = mux_rf_rd_1w(p0_r2_sel_q, rf_rd2_q, ep_w0_p0_rd2_q, rf_byp_data_q);
 `else
-  wire [63:0] p0_rf_r1_c = mux_rf_rd(p0_r1_sel_q, rf_rd1_q,    p0_w1_rd1_q, ep_w0_p0_rd1_q, ep_w1_p0_rd1_q, rf_byp_data_q, rf_byp_p1_data_q);
-  wire [63:0] p0_rf_r2_c = mux_rf_rd(p0_r2_sel_q, rf_rd2_q,    p0_w1_rd2_q, ep_w0_p0_rd2_q, ep_w1_p0_rd2_q, rf_byp_data_q, rf_byp_p1_data_q);
-  wire [63:0] p1_rf_r1_c = mux_rf_rd(p1_r1_sel_q, p1_w0_rd1_q, p1_w1_rd1_q, ep_w0_p1_rd1_q, ep_w1_p1_rd1_q, rf_byp_data_q, rf_byp_p1_data_q);
-  wire [63:0] p1_rf_r2_c = mux_rf_rd(p1_r2_sel_q, p1_w0_rd2_q, p1_w1_rd2_q, ep_w0_p1_rd2_q, ep_w1_p1_rd2_q, rf_byp_data_q, rf_byp_p1_data_q);
+  assign p0_rf_r1_c = mux_rf_rd(p0_r1_sel_q, rf_rd1_q,    p0_w1_rd1_q, ep_w0_p0_rd1_q, ep_w1_p0_rd1_q, rf_byp_data_q, rf_byp_p1_data_q);
+  assign p0_rf_r2_c = mux_rf_rd(p0_r2_sel_q, rf_rd2_q,    p0_w1_rd2_q, ep_w0_p0_rd2_q, ep_w1_p0_rd2_q, rf_byp_data_q, rf_byp_p1_data_q);
+  assign p1_rf_r1_c = mux_rf_rd(p1_r1_sel_q, p1_w0_rd1_q, p1_w1_rd1_q, ep_w0_p1_rd1_q, ep_w1_p1_rd1_q, rf_byp_data_q, rf_byp_p1_data_q);
+  assign p1_rf_r2_c = mux_rf_rd(p1_r2_sel_q, p1_w0_rd2_q, p1_w1_rd2_q, ep_w0_p1_rd2_q, ep_w1_p1_rd2_q, rf_byp_data_q, rf_byp_p1_data_q);
 `endif
+  end // g_std_rf_32x64 / g_legacy_16bank_rf
 
   assign rs1_val_o    = p0_rf_r1_c;
   assign rs2_val_o    = p0_rf_r2_c;
