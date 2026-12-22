@@ -43,6 +43,8 @@ rtl/core/frontend/mosaic_idec_queue.sv
 rtl/core/frontend/mosaic_predictor.sv
 rtl/core/frontend/mosaic_redirect_arb.sv
 rtl/core/frontend/mosaic_core_decode_group.sv
+rtl/core/frontend/mosaic_core_fe_fetch_ftq.sv
+rtl/core/frontend/mosaic_core_fe_fusion_iq.sv
 
 // --- Chimera-Omni v3.1 Active Frontend & L1-UOC (R01 == 0) ---
 rtl/core/chimera/mosaic_slot0_hook_cam.sv
@@ -67,6 +69,7 @@ rtl/core/mmu/mosaic_pmask.sv
 rtl/core/mmu/mosaic_pmp.sv
 rtl/core/mmu/mosaic_tlb.sv
 rtl/core/mmu/mosaic_mmu_v31.sv
+rtl/core/mmu/mosaic_core_mmu_pmp_subsys.sv
 
 // --- FPU (IEEE-754 + Native FP80), 4-Lane UVRF & RVV 1.0 VPU ---
 rtl/core/fpu_vpu/mosaic_fpu.sv
@@ -113,6 +116,7 @@ rtl/core/lsu_cache/mosaic_tile_l0.sv
 rtl/core/lsu_cache/mosaic_tile_rc.sv
 rtl/core/lsu_cache/mosaic_wcb.sv
 rtl/core/lsu_cache/mosaic_core_prod_tile_l0.sv
+rtl/core/lsu_cache/mosaic_core_l1d_lsu_ctrl.sv
 
 // --- Backend (Rename, Dispatch, IQ, ROB, ALU/MDU/AGU, Flags, CSR, Core Top) ---
 rtl/core/backend/mosaic_alu.sv
@@ -145,4 +149,6 @@ rtl/core/backend/mosaic_smt_shared_ctrl.sv
 rtl/core/backend/mosaic_steering.sv
 rtl/core/backend/mosaic_wb_arbiter.sv
 rtl/core/backend/mosaic_core_tma_pmu.sv
+rtl/core/backend/mosaic_core_exec_clusters.sv
+rtl/core/backend/mosaic_core_sys_commit_pmu.sv
 rtl/core/backend/mosaic_core.sv

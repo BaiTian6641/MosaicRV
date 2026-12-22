@@ -779,8 +779,8 @@ SimRes RunCoreSim(SparseRam* ram, const SimOpts& opts) {
 
     const bool trap_now = dut->trap_valid_o != 0;
     const bool br_rec_now = rp->w4_chimera_mpu_top__DOT__u_core__DOT__br_rec_fire_c != 0;
-    const bool wcb_alloc_now = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_core_wcb__DOT__u_core_wcb__DOT__enq_do_alloc_c != 0;
-    const bool wcb_hit_now   = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_core_wcb__DOT__u_core_wcb__DOT__enq_hit_open_c != 0;
+    const bool wcb_alloc_now = rp->w4_chimera_mpu_top__DOT__u_core__DOT__u_l1d_lsu_ctrl__DOT__g_core_wcb__DOT__u_core_wcb__DOT__enq_do_alloc_c != 0;
+    const bool wcb_hit_now   = rp->w4_chimera_mpu_top__DOT__u_core__DOT__u_l1d_lsu_ctrl__DOT__g_core_wcb__DOT__u_core_wcb__DOT__enq_hit_open_c != 0;
     const bool wcb_snoop_now = rp->w4_chimera_mpu_top__DOT__u_core__DOT__wcb_ext_snoop_hit_c != 0;
     const bool dual_st_now =
         (rp->w4_chimera_mpu_top__DOT__u_core__DOT__disp_mem_valid != 0 &&

@@ -120,6 +120,8 @@ CORE_RTL     := $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_ztso_snoop.sv \
                 $(REPO_ROOT)/rtl/core/backend/mosaic_dataflow_fusion.sv \
                 $(REPO_ROOT)/rtl/core/frontend/mosaic_decoder.sv \
                 $(REPO_ROOT)/rtl/core/frontend/mosaic_core_decode_group.sv \
+                $(REPO_ROOT)/rtl/core/frontend/mosaic_core_fe_fetch_ftq.sv \
+                $(REPO_ROOT)/rtl/core/frontend/mosaic_core_fe_fusion_iq.sv \
                 $(REPO_ROOT)/rtl/core/backend/mosaic_dispatch.sv \
                 $(REPO_ROOT)/rtl/core/frontend/mosaic_fetch.sv \
                 $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_fp_unit.sv \
@@ -144,6 +146,7 @@ CORE_RTL     := $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_ztso_snoop.sv \
                 $(REPO_ROOT)/rtl/core/backend/mosaic_macro_desc.sv \
                 $(REPO_ROOT)/rtl/core/backend/mosaic_md_unit.sv \
                 $(REPO_ROOT)/rtl/core/mmu/mosaic_mmu_v31.sv \
+                $(REPO_ROOT)/rtl/core/mmu/mosaic_core_mmu_pmp_subsys.sv \
                 $(REPO_ROOT)/rtl/core/backend/mosaic_dual_flags_rename.sv \
                 $(REPO_ROOT)/rtl/core/backend/mosaic_csa_agu.sv \
                 $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_mpp_gate.sv \
@@ -173,6 +176,7 @@ CORE_RTL     := $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_ztso_snoop.sv \
                 $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_tile_l0.sv \
                 $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_tile_l0_bank.sv \
                 $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_core_prod_tile_l0.sv \
+                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_core_l1d_lsu_ctrl.sv \
                 $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_tile_rc.sv \
                 $(REPO_ROOT)/rtl/core/mmu/mosaic_tlb.sv \
                 $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_uvrf.sv \
@@ -192,6 +196,8 @@ CORE_RTL     := $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_ztso_snoop.sv \
                 $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_core_uvrf_aux_omni.sv \
                 $(REPO_ROOT)/rtl/core/backend/mosaic_wb_arbiter.sv \
                 $(REPO_ROOT)/rtl/core/backend/mosaic_core_tma_pmu.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_core_exec_clusters.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_core_sys_commit_pmu.sv \
                 $(REPO_ROOT)/rtl/core/backend/mosaic_core.sv
 
 VLINT_FLAGS  := --lint-only -Wall -Wno-DECLFILENAME

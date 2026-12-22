@@ -323,6 +323,8 @@ localparam int unsigned MC_POD_WB_CHS      = 4 * MC_POD_HALF_CLU;
   localparam logic [1:0]  STORE_OK            = 2'd0;
   localparam logic [1:0]  STORE_MISALIGN      = 2'd1;
   localparam logic [1:0]  STORE_ACCESS        = 2'd2;
+  localparam int unsigned LQ_UNUSED_ENTRY_W   = 4 + 2 * CORE_XLEN + CORE_MEM_ID_W;
+  localparam int unsigned LQ_OFF_ROB_IDX      = 4 + 2 * CORE_XLEN + CORE_UOP_W + CORE_RGEN_W;
 
   localparam logic [1:0] FX_IDLE = 2'd0, FX_WALK = 2'd1, FX_READY = 2'd2, FX_FAULT = 2'd3;
   localparam bit          CORE_HAS_PMP        = (mosaic_cfg_pkg::MOSAIC_PMP_ENTRIES > 0);
@@ -566,6 +568,32 @@ localparam int unsigned MC_POD_WB_CHS      = 4 * MC_POD_HALF_CLU;
       CoreRobIsYounger = ({1'b0, dist_v} >= keep_cnt);
     end
   endfunction
+
+  /* verilator lint_off UNUSEDSIGNAL */
+  function automatic logic [43:0] core_pmp_pfn(
+      input logic [63:0] addr,
+      input logic        pg16k
+  );
+    core_pmp_pfn = {addr[55:14], pg16k ? 2'b00 : addr[13:12]};
+  endfunction
+
+  function automatic logic core_pmp_cross_base_page(
+      input logic [63:0] addr,
+      input logic [3:0]  bytes,
+      input logic        pg16k
+  );
+    if (pg16k) core_pmp_cross_base_page = ({1'b0, addr[13:0]} + {11'd0, bytes}) > 15'h4000;
+    else       core_pmp_cross_base_page = ({1'b0, addr[11:0]} + {9'd0,  bytes}) > 13'h1000;
+  endfunction
+
+  function automatic logic [63:0] core_next_base_page(
+      input logic [63:0] addr,
+      input logic        pg16k
+  );
+    if (pg16k) core_next_base_page = {addr[63:14] + 50'd1, 14'd0};
+    else       core_next_base_page = {addr[63:12] + 52'd1, 12'd0};
+  endfunction
+  /* verilator lint_on UNUSEDSIGNAL */
 
   /* verilator lint_on UNUSEDPARAM */
 endpackage : mosaic_core_internal_pkg
