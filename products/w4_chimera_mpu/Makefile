@@ -49,7 +49,7 @@ endif
 INC_FLAGS    := $(SKU_DEFS) -I$(GEN_RTL_DIR) -I$(COMM_RTL_DIR) $(addprefix -I,$(CORE_SUBDIRS)) -I$(LEGACY_RTL_DIR) -Irtl -Ibus
 VLIB_FLAGS   := -y $(COMM_RTL_DIR) $(addprefix -y ,$(CORE_SUBDIRS)) -y $(LEGACY_RTL_DIR)
 
-CORE_PKGS    := $(REPO_ROOT)/rtl/common/mosaic_pkg.sv $(REPO_ROOT)/rtl/common/mosaic_uop_pkg.sv $(REPO_ROOT)/rtl/common/mosaic_htlb_pkg.sv
+CORE_PKGS    := $(REPO_ROOT)/rtl/common/mosaic_pkg.sv $(REPO_ROOT)/rtl/common/mosaic_uop_pkg.sv $(REPO_ROOT)/rtl/common/mosaic_htlb_pkg.sv $(REPO_ROOT)/rtl/core/backend/mosaic_core_internal_pkg.sv
 PROD_PKG     := rtl/w4_chimera_mpu_pkg.sv
 PROD_TOP     := rtl/w4_chimera_mpu_top.sv
 
@@ -103,6 +103,8 @@ CORE_RTL     := $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_ztso_snoop.sv \
                 $(REPO_ROOT)/archive/rtl_legacy_chimera/mosaic_chimera_v2_fe.sv \
                 $(REPO_ROOT)/archive/rtl_legacy_chimera/mosaic_chimera_v25_fe.sv \
                 $(REPO_ROOT)/archive/rtl_legacy_chimera/mosaic_chimera_vm_fetch.sv \
+                $(REPO_ROOT)/archive/rtl_legacy_chimera/mosaic_core_chimera_legacy_fe.sv \
+                $(REPO_ROOT)/archive/rtl_legacy_chimera/mosaic_core_unconv_legacy.sv \
                 $(REPO_ROOT)/rtl/core/chimera/mosaic_slot0_hook_cam.sv \
                 $(REPO_ROOT)/rtl/core/chimera/mosaic_chimera_bndry_predec.sv \
                 $(REPO_ROOT)/rtl/core/chimera/mosaic_chimera_d0_slicer.sv \
@@ -110,12 +112,14 @@ CORE_RTL     := $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_ztso_snoop.sv \
                 $(REPO_ROOT)/rtl/core/chimera/mosaic_chimera_d1_d2_pipe.sv \
                 $(REPO_ROOT)/rtl/core/chimera/mosaic_chimera_d3_fuser.sv \
                 $(REPO_ROOT)/rtl/core/chimera/mosaic_chimera_v31_fe_top.sv \
+                $(REPO_ROOT)/rtl/core/chimera/mosaic_core_chimera_v31_fe.sv \
                 $(REPO_ROOT)/rtl/core/frontend/mosaic_dual_fe_arb.sv \
                 $(REPO_ROOT)/rtl/core/backend/mosaic_cluster.sv \
                 $(REPO_ROOT)/rtl/core/backend/mosaic_cluster_bypass.sv \
                 $(REPO_ROOT)/rtl/core/backend/mosaic_csr.sv \
                 $(REPO_ROOT)/rtl/core/backend/mosaic_dataflow_fusion.sv \
                 $(REPO_ROOT)/rtl/core/frontend/mosaic_decoder.sv \
+                $(REPO_ROOT)/rtl/core/frontend/mosaic_core_decode_group.sv \
                 $(REPO_ROOT)/rtl/core/backend/mosaic_dispatch.sv \
                 $(REPO_ROOT)/rtl/core/frontend/mosaic_fetch.sv \
                 $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_fp_unit.sv \
@@ -168,6 +172,7 @@ CORE_RTL     := $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_ztso_snoop.sv \
                 $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_store_queue.sv \
                 $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_tile_l0.sv \
                 $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_tile_l0_bank.sv \
+                $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_core_prod_tile_l0.sv \
                 $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_tile_rc.sv \
                 $(REPO_ROOT)/rtl/core/mmu/mosaic_tlb.sv \
                 $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_uvrf.sv \
@@ -183,7 +188,10 @@ CORE_RTL     := $(REPO_ROOT)/rtl/core/lsu_cache/mosaic_ztso_snoop.sv \
                 $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_vec_restart.sv \
                 $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_vpu_pipe128.sv \
                 $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_vrf.sv \
+                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_core_vec_subsys.sv \
+                $(REPO_ROOT)/rtl/core/fpu_vpu/mosaic_core_uvrf_aux_omni.sv \
                 $(REPO_ROOT)/rtl/core/backend/mosaic_wb_arbiter.sv \
+                $(REPO_ROOT)/rtl/core/backend/mosaic_core_tma_pmu.sv \
                 $(REPO_ROOT)/rtl/core/backend/mosaic_core.sv
 
 VLINT_FLAGS  := --lint-only -Wall -Wno-DECLFILENAME

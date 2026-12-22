@@ -893,8 +893,8 @@ SimRes RunCoreSim(SparseRam* ram, const SimOpts& opts) {
 
   res.ztso_replay_ctr  = dut->ztso_replay_ctr_o;
   res.ren_free_final   = rp->w4_chimera_mpu_top__DOT__u_core__DOT__u_rename__DOT__free_count;
-  res.df_cf_free_final = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_dual_flags_rename__DOT__df_cf_free_cnt_w;
-  res.df_sp_free_final = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_dual_flags_rename__DOT__df_spazo_free_cnt_w;
+  res.df_cf_free_final = rp->w4_chimera_mpu_top__DOT__u_core__DOT__u_uvrf_aux_omni__DOT__g_dual_flags_rename__DOT__df_cf_free_cnt_w;
+  res.df_sp_free_final = rp->w4_chimera_mpu_top__DOT__u_core__DOT__u_uvrf_aux_omni__DOT__g_dual_flags_rename__DOT__df_spazo_free_cnt_w;
   return res;
 }
 

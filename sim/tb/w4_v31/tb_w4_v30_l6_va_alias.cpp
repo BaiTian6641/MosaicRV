@@ -439,11 +439,11 @@ RunOut RunSim(FastRam2M* ram, uint64_t max_cycles = 120000ULL) {
   out.mtval           = ram->Read64(kResultPa + 0x20);
   out.l6a_saves       = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_mdp_ssit_lfst__DOT__mdp_l6a_per_entry_save_ctr_q;
   out.l6b_lq_disambig = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_mdp_ssit_lfst__DOT__mdp_l6b_pa_disambig_ctr_q;
-  out.l6b_l0_disambig = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_no_unconv__DOT__g_tile_l0__DOT__l0_l6b_fill_save_ctr_q;
-  out.l8_issued       = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_no_unconv__DOT__g_tile_l0__DOT__g_postdec_mpp__DOT__u_postdec_mpp__DOT__issued_ctr_q;
-  out.l8_fills        = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_no_unconv__DOT__g_tile_l0__DOT__g_postdec_mpp__DOT__u_postdec_mpp__DOT__fill_ctr_q;
-  out.l8_useful       = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_no_unconv__DOT__g_tile_l0__DOT__g_postdec_mpp__DOT__u_postdec_mpp__DOT__useful_hit_ctr_q;
-  out.l8_drops        = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_no_unconv__DOT__g_tile_l0__DOT__g_postdec_mpp__DOT__u_postdec_mpp__DOT__drop_ctr_q;
+  out.l6b_l0_disambig = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_no_unconv__DOT__u_prod_tile_l0__DOT__g_tile_l0__DOT__l0_l6b_fill_save_ctr_q;
+  out.l8_issued       = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_no_unconv__DOT__u_prod_tile_l0__DOT__g_tile_l0__DOT__g_postdec_mpp__DOT__u_postdec_mpp__DOT__issued_ctr_q;
+  out.l8_fills        = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_no_unconv__DOT__u_prod_tile_l0__DOT__g_tile_l0__DOT__g_postdec_mpp__DOT__u_postdec_mpp__DOT__fill_ctr_q;
+  out.l8_useful       = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_no_unconv__DOT__u_prod_tile_l0__DOT__g_tile_l0__DOT__g_postdec_mpp__DOT__u_postdec_mpp__DOT__useful_hit_ctr_q;
+  out.l8_drops        = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_no_unconv__DOT__u_prod_tile_l0__DOT__g_tile_l0__DOT__g_postdec_mpp__DOT__u_postdec_mpp__DOT__drop_ctr_q;
   return out;
 }
 

@@ -823,7 +823,7 @@ bool LoadGenericPack(Vw4_chimera_mpu_top* dut, const GenericPackCfg& pack, uint3
 
   const auto* rp = dut->rootp;
   const uint32_t rej_pre =
-      rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_ctrl__DOT__reject_ctr_q;
+      rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_ctrl__DOT__reject_ctr_q;
 
   PulseXcmd(1, 0);  // STAGE
   PulseCfg(3, 0, 0, pack.sw0);
@@ -861,15 +861,15 @@ bool LoadGenericPack(Vw4_chimera_mpu_top* dut, const GenericPackCfg& pack, uint3
   for (int i = 0; i < 4; ++i) RawTick();
 
   const uint32_t rej_post =
-      rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_ctrl__DOT__reject_ctr_q;
+      rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_ctrl__DOT__reject_ctr_q;
   const uint8_t st =
-      rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_ctrl__DOT__pack_state_q;
+      rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_ctrl__DOT__pack_state_q;
   const uint8_t av =
-      rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_ctrl__DOT__active_valid_q;
+      rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_ctrl__DOT__active_valid_q;
   const uint8_t en =
-      rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_ctrl__DOT__chimera_entered_q;
+      rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_ctrl__DOT__chimera_entered_q;
   *hash_out =
-      rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_ctrl__DOT__active_pack_hash_q;
+      rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_ctrl__DOT__active_pack_hash_q;
   return (av != 0) && (en != 0) && (st == 3u) && (rej_post == rej_pre);
 }
 
@@ -971,32 +971,32 @@ int Execute2PassChimera(FastRam16M* ram, const ChimeraGuestSpec& spec, const std
 
     // Sample combinational pre-edge signals while clk_i == 0
     const bool br_emit_rdy =
-        rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__cvm_br_emit_ready_w != 0u;
+        rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__cvm_br_emit_ready_w != 0u;
     const bool uc_hit_pulse =
-        (rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__guest_uc_hit_fire_c != 0u) ||
-        ((rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__s2_hit_good_c != 0u) && br_emit_rdy);
+        (rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__u_cvm_fe__DOT__guest_uc_hit_fire_c != 0u) ||
+        ((rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__s2_hit_good_c != 0u) && br_emit_rdy);
     const bool uc_fill_pulse =
-        rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__af_commit_q != 0u;
+        rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__u_cvm_fe__DOT__af_commit_q != 0u;
     const bool uc_probe_miss =
-        (rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__cvm_uoc_probing_q != 0u) &&
-        (rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__uoc_hit_o == 0u) &&
-        (rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__cvm_uoc_lk_hold_c == 0u) &&
-        (rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__cvm_redir_valid_c == 0u);
+        (rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__cvm_uoc_probing_q != 0u) &&
+        (rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__u_cvm_fe__DOT__uoc_hit_o == 0u) &&
+        (rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__cvm_uoc_lk_hold_c == 0u) &&
+        (rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__cvm_redir_valid_c == 0u);
     const uint8_t eff_emit_mask = br_emit_rdy
-        ? rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__cvm_eff_emit_valid_c
+        ? rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__cvm_eff_emit_valid_c
         : 0u;
     const bool coh_inv_pulse =
-        rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__cvm_uoc_coh_inv_c != 0u;
+        rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__cvm_uoc_coh_inv_c != 0u;
     const bool coh_wr_v =
         rp->w4_chimera_mpu_top__DOT__u_core__DOT__coh_wr_valid_q != 0u;
     const uint64_t coh_wr_pa =
         rp->w4_chimera_mpu_top__DOT__u_core__DOT__coh_wr_addr_q;
     const bool stream_exit_pulse =
-        rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__cvm_stream_exit_redir_q != 0u;
+        rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__cvm_stream_exit_redir_q != 0u;
     const uint32_t pre_ppn_exact =
-        Popcount16(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__cvm_uoc_ppn_v_q);
+        Popcount16(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__cvm_uoc_ppn_v_q);
     const uint32_t pre_bloom_bits =
-        PopcountBloom512(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__cvm_uoc_ppn_bloom_q);
+        PopcountBloom512(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__cvm_uoc_ppn_bloom_q);
 
     dut->clk_i = 1;
     dut->eval();
@@ -1006,17 +1006,17 @@ int Execute2PassChimera(FastRam16M* ram, const ChimeraGuestSpec& spec, const std
         in_u_mode = true;
         if (cur_u_pass < 1) ++cur_u_pass;
         commit_enter = dut->commit_ctr_o;
-        gop_enter = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_emit__DOT__guest_op_ctr_q;
-        sitlb_ev_enter = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__cvm_sitlb_evict_ctr_q;
-        l2_hit_enter   = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__g_l2_uoc__DOT__l2_hit_ctr_w;
-        l2_miss_enter  = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__g_l2_uoc__DOT__l2_miss_ctr_w;
-        l2_spill_enter = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__g_l2_uoc__DOT__l2_spill_wr_ctr_w;
+        gop_enter = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_emit__DOT__guest_op_ctr_q;
+        sitlb_ev_enter = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__cvm_sitlb_evict_ctr_q;
+        l2_hit_enter   = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__u_cvm_fe__DOT__g_l2_uoc__DOT__l2_hit_ctr_w;
+        l2_miss_enter  = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__u_cvm_fe__DOT__g_l2_uoc__DOT__l2_miss_ctr_w;
+        l2_spill_enter = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__u_cvm_fe__DOT__g_l2_uoc__DOT__l2_spill_wr_ctr_w;
         l2_mac_enter   = rp->w4_chimera_mpu_top__DOT__u_core__DOT__cvm_l2uoc_mac_err_ctr_w;
         l2_tamp_enter  = l2_tamper_total;
-        peep_mov_enter = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__g_peephole__DOT__peep_tot_mov_w;
-        peep_mem_enter = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__g_peephole__DOT__peep_tot_mem_w;
-        peep_shx_enter = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__g_peephole__DOT__peep_tot_shx_w;
-        peep_sp_enter  = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__g_peephole__DOT__peep_tot_sp_w;
+        peep_mov_enter = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__u_cvm_fe__DOT__g_peephole__DOT__peep_tot_mov_w;
+        peep_mem_enter = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__u_cvm_fe__DOT__g_peephole__DOT__peep_tot_mem_w;
+        peep_shx_enter = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__u_cvm_fe__DOT__g_peephole__DOT__peep_tot_shx_w;
+        peep_sp_enter  = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__u_cvm_fe__DOT__g_peephole__DOT__peep_tot_sp_w;
       }
       auto& p = pm[cur_u_pass];
       ++p.guest_cycles;
@@ -1027,12 +1027,12 @@ int Execute2PassChimera(FastRam16M* ram, const ChimeraGuestSpec& spec, const std
       if (rp->w4_chimera_mpu_top__DOT__u_core__DOT__u_csr__DOT__ztso_en_q) p.ztso_en_seen = 1u;
 
       p.sitlb_evictions = uint64_t(uint32_t(
-          rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__cvm_sitlb_evict_ctr_q - sitlb_ev_enter));
+          rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__cvm_sitlb_evict_ctr_q - sitlb_ev_enter));
 
       const uint32_t post_ppn_exact =
-          Popcount16(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__cvm_uoc_ppn_v_q);
+          Popcount16(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__cvm_uoc_ppn_v_q);
       const uint32_t post_bloom_bits =
-          PopcountBloom512(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__cvm_uoc_ppn_bloom_q);
+          PopcountBloom512(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__cvm_uoc_ppn_bloom_q);
       if (post_ppn_exact > p.ppn_exact_peak)  p.ppn_exact_peak = post_ppn_exact;
       if (post_bloom_bits > p.ppn_bloom_peak) p.ppn_bloom_peak = post_bloom_bits;
       if (pre_ppn_exact > p.ppn_exact_peak)   p.ppn_exact_peak = pre_ppn_exact;
@@ -1061,31 +1061,31 @@ int Execute2PassChimera(FastRam16M* ram, const ChimeraGuestSpec& spec, const std
         if ((eff_emit_mask >> l) & 1u) ++p.emit_uops;
       }
       if (eff_emit_mask != 0u ||
-          rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__cvm_eff_trap_valid_c != 0u) {
-        uint64_t pc0 = uint64_t(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__cvm_emit_pc_w[0]) |
-                       (uint64_t(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__cvm_emit_pc_w[1]) << 32);
+          rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__cvm_eff_trap_valid_c != 0u) {
+        uint64_t pc0 = uint64_t(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__cvm_emit_pc_w[0]) |
+                       (uint64_t(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__cvm_emit_pc_w[1]) << 32);
         tr_ring[tr_wr & 31u] = {
             cyc, pc0, eff_emit_mask,
-            rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_emit__DOT__trap_code_c,
-            rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__cvm_emit_class_w};
+            rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_emit__DOT__trap_code_c,
+            rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__cvm_emit_class_w};
         ++tr_wr;
       }
     } else if (in_u_mode) {
       in_u_mode = false;
       auto& p = pm[cur_u_pass];
       const uint32_t c_exit = dut->commit_ctr_o;
-      const uint32_t g_exit = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_emit__DOT__guest_op_ctr_q;
+      const uint32_t g_exit = rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__u_cvm_fe__DOT__i_base_fe__DOT__i_emit__DOT__guest_op_ctr_q;
       p.retired_uops = uint64_t(uint32_t(c_exit - commit_enter));
       p.guest_ops    = uint64_t(uint32_t(g_exit - gop_enter));
-      p.l2_hits      = uint64_t(uint32_t(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__g_l2_uoc__DOT__l2_hit_ctr_w - l2_hit_enter));
-      p.l2_misses    = uint64_t(uint32_t(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__g_l2_uoc__DOT__l2_miss_ctr_w - l2_miss_enter));
-      p.l2_spills    = uint64_t(uint32_t(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__g_l2_uoc__DOT__l2_spill_wr_ctr_w - l2_spill_enter));
+      p.l2_hits      = uint64_t(uint32_t(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__u_cvm_fe__DOT__g_l2_uoc__DOT__l2_hit_ctr_w - l2_hit_enter));
+      p.l2_misses    = uint64_t(uint32_t(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__u_cvm_fe__DOT__g_l2_uoc__DOT__l2_miss_ctr_w - l2_miss_enter));
+      p.l2_spills    = uint64_t(uint32_t(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__u_cvm_fe__DOT__g_l2_uoc__DOT__l2_spill_wr_ctr_w - l2_spill_enter));
       p.l2_mac_err   = uint64_t(uint32_t(rp->w4_chimera_mpu_top__DOT__u_core__DOT__cvm_l2uoc_mac_err_ctr_w - l2_mac_enter));
       p.l2_tampers   = l2_tamper_total - l2_tamp_enter;
-      p.peep_mov     = uint64_t(uint32_t(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__g_peephole__DOT__peep_tot_mov_w - peep_mov_enter));
-      p.peep_mem     = uint64_t(uint32_t(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__g_peephole__DOT__peep_tot_mem_w - peep_mem_enter));
-      p.peep_shx     = uint64_t(uint32_t(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__g_peephole__DOT__peep_tot_shx_w - peep_shx_enter));
-      p.peep_sp      = uint64_t(uint32_t(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_cvm_fe__DOT__g_peephole__DOT__peep_tot_sp_w - peep_sp_enter));
+      p.peep_mov     = uint64_t(uint32_t(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__u_cvm_fe__DOT__g_peephole__DOT__peep_tot_mov_w - peep_mov_enter));
+      p.peep_mem     = uint64_t(uint32_t(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__u_cvm_fe__DOT__g_peephole__DOT__peep_tot_mem_w - peep_mem_enter));
+      p.peep_shx     = uint64_t(uint32_t(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__u_cvm_fe__DOT__g_peephole__DOT__peep_tot_shx_w - peep_shx_enter));
+      p.peep_sp      = uint64_t(uint32_t(rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_vm_fetch__DOT__u_chimera_legacy_fe__DOT__u_cvm_fe__DOT__g_peephole__DOT__peep_tot_sp_w - peep_sp_enter));
     }
 
     if (im_rsp) im_q.pop_front();

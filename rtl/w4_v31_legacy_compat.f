@@ -12,3 +12,5 @@ archive/rtl_legacy_chimera/mosaic_chimera_peephole.sv
 archive/rtl_legacy_chimera/mosaic_chimera_v2_fe.sv
 archive/rtl_legacy_chimera/mosaic_chimera_v25_fe.sv
 archive/rtl_legacy_chimera/mosaic_chimera_vm_fetch.sv
+archive/rtl_legacy_chimera/mosaic_core_chimera_legacy_fe.sv
+archive/rtl_legacy_chimera/mosaic_core_unconv_legacy.sv

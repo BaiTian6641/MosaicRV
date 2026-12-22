@@ -855,9 +855,9 @@ SimRes RunCoreSim(SparseRam* ram, const SimOpts& opts) {
     const bool l8_prev_v_now =
         rp->w4_chimera_mpu_top__DOT__u_core__DOT__l8_prev_req_valid_w != 0;
     const bool l8_cand_lm_now =
-        rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_no_unconv__DOT__g_tile_l0__DOT__g_postdec_mpp__DOT__u_postdec_mpp__DOT__cand_linmem_q != 0;
+        rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_no_unconv__DOT__u_prod_tile_l0__DOT__g_tile_l0__DOT__g_postdec_mpp__DOT__u_postdec_mpp__DOT__cand_linmem_q != 0;
     const uint64_t l8_cand_va_now =
-        rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_no_unconv__DOT__g_tile_l0__DOT__g_postdec_mpp__DOT__u_postdec_mpp__DOT__cand_va_q;
+        rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_no_unconv__DOT__u_prod_tile_l0__DOT__g_tile_l0__DOT__g_postdec_mpp__DOT__u_postdec_mpp__DOT__cand_va_q;
     const bool inj_fire_now = inj_active && (dut->chimera_inj_valid_i != 0) && (dut->chimera_inj_ready_o != 0);
 
     dut->clk_i = 1;
@@ -891,7 +891,7 @@ SimRes RunCoreSim(SparseRam* ram, const SimOpts& opts) {
       }
     }
     res.v31_uoc_hits =
-        rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_v31_fe__DOT__v31_uoc_hit_ctr_q;
+        rp->w4_chimera_mpu_top__DOT__u_core__DOT__g_chimera_v31_fe__DOT__u_chimera_v31_fe__DOT__v31_uoc_hit_ctr_q;
 
     if (opts.snoop_on_slow && slow_armed && !res.snoop_fired &&
         (cyc >= slow_seen_cyc + opts.snoop_delay_cyc)) {

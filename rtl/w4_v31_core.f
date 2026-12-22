@@ -20,6 +20,7 @@
 rtl/common/mosaic_pkg.sv
 rtl/common/mosaic_uop_pkg.sv
 rtl/common/mosaic_htlb_pkg.sv
+rtl/core/backend/mosaic_core_internal_pkg.sv
 
 // --- Common Primitives & SRAM Wrappers ---
 rtl/common/mosaic_icg.sv
@@ -41,6 +42,7 @@ rtl/core/frontend/mosaic_icache.sv
 rtl/core/frontend/mosaic_idec_queue.sv
 rtl/core/frontend/mosaic_predictor.sv
 rtl/core/frontend/mosaic_redirect_arb.sv
+rtl/core/frontend/mosaic_core_decode_group.sv
 
 // --- Chimera-Omni v3.1 Active Frontend & L1-UOC (R01 == 0) ---
 rtl/core/chimera/mosaic_slot0_hook_cam.sv
@@ -53,6 +55,7 @@ rtl/core/chimera/mosaic_chimera_v31_fe_top.sv
 rtl/core/chimera/mosaic_chimera_uop_bridge.sv
 rtl/core/chimera/mosaic_chimera_uop_cache.sv
 rtl/core/chimera/mosaic_chimera_l2_uoc.sv
+rtl/core/chimera/mosaic_core_chimera_v31_fe.sv
 
 // --- Hierarchical MMU (L1-I/D TLB, 512-entry L2-STLB, PTW2, PMP, PMASK) ---
 rtl/core/mmu/mosaic_l1_tlb.sv
@@ -81,6 +84,8 @@ rtl/core/fpu_vpu/mosaic_vec_fp.sv
 rtl/core/fpu_vpu/mosaic_vec_lsu.sv
 rtl/core/fpu_vpu/mosaic_vec_rep.sv
 rtl/core/fpu_vpu/mosaic_vec_restart.sv
+rtl/core/fpu_vpu/mosaic_core_vec_subsys.sv
+rtl/core/fpu_vpu/mosaic_core_uvrf_aux_omni.sv
 
 // --- LSU, Caches, Tile-L0, WCB, Ztso Snoop & Post-Decode Prefetch ---
 rtl/core/lsu_cache/mosaic_ztso_snoop.sv
@@ -107,6 +112,7 @@ rtl/core/lsu_cache/mosaic_tile_l0_bank.sv
 rtl/core/lsu_cache/mosaic_tile_l0.sv
 rtl/core/lsu_cache/mosaic_tile_rc.sv
 rtl/core/lsu_cache/mosaic_wcb.sv
+rtl/core/lsu_cache/mosaic_core_prod_tile_l0.sv
 
 // --- Backend (Rename, Dispatch, IQ, ROB, ALU/MDU/AGU, Flags, CSR, Core Top) ---
 rtl/core/backend/mosaic_alu.sv
@@ -138,4 +144,5 @@ rtl/core/backend/mosaic_shadow_dvr.sv
 rtl/core/backend/mosaic_smt_shared_ctrl.sv
 rtl/core/backend/mosaic_steering.sv
 rtl/core/backend/mosaic_wb_arbiter.sv
+rtl/core/backend/mosaic_core_tma_pmu.sv
 rtl/core/backend/mosaic_core.sv
