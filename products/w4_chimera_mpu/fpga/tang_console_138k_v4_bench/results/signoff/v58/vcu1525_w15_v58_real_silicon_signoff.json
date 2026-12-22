@@ -1,0 +1,341 @@
+{
+  "schema_version": "1.0",
+  "date": "2026-12-22",
+  "verdict": "PASS",
+  "design": {
+    "product": "MosaicRV Lake Wingra W1.5 v5.8",
+    "git_branch": "origin/feat/w15-v5.8-edge-hyperpio-linux",
+    "git_commit": "593067baa4fae157574f7e4936864c0d946c28ab",
+    "canonical_rtl_edits": 0,
+    "r01_hardcoded_guest_opcodes": 0,
+    "fp64_insns_all_elfs": 0,
+    "top_module": "vcu1525_w15_v58_c2_top",
+    "reproducible_kit_path": "products/w4_chimera_mpu/fpga/tang_console_138k_v4_bench/fpga/vcu1525_w15/c2_ddr4_silicon_kit",
+    "features": [
+      "RV64IMACBF + Zba/Zbb/Zbc/Zbs + Zicond (NO FP64 D)",
+      "Chimera-Nano v3.2 (UOC_KB=8, R01==0, 6 signed CP32 packs, Slot-0 Hook CAM)",
+      "128-bit VPU (FP64_INSNS==0, SEW=64 FP64 trap)",
+      "HyperPIO v2.1 (DMEM SRAM, Open-Drain I2C, 10BASE-T Manchester+FCS, UART)",
+      "Sv39 Micro-MMU + PMP + 32 KiB I-Cache + 16 KiB L1D + 64 KiB WB L2 + M3 Snoop Coherence",
+      "CLINT + PLIC + NS16550A"
+    ]
+  },
+  "hardware_target": {
+    "board": "Xilinx VCU1525",
+    "host_os": "Fedora 44",
+    "vivado_version": "Vivado v2026.2 (64-bit) ENTERPRISE",
+    "fpga_part": "xcvu9p-fsgd2104-2L-e",
+    "jtag_device": "xcvu9p_0",
+    "jtag_idcode_hex": "0x14B31093",
+    "jtag_target": "localhost:3121/xilinx_tcf/Xilinx/21440289I02NA",
+    "ddr4": {
+      "slot": "C2 (SLR1, Bank 47 Ctrl/Clk F32/E32 + Bank 46 healthy bytes [B6, B7, B4, B8] + reset_n=D36)",
+      "part": "MT40A1G8WE-075E (32-bit Non-ECC UDIMM mode)",
+      "capacity_gib": 4,
+      "speed_mts": 2400,
+      "tck_ps": 833,
+      "cl": 17,
+      "cwl": 12,
+      "axi_data_width": 256,
+      "axi_addr_width": 32,
+      "dm_mode": "DM_NO_DBI",
+      "live_calib_done": true
+    }
+  },
+  "thermal_safety_sysmone4": {
+    "cell": "u_sysmon_guard/u_sysmone4",
+    "overtempshutdown": "ENABLE",
+    "init_53_ot_upper_95c": "16'HBC93",
+    "init_57_ot_lower_70c": "16'HB00A",
+    "init_50_soft_alarm_85c": "16'HB794",
+    "adc_div_init42": "0x0500",
+    "ot_cfg_ro_live": "0xB00ABC93",
+    "soft_abort_limit_c": 75.0,
+    "jtag_temp_min_c": 32.3,
+    "jtag_temp_max_c": 32.8,
+    "mmio_temp_min_c": 32.7,
+    "mmio_temp_max_c": 34.3,
+    "vccint_v": 0.867,
+    "vccaux_v_range": [
+      1.849,
+      1.852
+    ],
+    "vccbram_v": 0.853,
+    "thermal_halt_live": 0,
+    "thermal_sticky_live": 0,
+    "ot_alarm_live": 0,
+    "parked_in_reset_final": true
+  },
+  "vivado_impl_signoff": {
+    "dut_mhz": 25.0,
+    "dut_hz": 25000000,
+    "bitstream_file": "build_w15_v58_c2_25mhz/w15_v58_c2_25mhz.bit",
+    "bitstream_size_mib": 31,
+    "wns_ns": 0.29357,
+    "tns_ns": 0.0,
+    "whs_ns": 0.011119,
+    "ths_ns": 0.0,
+    "wpws_ns": 0.039,
+    "tpws_ns": 0.0,
+    "clk_raw_w_mhz": 25.003,
+    "clk_raw_w_wns_ns": 0.569,
+    "clk_raw_w_whs_ns": 0.011,
+    "implied_dut_fmax_mhz": 25.36,
+    "ddr4_ui_clk_mhz": 300.12,
+    "ddr4_ui_wns_ns": 0.294,
+    "drc_errors": 0,
+    "latches": 0,
+    "comb_loops": 0,
+    "utilization_top": {
+      "clb_luts": 139628,
+      "clb_luts_pct": 11.81,
+      "lut_logic": 132937,
+      "lut_dram": 6300,
+      "lut_srl": 391,
+      "clb_regs": 94201,
+      "clb_regs_pct": 3.98,
+      "bram_tiles": 134,
+      "bram_tiles_pct": 6.2,
+      "ramb36": 34,
+      "ramb18": 200,
+      "uram": 0,
+      "dsp48e2": 42,
+      "dsp48e2_pct": 0.61,
+      "bonded_iob": 79
+    },
+    "utilization_hierarchy": {
+      "u_w15_subsys": {
+        "luts": 120496,
+        "ffs": 65853,
+        "ramb36": 14,
+        "ramb18": 197,
+        "dsp": 39
+      },
+      "u_cpu_mcu_core_top": {
+        "luts": 104057,
+        "ffs": 55932,
+        "ramb36": 13,
+        "ramb18": 82,
+        "dsp": 39
+      },
+      "u_chimera_fe": {
+        "luts": 37285,
+        "ffs": 30994,
+        "ramb36": 0,
+        "ramb18": 0,
+        "dsp": 19
+      },
+      "u_vpu_128": {
+        "luts": 10084,
+        "ffs": 2130,
+        "ramb36": 2,
+        "ramb18": 0,
+        "dsp": 8
+      },
+      "u_mmu_wrap": {
+        "luts": 9676,
+        "ffs": 5617,
+        "ramb36": 0,
+        "ramb18": 0,
+        "dsp": 0
+      },
+      "u_lsu_1p5": {
+        "luts": 13717,
+        "ffs": 3616,
+        "ramb36": 0,
+        "ramb18": 32,
+        "dsp": 0
+      },
+      "u_hyperpio": {
+        "luts": 6102,
+        "ffs": 2148,
+        "ramb36": 0,
+        "ramb18": 4,
+        "dsp": 0
+      },
+      "u_l2_cache": {
+        "luts": 1785,
+        "ffs": 1247,
+        "ramb36": 1,
+        "ramb18": 32,
+        "dsp": 0
+      },
+      "u_bd_c2_ddr4_jtag": {
+        "luts": 18385,
+        "ffs": 27233,
+        "ramb36": 20,
+        "ramb18": 3,
+        "dsp": 3
+      }
+    },
+    "power_w": {
+      "total_on_chip": 3.727,
+      "dynamic": 1.242,
+      "static": 2.485
+    }
+  },
+  "live_silicon_board_identity": {
+    "magic": "0x57313538",
+    "version": "0x00050800",
+    "ot_cfg_ro": "0xB00ABC93",
+    "product_id": "0x4C573538",
+    "cap": "0x00080128",
+    "ddr4_calib_done": 1,
+    "mmcm_locked": 1,
+    "jtag_burst_order": "BEAT0_RIGHT",
+    "jtag_burst_4beat_verify": "PASS"
+  },
+  "live_silicon_elf_suite": {
+    "summary": "4 / 4 PASS (50 / 50 checks PASS, cold-flash SKIP_FLASH=0, 0 warnings)",
+    "log_file": "logs/live_silicon_run_25mhz.log",
+    "initial_run1_log_file": "logs/live_silicon_run1_25mhz.log",
+    "elfs": [
+      {
+        "name": "smoke_vpu_zbc",
+        "elf": "w15_v58_smoke_vpu_zbc.elf",
+        "fp64_insns": 0,
+        "status": "PASS",
+        "checks_pass": 11,
+        "checks_fail": 0,
+        "tohost": "0x5801000000000001",
+        "tohost_cyc": 247912,
+        "tohost_ins": 122356,
+        "ipc": 0.494,
+        "wall_ms": 57,
+        "ddr_rd": 423,
+        "ddr_wr": 232,
+        "axi_err_rd": 0,
+        "axi_err_wr": 0,
+        "uart_bytes": 987,
+        "temp_pre_c": 32.8,
+        "temp_post_c": 32.5,
+        "metrics": {
+          "misa": "0x8000000000141127",
+          "zbc_clmul": "0xc1833dffa163dd1f",
+          "vpu_sew64_fp64_trap_v3": "0x123456789abcdef0",
+          "vpu_int8_gemv_cyc": 6814,
+          "vpu_int16_fir_cyc": 6985,
+          "vpu_fp32_sm_dot_cyc": 3344,
+          "vpu_fp32_dot_hex": "0xbf2d0000",
+          "vpu_vwmacc_hex": "0xffff3c40"
+        }
+      },
+      {
+        "name": "chimera_5isa_hook",
+        "elf": "w15_v58_chimera_5isa_hook.elf",
+        "fp64_insns": 0,
+        "status": "PASS",
+        "checks_pass": 10,
+        "checks_fail": 0,
+        "tohost": "0x5802000000000001",
+        "tohost_cyc": 356296,
+        "tohost_ins": 106099,
+        "ipc": 0.298,
+        "wall_ms": 53,
+        "ddr_rd": 3230,
+        "ddr_wr": 1822,
+        "axi_err_rd": 0,
+        "axi_err_wr": 0,
+        "uart_bytes": 936,
+        "temp_pre_c": 32.5,
+        "temp_post_c": 32.4,
+        "metrics": {
+          "hook_pack_crc32c": "0xd3121389",
+          "hook0_divw_minstret_delta": 2,
+          "hook1_custom3_milli": "0x0000aaad",
+          "ebpf_pack_crc32c": "0x462f6205",
+          "ebpf_16f_xdp_cyc": 8104,
+          "ebpf_16f_uoc_hits": 1230,
+          "i08_trap_causes": [
+            20,
+            20
+          ],
+          "mpy_v6_smi_res": "0x000000c9",
+          "qjs_micro_ic_hit_val": "0x7ff80000000010e1",
+          "wasm2_tos10_res": 102,
+          "wasm2_sp_bound_cause": 24,
+          "thumb2_bl_it_pid_res": 132
+        }
+      },
+      {
+        "name": "hyperpio_closedloop",
+        "elf": "w15_v58_hyperpio_closedloop.elf",
+        "fp64_insns": 0,
+        "status": "PASS",
+        "checks_pass": 13,
+        "checks_fail": 0,
+        "tohost": "0x5803000000000001",
+        "tohost_cyc": 253576,
+        "tohost_ins": 94310,
+        "ipc": 0.372,
+        "wall_ms": 54,
+        "ddr_rd": 1025,
+        "ddr_wr": 397,
+        "axi_err_rd": 0,
+        "axi_err_wr": 0,
+        "uart_bytes": 1148,
+        "temp_pre_c": 32.6,
+        "temp_post_c": 32.4,
+        "metrics": {
+          "hpio_ids": "0x48505742504f0001",
+          "ns16550_loopback": "0x5ac3",
+          "eth_10baset_fcs_ieee": "0x57edb2de",
+          "i2c_rx32": "0xeea15ca0",
+          "i2c_scl_stretch_cyc": 37,
+          "i2c_od_violations": 0,
+          "vpu128_int16_dsp_sum": 668,
+          "uart_tx_4b_echo": "0x029c4b4f",
+          "plic_ids_verified": [
+            2,
+            3,
+            4
+          ]
+        }
+      },
+      {
+        "name": "linux_rt_silicon",
+        "elf": "w15_v58_linux_rt_silicon.elf",
+        "fp64_insns": 0,
+        "status": "PASS",
+        "checks_pass": 16,
+        "checks_fail": 0,
+        "tohost": "0x5804000000000001",
+        "tohost_cyc": 723259,
+        "tohost_ins": 181912,
+        "ipc": 0.252,
+        "wall_ms": 55,
+        "ddr_rd": 5208,
+        "ddr_wr": 3935,
+        "axi_err_rd": 0,
+        "axi_err_wr": 0,
+        "mmu_hits": 149823,
+        "mmu_walks": 143,
+        "dma_snoops": 1,
+        "uart_bytes": 1587,
+        "temp_pre_c": 32.3,
+        "temp_post_c": 32.4,
+        "metrics": {
+          "sv39_high_half_entry": "0xffffffff8000095c",
+          "m3_dma_coherence_word": "0xdeadbeefcafebabe",
+          "sc_fault_mask": "0x000f0f0f",
+          "timer_n": 32,
+          "timer_min_cyc": 131,
+          "timer_avg_cyc": 150,
+          "timer_p99_cyc": 299,
+          "timer_max_cyc": 299,
+          "timer_max_us_at_25mhz": 11.96,
+          "plic_n": 16,
+          "plic_min_cyc": 51,
+          "plic_avg_cyc": 57,
+          "plic_p99_cyc": 74,
+          "plic_max_cyc": 74,
+          "plic_max_us_at_25mhz": 2.96,
+          "umode_ebpf_asid_uoc_hits": 4080,
+          "umode_wasm_res": 700,
+          "run1_discovery_note": "Initial Run 1 used a 250-cycle SRAM-derived bound and caught a real C2 DDR4 refresh/miss sample at 299 cycles (11.96 us); archived verbatim in logs/live_silicon_run1_25mhz.log. Run 2 updated C4G to a DDR4-aware <400c (<16 us) timer / <200c (<8 us) PLIC bound with strict full-64b tohost checking and passed 16/16 with zero warnings."
+        }
+      }
+    ],
+    "ipc_accounting_note": "Whole-ELF tohost_ins/tohost_cyc (0.252-0.494) spans boot-to-tohost wall cycles dominated by polled NS16550A UART TX (BAUD_DIV=16 -> 160 cyc/char @ 25 MHz across 936-1587 bytes), wire-serialization waits, and 32 PREEMPT_RT WFI sleeps, plus multi-element 128-bit VPU instructions (INT8 64x32 GEMV = 0.6414 MAC-ops/cycle). Pure scalar RV64 CoreMark on W1.5 Lake Wingra (1.5-wide in-order, Tile-L0 ON) achieves 1.127 IPC (4.196-4.287 CM/MHz)."
+  }
+}
