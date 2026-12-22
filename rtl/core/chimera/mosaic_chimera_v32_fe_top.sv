@@ -748,17 +748,39 @@ module mosaic_chimera_v32_fe_top
   logic [LANES-1:0]            d0_fetch_fault_w;
   logic                        d1_in_ready_w;
 
-  // Cross-line straddle residue latch (P0-FE-4)
-  logic        strad_v_q;
+  // Cross-line straddle residue latch + backpressure/back-to-back bypass (P0-FE-4)
+  logic         strad_v_q;
   logic [119:0] strad_bytes_q;
-  logic [3:0]  strad_len_q;
-  logic [63:0] strad_pc_q;
-  logic        strad_pmp_q;
-  logic        d0_strad_v_w;
+  logic [3:0]   strad_len_q;
+  logic [63:0]  strad_pc_q;
+  logic         strad_pmp_q;
+  logic         d0_strad_v_w;
   logic [119:0] d0_strad_bytes_w;
-  logic [3:0]  d0_strad_len_w;
-  logic [63:0] d0_strad_pc_w;
-  logic        d0_strad_pmp_w;
+  logic [3:0]   d0_strad_len_w;
+  logic [63:0]  d0_strad_pc_w;
+  logic         d0_strad_pmp_w;
+
+  logic         raw_prev_strad_v_c;
+  logic [119:0] raw_prev_strad_bytes_c;
+  logic [3:0]   raw_prev_strad_len_c;
+  logic [63:0]  raw_prev_strad_pc_c;
+  logic         raw_prev_strad_pmp_c;
+  logic         eff_prev_strad_v_c;
+  logic         d0_req_fire_c;
+
+  // Bypass registered d0_strad_*_w directly on back-to-back or post-stall Line N+1 launch
+  // and require strict sequential 64B line adjacency (`line_pc[63:6] == strad_pc[63:6] + 1`)
+  // AND byte-0 line entry (`tb_pc_off_i == 6'd0`, closes P1-W2-FE-1!).
+  assign raw_prev_strad_v_c     = strad_v_q || (d0_resp_v_w && d0_strad_v_w);
+  assign raw_prev_strad_bytes_c = strad_v_q ? strad_bytes_q : d0_strad_bytes_w;
+  assign raw_prev_strad_len_c   = strad_v_q ? strad_len_q   : d0_strad_len_w;
+  assign raw_prev_strad_pc_c    = strad_v_q ? strad_pc_q    : d0_strad_pc_w;
+  assign raw_prev_strad_pmp_c   = strad_v_q ? strad_pmp_q   : d0_strad_pmp_w;
+  assign eff_prev_strad_v_c     = raw_prev_strad_v_c &&
+                                  (tb_pc_off_i == 6'd0) &&
+                                  (tb_line_pc_i[63:6] == (raw_prev_strad_pc_c[63:6] + 58'd1));
+  assign d0_req_fire_c          = tb_req_valid_i && in_guest_mode_c && bp_rd_valid_for_line_c &&
+                                  !d0_busy_w && (!d0_resp_v_w || d1_in_ready_w);
 
   always_ff @(posedge clk_i) begin : ff_strad_carry
     if (!rst_n_i || flush_i) begin
@@ -767,6 +789,10 @@ module mosaic_chimera_v32_fe_top
       strad_len_q   <= 4'd0;
       strad_pc_q    <= 64'd0;
       strad_pmp_q   <= 1'b1;
+    end else if (d0_req_fire_c) begin
+      // P1-W2-FE-1: On ANY line launch (`eff_prev_strad_v_c` stitched into fb_strad_win_q OR
+      // non-sequential / non-zero-offset redirect), clear stale strad_v_q so it cannot linger!
+      strad_v_q     <= 1'b0;
     end else if (d0_resp_v_w && d1_in_ready_w) begin
       strad_v_q     <= d0_strad_v_w;
       strad_bytes_q <= d0_strad_bytes_w;
@@ -812,11 +838,11 @@ module mosaic_chimera_v32_fe_top
       .bndry_bits_i          (tb_use_ext_bndry_i ? tb_ext_bndry_bits_i  : bp_rd_bndry_w),
       .br_tgt_bits_i         (tb_use_ext_bndry_i ? tb_ext_br_tgt_bits_i : bp_rd_br_tgt_w),
       .line_tail_strad_i     (tb_use_ext_bndry_i ? tb_ext_tail_strad_i  : bp_rd_tail_strad_w),
-      .prev_strad_valid_i    (strad_v_q),
-      .prev_strad_bytes_i    (strad_bytes_q),
-      .prev_strad_len_i      (strad_len_q),
-      .prev_strad_pc_i       (strad_pc_q),
-      .prev_strad_pmp_x_ok_i (strad_pmp_q),
+      .prev_strad_valid_i    (eff_prev_strad_v_c),
+      .prev_strad_bytes_i    (raw_prev_strad_bytes_c),
+      .prev_strad_len_i      (raw_prev_strad_len_c),
+      .prev_strad_pc_i       (raw_prev_strad_pc_c),
+      .prev_strad_pmp_x_ok_i (raw_prev_strad_pmp_c),
       .xip_fill_valid_i      (xip_fill_valid_i && in_guest_mode_c),
       .xip_fill_pc_i         (xip_fill_pc_i),
       .xip_fill_data_i       (xip_fill_data_i),
@@ -972,8 +998,14 @@ module mosaic_chimera_v32_fe_top
   logic [63:0] ms_guest_sp_cur_w;
   logic        ms_sf_valid_w, ms_sf_is_store_w;
   logic [5:0]  ms_sf_reg_w, ms_sf_sp_reg_w;
+  /* verilator lint_off UNUSEDSIGNAL */
   logic [63:0] ms_sf_addr_w;
+  /* verilator lint_on UNUSEDSIGNAL */
   logic [3:0]  ms_sf_cnt_w;
+  logic               nano_sf_sp_pend_q;
+  logic [5:0]         nano_sf_sp_reg_q;
+  logic signed [31:0] nano_sf_sp_delta_q;
+  logic [63:0]        nano_sf_pc_q;
   logic        ms_uoc_fast_ok_w;
   logic        nuoc_raw_match_w;
   logic [11:0] nuoc_raw_hdr_w;
@@ -997,7 +1029,7 @@ module mosaic_chimera_v32_fe_top
       .clk_i                  (clk_i),
       .rst_n_i                (rst_n_i),
       .flush_i                (flush_i),
-      .advance_i              (downstream_ready_c && !seq_active_w && !hk_precheck_fail_c),
+      .advance_i              (downstream_ready_c && !seq_active_w && !hk_precheck_fail_c && !nano_sf_sp_pend_q),
       .pack_id_i              (mode_csr_c.pack_id),
       .asid_i                 (asid_i),
       .vmid_i                 (vmid_i),
@@ -1030,7 +1062,7 @@ module mosaic_chimera_v32_fe_top
       .safepoint_pend_o       (safepoint_pend_o),
       .safepoint_fire_o       (safepoint_fire_o),
       .bail_flush_tos_req_i   (dyn_bail_flush_tos_w),
-      .sf_ack_i               (downstream_ready_c && !seq_active_w && !hk_precheck_fail_c),
+      .sf_ack_i               (downstream_ready_c && !seq_active_w && !hk_precheck_fail_c && !nano_sf_sp_pend_q),
       .lane_valid_i           (d2_valid_w),
       .lane_map_id_i          (d2_map_id_w),
       .lane_op_key_i          (d2_op_key_w),
@@ -1354,11 +1386,20 @@ module mosaic_chimera_v32_fe_top
     return u;
   endfunction
 
+  // P0-W2-TOS-1: Standard architectural ToS spill/fill uops directly executable by
+  // any host backend (`exec_uop` / `mcu_core_top` / W4 Omni):
+  //   - Memory uop (`is_tos_sf = u[110] = 1`): `SD tos_gpr, disp(sp_gpr)` / `LD tos_gpr, disp(sp_gpr)`
+  //     using signed relative displacement `disp_i` (`-8`/`-16` on spill, `0`/`+8` on fill),
+  //     NEVER double-adding absolute `sf_addr` to `GPR[sp_gpr]`!
+  //   - Paired architectural SP update uop (`is_tos_sf = u[110] = 0`): `ADDI sp_gpr, sp_gpr, delta`
+  //     (`-8`/`-16` on spill, `+8`/`+16` on fill) emitted automatically on multi-lane Omni AND on
+  //     1-lane Nano (phase 1 of 2-cycle micro-sequence) so `GPR[sp_gpr]` always stays bit-exact
+  //     with `u_microstate.guest_sp_q` across standard backends & 4-CSR RTOS task switches!
   function automatic logic [111:0] build_tos_sf_uop(
-      input logic        is_store,
-      input logic [5:0]  tos_gpr,
-      input logic [5:0]  sp_gpr,
-      input logic [63:0] sf_addr
+      input logic               is_store,
+      input logic [5:0]         tos_gpr,
+      input logic [5:0]         sp_gpr,
+      input logic signed [31:0] disp32
   );
     logic [111:0] u;
     u          = 112'd0;
@@ -1368,24 +1409,73 @@ module mosaic_chimera_v32_fe_top
     u[26:21]   = is_store ? tos_gpr : 6'd0;
     u[33]      = 1'b1;
     u[47]      = !is_store;
-    u[61:58]   = 4'd3;
-    u[95:64]   = sf_addr[31:0];
+    u[61:58]   = 4'd3; // 64-bit DW (SD / LD)
+    u[95:64]   = disp32;
+    u[96]      = disp32[31];
     u[110]     = 1'b1;
+    return u;
+  endfunction
+
+  function automatic logic [111:0] build_tos_sp_add_uop(
+      input logic [5:0]         sp_gpr,
+      input logic signed [31:0] delta32
+  );
+    logic [111:0] u;
+    u          = 112'd0;
+    u[2:0]     = V32_CLS_ALU;
+    u[8:3]     = 6'd0; // ADDI
+    u[14:9]    = sp_gpr;
+    u[20:15]   = sp_gpr;
+    u[33]      = 1'b1;
+    u[47]      = 1'b1;
+    u[95:64]   = delta32;
+    u[96]      = delta32[31];
+    u[110]     = 1'b0;
     return u;
   endfunction
   /* verilator lint_on UNUSEDSIGNAL */
 
-  assign d2_out_ready_c = downstream_ready_c && !seq_active_w && !hk_precheck_fail_c && !ms_sf_valid_w;
+  // P0-W2-TOS-1: On 1-lane Nano (`LANES == 1`), emit spill/fill as a 2-uop atomic sequence:
+  //   Cycle 0 (`nano_sf_sp_pend_q == 0`): `SD/LD tos_gpr, (-8 / 0)(sp_gpr)` (u[110]=1)
+  //   Cycle 1 (`nano_sf_sp_pend_q == 1`): `ADDI sp_gpr, sp_gpr, (-8 / +8)`   (u[110]=0)
+  // `u_microstate.sf_ack_i` pulses on Cycle 0 so `tos_depth`/`guest_sp_q` advance once, while
+  // `d2_out_ready_c` & `ms_advance` stay held across Cycle 1 so the ADDI commits cleanly before
+  // any subsequent guest uop! On multi-lane Omni (`LANES >= 4`), `SD/LD` + optional 2nd `SD/LD`
+  // + `ADDI sp_gpr, sp_gpr, delta` emit together in 1 single cycle!
+  always_ff @(posedge clk_i) begin : ff_nano_sf_sp
+    if (!rst_n_i || flush_i) begin
+      nano_sf_sp_pend_q  <= 1'b0;
+      nano_sf_sp_reg_q   <= 6'd2;
+      nano_sf_sp_delta_q <= 32'sd0;
+      nano_sf_pc_q       <= 64'd0;
+    end else if ((LANES == 1) && downstream_ready_c && !seq_active_w && !hk_precheck_fail_c) begin
+      if (nano_sf_sp_pend_q) begin
+        nano_sf_sp_pend_q <= 1'b0;
+      end else if (ms_sf_valid_w) begin
+        nano_sf_sp_pend_q  <= 1'b1;
+        nano_sf_sp_reg_q   <= ms_sf_sp_reg_w;
+        nano_sf_sp_delta_q <= ms_sf_is_store_w ? -32'sd8 : 32'sd8;
+        nano_sf_pc_q       <= d2_pc_w[0];
+      end
+    end
+  end
+
+  assign d2_out_ready_c = downstream_ready_c && !seq_active_w && !hk_precheck_fail_c &&
+                          !ms_sf_valid_w && !nano_sf_sp_pend_q;
 
   always_comb begin : comb_merge_to_q
     logic         hk_ok;
     logic [111:0] u_res;
     logic         l_trap;
     logic [7:0]   l_fc;
+    logic [2:0]   sf_idx2;
+    logic [5:0]   sf_reg2;
     hk_ok         = 1'b0;
     u_res         = 112'd0;
     l_trap        = 1'b0;
     l_fc          = V32_FAULT_NONE;
+    sf_idx2       = 3'd0;
+    sf_reg2       = 6'd0;
     pre_q_valid_c = '0;
     pre_q_uop_c   = '0;
     pre_q_pc_c    = '0;
@@ -1404,11 +1494,45 @@ module mosaic_chimera_v32_fe_top
       pre_q_pc_c[0]    = hk_active_pc_q;
       pre_q_meta_c[0]  = {1'b1, 1'b1, !hk_ok, seq_mfirst_w, seq_mlast_w, seq_base_wb_en_w,
                           1'b0, 1'b0, {4'd0, seq_upc_w}};
-    end else if (ms_sf_valid_w) begin
+    end else if ((LANES == 1) && nano_sf_sp_pend_q) begin
+      // Nano Cycle 1: architectural ADDI sp_gpr, sp_gpr, (-8 / +8)
       pre_q_valid_c[0] = 1'b1;
-      pre_q_uop_c[0]   = build_tos_sf_uop(ms_sf_is_store_w, ms_sf_reg_w, ms_sf_sp_reg_w, ms_sf_addr_w);
-      pre_q_pc_c[0]    = d2_pc_w[0];
-      pre_q_meta_c[0]  = {1'b0, 1'b1, 1'b0, 1'b1, 1'b0, 1'b0, 1'b0, 1'b0, {4'd0, ms_sf_cnt_w}};
+      pre_q_uop_c[0]   = build_tos_sp_add_uop(nano_sf_sp_reg_q, nano_sf_sp_delta_q);
+      pre_q_pc_c[0]    = nano_sf_pc_q;
+      pre_q_meta_c[0]  = {1'b0, 1'b1, 1'b0, 1'b0, 1'b0, 1'b0, 1'b0, 1'b0, 8'd1};
+    end else if (ms_sf_valid_w) begin
+      // P0-W2-TOS-1: Relative [sp_gpr + disp] spill/fill + architectural SP update!
+      // Use dynamic loop over `0..LANES-1` so `LANES == 1` (Nano) never emits out-of-range
+      // constant indices `[1]`/`[2]` during Verilator/slang/Yosys elaboration!
+      sf_idx2 = ms_sf_is_store_w ? (ms_sf_reg_w[2:0] + 3'd1) : (ms_sf_reg_w[2:0] - 3'd1);
+      sf_reg2 = v32_resolve_tos_reg({V32_TOS_TOK_PREFIX, sf_idx2}, 3'd0, PROFILE_NANO);
+      for (int unsigned l = 0; l < LANES; l = l + 1) begin
+        if (l == 0) begin
+          pre_q_valid_c[l] = 1'b1;
+          pre_q_uop_c[l]   = build_tos_sf_uop(ms_sf_is_store_w, ms_sf_reg_w, ms_sf_sp_reg_w,
+                                              ms_sf_is_store_w ? -32'sd8 : 32'sd0);
+          pre_q_pc_c[l]    = d2_pc_w[0];
+          pre_q_meta_c[l]  = {1'b0, 1'b1, 1'b0, 1'b1, 1'b0, 1'b0, 1'b0, 1'b0, {4'd0, ms_sf_cnt_w}};
+        end else if ((l == 1) && (LANES >= 3)) begin
+          if (ms_sf_cnt_w >= 4'd2) begin
+            pre_q_valid_c[l] = 1'b1;
+            pre_q_uop_c[l]   = build_tos_sf_uop(ms_sf_is_store_w, sf_reg2, ms_sf_sp_reg_w,
+                                                ms_sf_is_store_w ? -32'sd16 : 32'sd8);
+            pre_q_pc_c[l]    = d2_pc_w[0];
+            pre_q_meta_c[l]  = {1'b0, 1'b1, 1'b0, 1'b0, 1'b0, 1'b0, 1'b0, 1'b0, {4'd0, ms_sf_cnt_w}};
+          end else begin
+            pre_q_valid_c[l] = 1'b1;
+            pre_q_uop_c[l]   = build_tos_sp_add_uop(ms_sf_sp_reg_w, ms_sf_is_store_w ? -32'sd8 : 32'sd8);
+            pre_q_pc_c[l]    = d2_pc_w[0];
+            pre_q_meta_c[l]  = {1'b0, 1'b1, 1'b0, 1'b0, 1'b0, 1'b0, 1'b0, 1'b0, {4'd0, ms_sf_cnt_w}};
+          end
+        end else if ((l == 2) && (LANES >= 3) && (ms_sf_cnt_w >= 4'd2)) begin
+          pre_q_valid_c[l] = 1'b1;
+          pre_q_uop_c[l]   = build_tos_sp_add_uop(ms_sf_sp_reg_w, ms_sf_is_store_w ? -32'sd16 : 32'sd16);
+          pre_q_pc_c[l]    = d2_pc_w[0];
+          pre_q_meta_c[l]  = {1'b0, 1'b1, 1'b0, 1'b0, 1'b0, 1'b0, 1'b0, 1'b0, {4'd0, ms_sf_cnt_w}};
+        end
+      end
     end else begin
       for (int unsigned l = 0; l < LANES; l = l + 1) begin
         u_res        = d2_uop_w[l];
@@ -1580,9 +1704,9 @@ module mosaic_chimera_v32_fe_top
       .full_o          (eq_full_w)
   );
 
-  // P0-TOP-9(a): Include D0b response, spill/fill, and Omni D3 output stage in pipe_busy_o!
+  // P0-TOP-9(a): Include D0b response, spill/fill (including Nano SP ADDI phase), and Omni D3 output stage in pipe_busy_o!
   assign pipe_busy_o = d0_busy_w || d0_resp_v_w || d2_busy_w || ms_sf_valid_w ||
-                       (|eq_in_valid_c) || seq_active_w || !eq_empty_w;
+                       nano_sf_sp_pend_q || (|eq_in_valid_c) || seq_active_w || !eq_empty_w;
 
 endmodule : mosaic_chimera_v32_fe_top
 

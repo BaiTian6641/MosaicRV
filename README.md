@@ -6,7 +6,7 @@ The repository maintains **cleanly separated production & active development tra
 
 | Track | Codename | Scope & Branch | Hardware Footprint | Verification & Silicon Status |
 | :--- | :--- | :--- | :--- | :--- |
-| **Chimera v3.2** (Active Unified Track) | **Nano v3.2 (MCU) + Omni v3.2 (MPU / W8 Pod)** | Unified `R01 == 0` hierarchical programmable frontend (`feat/chimera-v32-unified` & `feat/w15-v5.7-chimera-nano-v32`), universal `"CP32"` Pack v3.2, upstream `.mpy` v6 / QuickJS `BC` / Wasm 2.0 / Thumb-2 / AArch64 / x86-64 / RFC 9669 eBPF, and M-mode Post-Silicon Errata Microcode Patching | Nano v3.2: `32x64b` std GPRs, `0/4/8/16 KiB` SKU UOC, `16`-ent Hook CAM, `32 B` 4-CSR RTOS block; Omni v3.2: `4W II=1`, `64`-CAM, `16`-FMT, `2x32` REG_MAP, `64`-IC, `32`-ent Hook CAM, `152` hard SRAM macros (`+0` macros!) | Hardened `isa_oracles.py --check-r01 --scan-root` (`R01 == 0`), CRC-32C `"CP32"` compiler + 8 packs (`sw/packs_v32/`), Verilator `sim/tb/w4_v32/`, SymbiYosys `formal/chimera_v32/` |
+| **Chimera v3.2** (Active Unified Track) | **Nano v3.2 (W1.5 v5.7 MCU) + Omni v3.2 (W4 MPU / W8 Pod)** | Unified `R01 == 0` hierarchical programmable frontend (`feat/chimera-v32-unified` & `feat/w15-v5.7-chimera-nano-v32`), universal `"CP32"` Pack v3.2, upstream `.mpy` v6 / QuickJS `BC` / Wasm 2.0 / Thumb-2 / AArch64 / x86-64 / RFC 9669 eBPF, and M-mode Post-Silicon Errata Microcode Patching | Nano v3.2 (`W1.5 v5.7`): `32x64b` std GPRs (`0` RF BSRAMs, `-47.73 KiB` RF SRAM), `0/4/8/16 KiB` SKU UOC (`-47.74 KiB` / `-35.74%` core SRAM @ `8 KiB`), `16`-ent Hook CAM, `32 B` 4-CSR RTOS block; Omni v3.2: `4W II=1`, `64`-CAM, `16`-FMT, `2x32` REG_MAP, `64`-IC, `32`-ent Hook CAM, `152` hard SRAM macros (`+0` macros!) | WT1: **`1,053/1,053`** (`17` suites, `10/10` `H0==H1`, `26/26` SBY); WT2 W1.5 v5.7: **`267/267`** full-core+wrap (`58/58` x3 SKUs), **`66/66`** SBY, `FP64_INSNS==0`, `R01==0` (`38` WT1 + `66` WT2 clean) |
 | **W4 v3.1** (Frozen Certified Baseline) | **Chimera-Omni v3.1** | Full 4-wide OoO RVA23S64 + RVV 1.0 + Shared-Track Multi-ISA MPU (`release/w4-v3.1-unified @ c671b821`, rooted at certified `46a84965`) | `W=4/4/4`, `ROB=128`, `PRF=160`, `152` ICsprout55 55 nm hard SRAM macros, `16 KiB` Millicode ROM, `14` signed Pack v3 ISAs | `528/528` unified `H0 == H1`, `148/148` SW stack `H0 == H1`, `189/189` Pack v3 `H0 == H1`, `sim-axi4` `7/7`, `w22_os_cluster_boot` `5/5`, `R01 == 0`, `slang -Werror` & `verilator -Wall` clean |
 | **W1.5 v5.6** (Frozen Independent Track) | **Lake Wingra v5.6** | Compact 1.5-issue RV64IMACBF + Zba/Zbb/Zbc/Zbs + Zicond + Sv39 Micro-MMU + Chimera-Nano IoT MCU (`origin/feat/w15-v5.6-uoc-snoop @ df505c11`) | `24 KiB` `1024-UOC` (6 macros), `M3` HW write-DMA snoop coherence, `45` MBIST-verified SRAM macros (`63` in v5.5 full-MMU PnR) | `0-DRC` Pure-SVT 55 nm OpenROAD PnR (`83fed6e1`), live Sipeed Tang Console 138K (`GW5AST-LV138B`) silicon (`1d128d6d`), VCU1525 PCIe Gen3 x4 + JTAG-AXI harness (`tools/vcu1525_pcie_bench/`) |
 
@@ -22,6 +22,7 @@ MosaicRV/
 ├── Makefile                         # Core contract checks, manifest generation & lint entry points
 ├── docs/                            # Current publication-grade architecture & workflow guides
 │   ├── ARCHITECTURE_CHIMERA_V32.md  # Unified Chimera v3.2 (Nano MCU vs Omni MPU vs W8 Pod) guide
+│   ├── ARCHITECTURE_W15_V57.md      # Upgraded W1.5 Lake Wingra v5.7 (Chimera-Nano v3.2) architecture & receipts
 │   ├── PROGRAMMABLE_MICROCODE_AND_ERRATA_PATCHING.md # Post-silicon errata & ISA-extension microcode guide
 │   ├── ARCHITECTURE_W4_V31.md       # W4 Chimera-Omni v3.1 microarchitecture & Mermaid diagrams
 │   ├── ARCHITECTURE_W15_V56.md      # Frozen W1.5 Lake Wingra v5.6 architecture & silicon summary
@@ -50,7 +51,7 @@ MosaicRV/
 │   ├── packs_v3/                    # Certified W4 v3.1 Pack v3 compiler + 14 CRC-32C signed guest ISA packs
 │   └── chimera_stack/               # Three-domain SW stack (ChimeraVM, ChimeraContainer, ThunkLibs, U200 DDR4 kit)
 ├── sim/                             # Active simulation & verification testbenches
-│   ├── tb/w4_v32/                   # Chimera v3.2 unified FE & post-silicon microcode/errata Verilator suites
+│   ├── tb/w4_v32/                   # Chimera v3.2 unified FE, errata/microcode & extreme RFC 9669 eBPF suites
 │   ├── tb/w4_v31/                   # W4 v3.1 unified, SW stack, Pack v3, millicode, MMU/FP80, cluster/OS & JIT TBs
 │   ├── tb/common/                   # Shared C++ testbench headers & Python RVV oracles
 │   ├── tb/unit_sv/                  # Registered SystemVerilog unit testbench wrappers
@@ -138,7 +139,8 @@ See [docs/VERIFICATION_AND_FPGA_GUIDE.md](docs/VERIFICATION_AND_FPGA_GUIDE.md) f
 
 ## Documentation Index
 
-- **[docs/ARCHITECTURE_CHIMERA_V32.md](docs/ARCHITECTURE_CHIMERA_V32.md)** -- Unified Chimera v3.2 microarchitecture comparing Profile A (`Chimera-Nano v3.2` MCU) vs Profile B (`Chimera-Omni v3.2` MPU) vs W8 Pod, Pack v3.2 `"CP32"`, and real upstream bytecode/ISA dataflows.
+- **[docs/ARCHITECTURE_CHIMERA_V32.md](docs/ARCHITECTURE_CHIMERA_V32.md)** -- Unified Chimera v3.2 microarchitecture comparing Profile A (`Chimera-Nano v3.2` MCU) vs Profile B (`Chimera-Omni v3.2` MPU) vs W8 Pod, Pack v3.2 `"CP32"`, extreme RFC 9669 eBPF verification, and real upstream bytecode/ISA dataflows.
+- **[docs/ARCHITECTURE_W15_V57.md](docs/ARCHITECTURE_W15_V57.md)** -- Upgraded W1.5 Lake Wingra v5.7 (`Chimera-Nano v3.2`) full-core `mcu_core_top` verification (`267/267 PASS`, `66/66` SBY formal, `0` RF BSRAMs, `-47.74 KiB` / `-35.74%` core SRAM at `UOC_KB=8`, `FP64_INSNS == 0`).
 - **[docs/PROGRAMMABLE_MICROCODE_AND_ERRATA_PATCHING.md](docs/PROGRAMMABLE_MICROCODE_AND_ERRATA_PATCHING.md)** -- Deep dive into M-mode-locked post-silicon errata patching, inline `TPL_SRAM` vs Millicode ROM dispatch, `patch_epoch` UOC coherence, `D3` fusion suppression, and restartable `upc[3:0]` preemption.
 - **[docs/ARCHITECTURE_W4_V31.md](docs/ARCHITECTURE_W4_V31.md)** -- Deep microarchitecture specification of W4 Chimera-Omni v3.1 with end-to-end Mermaid diagrams, 152-macro SRAM census, and Three-Domain SW Stack.
 - **[docs/ARCHITECTURE_W15_V56.md](docs/ARCHITECTURE_W15_V56.md)** -- Architecture, 55 nm 0-DRC PnR, Tang Console 138K silicon, and `M3` DMA snoop summary of frozen W1.5 Lake Wingra v5.6.

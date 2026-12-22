@@ -33,6 +33,8 @@ def main() -> int:
                     help="Paired H0:H1 receipt paths formatted as NAME=H0_JSON:H1_JSON")
     ap.add_argument("--single", action="append", default=[],
                     help="Single receipt path formatted as NAME=JSON_PATH")
+    ap.add_argument("--preserve-from", default="",
+                    help="Optional existing signoff JSON whose non-overridden single suites (e.g. w15_nano_v32_*) are preserved")
     args = ap.parse_args()
 
     suites: Dict[str, Any] = {}
@@ -87,6 +89,42 @@ def main() -> int:
         total_pass += int(rec.get("total_pass", 0))
         total_fail += int(rec.get("total_fail", 0))
         total_cycles += int(rec.get("total_cycles", 0))
+
+    if args.preserve_from:
+        prev_path = Path(args.preserve_from)
+        if prev_path.is_file():
+            prev = load_json(prev_path)
+            for name, rec in prev.get("suites", {}).items():
+                if name in suites:
+                    continue
+                if isinstance(rec, dict) and "h0" in rec and "h1_timing" in rec:
+                    h0 = rec["h0"]
+                    h1 = rec["h1_timing"]
+                    pair_ok = bool(rec.get("h0_eq_h1_parity", False))
+                    if not pair_ok:
+                        overall_pass = False
+                    suites[name] = rec
+                    parity_checks.append({
+                        "suite": name,
+                        "h0_hash": h0.get("trace_hash"),
+                        "h1_hash": h1.get("trace_hash"),
+                        "h0_cycles": h0.get("total_cycles"),
+                        "h1_cycles": h1.get("total_cycles"),
+                        "parity_pass": pair_ok,
+                    })
+                    total_checks += int(h0.get("total_checks", 0)) + int(h1.get("total_checks", 0))
+                    total_pass += int(h0.get("total_pass", 0)) + int(h1.get("total_pass", 0))
+                    total_fail += int(h0.get("total_fail", 0)) + int(h1.get("total_fail", 0))
+                    total_cycles += int(h0.get("total_cycles", 0)) + int(h1.get("total_cycles", 0))
+                elif isinstance(rec, dict):
+                    rec_ok = (rec.get("status") == "PASS" and rec.get("total_fail", 1) == 0 and rec.get("total_checks", 0) > 0)
+                    if not rec_ok:
+                        overall_pass = False
+                    suites[name] = rec
+                    total_checks += int(rec.get("total_checks", 0))
+                    total_pass += int(rec.get("total_pass", 0))
+                    total_fail += int(rec.get("total_fail", 0))
+                    total_cycles += int(rec.get("total_cycles", 0))
 
     if not suites:
         print("ERROR: no receipts supplied", file=sys.stderr)

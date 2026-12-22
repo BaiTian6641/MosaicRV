@@ -24,11 +24,11 @@ This guide defines the consolidated directory structure introduced on **`release
 | `sw/packs_v32/` | Universal `"CP32"` CRC-32C signed Pack v3.2 & Post-Silicon Errata compiler (`pack_v32_compiler.py`), `8` definitions (`defs/*.json`: `mpy_v6_v32`, `quickjs_bc_v32`, `wasm2_v32`, `thumb2_v32`, `aarch64_v32`, `x86_64_v32`, `ebpf_v32`, `rv64_errata_patch_v32`), generated `.cp32`/`.hex` images, C header bundle, and manifest. |
 | `sw/packs_v3/` | Certified W4 v3.1 Pack v3 compiler (`pack_v3_compiler.py`), `14` ISA definitions (`defs/*.json`), signed `.p3bin` artifacts, frozen-binary auditor, and signoff runner. |
 | `sw/chimera_stack/` | Three-domain SW stack (`chimera_vm/`, `chimera_container/`, `thunklibs/`, `u200_ddr4_bringup/`, `run_sw_stack_verify.sh`). |
-| `sim/tb/w4_v32/` | Chimera v3.2 unified frontend (`tb_v32_fe_unified.cpp`) and post-silicon errata/microcode patching (`tb_v32_ucode_errata_patch.cpp`) Verilator verification suites. |
+| `sim/tb/w4_v32/` | Chimera v3.2 unified frontend (`tb_v32_fe_unified.cpp`), post-silicon errata/microcode patching (`tb_v32_ucode_errata_patch.cpp`), eBPF stress (`tb_v32_ebpf_stress.cpp`), and extreme RFC 9669 eBPF differential-fuzz/XDP/sandbox suite (`tb_v32_ebpf_extreme.cpp`), plus `merge_v32_signoff.py`. |
 | `sim/tb/w4_v31/` | Active W4 v3.1 full-core, SW stack, Pack v3, millicode, MMU/FP80, UVRF, cluster/OS boot (`tb_w22_os_cluster_boot.cpp`), and `w4_largeapp_nested_jit/` suites. |
 | `sim/tb/common/` | Shared C++ TB helpers (`mosaic_timed_window.hpp`, `moxor_l2_writeback_cases.h`, etc.) and Python RVV oracles. |
 | `sim/tb/unit_sv/` | Registered SV unit wrappers referenced by `tests/unit/registry.json`. |
-| `formal/chimera_v32/` | SymbiYosys formal suites (`ucode_errata_patch_v32.sby`, `elastic_q_and_tos_v32.sby`, `decoder_regmap_varint_v32.sby`), killed negative-control mutants, Yosys synthesis checks, and `receipts.json`. |
+| `formal/chimera_v32/` | SymbiYosys formal suites (`ucode_errata_patch_v32.sby`, `elastic_q_and_tos_v32.sby`, `decoder_regmap_varint_v32.sby`, `ebpf_bndry_safepoint_i08_v32.sby`), killed negative-control mutants, Yosys synthesis checks (`run_v32_formal_and_synth.py`), and `receipts.json`. |
 | `tools/vcu1525_pcie_bench/` | Reusable Xilinx VCU1525 PCIe Gen3 x4 + JTAG-AXI + `SYSMONE4` verification platform (`vcu1525_ctl.py`, RTL, Vivado Tcl, XDC). |
 | `results/signoff/` | Concise canonical signoff JSON/MD reports (`~928 KiB`, 16 files). |
 

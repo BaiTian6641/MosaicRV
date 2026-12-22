@@ -81,8 +81,8 @@ constexpr bool kIsNano    = (V32_PROFILE_NANO != 0);
 constexpr int  kOutW      = V32_OUT_W;
 constexpr int  kNanoUocKb = V32_NANO_UOC_KB;
 
-// Authentic ebpf_v32 REG_MAP (R0..R9 -> x10..x15, x18..x21; R10 -> x8)
-constexpr uint8_t kEbpfHostReg[11] = {10, 11, 12, 13, 14, 15, 18, 19, 20, 21, 8};
+// Authentic ebpf_v32 REG_MAP (R0..R9 -> x14..x23; R10 -> x8; x10..x13 reserved for BAILOUT_HELPER ABI!)
+constexpr uint8_t kEbpfHostReg[11] = {14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 8};
 
 template <typename T>
 inline uint16_t read_meta_lane(const T& m, int lane) {
@@ -1019,12 +1019,21 @@ int main(int argc, char** argv) {
     rep.check(amo_bailed,
               "Unsupported BPF_ATOMIC (imm=0x51) fails closed via cam_hi_byte4_en (bails out, NOT AMOADD)");
 
-    std::vector<uint8_t> cold_jmp;
-    ebpf_emit(cold_jmp, ebpf_op::JSGT32_K, 2, 0, 1, 0);
+    std::vector<uint8_t> jsgt32_k;
+    ebpf_emit(jsgt32_k, ebpf_op::JSGT32_K, 2, 0, 1, 0);
     b.flush_fe();
-    auto cold_out = b.stream_linear(0x00130100ULL, cold_jmp);
-    rep.check(!cold_out.empty() && cold_out[0].is_bail() && !cold_out[0].trap(),
-              "Cold JSGT32_K (0x66) cleanly bails out to runtime helper (0 silent mis-exec)");
+    auto jsgt_out = b.stream_linear(0x00130100ULL, jsgt32_k);
+    rep.check(jsgt_out.size() == 3 && !jsgt_out[0].is_bail() && !jsgt_out[0].trap() &&
+              jsgt_out[2].cls == 1,
+              "JSGT32_K (0x66) executes 100% natively in HW via Map-1 Tier-0 LUT (3 uops, 0 bailout)");
+
+    std::vector<uint8_t> pseudo_ld;
+    ebpf_emit(pseudo_ld, ebpf_op::LD_IMM64, 2, 1, 0, 0x12345678); // src_reg=1 BPF map pseudo-load
+    ebpf_emit(pseudo_ld, 0x00, 0, 0, 0, 0);
+    b.flush_fe();
+    auto pseudo_out = b.stream_linear(0x00130200ULL, pseudo_ld);
+    rep.check(!pseudo_out.empty() && pseudo_out[0].is_bail() && !pseudo_out[0].trap(),
+              "LD_IMM64 map pseudo-load (src_reg=1) cleanly fails closed to BAILOUT_HELPER (0 silent mis-exec)");
   }
   rep.finish_case(b.case_cycles, b.case_hash);
 
@@ -1165,7 +1174,7 @@ int main(int argc, char** argv) {
       }
       return true;
     };
-    rep.check(ref_full.size() == 16 &&
+    rep.check(ref_full.size() == 19 &&
               same_uop_stream(ref_full, run_1w) &&
               same_uop_stream(ref_full, run_15w) &&
               same_uop_stream(ref_full, run_2w) &&

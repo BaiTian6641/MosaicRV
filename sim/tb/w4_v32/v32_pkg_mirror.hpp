@@ -191,6 +191,8 @@ inline constexpr uint8_t V32_FAULT_LOCKED           = 18;
 inline constexpr uint8_t V32_FAULT_UNWRITTEN_ENTRY  = 19;
 inline constexpr uint8_t V32_FAULT_STACK_OVF        = 24;
 inline constexpr uint8_t V32_FAULT_STACK_UDF        = 25;
+inline constexpr uint8_t V32_FAULT_RT_DYN_VIOLATION = 26;
+inline constexpr uint8_t V32_FAULT_REGMAP_X0_ALIAS  = 27;
 
 // Matches mosaic_chimera_v32_pkg::v32_crc32c_word32 / word64 / cfg_step exactly!
 inline uint32_t v32_crc32c_word32(uint32_t crc, uint32_t data_w) {

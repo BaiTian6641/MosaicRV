@@ -183,17 +183,47 @@ struct MiniExecState {
         default: res = a + b; break;
       }
       if (has_rd) wr_reg(rd, res);
-    } else if (cls == 2) { // MULDIV
+    } else if (cls == 2) { // MULDIV (RV64M exact, zero C++ signed-overflow UB!)
+      constexpr int64_t kI64Min = (-9223372036854775807LL - 1LL);
+      constexpr int32_t kI32Min = (-2147483647 - 1);
       switch (op) {
         case 0:  res = a * b; break; // MUL
-        case 4:  res = (b == 0) ? ~0ULL : static_cast<uint64_t>(static_cast<int64_t>(a) / static_cast<int64_t>(b)); break; // DIV
+        case 4: { // DIV
+          int64_t sa = static_cast<int64_t>(a);
+          int64_t sb = static_cast<int64_t>(b);
+          if (sb == 0) res = ~0ULL;
+          else if (sa == kI64Min && sb == -1) res = static_cast<uint64_t>(kI64Min);
+          else res = static_cast<uint64_t>(sa / sb);
+          break;
+        }
         case 5:  res = (b == 0) ? ~0ULL : (a / b); break; // DIVU
-        case 6:  res = (b == 0) ? a : static_cast<uint64_t>(static_cast<int64_t>(a) % static_cast<int64_t>(b)); break; // REM
+        case 6: { // REM
+          int64_t sa = static_cast<int64_t>(a);
+          int64_t sb = static_cast<int64_t>(b);
+          if (sb == 0) res = a;
+          else if (sa == kI64Min && sb == -1) res = 0ULL;
+          else res = static_cast<uint64_t>(sa % sb);
+          break;
+        }
         case 7:  res = (b == 0) ? a : (a % b); break; // REMU
         case 8:  res = static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(static_cast<uint32_t>(a) * static_cast<uint32_t>(b)))); break; // MULW
-        case 12: res = (static_cast<uint32_t>(b) == 0) ? ~0ULL : static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(a) / static_cast<int32_t>(b))); break; // DIVW
+        case 12: { // DIVW
+          int32_t sa = static_cast<int32_t>(static_cast<uint32_t>(a));
+          int32_t sb = static_cast<int32_t>(static_cast<uint32_t>(b));
+          if (sb == 0) res = ~0ULL;
+          else if (sa == kI32Min && sb == -1) res = static_cast<uint64_t>(static_cast<int64_t>(kI32Min));
+          else res = static_cast<uint64_t>(static_cast<int64_t>(sa / sb));
+          break;
+        }
         case 13: res = (static_cast<uint32_t>(b) == 0) ? ~0ULL : static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(static_cast<uint32_t>(a) / static_cast<uint32_t>(b)))); break; // DIVUW
-        case 14: res = (static_cast<uint32_t>(b) == 0) ? static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(a))) : static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(a) % static_cast<int32_t>(b))); break; // REMW
+        case 14: { // REMW
+          int32_t sa = static_cast<int32_t>(static_cast<uint32_t>(a));
+          int32_t sb = static_cast<int32_t>(static_cast<uint32_t>(b));
+          if (sb == 0) res = static_cast<uint64_t>(static_cast<int64_t>(sa));
+          else if (sa == kI32Min && sb == -1) res = 0ULL;
+          else res = static_cast<uint64_t>(static_cast<int64_t>(sa % sb));
+          break;
+        }
         case 15: res = (static_cast<uint32_t>(b) == 0) ? static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(a))) : static_cast<uint64_t>(static_cast<int64_t>(static_cast<int32_t>(static_cast<uint32_t>(a) % static_cast<uint32_t>(b)))); break; // REMUW
         default: res = a * b; break;
       }

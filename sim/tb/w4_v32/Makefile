@@ -58,7 +58,10 @@ CXXFLAGS_BASE := -std=c++17 -O2 -Wall -Wextra -I$(TB_DIR) -I$(PACK_INC_DIR)
 	run_fe_nano0k_h0 run_fe_nano8k_h0 run_fe_nano8k_h1 run_fe_nano16k_h0 \
 	run_ebpf_omni4w_h0 run_ebpf_omni4w_h1 \
 	run_ebpf_pod8w_h0 run_ebpf_pod8w_h1 \
-	run_ebpf_nano0k_h0 run_ebpf_nano8k_h0 run_ebpf_nano8k_h1
+	run_ebpf_nano0k_h0 run_ebpf_nano8k_h0 run_ebpf_nano8k_h1 \
+	run_ebpf_extreme_omni4w_h0 run_ebpf_extreme_omni4w_h1 \
+	run_ebpf_extreme_pod8w_h0 run_ebpf_extreme_pod8w_h1 \
+	run_ebpf_extreme_nano0k_h0 run_ebpf_extreme_nano8k_h0 run_ebpf_extreme_nano8k_h1
 
 all: signoff
 
@@ -272,10 +275,92 @@ run_ebpf_nano8k_h0: $(BUILD_ROOT)/ebpf_nano8k_h0/Vtb_v32_ebpf
 run_ebpf_nano8k_h1: $(BUILD_ROOT)/ebpf_nano8k_h1/Vtb_v32_ebpf
 	cd $(ROOT_DIR) && $(BUILD_ROOT)/ebpf_nano8k_h1/Vtb_v32_ebpf --json-out $(BUILD_ROOT)/ebpf_nano8k_h1.json
 
-signoff: run_errata_h0 run_errata_h1 run_fe_omni4w_h0 run_fe_omni4w_h1 run_fe_pod8w_h0 run_fe_pod8w_h1 run_fe_nano0k_h0 run_fe_nano8k_h0 run_fe_nano8k_h1 run_fe_nano16k_h0 run_ebpf_omni4w_h0 run_ebpf_omni4w_h1 run_ebpf_pod8w_h0 run_ebpf_pod8w_h1 run_ebpf_nano0k_h0 run_ebpf_nano8k_h0 run_ebpf_nano8k_h1
+# ----------------------------------------------------------------------------
+# 6. Extreme High-Difficulty RFC 9669 eBPF Fuzz, Straddle, 2048-Pkt XDP,
+#    Hot-Reload/Aliasing & Adversarial Sandbox/IRQ Storm (H0 & H1 --timing)
+# ----------------------------------------------------------------------------
+$(BUILD_ROOT)/ebpf_extreme_omni4w_h0/Vtb_v32_ebpf_extreme: $(V32_RTL_SRCS) $(V32_TB_DEPS) $(TB_DIR)/tb_v32_ebpf_extreme.cpp
+	@mkdir -p $(BUILD_ROOT)/ebpf_extreme_omni4w_h0
+	$(VERILATOR) $(V32_COMMON_VFLAGS) --Mdir $(BUILD_ROOT)/ebpf_extreme_omni4w_h0 \
+		--top-module tb_v32_fe_unified_top \
+		-GPROFILE_NANO=0 -GOUT_W=4 -GNANO_UOC_KB=0 -GUSE_HARD_SRAM=0 \
+		-CFLAGS "$(CXXFLAGS_BASE) -DV32_PROFILE_NANO=0 -DV32_OUT_W=4 -DV32_NANO_UOC_KB=0 -DV32_BUILD_MODE_STR=\\\"H0\\\"" \
+		$(V32_RTL_SRCS) $(TB_DIR)/tb_v32_ebpf_extreme.cpp -o Vtb_v32_ebpf_extreme
+
+$(BUILD_ROOT)/ebpf_extreme_omni4w_h1/Vtb_v32_ebpf_extreme: $(V32_RTL_SRCS) $(V32_TB_DEPS) $(TB_DIR)/tb_v32_ebpf_extreme.cpp
+	@mkdir -p $(BUILD_ROOT)/ebpf_extreme_omni4w_h1
+	$(VERILATOR) $(V32_COMMON_VFLAGS) $(V32_H1_VFLAGS) --Mdir $(BUILD_ROOT)/ebpf_extreme_omni4w_h1 \
+		--top-module tb_v32_fe_unified_top \
+		-GPROFILE_NANO=0 -GOUT_W=4 -GNANO_UOC_KB=0 -GUSE_HARD_SRAM=1 \
+		-CFLAGS "$(CXXFLAGS_BASE) -DV32_PROFILE_NANO=0 -DV32_OUT_W=4 -DV32_NANO_UOC_KB=0 -DV32_BUILD_MODE_STR=\\\"H1_TIMING\\\"" \
+		$(V32_H1_SRCS) $(V32_RTL_SRCS) $(TB_DIR)/tb_v32_ebpf_extreme.cpp -o Vtb_v32_ebpf_extreme
+
+$(BUILD_ROOT)/ebpf_extreme_pod8w_h0/Vtb_v32_ebpf_extreme: $(V32_RTL_SRCS) $(V32_TB_DEPS) $(TB_DIR)/tb_v32_ebpf_extreme.cpp
+	@mkdir -p $(BUILD_ROOT)/ebpf_extreme_pod8w_h0
+	$(VERILATOR) $(V32_COMMON_VFLAGS) --Mdir $(BUILD_ROOT)/ebpf_extreme_pod8w_h0 \
+		--top-module tb_v32_fe_unified_top \
+		-GPROFILE_NANO=0 -GOUT_W=8 -GNANO_UOC_KB=0 -GUSE_HARD_SRAM=0 \
+		-CFLAGS "$(CXXFLAGS_BASE) -DV32_PROFILE_NANO=0 -DV32_OUT_W=8 -DV32_NANO_UOC_KB=0 -DV32_BUILD_MODE_STR=\\\"H0\\\"" \
+		$(V32_RTL_SRCS) $(TB_DIR)/tb_v32_ebpf_extreme.cpp -o Vtb_v32_ebpf_extreme
+
+$(BUILD_ROOT)/ebpf_extreme_pod8w_h1/Vtb_v32_ebpf_extreme: $(V32_RTL_SRCS) $(V32_TB_DEPS) $(TB_DIR)/tb_v32_ebpf_extreme.cpp
+	@mkdir -p $(BUILD_ROOT)/ebpf_extreme_pod8w_h1
+	$(VERILATOR) $(V32_COMMON_VFLAGS) $(V32_H1_VFLAGS) --Mdir $(BUILD_ROOT)/ebpf_extreme_pod8w_h1 \
+		--top-module tb_v32_fe_unified_top \
+		-GPROFILE_NANO=0 -GOUT_W=8 -GNANO_UOC_KB=0 -GUSE_HARD_SRAM=1 \
+		-CFLAGS "$(CXXFLAGS_BASE) -DV32_PROFILE_NANO=0 -DV32_OUT_W=8 -DV32_NANO_UOC_KB=0 -DV32_BUILD_MODE_STR=\\\"H1_TIMING\\\"" \
+		$(V32_H1_SRCS) $(V32_RTL_SRCS) $(TB_DIR)/tb_v32_ebpf_extreme.cpp -o Vtb_v32_ebpf_extreme
+
+$(BUILD_ROOT)/ebpf_extreme_nano0k_h0/Vtb_v32_ebpf_extreme: $(V32_RTL_SRCS) $(V32_TB_DEPS) $(TB_DIR)/tb_v32_ebpf_extreme.cpp
+	@mkdir -p $(BUILD_ROOT)/ebpf_extreme_nano0k_h0
+	$(VERILATOR) $(V32_COMMON_VFLAGS) --Mdir $(BUILD_ROOT)/ebpf_extreme_nano0k_h0 \
+		--top-module tb_v32_fe_unified_top \
+		-GPROFILE_NANO=1 -GOUT_W=2 -GNANO_UOC_KB=0 -GUSE_HARD_SRAM=0 \
+		-CFLAGS "$(CXXFLAGS_BASE) -DV32_PROFILE_NANO=1 -DV32_OUT_W=2 -DV32_NANO_UOC_KB=0 -DV32_BUILD_MODE_STR=\\\"H0\\\"" \
+		$(V32_RTL_SRCS) $(TB_DIR)/tb_v32_ebpf_extreme.cpp -o Vtb_v32_ebpf_extreme
+
+$(BUILD_ROOT)/ebpf_extreme_nano8k_h0/Vtb_v32_ebpf_extreme: $(V32_RTL_SRCS) $(V32_TB_DEPS) $(TB_DIR)/tb_v32_ebpf_extreme.cpp
+	@mkdir -p $(BUILD_ROOT)/ebpf_extreme_nano8k_h0
+	$(VERILATOR) $(V32_COMMON_VFLAGS) --Mdir $(BUILD_ROOT)/ebpf_extreme_nano8k_h0 \
+		--top-module tb_v32_fe_unified_top \
+		-GPROFILE_NANO=1 -GOUT_W=2 -GNANO_UOC_KB=8 -GUSE_HARD_SRAM=0 \
+		-CFLAGS "$(CXXFLAGS_BASE) -DV32_PROFILE_NANO=1 -DV32_OUT_W=2 -DV32_NANO_UOC_KB=8 -DV32_BUILD_MODE_STR=\\\"H0\\\"" \
+		$(V32_RTL_SRCS) $(TB_DIR)/tb_v32_ebpf_extreme.cpp -o Vtb_v32_ebpf_extreme
+
+$(BUILD_ROOT)/ebpf_extreme_nano8k_h1/Vtb_v32_ebpf_extreme: $(V32_RTL_SRCS) $(V32_TB_DEPS) $(TB_DIR)/tb_v32_ebpf_extreme.cpp
+	@mkdir -p $(BUILD_ROOT)/ebpf_extreme_nano8k_h1
+	$(VERILATOR) $(V32_COMMON_VFLAGS) $(V32_H1_VFLAGS) --Mdir $(BUILD_ROOT)/ebpf_extreme_nano8k_h1 \
+		--top-module tb_v32_fe_unified_top \
+		-GPROFILE_NANO=1 -GOUT_W=2 -GNANO_UOC_KB=8 -GUSE_HARD_SRAM=1 \
+		-CFLAGS "$(CXXFLAGS_BASE) -DV32_PROFILE_NANO=1 -DV32_OUT_W=2 -DV32_NANO_UOC_KB=8 -DV32_BUILD_MODE_STR=\\\"H1_TIMING\\\"" \
+		$(V32_H1_SRCS) $(V32_RTL_SRCS) $(TB_DIR)/tb_v32_ebpf_extreme.cpp -o Vtb_v32_ebpf_extreme
+
+run_ebpf_extreme_omni4w_h0: $(BUILD_ROOT)/ebpf_extreme_omni4w_h0/Vtb_v32_ebpf_extreme
+	cd $(ROOT_DIR) && $(BUILD_ROOT)/ebpf_extreme_omni4w_h0/Vtb_v32_ebpf_extreme --json-out $(BUILD_ROOT)/ebpf_extreme_omni4w_h0.json
+
+run_ebpf_extreme_omni4w_h1: $(BUILD_ROOT)/ebpf_extreme_omni4w_h1/Vtb_v32_ebpf_extreme
+	cd $(ROOT_DIR) && $(BUILD_ROOT)/ebpf_extreme_omni4w_h1/Vtb_v32_ebpf_extreme --json-out $(BUILD_ROOT)/ebpf_extreme_omni4w_h1.json
+
+run_ebpf_extreme_pod8w_h0: $(BUILD_ROOT)/ebpf_extreme_pod8w_h0/Vtb_v32_ebpf_extreme
+	cd $(ROOT_DIR) && $(BUILD_ROOT)/ebpf_extreme_pod8w_h0/Vtb_v32_ebpf_extreme --json-out $(BUILD_ROOT)/ebpf_extreme_pod8w_h0.json
+
+run_ebpf_extreme_pod8w_h1: $(BUILD_ROOT)/ebpf_extreme_pod8w_h1/Vtb_v32_ebpf_extreme
+	cd $(ROOT_DIR) && $(BUILD_ROOT)/ebpf_extreme_pod8w_h1/Vtb_v32_ebpf_extreme --json-out $(BUILD_ROOT)/ebpf_extreme_pod8w_h1.json
+
+run_ebpf_extreme_nano0k_h0: $(BUILD_ROOT)/ebpf_extreme_nano0k_h0/Vtb_v32_ebpf_extreme
+	cd $(ROOT_DIR) && $(BUILD_ROOT)/ebpf_extreme_nano0k_h0/Vtb_v32_ebpf_extreme --json-out $(BUILD_ROOT)/ebpf_extreme_nano0k_h0.json
+
+run_ebpf_extreme_nano8k_h0: $(BUILD_ROOT)/ebpf_extreme_nano8k_h0/Vtb_v32_ebpf_extreme
+	cd $(ROOT_DIR) && $(BUILD_ROOT)/ebpf_extreme_nano8k_h0/Vtb_v32_ebpf_extreme --json-out $(BUILD_ROOT)/ebpf_extreme_nano8k_h0.json
+
+run_ebpf_extreme_nano8k_h1: $(BUILD_ROOT)/ebpf_extreme_nano8k_h1/Vtb_v32_ebpf_extreme
+	cd $(ROOT_DIR) && $(BUILD_ROOT)/ebpf_extreme_nano8k_h1/Vtb_v32_ebpf_extreme --json-out $(BUILD_ROOT)/ebpf_extreme_nano8k_h1.json
+
+signoff: run_errata_h0 run_errata_h1 run_fe_omni4w_h0 run_fe_omni4w_h1 run_fe_pod8w_h0 run_fe_pod8w_h1 run_fe_nano0k_h0 run_fe_nano8k_h0 run_fe_nano8k_h1 run_fe_nano16k_h0 run_ebpf_omni4w_h0 run_ebpf_omni4w_h1 run_ebpf_pod8w_h0 run_ebpf_pod8w_h1 run_ebpf_nano0k_h0 run_ebpf_nano8k_h0 run_ebpf_nano8k_h1 run_ebpf_extreme_omni4w_h0 run_ebpf_extreme_omni4w_h1 run_ebpf_extreme_pod8w_h0 run_ebpf_extreme_pod8w_h1 run_ebpf_extreme_nano0k_h0 run_ebpf_extreme_nano8k_h0 run_ebpf_extreme_nano8k_h1
 	@mkdir -p $(SIGNOFF_DIR)
 	python3 -B $(TB_DIR)/merge_v32_signoff.py \
 		--out $(SIGNOFF_DIR)/chimera_v32_sim_signoff.json \
+		--preserve-from $(SIGNOFF_DIR)/chimera_v32_sim_signoff.json \
 		--pair ucode_errata_patch=$(BUILD_ROOT)/errata_h0.json:$(BUILD_ROOT)/errata_h1.json \
 		--pair fe_unified_omni_4w=$(BUILD_ROOT)/fe_omni4w_h0.json:$(BUILD_ROOT)/fe_omni4w_h1.json \
 		--pair fe_unified_pod_8w=$(BUILD_ROOT)/fe_pod8w_h0.json:$(BUILD_ROOT)/fe_pod8w_h1.json \
@@ -285,7 +370,11 @@ signoff: run_errata_h0 run_errata_h1 run_fe_omni4w_h0 run_fe_omni4w_h1 run_fe_po
 		--pair ebpf_stress_omni_4w=$(BUILD_ROOT)/ebpf_omni4w_h0.json:$(BUILD_ROOT)/ebpf_omni4w_h1.json \
 		--pair ebpf_stress_pod_8w=$(BUILD_ROOT)/ebpf_pod8w_h0.json:$(BUILD_ROOT)/ebpf_pod8w_h1.json \
 		--pair ebpf_stress_nano_8k=$(BUILD_ROOT)/ebpf_nano8k_h0.json:$(BUILD_ROOT)/ebpf_nano8k_h1.json \
-		--single ebpf_stress_nano_0k=$(BUILD_ROOT)/ebpf_nano0k_h0.json
+		--single ebpf_stress_nano_0k=$(BUILD_ROOT)/ebpf_nano0k_h0.json \
+		--pair ebpf_extreme_omni_4w=$(BUILD_ROOT)/ebpf_extreme_omni4w_h0.json:$(BUILD_ROOT)/ebpf_extreme_omni4w_h1.json \
+		--pair ebpf_extreme_pod_8w=$(BUILD_ROOT)/ebpf_extreme_pod8w_h0.json:$(BUILD_ROOT)/ebpf_extreme_pod8w_h1.json \
+		--pair ebpf_extreme_nano_8k=$(BUILD_ROOT)/ebpf_extreme_nano8k_h0.json:$(BUILD_ROOT)/ebpf_extreme_nano8k_h1.json \
+		--single ebpf_extreme_nano_0k=$(BUILD_ROOT)/ebpf_extreme_nano0k_h0.json
 
 clean:
 	rm -rf $(BUILD_ROOT)

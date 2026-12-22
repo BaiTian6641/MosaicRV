@@ -9,8 +9,8 @@ This guide provides reproducible, single-command workflows for all mandatory RTL
 Set the official ICsprout55 hard SRAM macro directory (`SRAM`) once in your shell for all `H1` (`USE_ICS55_HARD_SRAM=1`) gates:
 
 ```bash
-export SRAM=/Users/flare/mosaic-ref/pdk/ics55_ecos_sram/macros
-export YOSYS_SLANG_SO=/Users/flare/mosaic-ref/eda/yosys-slang/build/slang.so
+export SRAM="$HOME/mosaic-ref/pdk/ics55_ecos_sram/macros"
+export YOSYS_SLANG_SO="$HOME/mosaic-ref/eda/yosys-slang/build/slang.so"
 ```
 
 ### Gate 1: R01 Zero-Hardcoded-Guest-Opcodes & Typography Hygiene

@@ -1082,22 +1082,14 @@ int main(int argc, char** argv) {
   for (const auto& u : deep_uops) {
     if (u.trap()) ++deep_traps;
     if (u.is_sf) {
-      // Spill/fill uop emitted by microstate_v32 carries absolute address in imm32!
-      uint64_t addr = static_cast<uint64_t>(static_cast<uint32_t>(u.imm32));
-      if (u.cls == 4) { // store spill
-        ++spill_stores;
-        wasm_cpu.st64(addr, wasm_cpu.rd_reg(u.rs2));
-        wasm_cpu.wr_reg(2, addr);
-      } else if (u.cls == 3) { // load fill
-        ++fill_loads;
-        wasm_cpu.wr_reg(u.rd, wasm_cpu.ld64(addr));
-        wasm_cpu.wr_reg(2, addr + 8ULL);
-      }
-    } else {
-      wasm_cpu.exec_uop(u.cls, u.op, u.rd, u.rs1, u.rs2, u.use_imm, u.wr_rd,
-                        static_cast<int64_t>(u.imm32), u.mlast());
-      if (u.cls == 0 && u.wr_rd) last_add_rd = u.rd;
+      if (u.cls == 4) ++spill_stores;
+      else if (u.cls == 3) ++fill_loads;
     }
+    // Execute ALL uops (including ToS spill/fill LD/SD and paired ADDI sp, sp, delta)
+    // directly through standard architectural exec_uop (proving P0-W2-TOS-1 closed!).
+    wasm_cpu.exec_uop(u.cls, u.op, u.rd, u.rs1, u.rs2, u.use_imm, u.wr_rd,
+                      static_cast<int64_t>(u.imm32), u.mlast());
+    if (!u.is_sf && u.cls == 0 && u.wr_rd && u.rd != 2) last_add_rd = u.rd;
   }
   if (verbose) {
     std::printf("  [DEEP] total_uops=%zu spills=%llu fills=%llu traps=%d first10/last10:\n",
@@ -1111,8 +1103,9 @@ int main(int argc, char** argv) {
     }
   }
   const uint64_t exp_sum = static_cast<uint64_t>(kDeepN) * (kDeepN + 1ULL) / 2ULL; // 51360
-  rep.check(deep_traps == 0 && spill_stores >= 300 && fill_loads >= 300,
-            "320-deep Wasm stack executed >300 [guest_sp] spills and >300 fills with 0 traps (CN-P0-04 closed!)");
+  rep.check(deep_traps == 0 && spill_stores >= 300 && fill_loads >= 300 &&
+            wasm_cpu.rd_reg(2) == 0x0000000000090000ULL,
+            "320-deep Wasm stack executed >300 [guest_sp] spills and >300 fills via direct exec_uop with balanced x2 & 0 traps (CN-P0-04 + P0-W2-TOS-1 closed!)");
   rep.check_eq(wasm_cpu.rd_reg(last_add_rd), exp_sum,
                "320-deep spilled+filled Wasm reduction computes exact sum 51360");
 
@@ -1268,25 +1261,31 @@ int main(int argc, char** argv) {
   b.dut.csr_chim_mode_i = pack_mode_csr(4, 0, false, false, false, false, false, false, false, V32_MODE_VAR_LUT);
   auto t2_bytes = make_thumb2_stream();
   auto t2_uops  = b.stream_guest_bytes(0x0000000000400000ULL, t2_bytes);
-  bool t2_movw_ok = false, t2_bl_ok = false, t2_movs_t1_ok = false, t2_no_x0_clobber = true;
+  bool t2_movw_ok = false, t2_bl_lr_ok = false, t2_bl_jal_ok = false, t2_movs_t1_ok = false, t2_no_x0_clobber = true;
   int  t2_traps   = 0;
   for (const auto& u : t2_uops) {
     if (verbose) {
-      std::printf("  [T2] pc=0x%llx cls=%u op=%u rd=%u rs1=%u rs2=%u imm=0x%x glen=%u wr=%u trap=%u(fc=%u)\n",
-                  (unsigned long long)u.pc, u.cls, u.op, u.rd, u.rs1, u.rs2, (unsigned)u.imm32, u.glen, u.wr_rd, u.trap(), u.code_upc());
+      std::printf("  [T2] pc=0x%llx cls=%u op=%u rd=%u rs1=%u rs2=%u imm=0x%x glen=%u wr=%u mlast=%u trap=%u(fc=%u)\n",
+                  (unsigned long long)u.pc, u.cls, u.op, u.rd, u.rs1, u.rs2, (unsigned)u.imm32, u.glen, u.wr_rd, u.mlast(), u.trap(), u.code_upc());
     }
     if (u.trap()) ++t2_traps;
     if (u.wr_rd && u.rd == 0) t2_no_x0_clobber = false;
     // MOVW r0, #0x1234 -> R0 remapped to x5 (rd==5), imm==0x1234, glen==4!
     if (u.cls == 0 && u.rd == 5 && u.imm32 == 0x1234 && u.glen == 4) t2_movw_ok = true;
-    // BL +0x24 at PC=0x400008 -> PC+4+0x24 = 0x400030, writes LR (x1), glen==4!
-    if (u.cls == 1 && u.rd == 1 && u.imm32 == 0x00400030 && u.glen == 4) t2_bl_ok = true;
+    // BL +0x24 at PC=0x400008 (P1-W2-T2-BL):
+    //   u0: ALU ADD x1, x0, (PC+4)+1 = 0x40000D (mlast==0, Thumb LR bit0==1!)
+    //   u1: BR  JAL x0, 0x400030 (mlast==1, branch strictly final!)
+    if (u.pc == 0x00400008ULL && u.cls == 0 && u.rd == 1 && u.imm32 == 0x0040000D &&
+        u.glen == 4 && !u.mlast()) t2_bl_lr_ok = true;
+    if (u.pc == 0x00400008ULL && u.cls == 1 && u.rd == 0 && u.imm32 == 0x00400030 &&
+        u.glen == 4 && u.mlast()) t2_bl_jal_ok = true;
     // MOVS r0, #5 at PC=0x40000E (unlisted hw0[7:0]=0x05 -> proves P0-PK-7 closed!), glen==2!
     if (u.pc == 0x0040000EULL && u.glen == 2 && u.rd == 5 && u.imm32 == 5) t2_movs_t1_ok = true;
   }
   rep.check(t2_traps == 0 && t2_movw_ok && t2_movs_t1_ok && t2_no_x0_clobber,
             "Thumb-2 MOVW (4B, R0->x5) + Thumb-1 MOVS r0,#5 (2B, P0-PK-7) decoded cleanly (0 traps, 0 x0 clobber)");
-  rep.check(t2_bl_ok, "Thumb-2 BL (4B) J1/J2 XNOR descramble + PC+4 bias computed exact target 0x400030");
+  rep.check(t2_bl_lr_ok && t2_bl_jal_ok,
+            "Thumb-2 BL (4B, P1-W2-T2-BL) emits LR=(PC+4)|1 first (mlast=0) then final JAL 0x400030 (mlast=1)");
 
   if (!kIsNano) {
     // 4B. Real Unmodified Clang AArch64 (`aarch64_v32`)

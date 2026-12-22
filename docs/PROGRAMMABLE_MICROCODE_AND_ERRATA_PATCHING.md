@@ -139,8 +139,13 @@ The canonical patch bundle `sw/packs_v32/defs/rv64_errata_patch_v32.json` ships 
 ### Recipe C — Privileged CSR Sanitization Errata Patch (`Hook 2`, `ACT_INLINE_UCODE` + `pc_guard_en`)
 - **Scenario:** A silicon erratum on a supervisor CSR write (`CSRRW`/`CSRRS` targeting a specific CSR address, e.g., `satp` / `0x180`, `mask = 0xFFF0707F, match = 0x18001073`) requires inserting a serializing barrier (`FENCE` + `SFENCE.VMA` / safe write sequence) in S/M mode only (`priv_mask = 4'b1010` — explicitly excluding U-mode!).
 - **Patch Action:** `V32_HOOK_ACT_INLINE_UCODE` (`uop_cnt = 3`), M-mode locked (`patch_lock_q = 1`), optionally scoped with `pc_guard_en` when targeting a specific firmware range.
-- **Verification Command:**
+- **Verification Commands & Live Receipts:**
   ```bash
   # Compile, disassemble, and verify CRC-32C + 1-bit tamper resistance of the patch bundle
   python3 sw/packs_v32/pack_v32_compiler.py --verify --disasm rv64_errata_patch_v32
+
+  # Run standalone Verilator H0/H1 --timing errata-patch suite (58/58 PASS, H0 == H1 = 0xb43696de4c0f4188)
+  make -C sim/tb/w4_v32 run_errata_h0 run_errata_h1
   ```
+  - **Standalone `tb_v32_ucode_errata_patch` (`H0 == H1 --timing`):** **`58/58 PASS`** (`308` cycles, `0xb43696de4c0f4188`) + SymbiYosys `formal/chimera_v32/ucode_errata_patch_v32.sby` (`10/10` tasks PASS / mutants KILLED).
+  - **Full `mcu_core_top` W1.5 `Lake Wingra` v5.7 Live Verification (`Test 1B`, `w15_v57_full_signoff.json`):** **`11/11 PASS`** across `UOC_KB = {0, 8, 16}` (`rv64_errata_patch_v32` Hook 0 `DIVW` `ACT_INLINE_UCODE` `-100/7 == -14` with exact `minstret += 1` and zero caller GPR clobber; Hook 1 `ACT_MILLI_TRAP` in U-mode; mid-`CORE_WAIT_MD` Hook IRQ HW preemption in **`1` cycle** [`10` cycles to first SW ISR insn] latching `CSR_CHIM_USTATE.upc[3:0] = 2` with exact post-`mret` `1000000/13 == 76923` & `76923/13 == 5917`; U-mode CSR write rejection `mcause = 2`; sticky `V32_XCMD_LOCK_PATCH` rejecting post-lock `STAGE` and `INVALIDATE`). See [docs/ARCHITECTURE_W15_V57.md](ARCHITECTURE_W15_V57.md) for complete full-core receipts.

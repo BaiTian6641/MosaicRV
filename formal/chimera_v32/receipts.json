@@ -1,6 +1,6 @@
 {
   "schema": "mosaicrv.chimera_v32.formal_synth_receipts.v1",
-  "generated_utc": "2026-12-22T08:11:46Z",
+  "generated_utc": "2026-12-22T09:41:58Z",
   "tools": {
     "sby": "SBY v0.69",
     "yosys": "Yosys 0.69+post (git sha1 143eb14f9cc55d6f8927e68523b0c9d2166ed02c, Release, AppleClang clang++ 21.0.0.21000101)",
@@ -10,16 +10,16 @@
   },
   "rtl_sha256": {
     "rtl/core/chimera/mosaic_chimera_v32_pkg.sv": "76ea51fe4acbc4e13c91ea9d719562b582bb2ef1edc14a653505cfccfe84007f",
-    "rtl/core/chimera/mosaic_chimera_bndry_predec_v32.sv": "c5347cf6a4c51c8c34154bdcea82cf2c3a7af25f240c173b9a72480ad1da4609",
-    "rtl/core/chimera/mosaic_chimera_d0_slicer_v32.sv": "8ad12ee24222a491ecd0f9713d87fe4bbe3fdd801b97755c4197f2dbd3c3be5c",
-    "rtl/core/chimera/mosaic_chimera_d1_d2_pipe_v32.sv": "56495c9b41629014c4ac0189317f93062070aa4e99632b290d78ed4b9bf3416c",
+    "rtl/core/chimera/mosaic_chimera_bndry_predec_v32.sv": "cd67cc6a8de51ab2b192b2f7bf0d3ffff5b7176c6b24ac4faa711ad2c83b424b",
+    "rtl/core/chimera/mosaic_chimera_d0_slicer_v32.sv": "294c41fe0815d5128880e50febd76328294235b49e5e5d5ab100bd5a9ced93de",
+    "rtl/core/chimera/mosaic_chimera_d1_d2_pipe_v32.sv": "feb7fbbf808fc75020e793d80dcafb6e809e4873422043f8977d5aa39f135c03",
     "rtl/core/chimera/mosaic_chimera_microstate_v32.sv": "13fc95d29f0de57df392ac9f18c35658b1c2730360e38ef66adcc5843048c6bc",
     "rtl/core/chimera/mosaic_chimera_dyn_engine_v32.sv": "e19da16309fbbe4142375ac5d842a75da338ad245f7288a02352cead6e8cf680",
-    "rtl/core/chimera/mosaic_chimera_elastic_q_v32.sv": "7f35fea3b25eab39f0dbe119cbcd8e456fd3865b410f4a79e0a93cf1d37d35e5",
+    "rtl/core/chimera/mosaic_chimera_elastic_q_v32.sv": "114b9fd352f896602941e7c802ac68f47eb548e88213e35b090d65da8083395e",
     "rtl/core/chimera/mosaic_slot0_hook_cam_v32.sv": "baad5d6a6b1eba833d9f408c7f4634a5e8807afe0c80050295b2aea725517b9b",
     "rtl/core/chimera/mosaic_chimera_ucode_patch_ctrl_v32.sv": "e684facf40f1e3dc7614a37fa6ee5e866a3d982d57ea9636a59360095abaf4fa",
     "rtl/core/chimera/mosaic_chimera_d3_fuser.sv": "a3d31d15462cc507e04d0431757f285c6ceba52bf6c8978a153d708bc19c83ec",
-    "rtl/core/chimera/mosaic_chimera_v32_fe_top.sv": "9d9d2ec02ad043af5b2daee9d429b0adb13814ea928b0d7304834cc498798de6",
+    "rtl/core/chimera/mosaic_chimera_v32_fe_top.sv": "fc0c8b3ad465f8d98995fade049f76ea9894f6c590bdf8010af22cb705eb08ac",
     "rtl/core/chimera/mosaic_chimera_uop_cache.sv": "d9ab0ddbe82a512c188dc58e1083b92a9c0cad04ed266e7368458b7dd765c481",
     "rtl/core/chimera/mosaic_core_chimera_v31_fe.sv": "ad25e54ef104adb5a33719f1ada9a82a42a104fa2abfb9947dd356039a8c2998",
     "rtl/core/backend/mosaic_fused_dualcore.sv": "4222c5aa383a3ca940c81674da116c8acad9cee62362fbabad65947014eb923b",
@@ -42,7 +42,7 @@
         "sby_file": "formal/chimera_v32/ucode_errata_patch_v32.sby",
         "ok": true,
         "sby_exit_code": 0,
-        "wall_sec": 20.62,
+        "wall_sec": 27.23,
         "tasks": {
           "prove_hook_cam": {
             "expected": "PASS",
@@ -50,8 +50,8 @@
             "ok": true,
             "sby_status": "PASS",
             "sby_rc": 0,
-            "wall_sec": 9,
-            "proc_sec": 41
+            "wall_sec": 13,
+            "proc_sec": 53
           },
           "prove_ctrl_security": {
             "expected": "PASS",
@@ -59,8 +59,8 @@
             "ok": true,
             "sby_status": "PASS",
             "sby_rc": 0,
-            "wall_sec": 9,
-            "proc_sec": 42
+            "wall_sec": 13,
+            "proc_sec": 54
           },
           "prove_upc_restart": {
             "expected": "PASS",
@@ -68,8 +68,8 @@
             "ok": true,
             "sby_status": "PASS",
             "sby_rc": 0,
-            "wall_sec": 10,
-            "proc_sec": 43
+            "wall_sec": 14,
+            "proc_sec": 56
           },
           "bmc_ucode_end2end": {
             "expected": "PASS",
@@ -77,8 +77,8 @@
             "ok": true,
             "sby_status": "PASS",
             "sby_rc": 0,
-            "wall_sec": 13,
-            "proc_sec": 56
+            "wall_sec": 19,
+            "proc_sec": 72
           },
           "cover_ucode_patch": {
             "expected": "PASS",
@@ -86,8 +86,8 @@
             "ok": true,
             "sby_status": "PASS",
             "sby_rc": 0,
-            "wall_sec": 20,
-            "proc_sec": 73,
+            "wall_sec": 27,
+            "proc_sec": 94,
             "cover_reached_count": 7,
             "cover_unreached_count": 0,
             "cover_steps": [
@@ -127,8 +127,8 @@
             "ok": true,
             "sby_status": "FAIL",
             "sby_rc": 0,
-            "wall_sec": 13,
-            "proc_sec": 51,
+            "wall_sec": 18,
+            "proc_sec": 60,
             "killed_assertions": [
               "ucode_errata_patch_v32_tb.sv:516.9-516.28",
               "ucode_errata_patch_v32_tb.sv:518.9-518.35",
@@ -142,8 +142,8 @@
             "ok": true,
             "sby_status": "FAIL",
             "sby_rc": 0,
-            "wall_sec": 13,
-            "proc_sec": 52,
+            "wall_sec": 19,
+            "proc_sec": 73,
             "killed_assertions": [
               "ucode_errata_patch_v32_tb.sv:550.38-550.107"
             ]
@@ -154,8 +154,8 @@
             "ok": true,
             "sby_status": "FAIL",
             "sby_rc": 0,
-            "wall_sec": 17,
-            "proc_sec": 62,
+            "wall_sec": 23,
+            "proc_sec": 80,
             "killed_assertions": [
               "ucode_errata_patch_v32_tb.sv:671.9-671.54"
             ]
@@ -166,8 +166,8 @@
             "ok": true,
             "sby_status": "FAIL",
             "sby_rc": 0,
-            "wall_sec": 13,
-            "proc_sec": 57,
+            "wall_sec": 19,
+            "proc_sec": 74,
             "killed_assertions": [
               "ucode_errata_patch_v32_tb.sv:596.11-596.70"
             ]
@@ -178,8 +178,8 @@
             "ok": true,
             "sby_status": "FAIL",
             "sby_rc": 0,
-            "wall_sec": 14,
-            "proc_sec": 57,
+            "wall_sec": 20,
+            "proc_sec": 75,
             "killed_assertions": [
               "ucode_errata_patch_v32_tb.sv:376.7-376.55",
               "ucode_errata_patch_v32_tb.sv:378.7-378.54",
@@ -192,7 +192,7 @@
         "sby_file": "formal/chimera_v32/elastic_q_and_tos_v32.sby",
         "ok": true,
         "sby_exit_code": 0,
-        "wall_sec": 35.3,
+        "wall_sec": 35.21,
         "tasks": {
           "bmc_eq_tos": {
             "expected": "PASS",
@@ -201,7 +201,7 @@
             "sby_status": "PASS",
             "sby_rc": 0,
             "wall_sec": 35,
-            "proc_sec": 64
+            "proc_sec": 69
           },
           "prove_eq_tos": {
             "expected": "PASS",
@@ -210,7 +210,7 @@
             "sby_status": "PASS",
             "sby_rc": 0,
             "wall_sec": 19,
-            "proc_sec": 31
+            "proc_sec": 35
           },
           "cover_eq_tos": {
             "expected": "PASS",
@@ -218,8 +218,8 @@
             "ok": true,
             "sby_status": "PASS",
             "sby_rc": 0,
-            "wall_sec": 4,
-            "proc_sec": 11,
+            "wall_sec": 6,
+            "proc_sec": 16,
             "cover_reached_count": 11,
             "cover_unreached_count": 0,
             "cover_steps": [
@@ -275,15 +275,17 @@
             "ok": true,
             "sby_status": "FAIL",
             "sby_rc": 0,
-            "wall_sec": 4,
-            "proc_sec": 9,
+            "wall_sec": 6,
+            "proc_sec": 12,
             "killed_assertions": [
               "elastic_q_and_tos_v32_tb.sv:143.7-143.34",
               "elastic_q_and_tos_v32_tb.sv:144.7-144.40",
-              "elastic_q_and_tos_v32_tb.sv:147.7-147.44",
+              "elastic_q_and_tos_v32_tb.sv:149.7-149.67",
               "elastic_q_and_tos_v32_tb.sv:150.7-150.46",
               "elastic_q_and_tos_v32_tb.sv:151.7-151.67",
-              "elastic_q_and_tos_v32_tb.sv:168.9-168.65"
+              "elastic_q_and_tos_v32_tb.sv:168.9-168.65",
+              "elastic_q_and_tos_v32_tb.sv:170.11-170.52",
+              "elastic_q_and_tos_v32_tb.sv:172.11-172.53"
             ]
           },
           "mutant_clamp_sp_no_trap": {
@@ -292,8 +294,8 @@
             "ok": true,
             "sby_status": "FAIL",
             "sby_rc": 0,
-            "wall_sec": 5,
-            "proc_sec": 13,
+            "wall_sec": 7,
+            "proc_sec": 18,
             "killed_assertions": [
               "elastic_q_and_tos_v32_tb.sv:419.13-419.81",
               "elastic_q_and_tos_v32_tb.sv:420.13-420.41"
@@ -305,7 +307,7 @@
         "sby_file": "formal/chimera_v32/decoder_regmap_varint_v32.sby",
         "ok": true,
         "sby_exit_code": 0,
-        "wall_sec": 138.5,
+        "wall_sec": 143.6,
         "tasks": {
           "bmc_regmap_varint": {
             "expected": "PASS",
@@ -313,8 +315,8 @@
             "ok": true,
             "sby_status": "PASS",
             "sby_rc": 0,
-            "wall_sec": 138,
-            "proc_sec": 185
+            "wall_sec": 143,
+            "proc_sec": 186
           },
           "cover_regmap_varint": {
             "expected": "PASS",
@@ -322,8 +324,8 @@
             "ok": true,
             "sby_status": "PASS",
             "sby_rc": 0,
-            "wall_sec": 13,
-            "proc_sec": 29,
+            "wall_sec": 12,
+            "proc_sec": 27,
             "cover_reached_count": 9,
             "cover_unreached_count": 0,
             "cover_steps": [
@@ -371,8 +373,8 @@
             "ok": true,
             "sby_status": "FAIL",
             "sby_rc": 0,
-            "wall_sec": 25,
-            "proc_sec": 50,
+            "wall_sec": 23,
+            "proc_sec": 47,
             "killed_assertions": [
               "decoder_regmap_varint_v32_tb.sv:432.11-432.87"
             ]
@@ -383,8 +385,8 @@
             "ok": true,
             "sby_status": "FAIL",
             "sby_rc": 0,
-            "wall_sec": 6,
-            "proc_sec": 19,
+            "wall_sec": 5,
+            "proc_sec": 17,
             "killed_assertions": [
               "decoder_regmap_varint_v32_tb.sv:451.11-451.50"
             ]
@@ -395,7 +397,7 @@
         "sby_file": "formal/chimera_v32/ebpf_bndry_safepoint_i08_v32.sby",
         "ok": true,
         "sby_exit_code": 0,
-        "wall_sec": 41.5,
+        "wall_sec": 42.43,
         "tasks": {
           "prove_i08_agu": {
             "expected": "PASS",
@@ -476,7 +478,7 @@
             "sby_status": "PASS",
             "sby_rc": 0,
             "wall_sec": 4,
-            "proc_sec": 8,
+            "proc_sec": 9,
             "cover_reached_count": 4,
             "cover_unreached_count": 0,
             "cover_steps": [
@@ -504,8 +506,8 @@
             "ok": true,
             "sby_status": "PASS",
             "sby_rc": 0,
-            "wall_sec": 36,
-            "proc_sec": 65
+            "wall_sec": 37,
+            "proc_sec": 67
           },
           "cover_bndry_8b16b": {
             "expected": "PASS",
@@ -513,8 +515,8 @@
             "ok": true,
             "sby_status": "PASS",
             "sby_rc": 0,
-            "wall_sec": 41,
-            "proc_sec": 102,
+            "wall_sec": 42,
+            "proc_sec": 105,
             "cover_reached_count": 3,
             "cover_unreached_count": 0,
             "cover_steps": [
@@ -554,7 +556,7 @@
         "verilator_wall": {
           "ok": true,
           "rc": 0,
-          "wall_sec": 0.37
+          "wall_sec": 0.38
         }
       },
       "fe_top_nano_2w_8kb": {
@@ -572,7 +574,7 @@
         "verilator_wall": {
           "ok": true,
           "rc": 0,
-          "wall_sec": 0.37
+          "wall_sec": 0.41
         }
       },
       "fe_top_omni_4w": {
@@ -589,7 +591,7 @@
         "verilator_wall": {
           "ok": true,
           "rc": 0,
-          "wall_sec": 0.85
+          "wall_sec": 0.94
         }
       },
       "fe_top_w8_pod_8w": {
@@ -606,7 +608,7 @@
         "verilator_wall": {
           "ok": true,
           "rc": 0,
-          "wall_sec": 0.87
+          "wall_sec": 0.93
         }
       },
       "hook_cam_nano": {
@@ -638,7 +640,7 @@
         "verilator_wall": {
           "ok": true,
           "rc": 0,
-          "wall_sec": 0.17
+          "wall_sec": 0.18
         }
       },
       "patch_ctrl_nano": {
@@ -654,7 +656,7 @@
         "verilator_wall": {
           "ok": true,
           "rc": 0,
-          "wall_sec": 0.14
+          "wall_sec": 0.13
         }
       },
       "patch_ctrl_omni": {
@@ -697,14 +699,14 @@
         "rc": 0,
         "files_clean": 38,
         "summary": "R01 CHECK PASS: 38 Chimera RTL files clean",
-        "wall_sec": 1.47
+        "wall_sec": 1.55
       },
       "wt_w15_nano_v32": {
         "ok": true,
         "rc": 0,
-        "files_clean": 45,
-        "summary": "R01 CHECK PASS: 45 Chimera RTL files clean",
-        "wall_sec": 1.5
+        "files_clean": 66,
+        "summary": "R01 CHECK PASS: 66 Chimera RTL files clean",
+        "wall_sec": 2.1
       }
     }
   },
@@ -747,7 +749,7 @@
           "PROFILE_NANO=1"
         ],
         "ok": true,
-        "wall_sec": 1.13,
+        "wall_sec": 1.2,
         "latches": 0,
         "div_mod_cells": 0,
         "rtlil_cells_pre_techmap": 1417,
@@ -776,7 +778,7 @@
           "PROFILE_NANO=0"
         ],
         "ok": true,
-        "wall_sec": 4.56,
+        "wall_sec": 4.86,
         "latches": 0,
         "div_mod_cells": 0,
         "rtlil_cells_pre_techmap": 5226,
@@ -805,7 +807,7 @@
           "PROFILE_NANO=1"
         ],
         "ok": true,
-        "wall_sec": 5.84,
+        "wall_sec": 6.07,
         "latches": 0,
         "div_mod_cells": 0,
         "rtlil_cells_pre_techmap": 13609,
@@ -834,7 +836,7 @@
           "PROFILE_NANO=0"
         ],
         "ok": true,
-        "wall_sec": 9.91,
+        "wall_sec": 9.83,
         "latches": 0,
         "div_mod_cells": 0,
         "rtlil_cells_pre_techmap": 13591,
@@ -867,25 +869,25 @@
           "NANO_UOC_KB=0"
         ],
         "ok": true,
-        "wall_sec": 23.89,
+        "wall_sec": 24.58,
         "latches": 0,
         "div_mod_cells": 0,
-        "rtlil_cells_pre_techmap": 25780,
-        "total_cells_techmapped": 495969,
-        "comb_gate_cells": 483546,
-        "ff_cells": 12403,
+        "rtlil_cells_pre_techmap": 25929,
+        "total_cells_techmapped": 496491,
+        "comb_gate_cells": 483994,
+        "ff_cells": 12477,
         "mem_v2_cells": 20,
         "memory_arrays": 20,
         "memory_bits": 51420,
         "memory_bytes": 6427,
         "cells_by_type_top10": {
-          "$_MUX_": 361399,
-          "$_AND_": 48505,
-          "$_OR_": 25732,
-          "$_XOR_": 24644,
-          "$_NOT_": 23266,
+          "$_MUX_": 361398,
+          "$_AND_": 48720,
+          "$_OR_": 25870,
+          "$_XOR_": 24743,
+          "$_NOT_": 23263,
           "$_DFFE_PP_": 8928,
-          "$_SDFFE_PP0P_": 1388,
+          "$_SDFFE_PP0P_": 1461,
           "$_SDFFE_PN0P_": 1125,
           "$_SDFF_PN0_": 610,
           "$_DFFE_PN_": 192
@@ -902,25 +904,25 @@
           "NANO_UOC_KB=8"
         ],
         "ok": true,
-        "wall_sec": 21.89,
+        "wall_sec": 22.62,
         "latches": 0,
         "div_mod_cells": 0,
-        "rtlil_cells_pre_techmap": 25891,
-        "total_cells_techmapped": 506760,
-        "comb_gate_cells": 493817,
-        "ff_cells": 12915,
+        "rtlil_cells_pre_techmap": 26040,
+        "total_cells_techmapped": 506293,
+        "comb_gate_cells": 493276,
+        "ff_cells": 12989,
         "mem_v2_cells": 28,
         "memory_arrays": 28,
         "memory_bits": 166108,
         "memory_bytes": 20763,
         "cells_by_type_top10": {
-          "$_MUX_": 369050,
-          "$_AND_": 49734,
-          "$_OR_": 26599,
-          "$_XOR_": 25090,
-          "$_NOT_": 23344,
+          "$_MUX_": 368060,
+          "$_AND_": 49949,
+          "$_OR_": 26737,
+          "$_XOR_": 25189,
+          "$_NOT_": 23341,
           "$_DFFE_PP_": 8928,
-          "$_SDFFE_PP0P_": 1900,
+          "$_SDFFE_PP0P_": 1973,
           "$_SDFFE_PN0P_": 1125,
           "$_SDFF_PN0_": 610,
           "$_DFFE_PN_": 192
@@ -935,25 +937,25 @@
           "OUT_W=4"
         ],
         "ok": true,
-        "wall_sec": 113.79,
+        "wall_sec": 116.84,
         "latches": 0,
         "div_mod_cells": 0,
-        "rtlil_cells_pre_techmap": 59899,
-        "total_cells_techmapped": 1326964,
-        "comb_gate_cells": 1292158,
-        "ff_cells": 34785,
+        "rtlil_cells_pre_techmap": 61136,
+        "total_cells_techmapped": 1327282,
+        "comb_gate_cells": 1292415,
+        "ff_cells": 34846,
         "mem_v2_cells": 21,
         "memory_arrays": 21,
         "memory_bits": 228828,
         "memory_bytes": 28603,
         "cells_by_type_top10": {
-          "$_MUX_": 947395,
-          "$_AND_": 158171,
-          "$_OR_": 88321,
-          "$_XOR_": 63055,
-          "$_NOT_": 35216,
-          "$_DFFE_PP_": 22212,
-          "$_SDFFE_PP0P_": 5866,
+          "$_MUX_": 945075,
+          "$_AND_": 159232,
+          "$_OR_": 89110,
+          "$_XOR_": 63674,
+          "$_NOT_": 35324,
+          "$_DFFE_PP_": 22270,
+          "$_SDFFE_PP0P_": 5869,
           "$_SDFF_PN0_": 4264,
           "$_SDFFE_PN0P_": 2387,
           "$_SDFF_PN1_": 32
@@ -966,7 +968,7 @@
           "USE_ICS55_HARD_SRAM=0"
         ],
         "ok": true,
-        "wall_sec": 1.05,
+        "wall_sec": 1.14,
         "latches": 0,
         "div_mod_cells": 0,
         "rtlil_cells_pre_techmap": 1570,

@@ -2,11 +2,11 @@
   "schema": "chimera_v32_sim_signoff.v1",
   "overall_status": "PASS",
   "summary": {
-    "total_suites": 13,
-    "total_checks": 890,
-    "total_pass": 890,
+    "total_suites": 17,
+    "total_checks": 1053,
+    "total_pass": 1053,
     "total_fail": 0,
-    "total_cycles": 165354,
+    "total_cycles": 2458519,
     "all_h0_eq_h1_parity": true
   },
   "h0_eq_h1_parity": [
@@ -20,50 +20,74 @@
     },
     {
       "suite": "fe_unified_omni_4w",
-      "h0_hash": "0x26490826edb466a4",
-      "h1_hash": "0x26490826edb466a4",
-      "h0_cycles": 6595,
-      "h1_cycles": 6595,
+      "h0_hash": "0x916f1bc2e133f05d",
+      "h1_hash": "0x916f1bc2e133f05d",
+      "h0_cycles": 6626,
+      "h1_cycles": 6626,
       "parity_pass": true
     },
     {
       "suite": "fe_unified_pod_8w",
-      "h0_hash": "0xf2ec4e0bb12cad4d",
-      "h1_hash": "0xf2ec4e0bb12cad4d",
-      "h0_cycles": 6580,
-      "h1_cycles": 6580,
+      "h0_hash": "0x53776e78fddb3a38",
+      "h1_hash": "0x53776e78fddb3a38",
+      "h0_cycles": 6603,
+      "h1_cycles": 6603,
       "parity_pass": true
     },
     {
       "suite": "fe_unified_nano_8k",
-      "h0_hash": "0xa05ee6dc5a7a9f0d",
-      "h1_hash": "0xa05ee6dc5a7a9f0d",
-      "h0_cycles": 5547,
-      "h1_cycles": 5547,
+      "h0_hash": "0x11c4ddcc8bab5c89",
+      "h1_hash": "0x11c4ddcc8bab5c89",
+      "h0_cycles": 5985,
+      "h1_cycles": 5985,
       "parity_pass": true
     },
     {
       "suite": "ebpf_stress_omni_4w",
-      "h0_hash": "0xa9ccd084826df5f7",
-      "h1_hash": "0xa9ccd084826df5f7",
-      "h0_cycles": 14342,
-      "h1_cycles": 14342,
+      "h0_hash": "0xd38f75ea11826daa",
+      "h1_hash": "0xd38f75ea11826daa",
+      "h0_cycles": 16074,
+      "h1_cycles": 16074,
       "parity_pass": true
     },
     {
       "suite": "ebpf_stress_pod_8w",
-      "h0_hash": "0x37b77302ef474623",
-      "h1_hash": "0x37b77302ef474623",
-      "h0_cycles": 13632,
-      "h1_cycles": 13632,
+      "h0_hash": "0x753510390fae7c15",
+      "h1_hash": "0x753510390fae7c15",
+      "h0_cycles": 15006,
+      "h1_cycles": 15006,
       "parity_pass": true
     },
     {
       "suite": "ebpf_stress_nano_8k",
-      "h0_hash": "0x4d05347c463c7574",
-      "h1_hash": "0x4d05347c463c7574",
-      "h0_cycles": 16464,
-      "h1_cycles": 16464,
+      "h0_hash": "0x880cccfd8bfd2b2a",
+      "h1_hash": "0x880cccfd8bfd2b2a",
+      "h0_cycles": 18599,
+      "h1_cycles": 18599,
+      "parity_pass": true
+    },
+    {
+      "suite": "ebpf_extreme_omni_4w",
+      "h0_hash": "0xb127730271973c13",
+      "h1_hash": "0xb127730271973c13",
+      "h0_cycles": 328221,
+      "h1_cycles": 328221,
+      "parity_pass": true
+    },
+    {
+      "suite": "ebpf_extreme_pod_8w",
+      "h0_hash": "0x4c329662f37edacf",
+      "h1_hash": "0x4c329662f37edacf",
+      "h0_cycles": 327711,
+      "h1_cycles": 327711,
+      "parity_pass": true
+    },
+    {
+      "suite": "ebpf_extreme_nano_8k",
+      "h0_hash": "0x6b17d9fc27e936c5",
+      "h1_hash": "0x6b17d9fc27e936c5",
+      "h0_cycles": 326960,
+      "h1_cycles": 326960,
       "parity_pass": true
     }
   ],
@@ -195,8 +219,8 @@
         "total_checks": 55,
         "total_pass": 55,
         "total_fail": 0,
-        "total_cycles": 6595,
-        "trace_hash": "0x26490826edb466a4",
+        "total_cycles": 6626,
+        "trace_hash": "0x916f1bc2e133f05d",
         "cases": [
           {
             "name": "Case1_Upstream_MicroPython_MPY_v6",
@@ -204,9 +228,9 @@
             "checks": 16,
             "fails": 0,
             "cycles": 486,
-            "trace_hash": "0xe99ccda533847b31",
+            "trace_hash": "0x70ed0d2a9298ff86",
             "metrics": {
-              "mpy_uops_decoded": 25,
+              "mpy_uops_decoded": 26,
               "fp64_rewrites": 0
             }
           },
@@ -216,9 +240,9 @@
             "checks": 16,
             "fails": 0,
             "cycles": 376,
-            "trace_hash": "0x5c5c5a323e6d6daa",
+            "trace_hash": "0x907a3b5a59566025",
             "metrics": {
-              "qjs_uops_decoded": 17
+              "qjs_uops_decoded": 20
             }
           },
           {
@@ -227,7 +251,7 @@
             "checks": 7,
             "fails": 0,
             "cycles": 2494,
-            "trace_hash": "0x4817ee7865c4bfe2",
+            "trace_hash": "0xf50217b5a80a5916",
             "metrics": {
               "deep_stack_spills": 312,
               "deep_stack_fills": 312,
@@ -241,7 +265,7 @@
             "checks": 10,
             "fails": 0,
             "cycles": 1332,
-            "trace_hash": "0x03b01f3f73ae2e1c",
+            "trace_hash": "0x3bb9530773af018a",
             "metrics": {}
           },
           {
@@ -249,13 +273,13 @@
             "status": "PASS",
             "checks": 6,
             "fails": 0,
-            "cycles": 1887,
-            "trace_hash": "0x61a96754f29d9951",
+            "cycles": 1918,
+            "trace_hash": "0xf91306b443ae5a4a",
             "metrics": {
               "alias_1mib_8seg_hit_pct": 100.0,
               "alias_4mib_5seg_hit_pct": 100.0,
               "smc_64b_retain_pct": 100.0,
-              "backpressure_uops_matched": 79,
+              "backpressure_uops_matched": 111,
               "safepoint_preempt_cycles": 3
             }
           }
@@ -268,8 +292,8 @@
         "total_checks": 55,
         "total_pass": 55,
         "total_fail": 0,
-        "total_cycles": 6595,
-        "trace_hash": "0x26490826edb466a4",
+        "total_cycles": 6626,
+        "trace_hash": "0x916f1bc2e133f05d",
         "cases": [
           {
             "name": "Case1_Upstream_MicroPython_MPY_v6",
@@ -277,9 +301,9 @@
             "checks": 16,
             "fails": 0,
             "cycles": 486,
-            "trace_hash": "0xe99ccda533847b31",
+            "trace_hash": "0x70ed0d2a9298ff86",
             "metrics": {
-              "mpy_uops_decoded": 25,
+              "mpy_uops_decoded": 26,
               "fp64_rewrites": 0
             }
           },
@@ -289,9 +313,9 @@
             "checks": 16,
             "fails": 0,
             "cycles": 376,
-            "trace_hash": "0x5c5c5a323e6d6daa",
+            "trace_hash": "0x907a3b5a59566025",
             "metrics": {
-              "qjs_uops_decoded": 17
+              "qjs_uops_decoded": 20
             }
           },
           {
@@ -300,7 +324,7 @@
             "checks": 7,
             "fails": 0,
             "cycles": 2494,
-            "trace_hash": "0x4817ee7865c4bfe2",
+            "trace_hash": "0xf50217b5a80a5916",
             "metrics": {
               "deep_stack_spills": 312,
               "deep_stack_fills": 312,
@@ -314,7 +338,7 @@
             "checks": 10,
             "fails": 0,
             "cycles": 1332,
-            "trace_hash": "0x03b01f3f73ae2e1c",
+            "trace_hash": "0x3bb9530773af018a",
             "metrics": {}
           },
           {
@@ -322,13 +346,13 @@
             "status": "PASS",
             "checks": 6,
             "fails": 0,
-            "cycles": 1887,
-            "trace_hash": "0x61a96754f29d9951",
+            "cycles": 1918,
+            "trace_hash": "0xf91306b443ae5a4a",
             "metrics": {
               "alias_1mib_8seg_hit_pct": 100.0,
               "alias_4mib_5seg_hit_pct": 100.0,
               "smc_64b_retain_pct": 100.0,
-              "backpressure_uops_matched": 79,
+              "backpressure_uops_matched": 111,
               "safepoint_preempt_cycles": 3
             }
           }
@@ -344,8 +368,8 @@
         "total_checks": 55,
         "total_pass": 55,
         "total_fail": 0,
-        "total_cycles": 6580,
-        "trace_hash": "0xf2ec4e0bb12cad4d",
+        "total_cycles": 6603,
+        "trace_hash": "0x53776e78fddb3a38",
         "cases": [
           {
             "name": "Case1_Upstream_MicroPython_MPY_v6",
@@ -353,9 +377,9 @@
             "checks": 16,
             "fails": 0,
             "cycles": 486,
-            "trace_hash": "0xe99ccda533847b31",
+            "trace_hash": "0x70ed0d2a9298ff86",
             "metrics": {
-              "mpy_uops_decoded": 25,
+              "mpy_uops_decoded": 26,
               "fp64_rewrites": 0
             }
           },
@@ -365,9 +389,9 @@
             "checks": 16,
             "fails": 0,
             "cycles": 376,
-            "trace_hash": "0x5c5c5a323e6d6daa",
+            "trace_hash": "0x907a3b5a59566025",
             "metrics": {
-              "qjs_uops_decoded": 17
+              "qjs_uops_decoded": 20
             }
           },
           {
@@ -376,7 +400,7 @@
             "checks": 7,
             "fails": 0,
             "cycles": 2494,
-            "trace_hash": "0x4817ee7865c4bfe2",
+            "trace_hash": "0xf50217b5a80a5916",
             "metrics": {
               "deep_stack_spills": 312,
               "deep_stack_fills": 312,
@@ -390,7 +414,7 @@
             "checks": 10,
             "fails": 0,
             "cycles": 1332,
-            "trace_hash": "0x03b01f3f73ae2e1c",
+            "trace_hash": "0x3bb9530773af018a",
             "metrics": {}
           },
           {
@@ -398,13 +422,13 @@
             "status": "PASS",
             "checks": 6,
             "fails": 0,
-            "cycles": 1872,
-            "trace_hash": "0xb5915119629b8d8c",
+            "cycles": 1895,
+            "trace_hash": "0x2f1ec95c4a22a95f",
             "metrics": {
               "alias_1mib_8seg_hit_pct": 100.0,
               "alias_4mib_5seg_hit_pct": 100.0,
               "smc_64b_retain_pct": 100.0,
-              "backpressure_uops_matched": 79,
+              "backpressure_uops_matched": 111,
               "safepoint_preempt_cycles": 3
             }
           }
@@ -417,8 +441,8 @@
         "total_checks": 55,
         "total_pass": 55,
         "total_fail": 0,
-        "total_cycles": 6580,
-        "trace_hash": "0xf2ec4e0bb12cad4d",
+        "total_cycles": 6603,
+        "trace_hash": "0x53776e78fddb3a38",
         "cases": [
           {
             "name": "Case1_Upstream_MicroPython_MPY_v6",
@@ -426,9 +450,9 @@
             "checks": 16,
             "fails": 0,
             "cycles": 486,
-            "trace_hash": "0xe99ccda533847b31",
+            "trace_hash": "0x70ed0d2a9298ff86",
             "metrics": {
-              "mpy_uops_decoded": 25,
+              "mpy_uops_decoded": 26,
               "fp64_rewrites": 0
             }
           },
@@ -438,9 +462,9 @@
             "checks": 16,
             "fails": 0,
             "cycles": 376,
-            "trace_hash": "0x5c5c5a323e6d6daa",
+            "trace_hash": "0x907a3b5a59566025",
             "metrics": {
-              "qjs_uops_decoded": 17
+              "qjs_uops_decoded": 20
             }
           },
           {
@@ -449,7 +473,7 @@
             "checks": 7,
             "fails": 0,
             "cycles": 2494,
-            "trace_hash": "0x4817ee7865c4bfe2",
+            "trace_hash": "0xf50217b5a80a5916",
             "metrics": {
               "deep_stack_spills": 312,
               "deep_stack_fills": 312,
@@ -463,7 +487,7 @@
             "checks": 10,
             "fails": 0,
             "cycles": 1332,
-            "trace_hash": "0x03b01f3f73ae2e1c",
+            "trace_hash": "0x3bb9530773af018a",
             "metrics": {}
           },
           {
@@ -471,13 +495,13 @@
             "status": "PASS",
             "checks": 6,
             "fails": 0,
-            "cycles": 1872,
-            "trace_hash": "0xb5915119629b8d8c",
+            "cycles": 1895,
+            "trace_hash": "0x2f1ec95c4a22a95f",
             "metrics": {
               "alias_1mib_8seg_hit_pct": 100.0,
               "alias_4mib_5seg_hit_pct": 100.0,
               "smc_64b_retain_pct": 100.0,
-              "backpressure_uops_matched": 79,
+              "backpressure_uops_matched": 111,
               "safepoint_preempt_cycles": 3
             }
           }
@@ -493,18 +517,18 @@
         "total_checks": 49,
         "total_pass": 49,
         "total_fail": 0,
-        "total_cycles": 5547,
-        "trace_hash": "0xa05ee6dc5a7a9f0d",
+        "total_cycles": 5985,
+        "trace_hash": "0x11c4ddcc8bab5c89",
         "cases": [
           {
             "name": "Case1_Upstream_MicroPython_MPY_v6",
             "status": "PASS",
             "checks": 16,
             "fails": 0,
-            "cycles": 449,
-            "trace_hash": "0xe1c7c9df76d01fd1",
+            "cycles": 451,
+            "trace_hash": "0x874a81b958247750",
             "metrics": {
-              "mpy_uops_decoded": 26,
+              "mpy_uops_decoded": 27,
               "fp64_rewrites": 0
             }
           },
@@ -513,10 +537,10 @@
             "status": "PASS",
             "checks": 16,
             "fails": 0,
-            "cycles": 324,
-            "trace_hash": "0x759c59f74bf203af",
+            "cycles": 331,
+            "trace_hash": "0x87188c6284ec8b2c",
             "metrics": {
-              "qjs_uops_decoded": 17
+              "qjs_uops_decoded": 20
             }
           },
           {
@@ -524,8 +548,8 @@
             "status": "PASS",
             "checks": 8,
             "fails": 0,
-            "cycles": 2213,
-            "trace_hash": "0x70767802377af100",
+            "cycles": 2530,
+            "trace_hash": "0xf803cd22076c9cdd",
             "metrics": {
               "deep_stack_spills": 316,
               "deep_stack_fills": 316,
@@ -539,7 +563,7 @@
             "checks": 3,
             "fails": 0,
             "cycles": 763,
-            "trace_hash": "0xe36db72e1cd567ec",
+            "trace_hash": "0xa45e19e094946ba6",
             "metrics": {}
           },
           {
@@ -547,13 +571,13 @@
             "status": "PASS",
             "checks": 6,
             "fails": 0,
-            "cycles": 1778,
-            "trace_hash": "0x81e1511af961abe7",
+            "cycles": 1890,
+            "trace_hash": "0xd151bbdc5585001a",
             "metrics": {
               "alias_1mib_8seg_hit_pct": 100.0,
               "alias_4mib_5seg_hit_pct": 100.0,
               "smc_64b_retain_pct": 100.0,
-              "backpressure_uops_matched": 87,
+              "backpressure_uops_matched": 127,
               "safepoint_preempt_cycles": 5
             }
           }
@@ -566,18 +590,18 @@
         "total_checks": 49,
         "total_pass": 49,
         "total_fail": 0,
-        "total_cycles": 5547,
-        "trace_hash": "0xa05ee6dc5a7a9f0d",
+        "total_cycles": 5985,
+        "trace_hash": "0x11c4ddcc8bab5c89",
         "cases": [
           {
             "name": "Case1_Upstream_MicroPython_MPY_v6",
             "status": "PASS",
             "checks": 16,
             "fails": 0,
-            "cycles": 449,
-            "trace_hash": "0xe1c7c9df76d01fd1",
+            "cycles": 451,
+            "trace_hash": "0x874a81b958247750",
             "metrics": {
-              "mpy_uops_decoded": 26,
+              "mpy_uops_decoded": 27,
               "fp64_rewrites": 0
             }
           },
@@ -586,10 +610,10 @@
             "status": "PASS",
             "checks": 16,
             "fails": 0,
-            "cycles": 324,
-            "trace_hash": "0x759c59f74bf203af",
+            "cycles": 331,
+            "trace_hash": "0x87188c6284ec8b2c",
             "metrics": {
-              "qjs_uops_decoded": 17
+              "qjs_uops_decoded": 20
             }
           },
           {
@@ -597,8 +621,8 @@
             "status": "PASS",
             "checks": 8,
             "fails": 0,
-            "cycles": 2213,
-            "trace_hash": "0x70767802377af100",
+            "cycles": 2530,
+            "trace_hash": "0xf803cd22076c9cdd",
             "metrics": {
               "deep_stack_spills": 316,
               "deep_stack_fills": 316,
@@ -612,7 +636,7 @@
             "checks": 3,
             "fails": 0,
             "cycles": 763,
-            "trace_hash": "0xe36db72e1cd567ec",
+            "trace_hash": "0xa45e19e094946ba6",
             "metrics": {}
           },
           {
@@ -620,13 +644,13 @@
             "status": "PASS",
             "checks": 6,
             "fails": 0,
-            "cycles": 1778,
-            "trace_hash": "0x81e1511af961abe7",
+            "cycles": 1890,
+            "trace_hash": "0xd151bbdc5585001a",
             "metrics": {
               "alias_1mib_8seg_hit_pct": 100.0,
               "alias_4mib_5seg_hit_pct": 100.0,
               "smc_64b_retain_pct": 100.0,
-              "backpressure_uops_matched": 87,
+              "backpressure_uops_matched": 127,
               "safepoint_preempt_cycles": 5
             }
           }
@@ -639,19 +663,19 @@
         "suite": "ebpf_stress_omni_4w",
         "build_mode": "H0",
         "status": "PASS",
-        "total_checks": 39,
-        "total_pass": 39,
+        "total_checks": 40,
+        "total_pass": 40,
         "total_fail": 0,
-        "total_cycles": 14342,
-        "trace_hash": "0xa9ccd084826df5f7",
+        "total_cycles": 16074,
+        "trace_hash": "0xd38f75ea11826daa",
         "cases": [
           {
             "name": "Case1_eBPF_Pack_Load_And_ISA_Conformance",
             "status": "PASS",
-            "checks": 21,
+            "checks": 22,
             "fails": 0,
-            "cycles": 1235,
-            "trace_hash": "0xe5a3704645ca983e",
+            "cycles": 1379,
+            "trace_hash": "0x091f5c4437be8929",
             "metrics": {}
           },
           {
@@ -660,7 +684,7 @@
             "checks": 3,
             "fails": 0,
             "cycles": 359,
-            "trace_hash": "0x308a711ba15766c5",
+            "trace_hash": "0x6a6bb605764d7826",
             "metrics": {
               "xdp_pass_guest_insns": 71,
               "xdp_pass_uops": 96,
@@ -673,15 +697,15 @@
             "status": "PASS",
             "checks": 4,
             "fails": 0,
-            "cycles": 10578,
-            "trace_hash": "0x8994db7c91b54845",
+            "cycles": 11962,
+            "trace_hash": "0x6c40c4eabcab1a04",
             "metrics": {
               "stress_iterations": 512,
               "stress_guest_insns": 6144,
-              "stress_uops_executed": 8192,
-              "stress_cycles": 9102,
-              "stress_guest_ipc_x1000": 675,
-              "stress_uop_ipc_x1000": 900,
+              "stress_uops_executed": 9728,
+              "stress_cycles": 10474,
+              "stress_guest_ipc_x1000": 586,
+              "stress_uop_ipc_x1000": 928,
               "stress_loop_uoc_hit_pct": 99,
               "uoc_ebpf_1mib_8prog_hit_pct": 100,
               "uoc_ebpf_4mib_5prog_hit_pct": 100
@@ -692,8 +716,8 @@
             "status": "PASS",
             "checks": 5,
             "fails": 0,
-            "cycles": 1077,
-            "trace_hash": "0x9097c7de510946ca",
+            "cycles": 1179,
+            "trace_hash": "0xce1b0b44b5c9fa4a",
             "metrics": {
               "smc_unrelated_retained_of_16": 16
             }
@@ -703,8 +727,8 @@
             "status": "PASS",
             "checks": 6,
             "fails": 0,
-            "cycles": 1087,
-            "trace_hash": "0x6674085993a70de3",
+            "cycles": 1189,
+            "trace_hash": "0x333053d9bc6b7063",
             "metrics": {
               "ebpf_safepoint_preempt_cycles": 4
             }
@@ -715,19 +739,19 @@
         "suite": "ebpf_stress_omni_4w",
         "build_mode": "H1_TIMING",
         "status": "PASS",
-        "total_checks": 39,
-        "total_pass": 39,
+        "total_checks": 40,
+        "total_pass": 40,
         "total_fail": 0,
-        "total_cycles": 14342,
-        "trace_hash": "0xa9ccd084826df5f7",
+        "total_cycles": 16074,
+        "trace_hash": "0xd38f75ea11826daa",
         "cases": [
           {
             "name": "Case1_eBPF_Pack_Load_And_ISA_Conformance",
             "status": "PASS",
-            "checks": 21,
+            "checks": 22,
             "fails": 0,
-            "cycles": 1235,
-            "trace_hash": "0xe5a3704645ca983e",
+            "cycles": 1379,
+            "trace_hash": "0x091f5c4437be8929",
             "metrics": {}
           },
           {
@@ -736,7 +760,7 @@
             "checks": 3,
             "fails": 0,
             "cycles": 359,
-            "trace_hash": "0x308a711ba15766c5",
+            "trace_hash": "0x6a6bb605764d7826",
             "metrics": {
               "xdp_pass_guest_insns": 71,
               "xdp_pass_uops": 96,
@@ -749,15 +773,15 @@
             "status": "PASS",
             "checks": 4,
             "fails": 0,
-            "cycles": 10578,
-            "trace_hash": "0x8994db7c91b54845",
+            "cycles": 11962,
+            "trace_hash": "0x6c40c4eabcab1a04",
             "metrics": {
               "stress_iterations": 512,
               "stress_guest_insns": 6144,
-              "stress_uops_executed": 8192,
-              "stress_cycles": 9102,
-              "stress_guest_ipc_x1000": 675,
-              "stress_uop_ipc_x1000": 900,
+              "stress_uops_executed": 9728,
+              "stress_cycles": 10474,
+              "stress_guest_ipc_x1000": 586,
+              "stress_uop_ipc_x1000": 928,
               "stress_loop_uoc_hit_pct": 99,
               "uoc_ebpf_1mib_8prog_hit_pct": 100,
               "uoc_ebpf_4mib_5prog_hit_pct": 100
@@ -768,8 +792,8 @@
             "status": "PASS",
             "checks": 5,
             "fails": 0,
-            "cycles": 1077,
-            "trace_hash": "0x9097c7de510946ca",
+            "cycles": 1179,
+            "trace_hash": "0xce1b0b44b5c9fa4a",
             "metrics": {
               "smc_unrelated_retained_of_16": 16
             }
@@ -779,8 +803,8 @@
             "status": "PASS",
             "checks": 6,
             "fails": 0,
-            "cycles": 1087,
-            "trace_hash": "0x6674085993a70de3",
+            "cycles": 1189,
+            "trace_hash": "0x333053d9bc6b7063",
             "metrics": {
               "ebpf_safepoint_preempt_cycles": 4
             }
@@ -794,19 +818,19 @@
         "suite": "ebpf_stress_pod_8w",
         "build_mode": "H0",
         "status": "PASS",
-        "total_checks": 39,
-        "total_pass": 39,
+        "total_checks": 40,
+        "total_pass": 40,
         "total_fail": 0,
-        "total_cycles": 13632,
-        "trace_hash": "0x37b77302ef474623",
+        "total_cycles": 15006,
+        "trace_hash": "0x753510390fae7c15",
         "cases": [
           {
             "name": "Case1_eBPF_Pack_Load_And_ISA_Conformance",
             "status": "PASS",
-            "checks": 21,
+            "checks": 22,
             "fails": 0,
-            "cycles": 1235,
-            "trace_hash": "0xe5a3704645ca983e",
+            "cycles": 1379,
+            "trace_hash": "0x091f5c4437be8929",
             "metrics": {}
           },
           {
@@ -815,7 +839,7 @@
             "checks": 3,
             "fails": 0,
             "cycles": 359,
-            "trace_hash": "0x308a711ba15766c5",
+            "trace_hash": "0x6a6bb605764d7826",
             "metrics": {
               "xdp_pass_guest_insns": 71,
               "xdp_pass_uops": 96,
@@ -828,15 +852,15 @@
             "status": "PASS",
             "checks": 4,
             "fails": 0,
-            "cycles": 9868,
-            "trace_hash": "0xe701b89930d2e3f5",
+            "cycles": 10894,
+            "trace_hash": "0xa390ddc5dbcdca1b",
             "metrics": {
               "stress_iterations": 512,
               "stress_guest_insns": 6144,
-              "stress_uops_executed": 8192,
-              "stress_cycles": 8396,
-              "stress_guest_ipc_x1000": 731,
-              "stress_uop_ipc_x1000": 975,
+              "stress_uops_executed": 9728,
+              "stress_cycles": 9408,
+              "stress_guest_ipc_x1000": 653,
+              "stress_uop_ipc_x1000": 1034,
               "stress_loop_uoc_hit_pct": 99,
               "uoc_ebpf_1mib_8prog_hit_pct": 100,
               "uoc_ebpf_4mib_5prog_hit_pct": 100
@@ -847,8 +871,8 @@
             "status": "PASS",
             "checks": 5,
             "fails": 0,
-            "cycles": 1077,
-            "trace_hash": "0x9097c7de510946ca",
+            "cycles": 1179,
+            "trace_hash": "0xce1b0b44b5c9fa4a",
             "metrics": {
               "smc_unrelated_retained_of_16": 16
             }
@@ -858,8 +882,8 @@
             "status": "PASS",
             "checks": 6,
             "fails": 0,
-            "cycles": 1087,
-            "trace_hash": "0x6674085993a70de3",
+            "cycles": 1189,
+            "trace_hash": "0x333053d9bc6b7063",
             "metrics": {
               "ebpf_safepoint_preempt_cycles": 4
             }
@@ -870,19 +894,19 @@
         "suite": "ebpf_stress_pod_8w",
         "build_mode": "H1_TIMING",
         "status": "PASS",
-        "total_checks": 39,
-        "total_pass": 39,
+        "total_checks": 40,
+        "total_pass": 40,
         "total_fail": 0,
-        "total_cycles": 13632,
-        "trace_hash": "0x37b77302ef474623",
+        "total_cycles": 15006,
+        "trace_hash": "0x753510390fae7c15",
         "cases": [
           {
             "name": "Case1_eBPF_Pack_Load_And_ISA_Conformance",
             "status": "PASS",
-            "checks": 21,
+            "checks": 22,
             "fails": 0,
-            "cycles": 1235,
-            "trace_hash": "0xe5a3704645ca983e",
+            "cycles": 1379,
+            "trace_hash": "0x091f5c4437be8929",
             "metrics": {}
           },
           {
@@ -891,7 +915,7 @@
             "checks": 3,
             "fails": 0,
             "cycles": 359,
-            "trace_hash": "0x308a711ba15766c5",
+            "trace_hash": "0x6a6bb605764d7826",
             "metrics": {
               "xdp_pass_guest_insns": 71,
               "xdp_pass_uops": 96,
@@ -904,15 +928,15 @@
             "status": "PASS",
             "checks": 4,
             "fails": 0,
-            "cycles": 9868,
-            "trace_hash": "0xe701b89930d2e3f5",
+            "cycles": 10894,
+            "trace_hash": "0xa390ddc5dbcdca1b",
             "metrics": {
               "stress_iterations": 512,
               "stress_guest_insns": 6144,
-              "stress_uops_executed": 8192,
-              "stress_cycles": 8396,
-              "stress_guest_ipc_x1000": 731,
-              "stress_uop_ipc_x1000": 975,
+              "stress_uops_executed": 9728,
+              "stress_cycles": 9408,
+              "stress_guest_ipc_x1000": 653,
+              "stress_uop_ipc_x1000": 1034,
               "stress_loop_uoc_hit_pct": 99,
               "uoc_ebpf_1mib_8prog_hit_pct": 100,
               "uoc_ebpf_4mib_5prog_hit_pct": 100
@@ -923,8 +947,8 @@
             "status": "PASS",
             "checks": 5,
             "fails": 0,
-            "cycles": 1077,
-            "trace_hash": "0x9097c7de510946ca",
+            "cycles": 1179,
+            "trace_hash": "0xce1b0b44b5c9fa4a",
             "metrics": {
               "smc_unrelated_retained_of_16": 16
             }
@@ -934,8 +958,8 @@
             "status": "PASS",
             "checks": 6,
             "fails": 0,
-            "cycles": 1087,
-            "trace_hash": "0x6674085993a70de3",
+            "cycles": 1189,
+            "trace_hash": "0x333053d9bc6b7063",
             "metrics": {
               "ebpf_safepoint_preempt_cycles": 4
             }
@@ -949,19 +973,19 @@
         "suite": "ebpf_stress_nano_8k",
         "build_mode": "H0",
         "status": "PASS",
-        "total_checks": 37,
-        "total_pass": 37,
+        "total_checks": 38,
+        "total_pass": 38,
         "total_fail": 0,
-        "total_cycles": 16464,
-        "trace_hash": "0x4d05347c463c7574",
+        "total_cycles": 18599,
+        "trace_hash": "0x880cccfd8bfd2b2a",
         "cases": [
           {
             "name": "Case1_eBPF_Pack_Load_And_ISA_Conformance",
             "status": "PASS",
-            "checks": 21,
+            "checks": 22,
             "fails": 0,
-            "cycles": 865,
-            "trace_hash": "0xc178a90cd6d14da2",
+            "cycles": 973,
+            "trace_hash": "0xbeacf71673c21070",
             "metrics": {}
           },
           {
@@ -970,7 +994,7 @@
             "checks": 4,
             "fails": 0,
             "cycles": 217,
-            "trace_hash": "0xd02a2cb2e0ef62c5",
+            "trace_hash": "0xc80a54cfb0231c93",
             "metrics": {
               "xdp_pass_guest_insns": 71,
               "xdp_pass_uops": 96,
@@ -983,15 +1007,15 @@
             "status": "PASS",
             "checks": 2,
             "fails": 0,
-            "cycles": 12783,
-            "trace_hash": "0x34a1055c069d66de",
+            "cycles": 14606,
+            "trace_hash": "0x50b86bfa07656222",
             "metrics": {
               "stress_iterations": 512,
               "stress_guest_insns": 6144,
-              "stress_uops_executed": 8192,
-              "stress_cycles": 12658,
-              "stress_guest_ipc_x1000": 485,
-              "stress_uop_ipc_x1000": 647
+              "stress_uops_executed": 9728,
+              "stress_cycles": 14463,
+              "stress_guest_ipc_x1000": 424,
+              "stress_uop_ipc_x1000": 672
             }
           },
           {
@@ -999,8 +1023,8 @@
             "status": "PASS",
             "checks": 4,
             "fails": 0,
-            "cycles": 710,
-            "trace_hash": "0x57562a1444aecf4d",
+            "cycles": 812,
+            "trace_hash": "0x6e4ad0972a8a384d",
             "metrics": {}
           },
           {
@@ -1008,8 +1032,8 @@
             "status": "PASS",
             "checks": 6,
             "fails": 0,
-            "cycles": 1883,
-            "trace_hash": "0x56c0d91c239cafcc",
+            "cycles": 1985,
+            "trace_hash": "0x33f0191f662730b2",
             "metrics": {
               "ebpf_safepoint_preempt_cycles": 5
             }
@@ -1020,19 +1044,19 @@
         "suite": "ebpf_stress_nano_8k",
         "build_mode": "H1_TIMING",
         "status": "PASS",
-        "total_checks": 37,
-        "total_pass": 37,
+        "total_checks": 38,
+        "total_pass": 38,
         "total_fail": 0,
-        "total_cycles": 16464,
-        "trace_hash": "0x4d05347c463c7574",
+        "total_cycles": 18599,
+        "trace_hash": "0x880cccfd8bfd2b2a",
         "cases": [
           {
             "name": "Case1_eBPF_Pack_Load_And_ISA_Conformance",
             "status": "PASS",
-            "checks": 21,
+            "checks": 22,
             "fails": 0,
-            "cycles": 865,
-            "trace_hash": "0xc178a90cd6d14da2",
+            "cycles": 973,
+            "trace_hash": "0xbeacf71673c21070",
             "metrics": {}
           },
           {
@@ -1041,7 +1065,7 @@
             "checks": 4,
             "fails": 0,
             "cycles": 217,
-            "trace_hash": "0xd02a2cb2e0ef62c5",
+            "trace_hash": "0xc80a54cfb0231c93",
             "metrics": {
               "xdp_pass_guest_insns": 71,
               "xdp_pass_uops": 96,
@@ -1054,15 +1078,15 @@
             "status": "PASS",
             "checks": 2,
             "fails": 0,
-            "cycles": 12783,
-            "trace_hash": "0x34a1055c069d66de",
+            "cycles": 14606,
+            "trace_hash": "0x50b86bfa07656222",
             "metrics": {
               "stress_iterations": 512,
               "stress_guest_insns": 6144,
-              "stress_uops_executed": 8192,
-              "stress_cycles": 12658,
-              "stress_guest_ipc_x1000": 485,
-              "stress_uop_ipc_x1000": 647
+              "stress_uops_executed": 9728,
+              "stress_cycles": 14463,
+              "stress_guest_ipc_x1000": 424,
+              "stress_uop_ipc_x1000": 672
             }
           },
           {
@@ -1070,8 +1094,8 @@
             "status": "PASS",
             "checks": 4,
             "fails": 0,
-            "cycles": 710,
-            "trace_hash": "0x57562a1444aecf4d",
+            "cycles": 812,
+            "trace_hash": "0x6e4ad0972a8a384d",
             "metrics": {}
           },
           {
@@ -1079,10 +1103,541 @@
             "status": "PASS",
             "checks": 6,
             "fails": 0,
-            "cycles": 1883,
-            "trace_hash": "0x56c0d91c239cafcc",
+            "cycles": 1985,
+            "trace_hash": "0x33f0191f662730b2",
             "metrics": {
               "ebpf_safepoint_preempt_cycles": 5
+            }
+          }
+        ]
+      },
+      "h0_eq_h1_parity": true
+    },
+    "ebpf_extreme_omni_4w": {
+      "h0": {
+        "suite": "ebpf_extreme_omni_4w",
+        "build_mode": "H0",
+        "status": "PASS",
+        "total_checks": 23,
+        "total_pass": 23,
+        "total_fail": 0,
+        "total_cycles": 328221,
+        "trace_hash": "0xb127730271973c13",
+        "cases": [
+          {
+            "name": "SuiteE1_10kOp_GoldenRef_Differential_RFC9669_Fuzz",
+            "status": "PASS",
+            "checks": 5,
+            "fails": 0,
+            "cycles": 74999,
+            "trace_hash": "0xccc95352e1e1b36f",
+            "metrics": {
+              "e1_total_diff_guest_insns": 11220,
+              "e1_hw_native_guest_insns": 11220,
+              "e1_cold_bail_insns": 0,
+              "e1_mismatches": 0
+            }
+          },
+          {
+            "name": "SuiteE2_LD_IMM64_All64Offsets_Straddle_And_BackToBack",
+            "status": "PASS",
+            "checks": 4,
+            "fails": 0,
+            "cycles": 9203,
+            "trace_hash": "0xb3460e85b74ea303",
+            "metrics": {
+              "e2_all_offsets_passed": 64,
+              "e2_straddle_jumps_passed": 16
+            }
+          },
+          {
+            "name": "SuiteE3_2048Pkt_MultiStage_XDP_Pipeline_Stress",
+            "status": "PASS",
+            "checks": 3,
+            "fails": 0,
+            "cycles": 233018,
+            "trace_hash": "0xa1ba3047d35207c7",
+            "metrics": {
+              "e3_packets": 2048,
+              "e3_xdp_pass_pkts": 992,
+              "e3_xdp_drop_pkts": 768,
+              "e3_xdp_abort_pkts": 288,
+              "e3_xdp_arp_pkts": 256,
+              "e3_xdp_vlan_pkts": 768,
+              "e3_guest_insns": 127392,
+              "e3_uops_executed": 189088,
+              "e3_cycles": 232585,
+              "e3_guest_ipc_x1000": 547,
+              "e3_uop_ipc_x1000": 812,
+              "e3_amo_ops": 3552,
+              "e3_l1_uoc_hit_pct": 99
+            }
+          },
+          {
+            "name": "SuiteE4_8Prog_HotReload_SMC_And_MultiMiB_Aliasing",
+            "status": "PASS",
+            "checks": 2,
+            "fails": 0,
+            "cycles": 7191,
+            "trace_hash": "0x41d8a79c70c38eba",
+            "metrics": {
+              "e4_uoc_16x1mib_hit_pct": 100,
+              "e4_uoc_8x4mib_hit_pct": 100,
+              "e4_hotreload_progs_passed": 8,
+              "e4_stale_uoc_hits": 0
+            }
+          },
+          {
+            "name": "SuiteE5_Adversarial_Sandbox_And_HardRT_IRQ_Storm",
+            "status": "PASS",
+            "checks": 9,
+            "fails": 0,
+            "cycles": 3804,
+            "trace_hash": "0xb53168bbe663a8ea",
+            "metrics": {
+              "e5_max_safepoint_lat_cycles": 3,
+              "e5_irq_storm_preemptions": 87
+            }
+          }
+        ]
+      },
+      "h1_timing": {
+        "suite": "ebpf_extreme_omni_4w",
+        "build_mode": "H1_TIMING",
+        "status": "PASS",
+        "total_checks": 23,
+        "total_pass": 23,
+        "total_fail": 0,
+        "total_cycles": 328221,
+        "trace_hash": "0xb127730271973c13",
+        "cases": [
+          {
+            "name": "SuiteE1_10kOp_GoldenRef_Differential_RFC9669_Fuzz",
+            "status": "PASS",
+            "checks": 5,
+            "fails": 0,
+            "cycles": 74999,
+            "trace_hash": "0xccc95352e1e1b36f",
+            "metrics": {
+              "e1_total_diff_guest_insns": 11220,
+              "e1_hw_native_guest_insns": 11220,
+              "e1_cold_bail_insns": 0,
+              "e1_mismatches": 0
+            }
+          },
+          {
+            "name": "SuiteE2_LD_IMM64_All64Offsets_Straddle_And_BackToBack",
+            "status": "PASS",
+            "checks": 4,
+            "fails": 0,
+            "cycles": 9203,
+            "trace_hash": "0xb3460e85b74ea303",
+            "metrics": {
+              "e2_all_offsets_passed": 64,
+              "e2_straddle_jumps_passed": 16
+            }
+          },
+          {
+            "name": "SuiteE3_2048Pkt_MultiStage_XDP_Pipeline_Stress",
+            "status": "PASS",
+            "checks": 3,
+            "fails": 0,
+            "cycles": 233018,
+            "trace_hash": "0xa1ba3047d35207c7",
+            "metrics": {
+              "e3_packets": 2048,
+              "e3_xdp_pass_pkts": 992,
+              "e3_xdp_drop_pkts": 768,
+              "e3_xdp_abort_pkts": 288,
+              "e3_xdp_arp_pkts": 256,
+              "e3_xdp_vlan_pkts": 768,
+              "e3_guest_insns": 127392,
+              "e3_uops_executed": 189088,
+              "e3_cycles": 232585,
+              "e3_guest_ipc_x1000": 547,
+              "e3_uop_ipc_x1000": 812,
+              "e3_amo_ops": 3552,
+              "e3_l1_uoc_hit_pct": 99
+            }
+          },
+          {
+            "name": "SuiteE4_8Prog_HotReload_SMC_And_MultiMiB_Aliasing",
+            "status": "PASS",
+            "checks": 2,
+            "fails": 0,
+            "cycles": 7191,
+            "trace_hash": "0x41d8a79c70c38eba",
+            "metrics": {
+              "e4_uoc_16x1mib_hit_pct": 100,
+              "e4_uoc_8x4mib_hit_pct": 100,
+              "e4_hotreload_progs_passed": 8,
+              "e4_stale_uoc_hits": 0
+            }
+          },
+          {
+            "name": "SuiteE5_Adversarial_Sandbox_And_HardRT_IRQ_Storm",
+            "status": "PASS",
+            "checks": 9,
+            "fails": 0,
+            "cycles": 3804,
+            "trace_hash": "0xb53168bbe663a8ea",
+            "metrics": {
+              "e5_max_safepoint_lat_cycles": 3,
+              "e5_irq_storm_preemptions": 87
+            }
+          }
+        ]
+      },
+      "h0_eq_h1_parity": true
+    },
+    "ebpf_extreme_pod_8w": {
+      "h0": {
+        "suite": "ebpf_extreme_pod_8w",
+        "build_mode": "H0",
+        "status": "PASS",
+        "total_checks": 23,
+        "total_pass": 23,
+        "total_fail": 0,
+        "total_cycles": 327711,
+        "trace_hash": "0x4c329662f37edacf",
+        "cases": [
+          {
+            "name": "SuiteE1_10kOp_GoldenRef_Differential_RFC9669_Fuzz",
+            "status": "PASS",
+            "checks": 5,
+            "fails": 0,
+            "cycles": 74582,
+            "trace_hash": "0xd49a2f997adafe37",
+            "metrics": {
+              "e1_total_diff_guest_insns": 11220,
+              "e1_hw_native_guest_insns": 11220,
+              "e1_cold_bail_insns": 0,
+              "e1_mismatches": 0
+            }
+          },
+          {
+            "name": "SuiteE2_LD_IMM64_All64Offsets_Straddle_And_BackToBack",
+            "status": "PASS",
+            "checks": 4,
+            "fails": 0,
+            "cycles": 9181,
+            "trace_hash": "0x98ffe683bf2820f6",
+            "metrics": {
+              "e2_all_offsets_passed": 64,
+              "e2_straddle_jumps_passed": 16
+            }
+          },
+          {
+            "name": "SuiteE3_2048Pkt_MultiStage_XDP_Pipeline_Stress",
+            "status": "PASS",
+            "checks": 3,
+            "fails": 0,
+            "cycles": 233018,
+            "trace_hash": "0xa1ba3047d35207c7",
+            "metrics": {
+              "e3_packets": 2048,
+              "e3_xdp_pass_pkts": 992,
+              "e3_xdp_drop_pkts": 768,
+              "e3_xdp_abort_pkts": 288,
+              "e3_xdp_arp_pkts": 256,
+              "e3_xdp_vlan_pkts": 768,
+              "e3_guest_insns": 127392,
+              "e3_uops_executed": 189088,
+              "e3_cycles": 232585,
+              "e3_guest_ipc_x1000": 547,
+              "e3_uop_ipc_x1000": 812,
+              "e3_amo_ops": 3552,
+              "e3_l1_uoc_hit_pct": 99
+            }
+          },
+          {
+            "name": "SuiteE4_8Prog_HotReload_SMC_And_MultiMiB_Aliasing",
+            "status": "PASS",
+            "checks": 2,
+            "fails": 0,
+            "cycles": 7191,
+            "trace_hash": "0x41d8a79c70c38eba",
+            "metrics": {
+              "e4_uoc_16x1mib_hit_pct": 100,
+              "e4_uoc_8x4mib_hit_pct": 100,
+              "e4_hotreload_progs_passed": 8,
+              "e4_stale_uoc_hits": 0
+            }
+          },
+          {
+            "name": "SuiteE5_Adversarial_Sandbox_And_HardRT_IRQ_Storm",
+            "status": "PASS",
+            "checks": 9,
+            "fails": 0,
+            "cycles": 3733,
+            "trace_hash": "0x19a90dcba1929fb7",
+            "metrics": {
+              "e5_max_safepoint_lat_cycles": 3,
+              "e5_irq_storm_preemptions": 83
+            }
+          }
+        ]
+      },
+      "h1_timing": {
+        "suite": "ebpf_extreme_pod_8w",
+        "build_mode": "H1_TIMING",
+        "status": "PASS",
+        "total_checks": 23,
+        "total_pass": 23,
+        "total_fail": 0,
+        "total_cycles": 327711,
+        "trace_hash": "0x4c329662f37edacf",
+        "cases": [
+          {
+            "name": "SuiteE1_10kOp_GoldenRef_Differential_RFC9669_Fuzz",
+            "status": "PASS",
+            "checks": 5,
+            "fails": 0,
+            "cycles": 74582,
+            "trace_hash": "0xd49a2f997adafe37",
+            "metrics": {
+              "e1_total_diff_guest_insns": 11220,
+              "e1_hw_native_guest_insns": 11220,
+              "e1_cold_bail_insns": 0,
+              "e1_mismatches": 0
+            }
+          },
+          {
+            "name": "SuiteE2_LD_IMM64_All64Offsets_Straddle_And_BackToBack",
+            "status": "PASS",
+            "checks": 4,
+            "fails": 0,
+            "cycles": 9181,
+            "trace_hash": "0x98ffe683bf2820f6",
+            "metrics": {
+              "e2_all_offsets_passed": 64,
+              "e2_straddle_jumps_passed": 16
+            }
+          },
+          {
+            "name": "SuiteE3_2048Pkt_MultiStage_XDP_Pipeline_Stress",
+            "status": "PASS",
+            "checks": 3,
+            "fails": 0,
+            "cycles": 233018,
+            "trace_hash": "0xa1ba3047d35207c7",
+            "metrics": {
+              "e3_packets": 2048,
+              "e3_xdp_pass_pkts": 992,
+              "e3_xdp_drop_pkts": 768,
+              "e3_xdp_abort_pkts": 288,
+              "e3_xdp_arp_pkts": 256,
+              "e3_xdp_vlan_pkts": 768,
+              "e3_guest_insns": 127392,
+              "e3_uops_executed": 189088,
+              "e3_cycles": 232585,
+              "e3_guest_ipc_x1000": 547,
+              "e3_uop_ipc_x1000": 812,
+              "e3_amo_ops": 3552,
+              "e3_l1_uoc_hit_pct": 99
+            }
+          },
+          {
+            "name": "SuiteE4_8Prog_HotReload_SMC_And_MultiMiB_Aliasing",
+            "status": "PASS",
+            "checks": 2,
+            "fails": 0,
+            "cycles": 7191,
+            "trace_hash": "0x41d8a79c70c38eba",
+            "metrics": {
+              "e4_uoc_16x1mib_hit_pct": 100,
+              "e4_uoc_8x4mib_hit_pct": 100,
+              "e4_hotreload_progs_passed": 8,
+              "e4_stale_uoc_hits": 0
+            }
+          },
+          {
+            "name": "SuiteE5_Adversarial_Sandbox_And_HardRT_IRQ_Storm",
+            "status": "PASS",
+            "checks": 9,
+            "fails": 0,
+            "cycles": 3733,
+            "trace_hash": "0x19a90dcba1929fb7",
+            "metrics": {
+              "e5_max_safepoint_lat_cycles": 3,
+              "e5_irq_storm_preemptions": 83
+            }
+          }
+        ]
+      },
+      "h0_eq_h1_parity": true
+    },
+    "ebpf_extreme_nano_8k": {
+      "h0": {
+        "suite": "ebpf_extreme_nano_8k",
+        "build_mode": "H0",
+        "status": "PASS",
+        "total_checks": 22,
+        "total_pass": 22,
+        "total_fail": 0,
+        "total_cycles": 326960,
+        "trace_hash": "0x6b17d9fc27e936c5",
+        "cases": [
+          {
+            "name": "SuiteE1_10kOp_GoldenRef_Differential_RFC9669_Fuzz",
+            "status": "PASS",
+            "checks": 5,
+            "fails": 0,
+            "cycles": 26825,
+            "trace_hash": "0x19dc11f983fb4f98",
+            "metrics": {
+              "e1_total_diff_guest_insns": 11220,
+              "e1_hw_native_guest_insns": 11220,
+              "e1_cold_bail_insns": 0,
+              "e1_mismatches": 0
+            }
+          },
+          {
+            "name": "SuiteE2_LD_IMM64_All64Offsets_Straddle_And_BackToBack",
+            "status": "PASS",
+            "checks": 3,
+            "fails": 0,
+            "cycles": 2358,
+            "trace_hash": "0x25e481bac26f3c3e",
+            "metrics": {
+              "e2_all_offsets_passed": 64,
+              "e2_straddle_jumps_passed": 16
+            }
+          },
+          {
+            "name": "SuiteE3_2048Pkt_MultiStage_XDP_Pipeline_Stress",
+            "status": "PASS",
+            "checks": 3,
+            "fails": 0,
+            "cycles": 292608,
+            "trace_hash": "0x0476e0dc0a33b9e8",
+            "metrics": {
+              "e3_packets": 2048,
+              "e3_xdp_pass_pkts": 992,
+              "e3_xdp_drop_pkts": 768,
+              "e3_xdp_abort_pkts": 288,
+              "e3_xdp_arp_pkts": 256,
+              "e3_xdp_vlan_pkts": 768,
+              "e3_guest_insns": 127392,
+              "e3_uops_executed": 189088,
+              "e3_cycles": 292608,
+              "e3_guest_ipc_x1000": 435,
+              "e3_uop_ipc_x1000": 646,
+              "e3_amo_ops": 3552,
+              "e3_nano_uoc_1uop_hit_pct": 99,
+              "e3_nano_uoc_all_blk_hit_pct": 70
+            }
+          },
+          {
+            "name": "SuiteE4_8Prog_HotReload_SMC_And_MultiMiB_Aliasing",
+            "status": "PASS",
+            "checks": 2,
+            "fails": 0,
+            "cycles": 3488,
+            "trace_hash": "0x46b3f07ff3969d38",
+            "metrics": {
+              "e4_nano_uoc_16x1mib_hits": 1,
+              "e4_hotreload_progs_passed": 8,
+              "e4_stale_uoc_hits": 0
+            }
+          },
+          {
+            "name": "SuiteE5_Adversarial_Sandbox_And_HardRT_IRQ_Storm",
+            "status": "PASS",
+            "checks": 9,
+            "fails": 0,
+            "cycles": 1675,
+            "trace_hash": "0xbdd61abcf5030e0f",
+            "metrics": {
+              "e5_max_safepoint_lat_cycles": 4,
+              "e5_irq_storm_preemptions": 41
+            }
+          }
+        ]
+      },
+      "h1_timing": {
+        "suite": "ebpf_extreme_nano_8k",
+        "build_mode": "H1_TIMING",
+        "status": "PASS",
+        "total_checks": 22,
+        "total_pass": 22,
+        "total_fail": 0,
+        "total_cycles": 326960,
+        "trace_hash": "0x6b17d9fc27e936c5",
+        "cases": [
+          {
+            "name": "SuiteE1_10kOp_GoldenRef_Differential_RFC9669_Fuzz",
+            "status": "PASS",
+            "checks": 5,
+            "fails": 0,
+            "cycles": 26825,
+            "trace_hash": "0x19dc11f983fb4f98",
+            "metrics": {
+              "e1_total_diff_guest_insns": 11220,
+              "e1_hw_native_guest_insns": 11220,
+              "e1_cold_bail_insns": 0,
+              "e1_mismatches": 0
+            }
+          },
+          {
+            "name": "SuiteE2_LD_IMM64_All64Offsets_Straddle_And_BackToBack",
+            "status": "PASS",
+            "checks": 3,
+            "fails": 0,
+            "cycles": 2358,
+            "trace_hash": "0x25e481bac26f3c3e",
+            "metrics": {
+              "e2_all_offsets_passed": 64,
+              "e2_straddle_jumps_passed": 16
+            }
+          },
+          {
+            "name": "SuiteE3_2048Pkt_MultiStage_XDP_Pipeline_Stress",
+            "status": "PASS",
+            "checks": 3,
+            "fails": 0,
+            "cycles": 292608,
+            "trace_hash": "0x0476e0dc0a33b9e8",
+            "metrics": {
+              "e3_packets": 2048,
+              "e3_xdp_pass_pkts": 992,
+              "e3_xdp_drop_pkts": 768,
+              "e3_xdp_abort_pkts": 288,
+              "e3_xdp_arp_pkts": 256,
+              "e3_xdp_vlan_pkts": 768,
+              "e3_guest_insns": 127392,
+              "e3_uops_executed": 189088,
+              "e3_cycles": 292608,
+              "e3_guest_ipc_x1000": 435,
+              "e3_uop_ipc_x1000": 646,
+              "e3_amo_ops": 3552,
+              "e3_nano_uoc_1uop_hit_pct": 99,
+              "e3_nano_uoc_all_blk_hit_pct": 70
+            }
+          },
+          {
+            "name": "SuiteE4_8Prog_HotReload_SMC_And_MultiMiB_Aliasing",
+            "status": "PASS",
+            "checks": 2,
+            "fails": 0,
+            "cycles": 3488,
+            "trace_hash": "0x46b3f07ff3969d38",
+            "metrics": {
+              "e4_nano_uoc_16x1mib_hits": 1,
+              "e4_hotreload_progs_passed": 8,
+              "e4_stale_uoc_hits": 0
+            }
+          },
+          {
+            "name": "SuiteE5_Adversarial_Sandbox_And_HardRT_IRQ_Storm",
+            "status": "PASS",
+            "checks": 9,
+            "fails": 0,
+            "cycles": 1675,
+            "trace_hash": "0xbdd61abcf5030e0f",
+            "metrics": {
+              "e5_max_safepoint_lat_cycles": 4,
+              "e5_irq_storm_preemptions": 41
             }
           }
         ]
@@ -1096,18 +1651,18 @@
       "total_checks": 48,
       "total_pass": 48,
       "total_fail": 0,
-      "total_cycles": 5510,
-      "trace_hash": "0x6471d6e2a58031d4",
+      "total_cycles": 5948,
+      "trace_hash": "0xd47a73b8050630ec",
       "cases": [
         {
           "name": "Case1_Upstream_MicroPython_MPY_v6",
           "status": "PASS",
           "checks": 16,
           "fails": 0,
-          "cycles": 449,
-          "trace_hash": "0xe1c7c9df76d01fd1",
+          "cycles": 451,
+          "trace_hash": "0x874a81b958247750",
           "metrics": {
-            "mpy_uops_decoded": 26,
+            "mpy_uops_decoded": 27,
             "fp64_rewrites": 0
           }
         },
@@ -1116,10 +1671,10 @@
           "status": "PASS",
           "checks": 16,
           "fails": 0,
-          "cycles": 324,
-          "trace_hash": "0x759c59f74bf203af",
+          "cycles": 331,
+          "trace_hash": "0x87188c6284ec8b2c",
           "metrics": {
-            "qjs_uops_decoded": 17
+            "qjs_uops_decoded": 20
           }
         },
         {
@@ -1127,8 +1682,8 @@
           "status": "PASS",
           "checks": 7,
           "fails": 0,
-          "cycles": 2176,
-          "trace_hash": "0xb0c6a967814f2f41",
+          "cycles": 2493,
+          "trace_hash": "0x1770061e86a24c3c",
           "metrics": {
             "deep_stack_spills": 316,
             "deep_stack_fills": 316,
@@ -1142,7 +1697,7 @@
           "checks": 3,
           "fails": 0,
           "cycles": 763,
-          "trace_hash": "0xe36db72e1cd567ec",
+          "trace_hash": "0xa45e19e094946ba6",
           "metrics": {}
         },
         {
@@ -1150,13 +1705,13 @@
           "status": "PASS",
           "checks": 6,
           "fails": 0,
-          "cycles": 1778,
-          "trace_hash": "0x81e1511af961abe7",
+          "cycles": 1890,
+          "trace_hash": "0xd151bbdc5585001a",
           "metrics": {
             "alias_1mib_8seg_hit_pct": 100.0,
             "alias_4mib_5seg_hit_pct": 100.0,
             "smc_64b_retain_pct": 100.0,
-            "backpressure_uops_matched": 87,
+            "backpressure_uops_matched": 127,
             "safepoint_preempt_cycles": 5
           }
         }
@@ -1169,18 +1724,18 @@
       "total_checks": 49,
       "total_pass": 49,
       "total_fail": 0,
-      "total_cycles": 5547,
-      "trace_hash": "0xa05ee6dc5a7a9f0d",
+      "total_cycles": 5985,
+      "trace_hash": "0x11c4ddcc8bab5c89",
       "cases": [
         {
           "name": "Case1_Upstream_MicroPython_MPY_v6",
           "status": "PASS",
           "checks": 16,
           "fails": 0,
-          "cycles": 449,
-          "trace_hash": "0xe1c7c9df76d01fd1",
+          "cycles": 451,
+          "trace_hash": "0x874a81b958247750",
           "metrics": {
-            "mpy_uops_decoded": 26,
+            "mpy_uops_decoded": 27,
             "fp64_rewrites": 0
           }
         },
@@ -1189,10 +1744,10 @@
           "status": "PASS",
           "checks": 16,
           "fails": 0,
-          "cycles": 324,
-          "trace_hash": "0x759c59f74bf203af",
+          "cycles": 331,
+          "trace_hash": "0x87188c6284ec8b2c",
           "metrics": {
-            "qjs_uops_decoded": 17
+            "qjs_uops_decoded": 20
           }
         },
         {
@@ -1200,8 +1755,8 @@
           "status": "PASS",
           "checks": 8,
           "fails": 0,
-          "cycles": 2213,
-          "trace_hash": "0x70767802377af100",
+          "cycles": 2530,
+          "trace_hash": "0xf803cd22076c9cdd",
           "metrics": {
             "deep_stack_spills": 316,
             "deep_stack_fills": 316,
@@ -1215,7 +1770,7 @@
           "checks": 3,
           "fails": 0,
           "cycles": 763,
-          "trace_hash": "0xe36db72e1cd567ec",
+          "trace_hash": "0xa45e19e094946ba6",
           "metrics": {}
         },
         {
@@ -1223,13 +1778,13 @@
           "status": "PASS",
           "checks": 6,
           "fails": 0,
-          "cycles": 1778,
-          "trace_hash": "0x81e1511af961abe7",
+          "cycles": 1890,
+          "trace_hash": "0xd151bbdc5585001a",
           "metrics": {
             "alias_1mib_8seg_hit_pct": 100.0,
             "alias_4mib_5seg_hit_pct": 100.0,
             "smc_64b_retain_pct": 100.0,
-            "backpressure_uops_matched": 87,
+            "backpressure_uops_matched": 127,
             "safepoint_preempt_cycles": 5
           }
         }
@@ -1239,19 +1794,19 @@
       "suite": "ebpf_stress_nano_0k",
       "build_mode": "H0",
       "status": "PASS",
-      "total_checks": 36,
-      "total_pass": 36,
+      "total_checks": 37,
+      "total_pass": 37,
       "total_fail": 0,
-      "total_cycles": 16463,
-      "trace_hash": "0x7f10d522cecd00d2",
+      "total_cycles": 18598,
+      "trace_hash": "0xdbafe538ef6a0e40",
       "cases": [
         {
           "name": "Case1_eBPF_Pack_Load_And_ISA_Conformance",
           "status": "PASS",
-          "checks": 21,
+          "checks": 22,
           "fails": 0,
-          "cycles": 865,
-          "trace_hash": "0xc178a90cd6d14da2",
+          "cycles": 973,
+          "trace_hash": "0xbeacf71673c21070",
           "metrics": {}
         },
         {
@@ -1260,7 +1815,7 @@
           "checks": 3,
           "fails": 0,
           "cycles": 216,
-          "trace_hash": "0x7661824019553d2f",
+          "trace_hash": "0xa35a1d2242b5693d",
           "metrics": {
             "xdp_pass_guest_insns": 71,
             "xdp_pass_uops": 96,
@@ -1273,15 +1828,15 @@
           "status": "PASS",
           "checks": 2,
           "fails": 0,
-          "cycles": 12783,
-          "trace_hash": "0x34a1055c069d66de",
+          "cycles": 14606,
+          "trace_hash": "0x50b86bfa07656222",
           "metrics": {
             "stress_iterations": 512,
             "stress_guest_insns": 6144,
-            "stress_uops_executed": 8192,
-            "stress_cycles": 12658,
-            "stress_guest_ipc_x1000": 485,
-            "stress_uop_ipc_x1000": 647
+            "stress_uops_executed": 9728,
+            "stress_cycles": 14463,
+            "stress_guest_ipc_x1000": 424,
+            "stress_uop_ipc_x1000": 672
           }
         },
         {
@@ -1289,8 +1844,8 @@
           "status": "PASS",
           "checks": 4,
           "fails": 0,
-          "cycles": 710,
-          "trace_hash": "0x57562a1444aecf4d",
+          "cycles": 812,
+          "trace_hash": "0x6e4ad0972a8a384d",
           "metrics": {}
         },
         {
@@ -1298,10 +1853,94 @@
           "status": "PASS",
           "checks": 6,
           "fails": 0,
-          "cycles": 1883,
-          "trace_hash": "0x56c0d91c239cafcc",
+          "cycles": 1985,
+          "trace_hash": "0x33f0191f662730b2",
           "metrics": {
             "ebpf_safepoint_preempt_cycles": 5
+          }
+        }
+      ]
+    },
+    "ebpf_extreme_nano_0k": {
+      "suite": "ebpf_extreme_nano_0k",
+      "build_mode": "H0",
+      "status": "PASS",
+      "total_checks": 20,
+      "total_pass": 20,
+      "total_fail": 0,
+      "total_cycles": 312904,
+      "trace_hash": "0x5c9a9562c7f2f669",
+      "cases": [
+        {
+          "name": "SuiteE1_10kOp_GoldenRef_Differential_RFC9669_Fuzz",
+          "status": "PASS",
+          "checks": 5,
+          "fails": 0,
+          "cycles": 26825,
+          "trace_hash": "0x19dc11f983fb4f98",
+          "metrics": {
+            "e1_total_diff_guest_insns": 11220,
+            "e1_hw_native_guest_insns": 11220,
+            "e1_cold_bail_insns": 0,
+            "e1_mismatches": 0
+          }
+        },
+        {
+          "name": "SuiteE2_LD_IMM64_All64Offsets_Straddle_And_BackToBack",
+          "status": "PASS",
+          "checks": 3,
+          "fails": 0,
+          "cycles": 2358,
+          "trace_hash": "0x25e481bac26f3c3e",
+          "metrics": {
+            "e2_all_offsets_passed": 64,
+            "e2_straddle_jumps_passed": 16
+          }
+        },
+        {
+          "name": "SuiteE3_2048Pkt_MultiStage_XDP_Pipeline_Stress",
+          "status": "PASS",
+          "checks": 2,
+          "fails": 0,
+          "cycles": 278720,
+          "trace_hash": "0x9a0e863daebfdf65",
+          "metrics": {
+            "e3_packets": 2048,
+            "e3_xdp_pass_pkts": 992,
+            "e3_xdp_drop_pkts": 768,
+            "e3_xdp_abort_pkts": 288,
+            "e3_xdp_arp_pkts": 256,
+            "e3_xdp_vlan_pkts": 768,
+            "e3_guest_insns": 127392,
+            "e3_uops_executed": 189088,
+            "e3_cycles": 278720,
+            "e3_guest_ipc_x1000": 457,
+            "e3_uop_ipc_x1000": 678,
+            "e3_amo_ops": 3552
+          }
+        },
+        {
+          "name": "SuiteE4_8Prog_HotReload_SMC_And_MultiMiB_Aliasing",
+          "status": "PASS",
+          "checks": 1,
+          "fails": 0,
+          "cycles": 3320,
+          "trace_hash": "0xd968c7ddc03ea541",
+          "metrics": {
+            "e4_hotreload_progs_passed": 8,
+            "e4_stale_uoc_hits": 0
+          }
+        },
+        {
+          "name": "SuiteE5_Adversarial_Sandbox_And_HardRT_IRQ_Storm",
+          "status": "PASS",
+          "checks": 9,
+          "fails": 0,
+          "cycles": 1675,
+          "trace_hash": "0xbdd61abcf5030e0f",
+          "metrics": {
+            "e5_max_safepoint_lat_cycles": 4,
+            "e5_irq_storm_preemptions": 41
           }
         }
       ]

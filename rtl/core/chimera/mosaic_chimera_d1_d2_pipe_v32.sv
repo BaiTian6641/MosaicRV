@@ -587,8 +587,16 @@ module mosaic_chimera_d1_d2_pipe_v32
       // #973: out-of-range in_map_id_i fails closed instead of aliasing Map 0!
       t0_written = (int'(in_map_id_i[l]) < int'(LUT_MAPS)) && tier0_written_q[m_idx][in_op_key_i[l]];
 
+      // Generic upper-byte CAM guard: under pack-configured `cam_hi_byte4_en_i`, place byte[4] into key[31:24]
+      // AND fold generic upper-byte non-zero summaries `{(bytes[7:5]!=0), (bytes[3]!=0)}` into
+      // key[37:36] so Tier-1 CAM can fail-closed on malformed upper 16b/32b sub-fields (R01 == 0!).
       cam_hi_b = cam_hi_byte4_en_i ? in_post_pfx_bytes_i[l][39:32] : in_post_pfx_bytes_i[l][31:24];
-      cam_key  = {in_map_id_i[l], in_pfx_flags_i[l][5:0], cam_hi_b, in_post_pfx_bytes_i[l][23:0]};
+      cam_key  = {in_map_id_i[l],
+                  cam_hi_byte4_en_i ? (|in_post_pfx_bytes_i[l][63:40]) : in_pfx_flags_i[l][5],
+                  cam_hi_byte4_en_i ? (|in_post_pfx_bytes_i[l][31:24]) : in_pfx_flags_i[l][4],
+                  in_pfx_flags_i[l][3:0],
+                  cam_hi_b,
+                  in_post_pfx_bytes_i[l][23:0]};
       cam_hit  = 1'b0;
       cam_tpl  = 11'd0;
       cam_mode = 3'd0;
@@ -966,7 +974,7 @@ module mosaic_chimera_d1_d2_pipe_v32
         3'd2:    eff_imm64 = {{56{tpl.fix_imm8[7]}}, tpl.fix_imm8};
         3'd3:    eff_imm64 = {56'd0, tpl.fix_imm8};
         3'd4:    eff_imm64 = pc_bias + raw_imm64;
-        3'd5:    eff_imm64 = raw_imm64 << 12;
+        3'd5:    eff_imm64 = (tpl.fix_imm8 != 8'd0) ? (pc_bias + {{56{tpl.fix_imm8[7]}}, tpl.fix_imm8}) : (raw_imm64 << 12);
         3'd6:    eff_imm64 = (fmt.operand_stream_mode == V32_OP_STREAM_DUAL_LE) ? sec_imm64 : (raw_imm64 << 1);
         default: eff_imm64 = raw_imm64 << 2;
       endcase

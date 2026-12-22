@@ -328,11 +328,11 @@
     },
     {
       "idx": 3, "fmt_id": 7,
-      "comment": "Thumb-2 32b BL #imm25 (Map 1: hw0=1111_0_S_imm10, hw1=11_J1_1_J2_imm11) -> writes LR(x1) = (PC+4)|1 + JAL via xnor_sign FMT 7!",
+      "comment": "Thumb-2 32b BL #imm25 (Map 1: hw0=1111_0_S_imm10, hw1=11_J1_1_J2_imm11) -> uop[0] writes LR(x1) = (PC+4)+1 via F_IMM_SH12+fix_imm8=1, uop[1] (mlast=1) JAL target (P1-W2-T2-BL closed!)",
       "mask": "0xC0D000F800", "match": "0x40D000F000",
       "uops": [
-        { "cls": "BR",  "op": "JAL", "rd_src": "FIX_A", "fix_a": 1, "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true, "wr_rd": true },
-        { "cls": "ALU", "op": "OR",  "rd_src": "FIX_A", "fix_a": 1, "rs1_src": "FIX_A", "imm_sel": "FIX8_ZEXT", "fix_imm8": 1, "use_imm": true, "wr_rd": true }
+        { "cls": "ALU", "op": "ADD", "rd_src": "FIX_A", "fix_a": 1, "rs1_src": "ZERO", "imm_sel": "F_IMM_SH12", "fix_imm8": 1, "use_imm": true, "wr_rd": true },
+        { "cls": "BR",  "op": "JAL", "rd_src": "ZERO", "imm_sel": "PC_BIAS_PLUS_IMM", "use_imm": true }
       ]
     },
     {

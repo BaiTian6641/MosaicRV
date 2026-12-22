@@ -663,7 +663,8 @@ module mosaic_chimera_bndry_predec_v32
         bmem_we_c     = 1'b1;
         bmem_waddr_c  = repair_line_idx_i;
         bmem_wdata_c  = repair_bndry_bits_i;
-        bmem_wstrad_c = 1'b0;
+        // Preserve existing tail-straddle bit on converged boundary repair!
+        bmem_wstrad_c = bndry_tail_strad_q[repair_line_idx_i];
       end
     end
 

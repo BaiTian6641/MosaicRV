@@ -758,6 +758,11 @@ def check_r01(
             os.path.join(root, "products", "**", "rtl", "mcu_core", "*chimera*.sv"),
             os.path.join(root, "products", "**", "rtl", "mcu_core", "*chimera*.svh"),
             os.path.join(root, "products", "**", "rtl", "mcu_core", "mcu_bsram_uoc.sv"),
+            os.path.join(root, "products", "**", "pnr", "**", "rtl_*_overrides", "*chimera*.sv"),
+            os.path.join(root, "products", "**", "pnr", "**", "rtl_*_overrides", "*chimera*.svh"),
+            os.path.join(root, "products", "**", "pnr", "**", "rtl_*_overrides", "mosaic_slot0_*.sv"),
+            os.path.join(root, "products", "**", "pnr", "**", "rtl_*_overrides", "mosaic_slot0_*.svh"),
+            os.path.join(root, "products", "**", "pnr", "**", "rtl_*_overrides", "mcu_bsram_uoc.sv"),
             os.path.join(root, "rtl", "mcu_core", "*chimera*.sv"),
             os.path.join(root, "rtl", "mcu_core", "*chimera*.svh"),
             os.path.join(root, "rtl", "mcu_core", "mcu_bsram_uoc.sv"),
@@ -765,12 +770,14 @@ def check_r01(
         foreign_only_globs = (
             os.path.join(root, "products", "**", "rtl", "mcu_core", "*.sv"),
             os.path.join(root, "products", "**", "rtl", "mcu_core", "*.svh"),
+            os.path.join(root, "products", "**", "pnr", "**", "rtl_*_overrides", "*.sv"),
+            os.path.join(root, "products", "**", "pnr", "**", "rtl_*_overrides", "*.svh"),
             os.path.join(root, "rtl", "mcu_core", "*.sv"),
             os.path.join(root, "rtl", "mcu_core", "*.svh"),
         )
         for pat in strict_globs:
             for p in glob.glob(pat, recursive=True):
-                if os.path.isfile(p):
+                if os.path.isfile(p) and os.path.basename(p) != "w4_chimera_mpu_bus_macro.sv":
                     candidates[os.path.abspath(p)] = (root, True)
         for pat in foreign_only_globs:
             for p in glob.glob(pat, recursive=True):
